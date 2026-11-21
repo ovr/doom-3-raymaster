@@ -781,6 +781,7 @@ drawSurf_t * idRenderModelDecal::CreateDecalDrawSurf( const viewEntity_t *space,
 	drawSurf->space = space;
 	drawSurf->scissorRect = space->scissorRect;
 	drawSurf->extraGLState = 0;
+	drawSurf->particleSize = 0.0f;
 
 	R_SetupDrawSurfShader( drawSurf, material, &space->entityDef->parms );
 
