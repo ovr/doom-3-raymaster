@@ -123,6 +123,7 @@ enum renderParm_t {
 	RENDERPARM_OVERBRIGHT,
 	RENDERPARM_ENABLE_SKINNING,
 	RENDERPARM_ALPHA_TEST,
+	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
 
 	// the G-buffer (R14): the previous frame's MVP, the row of the previous joints, the viewport and the gloss
 	RENDERPARM_PREVMVPMATRIX_X,

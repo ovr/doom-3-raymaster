@@ -44,6 +44,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "texture", .builtin = TEXTURED },
 	{ .name = "texture_color", .builtin = TEXTURE_VERTEXCOLOR, .skinned = TEXTURE_VERTEXCOLOR_SKINNED },
 	{ .name = "texture_color_texgen", .builtin = TEXTURE_TEXGEN_VERTEXCOLOR },
+	{ .name = "texture_color_soft", .builtin = TEXTURE_VERTEXCOLOR_SOFT },
 	{ .name = "interaction", .builtin = INTERACTION, .skinned = INTERACTION_SKINNED },
 	{ .name = "interactionAmbient", .builtin = INTERACTION_AMBIENT, .skinned = INTERACTION_AMBIENT_SKINNED },
 	{ .name = "environment", .builtin = ENVIRONMENT, .skinned = ENVIRONMENT_SKINNED },
@@ -152,6 +153,7 @@ constexpr const char * renderParmNames[] = {
 	"rpOverbright",
 	"rpEnableSkinning",
 	"rpAlphaTest",
+	"rpSoftParticle",
 
 	"rpPrevMVPmatrixX",
 	"rpPrevMVPmatrixY",
