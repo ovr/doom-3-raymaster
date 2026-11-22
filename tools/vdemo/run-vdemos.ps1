@@ -8,7 +8,8 @@ Runs the visual demos (base/vdemos/*.vdemo) in a retail install and collects the
 .DESCRIPTION
 Deploys Doom3BFG.exe (+ pdb, + FFmpeg DLLs, + DXC and the Agility runtime in D3D12\) from a build dir, base/vdemos, base/shaders
 (the HLSL that DXC compiles) and our own maps (base/maps/rt/*.map, which the demos compile with their build directive; stale .map
-files there are removed) with their textures and materials (base/textures/rt, base/materials/rt_*.mtr) into the game dir,
+files there are removed) with their textures and materials (base/textures/rt, base/materials/rt_*.mtr) and the decl files of base/def,
+base/particles and base/materials (new decls and decl patches) into the game dir,
 starts the game in a 1280x720 window with an isolated fs_savepath (the
 real config in Saved Games is never read or written), runs "vdemo <demos> quit" and copies into
 -OutDir: the frames and vdemo.json of every demo, run.json,
@@ -137,7 +138,34 @@ if ( -not $NoDeploy ) {
 	$shaderTarget = Join-Path $GameDir 'base\shaders'
 	if ( Test-Path $shaderTarget ) { Remove-Item -Recurse -Force $shaderTarget }
 	Copy-Item ( Join-Path $repoRoot 'base\shaders' ) $shaderTarget -Recurse -Force
-	Write-Host "deployed $BuildDir, base\vdemos, base\shaders, base\maps\rt, base\textures\rt and base\materials\rt_*.mtr to $GameDir"
+	# the decl files of the repo: new decls and patches of retail ones (com_enhancedEffects). The list of what a
+	# deploy copied stays in the install, so the next one removes a file that the repo (or another branch) dropped
+	$declList = Join-Path $GameDir 'base\.vdemo-decls.txt'
+	if ( Test-Path $declList ) {
+		Get-Content $declList | Where-Object { $_ } | ForEach-Object {
+			$stale = Join-Path $GameDir "base\$_"
+			if ( Test-Path $stale ) { Remove-Item -Force $stale }
+		}
+	}
+	$deployed = @()
+	foreach ( $folder in 'def', 'particles', 'materials' ) {
+		$source = Join-Path $repoRoot "base\$folder"
+		if ( Test-Path $source ) {
+			$target = Join-Path $GameDir "base\$folder"
+			New-Item -ItemType Directory -Force $target | Out-Null
+			foreach ( $file in Get-ChildItem $source -File ) {
+				Copy-Item $file.FullName $target -Force
+				$deployed += "$folder\$( $file.Name )"
+			}
+		}
+	}
+	[System.IO.File]::WriteAllLines( $declList, [string[]] $deployed, ( New-Object System.Text.UTF8Encoding $false ) )
+	# the textures of our effects: the folder textures\fire is ours alone
+	$fireTarget = Join-Path $GameDir 'base\textures\fire'
+	if ( Test-Path $fireTarget ) { Remove-Item -Recurse -Force $fireTarget }
+	$fireSource = Join-Path $repoRoot 'base\textures\fire'
+	if ( Test-Path $fireSource ) { Copy-Item $fireSource $fireTarget -Recurse -Force }
+	Write-Host "deployed $BuildDir, base\vdemos, base\shaders, base\maps\rt, base\textures\rt and the decl files of base to $GameDir"
 }
 
 # the save path is ours only: a marker file guards against wiping anything else
