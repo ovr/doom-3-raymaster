@@ -84,6 +84,8 @@ constexpr renderProgDef_t renderProgs[] = {
 
 	// the programs our own materials name
 	{ .name = "hdrCalibration" },
+	// the game's effect system (idFxSystem)
+	{ .name = "fx_emissive" },
 };
 
 // the uniform names of the render parms, in renderParm_t order
