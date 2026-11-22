@@ -28,9 +28,9 @@ the same -ExtraArgs).
 Every run gets "+set r_d3d12UncompressedTargets 1": the same frames to the bit, but compressed textures
 the GPU writes make two runs on AMD differ now and then.
 
-The runs get "+set r_hdr 0" and "+set r_softParticles 0": OpenGL had no HDR scene and no soft
-particles, so only those frames can be held to its bars.
--Hdr keeps both and holds the frames to research\vdemo\d3d12-hdr-ref instead (made by an
+The runs get "+set r_hdr 0", "+set r_softParticles 0" and "+set com_enhancedEffects 0": OpenGL had
+no HDR scene, no soft particles and the retail weapon effects, so only those frames can be held to its
+bars. -Hdr keeps all three and holds the frames to research\vdemo\d3d12-hdr-ref instead (made by an
 earlier -Hdr gate).
 
 -Warmup <demo> runs that demo first in every run and leaves it out of every comparison: it takes
@@ -81,7 +81,7 @@ $analyze = Join-Path $PSScriptRoot 'analyze.py'
 $prefix = Join-Path $OutRoot "d3d12-$Stage"
 $ExtraArgs = @( '+set', 'r_d3d12UncompressedTargets', '1' ) + $ExtraArgs
 if ( -not $Hdr ) {
-	$ExtraArgs = @( '+set', 'r_hdr', '0', '+set', 'r_softParticles', '0' ) + $ExtraArgs
+	$ExtraArgs = @( '+set', 'r_hdr', '0', '+set', 'r_softParticles', '0', '+set', 'com_enhancedEffects', '0' ) + $ExtraArgs
 }
 
 $results = New-Object System.Collections.Generic.List[object]

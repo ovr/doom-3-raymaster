@@ -124,6 +124,10 @@ GitHub Actions, in `.github/`:
 - `idLCP::Solve` leaves the matrix columns permuted, so callers must not reuse the matrix.
 - `af_checkInvalid 1` (the default) reports the first solver stage that produced a non-finite AF state.
 
+**Decl patches and effects.**
+- `patch <type> <name> { ... }` in any decl file puts its body before the closing brace of that decl when it is parsed, in file order (`idDeclManagerLocal::AppendPatches`): an entityDef's key overrides (no "already defined" warning), a particle or a material gets stages and keywords appended. A patched decl never loads its binary (`.bprt`). Retail decl text is id's, not GPL: patch it, never copy it into the repo.
+- `com_enhancedEffects` (`CVAR_INIT`, 1) applies the patches of `base/def`, `base/particles` and `base/materials`, and in resource builds a particle parsed from text gets real bounds. 0 is the retail game.
+
 ## Direct3D 12
 
 `neo/renderer/RenderBackend.h` is the backend's contract (the comment at its top); `docs/d3d12.md`, `docs/hdr.md` and `docs/ray-tracing.md` hold the detail.
@@ -178,7 +182,7 @@ GitHub Actions, in `.github/`:
 ## Running and diagnosing
 
 - Game data is not in the repo. You need a retail DOOM 3 BFG install, and the built exe is copied into it. `testing_1/` … `testing_5/` are gitignored local installs. `testing_1/Doom3BFG_perf.bat` launches with logging and the perf cvars below.
-- The repo's `base/` holds `default.cfg`, `shaders/` (the HLSL of Direct3D 12), the visual demos `vdemos/` and our own test maps `maps/rt/` with their materials (`materials/rt_lab.mtr`, `materials/rt_aalab.mtr`, `materials/rt_pbrlab.mtr`, `materials/rt_foglab.mtr`) and textures (`textures/rt/`). `materials/hdr.mtr` has the patterns of the HDR calibration screen; the deploy and the release copy it.
+- The repo's `base/` holds `default.cfg`, `shaders/` (the HLSL of Direct3D 12), the visual demos `vdemos/` and our own test maps `maps/rt/` with their materials (`materials/rt_lab.mtr`, `materials/rt_aalab.mtr`, `materials/rt_pbrlab.mtr`, `materials/rt_foglab.mtr`) and textures (`textures/rt/`). The decls of `def/`, `particles/` and `materials/` (decl patches, above) go into the game install with the exe (`run-vdemos.ps1` copies them). `materials/hdr.mtr` has the patterns of the HDR calibration screen; the deploy and the release copy it.
 - `tools/rt/make_gallery.py`, `make_lightlab.py`, `make_aalab.py`, `make_pbrlab.py`, `make_lightgrid.py`, `make_foglab.py`, `make_camlab.py` and `make_lab_textures.py` write those maps, materials and textures, the same bytes on every run: change the script, never its output. `rt/gallery` (demo 20) is built of retail materials; `rt/lightlab` (demos 27-30: shadows, bounce, emissive, glossy) of materials whose albedo, specular and emission are known numbers, in closed rooms that share no wall; `rt/aalab` (demos 31-32: thin bars and grates, ridged mirror floors, glowing specks in the dark, things that move) the same way, with a few retail assets in its motion room; `rt/lightgrid` (demo 35) one hall under 248 small lights and 64 pillars, for what the lights cost; `rt/foglab` (demo 36) fogs with free sides and blend lights of each blend; `rt/camlab` (demo `_xh_rt_camera`) a monitor and the camera it shows in two rooms that share no portal. A diffuse map is read as YCoCg: a flat colour is `textures/rt/white.tga` times a stage colour, never `_white` (a little yellow there) or `_black` (blue).
 - Visual demos are scripted scenes on the retail maps (`base/vdemos/*.vdemo`), stepped by a virtual 240 fps clock, so their frames repeat exactly from run to run. They are for regression checks:
   - `tools\vdemo\run-vdemos.ps1 -OutDir <dir> [-Demos 01_camera,...]` deploys the Release exe and the demos to `testing_1`, runs them and collects the frames;
