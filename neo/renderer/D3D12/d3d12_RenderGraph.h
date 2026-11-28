@@ -12,6 +12,8 @@
 	  Create / Import     a transient resource (pooled by its description) / one the frame owns (SceneColor, the output)
 	  AddPass             name, type, uses (resource, access, mip), the recording
 	  Execute             cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
+	  Hold                a resource outlives its batch (one Execute), its writers kept, until its last use in a
+	                      later one: while one is held the graph keeps its resources and handles
 
 	A pass is kept when it writes an imported resource, or something a kept pass after it reads (a UAV counts as
 	read and written). A transient lives from the first to the last kept pass that uses it, and its contents
@@ -201,8 +203,14 @@ public:
 		AddPass( name, type, std::span( passUses.begin(), passUses.size() ), std::move( record ), neverCull );
 	}
 	// Records the kept passes into the open list and empties the graph; imports stay in their last state.
-	// groups: a debug group per pass (r_pix 2), nullptr for none.
+	// groups: a debug group per pass (r_pix 2), nullptr for none. While a resource is held only the passes go:
+	// the next Execute's passes may use the handles of this one's.
 	void							Execute( idD3D12DebugGroups * groups = nullptr );
+	// Before Execute: resource stays past it (a transient acquired) and its writers are kept, until the last use
+	// of a later Execute that does not hold it again. Invalid: nothing.
+	void							Hold( d3d12GraphResource_t resource );
+	void							Reset() { Clear(); }	// every held resource back to the pool: a frame's end
+	[[nodiscard]] uint64			Generation() const { return generation; }	// a handle of another is gone
 	[[nodiscard]] const stats_t &	LastStats() const { return lastStats; }
 	// r_pix 4: every kept pass is timed, with the barriers before it; nullptr for none.
 	void							SetPassTimer( idD3D12PassTimer * timer ) { passTimer = timer; }
@@ -215,8 +223,9 @@ private:
 		d3d12GraphImport_t			import;
 		bool						imported = false;
 		d3d12PooledResource_t *		pooled = nullptr;	// in Execute, from its first to its last kept pass
-		int							first = -1;			// kept passes
+		int							first = -1;			// kept passes of the batch
 		int							last = -1;
+		int							heldIn = -1;		// the batch (Execute) that holds it past its end, -1 for none
 		std::optional<d3d12GraphAccess_t>	lastStructureAccess;	// AS_READ or AS_WRITE, in Execute
 	};
 	struct pass_t {
@@ -247,6 +256,8 @@ private:
 	std::vector<resource_t>			resources;
 	std::vector<pass_t>				passes;
 	std::vector<d3d12GraphUse_t>	uses;
+	int								batch = 0;			// Executes since the graph was empty
+	uint64							generation = 0;		// Clears
 	stats_t							stats;
 	stats_t							lastStats;
 };

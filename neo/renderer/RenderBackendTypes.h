@@ -78,6 +78,7 @@ constexpr int CULL_UNSET		= -1;		// no Cull() since SetDefaultState or SetViewMi
 
 struct renderRect_t {
 	int		x, y, width, height;	// output pixels, origin at the bottom left, like idScreenRect
+	constexpr bool operator==( const renderRect_t & ) const = default;
 };
 
 // fully resolved by idImage::ResolveSampler; a backend never reads a filter cvar

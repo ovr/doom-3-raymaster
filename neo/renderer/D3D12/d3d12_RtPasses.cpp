@@ -430,11 +430,19 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	graph.Execute( groups );
 }
 
-// A mirror's image goes from the rays to the composite as it is, the same every frame. The glossy pixels' go through
-// NRD, or into r_rtReference's plain mean.
 void idD3D12RtPasses::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
 	idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport, float preExposure,
 	idD3D12DebugGroups * groups ) {
+	TraceReflections( graph, scene, history, rt, gpuScene, settings, view, viewport, groups );
+	CompositeReflections( graph, scene, settings, view, viewport, preExposure, groups );
+}
+
+// A mirror's image goes from the rays to the composite as it is, the same every frame. The glossy pixels' go through
+// NRD, or into r_rtReference's plain mean.
+void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
+	idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+	idD3D12DebugGroups * groups ) {
+	reflectionTrace.reset();
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
@@ -466,8 +474,6 @@ void idD3D12RtPasses::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarge
 
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
-		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
 		sceneWidth, sceneHeight } );
@@ -552,11 +558,46 @@ void idD3D12RtPasses::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarge
 	} else if ( reference ) {
 		filtered = Accumulate( graph, history, view, rtHistorySlot_t::REFLECTION, width, height, ray, Moved( view ) );
 	}
-	ID3D12PipelineState * pso = CompositePipeline( samples, !settings.alone, denoised.has_value() );
-	if ( !filtered.IsValid() || pso == nullptr ) {
+	if ( !filtered.IsValid() ) {
 		graph.Execute( groups );
 		return;
 	}
+	const d3d12GraphResource_t rays = denoised ? denoised->rays : d3d12GraphResource_t();
+	const d3d12GraphResource_t normalRoughness = denoised ? denoised->normalRoughness : d3d12GraphResource_t();
+	for ( const d3d12GraphResource_t held : { filtered, rays, normalRoughness } ) {
+		graph.Hold( held );
+	}
+	const uint64 generation = graph.Generation();
+	graph.Execute( groups );
+	if ( graph.Generation() == generation ) {
+		reflectionTrace = reflectionTrace_t{ generation, viewport, rect, filtered, rays, normalRoughness, denoised.has_value() };
+	}
+}
+
+void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtReflectionSettings_t & settings,
+	const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups ) {
+	const std::optional<reflectionTrace_t> traced = std::exchange( reflectionTrace, std::nullopt );
+	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
+	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
+	if ( !traced || traced->generation != graph.Generation() || traced->viewport != viewport || !sceneColor.resource ) {
+		return;
+	}
+	ID3D12PipelineState * pso = CompositePipeline( scene.Samples(), !settings.alone, traced->nrdOutput );
+	if ( pso == nullptr ) {
+		return;
+	}
+	const renderRect_t rect = traced->rect;
+	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
+	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
+	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
+		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
+		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t materialUse = graph.Import( "GBuffer material", { material.resource.Get(), &material.state, material.srv, {}, {},
+		sceneWidth, sceneHeight } );
 
 	rtCompositeParms_t compositeBase = {};
 	memcpy( compositeBase.clipToWorld, view.clipToWorld, sizeof( compositeBase.clipToWorld ) );
@@ -572,9 +613,10 @@ void idD3D12RtPasses::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarge
 	compositeBase.limits[2] = settings.scale * preExposure;
 	compositeBase.first[0] = rect.x;
 	compositeBase.first[1] = rect.y;
-	compositeBase.rows = height;
-	const d3d12GraphResource_t rays = denoised ? denoised->rays : d3d12GraphResource_t();
-	const d3d12GraphResource_t normalRoughness = denoised ? denoised->normalRoughness : d3d12GraphResource_t();
+	compositeBase.rows = static_cast<uint32>( rect.height );
+	const d3d12GraphResource_t filtered = traced->filtered;
+	const d3d12GraphResource_t rays = traced->rays;
+	const d3d12GraphResource_t normalRoughness = traced->normalRoughness;
 	compositeBase.flags = rays.IsValid() ? 1u : 0u;
 	std::vector<d3d12GraphUse_t> compositeUses = { { filtered, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ },
 		{ normalUse, d3d12GraphAccess_t::SRV }, { materialUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 } };
@@ -787,11 +829,19 @@ void idD3D12RtPasses::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & 
 	graph.Execute( groups );
 }
 
-// The grid is a texel per stride pixels of rect, its block's first pixel. Its rays go through NRD, into
-// r_rtReference's plain means, or as they are: the chroma is the upsample's aux as rt indirect writes it.
 void idD3D12RtPasses::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
 	idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport, float preExposure,
 	idD3D12DebugGroups * groups ) {
+	TraceIndirect( graph, scene, history, rt, gpuScene, settings, view, viewport, preExposure, groups );
+	CompositeIndirect( graph, scene, settings, view, viewport, preExposure, groups );
+}
+
+// The grid is a texel per stride pixels of rect, its block's first pixel. Its rays go through NRD, into
+// r_rtReference's plain means, or as they are: the chroma is the upsample's aux as rt indirect writes it.
+void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
+	idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport, float preExposure,
+	idD3D12DebugGroups * groups ) {
+	indirectTrace.reset();
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
@@ -807,8 +857,7 @@ void idD3D12RtPasses::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget &
 	const bool useNrd = !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
 	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( indirect[multisampled ? 1 : 0],
 		multisampled ? "internal_rtIndirect_msaa" : "internal_rtIndirect", L"doom3 rt indirect" );
-	ID3D12PipelineState * pso = UpsamplePipeline( samples, !settings.alone );
-	if ( tracePipeline == nullptr || pso == nullptr ) {
+	if ( tracePipeline == nullptr ) {
 		return;
 	}
 
@@ -828,11 +877,7 @@ void idD3D12RtPasses::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget &
 
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
-		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
-		sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
 		sceneWidth, sceneHeight } );
 	d3d12PoolDesc_t desc;
@@ -916,6 +961,46 @@ void idD3D12RtPasses::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget &
 		graph.Execute( groups );
 		return;
 	}
+	for ( const d3d12GraphResource_t held : { filtered, spread, frame.guides, frame.slope } ) {
+		graph.Hold( held );
+	}
+	const uint64 generation = graph.Generation();
+	graph.Execute( groups );
+	if ( graph.Generation() == generation ) {
+		indirectTrace = indirectTrace_t{ generation, viewport, rect, stride, width, height, filtered, spread, frame };
+	}
+}
+
+void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtIndirectSettings_t & settings,
+	const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups ) {
+	const std::optional<indirectTrace_t> traced = std::exchange( indirectTrace, std::nullopt );
+	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
+	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	if ( !traced || traced->generation != graph.Generation() || traced->viewport != viewport || !sceneColor.resource ) {
+		return;
+	}
+	ID3D12PipelineState * pso = UpsamplePipeline( scene.Samples(), !settings.alone );
+	if ( pso == nullptr ) {
+		return;
+	}
+	const renderRect_t rect = traced->rect;
+	const uint32 stride = traced->stride;
+	const uint32 width = traced->width;
+	const uint32 height = traced->height;
+	const d3d12GraphResource_t filtered = traced->filtered;
+	const d3d12GraphResource_t spread = traced->spread;
+	const guideUses_t frame = traced->guides;
+	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
+	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
+	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
+		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
+		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
+		sceneWidth, sceneHeight } );
 
 	rtUpsampleParms_t upsampleBase = {};
 	memcpy( upsampleBase.clipToWorld, view.clipToWorld, sizeof( upsampleBase.clipToWorld ) );

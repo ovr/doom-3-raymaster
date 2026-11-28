@@ -73,6 +73,14 @@ public:
 	// In the HDR scene's linear phase, after the G-buffer: the reflections of viewport added to its colour, or put
 	// in its place (settings.alone), the glossy ones through NRD or r_rtReference's mean in history, executed. While
 	// the last build cannot be traced the glossy pixels take what those hold; nothing without them or a G-buffer.
+	// Trace (the rays and their filter: the G-buffer, the GPU scene and the history only) may go before the lights,
+	// Composite after them, with the same viewport and in the same frame; Reflections is both.
+	void							TraceReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
+										idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings,
+										const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
+	void							CompositeReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+										const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										float preExposure, idD3D12DebugGroups * groups );
 	void							Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
 										idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings, const rtView_t & view,
 										const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
@@ -86,6 +94,13 @@ public:
 	// In the HDR scene's linear phase, after the lights and the G-buffer: one bounce of light added to viewport of
 	// the scene (settings.alone: in its place, without the albedo), through NRD or r_rtReference's means, executed.
 	// While the last build cannot be traced the frame takes what those hold; nothing without them or a G-buffer.
+	// Trace and Composite as the reflections'.
+	void							TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
+										idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings,
+										const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
+	void							CompositeIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+										const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										float preExposure, idD3D12DebugGroups * groups );
 	void							Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
 										idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings, const rtView_t & view,
 										const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
@@ -95,6 +110,27 @@ private:
 	struct guideUses_t {
 		d3d12GraphResource_t		guides;
 		d3d12GraphResource_t		slope;
+	};
+	// What a trace leaves its composite: held in the graph of generation, which Reset (the frame's end) ends.
+	struct reflectionTrace_t {
+		uint64						generation = 0;
+		renderRect_t				viewport;
+		renderRect_t				rect;
+		d3d12GraphResource_t		filtered;
+		d3d12GraphResource_t		rays;				// NRD's: the mirrors' rays, invalid without
+		d3d12GraphResource_t		normalRoughness;
+		bool						nrdOutput = false;
+	};
+	struct indirectTrace_t {
+		uint64						generation = 0;
+		renderRect_t				viewport;
+		renderRect_t				rect;
+		uint32						stride = 1;
+		uint32						width = 0;			// the grid's
+		uint32						height = 0;
+		d3d12GraphResource_t		filtered;
+		d3d12GraphResource_t		spread;
+		guideUses_t					guides;
 	};
 	// Adds rt guides over rect of the scene, a texel per stride pixels a side. nullopt without a G-buffer.
 	[[nodiscard]] std::optional<guideUses_t>	AddGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtView_t & view,
@@ -135,4 +171,6 @@ private:
 	uint32							linearSampler = 0;
 	uint32							clampSampler = 0;
 	idD3D12Nrd *					nrd = nullptr;
+	std::optional<reflectionTrace_t>	reflectionTrace;
+	std::optional<indirectTrace_t>	indirectTrace;
 };

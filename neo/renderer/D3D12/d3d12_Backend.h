@@ -84,6 +84,10 @@ public:
 	void							DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport ) override;
 	[[nodiscard]] bool				UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) override;
 	void							DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) override;
+	void							TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view,
+										const renderRect_t & viewport ) override;
+	void							TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view,
+										const renderRect_t & viewport ) override;
 	void							DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view,
 										const renderRect_t & viewport ) override;
 	void							DrawRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view,
