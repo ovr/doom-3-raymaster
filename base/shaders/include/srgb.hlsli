@@ -9,6 +9,11 @@
 
 static const float HALF_MAX = 65504.0;
 
+// What an RGBA16F target keeps of v: a pass that reads a value in place of such a texture rounds it the same.
+float4 HalfStored( float4 v ) {
+	return f16tof32( f32tof16( v ) );
+}
+
 float3 SRGBToLinear( float3 c ) {
 	return select( c <= 0.04045, c / 12.92, pow( max( ( c + 0.055 ) / 1.055, 0.0 ), 2.4 ) );
 }

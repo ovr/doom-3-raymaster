@@ -103,12 +103,13 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides", nullptr },
 	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides_msaa", "MULTISAMPLED=1" },
 	{ "nrdReflectPack", shaderStageType_t::COMPUTE, "internal_nrdReflectPack", nullptr },
-	{ "nrdReflectUnpack", shaderStageType_t::COMPUTE, "internal_nrdReflectUnpack", nullptr },
+	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite_nrd", "NRD=1" },
+	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite_nrd_msaa", "NRD=1 MULTISAMPLED=1" },
 	{ "nrdIndirectPack", shaderStageType_t::COMPUTE, "internal_nrdIndirectPack", nullptr },
 	{ "nrdIndirectUnpack", shaderStageType_t::COMPUTE, "internal_nrdIndirectUnpack", nullptr },
 	{ "nrdShadowPack", shaderStageType_t::COMPUTE, "internal_nrdShadowPack", nullptr },
 	{ "nrdShadowPack", shaderStageType_t::COMPUTE, "internal_nrdShadowPack_msaa", "MULTISAMPLED=1" },
-	{ "nrdShadowUnpack", shaderStageType_t::COMPUTE, "internal_nrdShadowUnpack", nullptr },
+	{ "rtShadowApply", shaderStageType_t::FRAGMENT, "internal_rtShadowApply_nrd", "NRD=1" },
 	{ "nrdValidation", shaderStageType_t::FRAGMENT, "internal_nrdValidation", nullptr },
 #endif
 };
@@ -122,7 +123,15 @@ std::span<const d3d12InternalStage_t> D3D12_InternalStages() {
 std::optional<d3d12HlslSource_t> D3D12_InternalSource( const d3d12InternalStage_t & stage, const d3d12ShaderReader_t & reader ) {
 	std::optional<d3d12HlslSource_t> source = D3D12_LoadHlslFile( va( "shaders/internal/%s.hlsl", stage.file ), stage.name, reader );
 	if ( source && stage.define != nullptr ) {
-		source->defines.Append( stage.define );
+		std::string_view rest( stage.define );
+		while ( !rest.empty() ) {
+			const size_t space = rest.find( ' ' );
+			const std::string_view word = rest.substr( 0, space );
+			if ( !word.empty() ) {
+				source->defines.Append( idStr( word.data(), 0, static_cast<int>( word.size() ) ) );
+			}
+			rest = ( space == std::string_view::npos ) ? std::string_view() : rest.substr( space + 1 );
+		}
 	}
 	return source;
 }

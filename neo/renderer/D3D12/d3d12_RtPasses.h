@@ -11,13 +11,13 @@
 	                            the depth and the G-buffer, a mirror's about the normal, a rougher pixel's of its lobe,
 	                            its hit lit by the scene's lights → RGBA16F of the viewport, before the Fresnel;
 	                            the glossy pixels' then go through NRD (idD3D12Nrd) or into r_rtReference's mean
-	  rt composite     RASTER   that times the surface's Fresnel, the scale and preExposure, added to the HDR scene
-	                            (internal/rtComposite.hlsl)
+	  rt composite     RASTER   that (NRD's output it reads itself) times the surface's Fresnel, the scale and
+	                            preExposure, added to the HDR scene (internal/rtComposite.hlsl)
 	  rt debug         RASTER   r_rtDebug: a ray per pixel of the main view (internal/rtDebug.hlsl) over the output
 	  rt shadow ratio  RASTER   r_rtShadows, after the traced lights (R16): per pixel and channel what the shadows
-	                            leave, 1 - the light target over the scene (internal/rtShadowRatio.hlsl) → RGBA16F;
-	                            then through NRD (R18) or into r_rtReference's mean
-	  rt shadow apply  RASTER   the scene times what is left (internal/rtShadowApply.hlsl)
+	                            leave, 1 - the light target over the scene (internal/rtShadowRatio.hlsl) → RGBA16F,
+	                            into r_rtReference's mean or as it is; NRD (R18) packs it itself, then only for r_rtDebug 6
+	  rt shadow apply  RASTER   the scene times what is left, SIGMA's output read itself (internal/rtShadowApply.hlsl)
 	  rt guides        COMPUTE  R19: the indirect light's grid of the main view, a texel per stride pixels, its depth's
 	                            plane packed and the depth's slope (internal/rtGuides.hlsl, include/rtGuide.hlsli)
 	  rt indirect      COMPUTE  r_rtIndirect (R19): a ray of one bounce per texel of that grid (internal/rtIndirect.hlsl)
@@ -105,9 +105,9 @@ private:
 	[[nodiscard]] d3d12GraphResource_t	Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
 										rtHistorySlot_t slot, uint32 width, uint32 height, d3d12GraphResource_t signal, bool restart );
 	[[nodiscard]] ID3D12PipelineState *	DebugPipeline( UINT samples );
-	[[nodiscard]] ID3D12PipelineState *	CompositePipeline( UINT samples, bool add );
+	[[nodiscard]] ID3D12PipelineState *	CompositePipeline( UINT samples, bool add, bool nrdOutput );
 	[[nodiscard]] ID3D12PipelineState *	ShadowRatioPipeline( bool multisampled );
-	[[nodiscard]] ID3D12PipelineState *	ShadowApplyPipeline( UINT samples, bool show );
+	[[nodiscard]] ID3D12PipelineState *	ShadowApplyPipeline( UINT samples, bool show, bool nrdOutput );
 	[[nodiscard]] ID3D12PipelineState *	UpsamplePipeline( UINT samples, bool add );
 	[[nodiscard]] const d3d12ComputePipeline_t *	ComputePipeline( d3d12ComputePipeline_t & pipeline, const char * stage, const wchar_t * name );
 	// Whether the last build can be traced; makes the static buffers and the textures readable when it can.
@@ -124,10 +124,10 @@ private:
 	// scene id, sequence and the store's state changes at the last MakeTexturesReadable: a draw asks per draw
 	std::optional<std::array<uint64, 3>>	readable;
 	std::array<idComPtr<ID3D12PipelineState>, 4>	debug;		// by log2 of the scene's samples, on first use
-	std::array<idComPtr<ID3D12PipelineState>, 8>	composite;	// by add, then log2 of the samples
+	std::array<idComPtr<ID3D12PipelineState>, 16>	composite;	// by NRD's output, add, then log2 of the samples
 	std::array<d3d12ComputePipeline_t, 2>	reflect;		// by multisampled
 	std::array<idComPtr<ID3D12PipelineState>, 2>	shadowRatio;	// by multisampled
-	std::array<idComPtr<ID3D12PipelineState>, 8>	shadowApply;	// by show, then log2 of the samples
+	std::array<idComPtr<ID3D12PipelineState>, 16>	shadowApply;	// by NRD's output, show, then log2 of the samples
 	std::array<d3d12ComputePipeline_t, 2>	guides;			// by multisampled
 	std::array<d3d12ComputePipeline_t, 2>	indirect;		// by multisampled
 	d3d12ComputePipeline_t			accumulate;
