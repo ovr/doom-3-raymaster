@@ -267,7 +267,7 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 	for ( uint32 i = 0; i < desc.numTargets; i++ ) {
 		desc.colorFormats[i] = targetId.Format( i );
 	}
-	desc.sample = { targetId.Samples(), 0 };
+	desc.sample = D3D12_SampleDesc( targetId.Samples() );
 	FillInputs( desc, key.layout, programAttribMask );
 	return desc;
 }

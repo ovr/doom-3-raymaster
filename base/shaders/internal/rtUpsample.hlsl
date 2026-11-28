@@ -8,7 +8,7 @@
 	pixel's own bumped normal (include/rtBounce.hlsli), times its albedo, the scale and preExposure. The blend adds
 	it, or puts it in the colour's place as a white surface takes it (r_rtDebug 7); the write mask keeps the alpha.
 	Where none of the four is of the pixel's surface (something thinner than the grid) the twelve around them are
-	asked, and where none of those is either, the four stand in whatever their surface. MULTISAMPLED reads sample 0.
+	asked, and where none of those is either, the four stand in whatever their surface.
 */
 
 #include "../include/srgb.hlsli"

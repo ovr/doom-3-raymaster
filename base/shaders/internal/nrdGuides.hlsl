@@ -17,8 +17,6 @@
 	                                    for a still world (0 for the weapon, which moves with the eye)
 	  specular IN_VIEWZ    R32F         flags bit 1: REBLUR_SPECULAR's, IN_VIEWZ where the pixel is glossy, else the
 	                                    sky's, so NRD skips the tiles that hold no glossy pixel
-
-	MULTISAMPLED reads sample 0.
 */
 
 #include "../include/gbuffer.hlsli"

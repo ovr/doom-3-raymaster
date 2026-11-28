@@ -37,6 +37,7 @@ struct d3d12Features_t {
 	idStr							runtime;				// "Agility SDK 1.620.2" or "system 10.0.26100.1"
 	std::array<bool, 4>				samples = {};			// 1, 2, 4, 8 for RGBA8, RGBA16F (the HDR scene) and D24S8 together
 	bool							depthBounds = false;	// OPTIONS2, not on WARP
+	bool							samplePositions = false;	// OPTIONS2: programmable sample positions, tier 1 or 2
 	bool							unalignedBlocks = false;	// OPTIONS8
 	bool							gpuUploadHeap = false;	// OPTIONS16
 	bool							dynamicDepthBias = false;	// OPTIONS16

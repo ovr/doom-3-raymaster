@@ -14,6 +14,14 @@ constexpr DXGI_FORMAT COLOR_RESOURCE = DXGI_FORMAT_R8G8B8A8_TYPELESS;
 constexpr DXGI_FORMAT COLOR_UNORM = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT DEPTH_RESOURCE = DXGI_FORMAT_R24G8_TYPELESS;
 constexpr DXGI_FORMAT DEPTH_SHADER_VIEW = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+
+// gbufferLayout_t::COPIED: the sRGB targets and their copies are TYPELESS, so a UNORM view reads and writes their bits.
+[[nodiscard]] constexpr DXGI_FORMAT GBufferUnorm( DXGI_FORMAT format ) {
+	return ( format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ) ? DXGI_FORMAT_R8G8B8A8_UNORM : format;
+}
+[[nodiscard]] constexpr DXGI_FORMAT GBufferTypeless( DXGI_FORMAT format ) {
+	return ( format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ) ? DXGI_FORMAT_R8G8B8A8_TYPELESS : format;
+}
 // the values the clears of a frame use most, so the driver can clear them fast
 constexpr float CLEAR_COLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 constexpr float CLEAR_DEPTH = 1.0f;
@@ -27,7 +35,7 @@ D3D12_RESOURCE_DESC TextureDesc( DXGI_FORMAT format, int width, int height, UINT
 	desc.DepthOrArraySize = 1;
 	desc.MipLevels = 1;
 	desc.Format = format;
-	desc.SampleDesc.Count = samples;
+	desc.SampleDesc = D3D12_SampleDesc( samples );
 	desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 	desc.Flags = flags;
 	return desc;
@@ -78,23 +86,53 @@ idD3D12SceneTarget::idD3D12SceneTarget( const idD3D12Device & owner, idD3D12Grav
 		rtv = rtvPool.Allocate();
 	}
 	dsv = dsvPool.Allocate();
+	dsvSample0 = dsvPool.Allocate();
+}
+
+idD3D12SceneTarget::gbufferLayout_t idD3D12SceneTarget::GBufferLayout() const {
+	if ( samples == 1 ) {
+		return gbufferLayout_t::SAMPLES;
+	}
+	return ( device.Features().samplePositions && !forceCopies ) ? gbufferLayout_t::AT_SAMPLE0 : gbufferLayout_t::COPIED;
+}
+
+void idD3D12SceneTarget::Bury( surface_t & surface ) {
+	graveyard.Bury( std::move( surface.resource ) );
+	for ( d3d12Descriptor_t * view : { &surface.srv, &surface.uav } ) {
+		if ( view->IsValid() ) {
+			graveyard.Bury( srvPool, *view );
+			*view = {};
+		}
+	}
+	surface.state = {};
+}
+
+void idD3D12SceneTarget::BuryGBuffer() {
+	for ( size_t i = 0; i < GBUFFER_TARGETS; i++ ) {
+		Bury( gbuffer[i] );
+		Bury( gbufferSample0[i] );
+		if ( gbufferCopySrv[i].IsValid() ) {
+			graveyard.Bury( srvPool, gbufferCopySrv[i] );
+			gbufferCopySrv[i] = {};
+		}
+	}
+}
+
+void idD3D12SceneTarget::ForceGBufferCopies( bool force ) {
+	if ( forceCopies != force ) {
+		forceCopies = force;
+		BuryGBuffer();
+		Bury( depthSample0 );	// its sample positions change with the layout
+	}
 }
 
 // The RTVs and the DSV are rewritten in their slots, a recorded list keeps what it was given. A submitted list
 // reads the SRVs from the shader-visible heap when it runs: each new resource takes new SRV slots.
 void idD3D12SceneTarget::Create( int newWidth, int newHeight, UINT sampleCount ) {
-	const auto bury = [this]( surface_t & surface ) {
-		graveyard.Bury( std::move( surface.resource ) );
-		if ( surface.srv.IsValid() ) {
-			graveyard.Bury( srvPool, surface.srv );
-			surface.srv = {};
-		}
-		surface.state = {};
-	};
-	for ( surface_t * surface : { &color, &depth, &resolved, &hdrColor, &hdrResolved, &hdrOther, &lights } ) {
-		bury( *surface );
+	for ( surface_t * surface : { &color, &depth, &resolved, &hdrColor, &hdrResolved, &hdrOther, &lights, &depthSample0 } ) {
+		Bury( *surface );
 	}
-	std::ranges::for_each( gbuffer, bury );
+	BuryGBuffer();
 	width = Max( newWidth, 1 );
 	height = Max( newHeight, 1 );
 	samples = sampleCount;
@@ -160,22 +198,89 @@ void idD3D12SceneTarget::SwapHdr() {
 bool idD3D12SceneTarget::EnsureGBuffer() {
 	static constexpr const wchar_t * NAMES[] = { L"doom3 G-buffer normal", L"doom3 G-buffer F0 roughness", L"doom3 G-buffer motion",
 		L"doom3 G-buffer albedo" };
-	static_assert( std::size( NAMES ) == GBUFFER_TARGETS );
+	static constexpr const wchar_t * COPY_NAMES[] = { L"doom3 G-buffer normal, sample 0", L"doom3 G-buffer F0 roughness, sample 0",
+		L"doom3 G-buffer motion, sample 0", L"doom3 G-buffer albedo, sample 0" };
+	static_assert( std::size( NAMES ) == GBUFFER_TARGETS && std::size( COPY_NAMES ) == GBUFFER_TARGETS );
+	const bool copied = ( GBufferLayout() == gbufferLayout_t::COPIED );
+	const UINT gbufferSamples = GBufferSamples();
 	for ( size_t i = 0; i < GBUFFER_TARGETS; i++ ) {
 		if ( gbuffer[i].resource ) {
 			continue;
 		}
 		const DXGI_FORMAT format = d3d12TargetId_t::GBUFFER_FORMATS[i];
-		CreateColor( gbuffer[i], format, samples, true, NAMES[i] );
+		CreateGBufferSurface( gbuffer[i], format, gbufferSamples, true, NAMES[i] );
 		if ( !gbuffer[i].resource ) {
 			return false;
 		}
 		D3D12_RENDER_TARGET_VIEW_DESC view = {};
 		view.Format = format;
-		view.ViewDimension = ( samples > 1 ) ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+		view.ViewDimension = ( gbufferSamples > 1 ) ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
 		device.Get().CreateRenderTargetView( gbuffer[i].resource.Get(), &view, rtvPool.Cpu( rtvGBuffer[i] ) );
+		if ( !copied ) {
+			continue;
+		}
+		if ( GBufferUnorm( format ) != format ) {
+			gbufferCopySrv[i] = srvPool.Allocate();
+			srvPool.CreateSrv( gbufferCopySrv[i], *gbuffer[i].resource.Get(), ShaderView( GBufferUnorm( format ), samples ) );
+		}
+		CreateGBufferSurface( gbufferSample0[i], format, 1, false, COPY_NAMES[i] );
+		if ( !gbufferSample0[i].resource ) {
+			return false;
+		}
+	}
+	if ( samples > 1 && !depthSample0.resource ) {
+		CreateDepthSample0();
+		if ( !depthSample0.resource ) {
+			return false;
+		}
 	}
 	return true;
+}
+
+// A target of the G-buffer, or with COPIED one of the copies, which a compute pass stores.
+void idD3D12SceneTarget::CreateGBufferSurface( surface_t & surface, DXGI_FORMAT format, UINT sampleCount, bool renderTarget,
+	const wchar_t * name ) {
+	const bool copied = ( GBufferLayout() == gbufferLayout_t::COPIED );
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	const D3D12_RESOURCE_DESC desc = TextureDesc( copied ? GBufferTypeless( format ) : format, width, height, sampleCount,
+		renderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
+	D3D12_CLEAR_VALUE clear = { format };
+	memcpy( clear.Color, CLEAR_COLOR, sizeof( clear.Color ) );
+	surface.state.current = renderTarget ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, surface.state.current,
+			renderTarget ? &clear : nullptr, IID_PPV_ARGS( &surface.resource ) ), "CreateCommittedResource (G-buffer)" ) ) {
+		return;
+	}
+	surface.resource->SetName( name );
+	surface.srv = srvPool.Allocate();
+	srvPool.CreateSrv( surface.srv, *surface.resource.Get(), ShaderView( format, sampleCount ) );
+	if ( !renderTarget ) {
+		D3D12_UNORDERED_ACCESS_VIEW_DESC view = {};
+		view.Format = GBufferUnorm( format );
+		view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		surface.uav = srvPool.Allocate();
+		srvPool.CreateUav( surface.uav, *surface.resource.Get(), view );
+	}
+}
+
+// MSAA: one sample of the scene depth's format, which idD3D12InternalPasses::CopyDepthSample0 fills.
+void idD3D12SceneTarget::CreateDepthSample0() {
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	const D3D12_RESOURCE_DESC desc = TextureDesc( DEPTH_RESOURCE, width, height, 1, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL );
+	D3D12_CLEAR_VALUE clear = { d3d12TargetId_t::DEPTH };
+	clear.DepthStencil = { CLEAR_DEPTH, CLEAR_STENCIL };
+	depthSample0.state.current = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, depthSample0.state.current, &clear,
+			IID_PPV_ARGS( &depthSample0.resource ) ), "CreateCommittedResource (scene depth, sample 0)" ) ) {
+		return;
+	}
+	depthSample0.resource->SetName( L"doom3 scene depth, sample 0" );
+	D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
+	view.Format = d3d12TargetId_t::DEPTH;
+	view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+	device.Get().CreateDepthStencilView( depthSample0.resource.Get(), &view, DepthSample0Dsv() );
+	depthSample0.srv = srvPool.Allocate();
+	srvPool.CreateSrv( depthSample0.srv, *depthSample0.resource.Get(), ShaderView( DEPTH_SHADER_VIEW, 1 ) );
 }
 
 std::array<D3D12_CPU_DESCRIPTOR_HANDLE, idD3D12SceneTarget::GBUFFER_TARGETS> idD3D12SceneTarget::GBufferRtvs() const {

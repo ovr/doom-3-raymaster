@@ -183,7 +183,7 @@ private:
 	std::array<std::array<guides_t, GUIDE_SETS>, EYES>	guides;
 	std::vector<rootSignature_t>	rootSignatures;
 	std::unordered_map<const void *, idComPtr<ID3D12PipelineState>>	pipelines;	// by NRD's DXIL
-	std::array<d3d12ComputePipeline_t, 2>	guidesPipeline;		// by multisampled
+	d3d12ComputePipeline_t			guidesPipeline;
 	d3d12ComputePipeline_t			reflectPack;
 	d3d12ComputePipeline_t			indirectPack;
 	d3d12ComputePipeline_t			indirectUnpack;

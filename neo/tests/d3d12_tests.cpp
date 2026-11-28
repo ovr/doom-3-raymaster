@@ -5638,7 +5638,7 @@ struct gbufferTexels_t {
 	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo };
 	static_assert( std::size( targets ) == idD3D12SceneTarget::GBUFFER_TARGETS );
 	for ( size_t i = 0; i < std::size( targets ); i++ ) {
-		idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( i );
+		idD3D12SceneTarget::surface_t & surface = fixture.scene.ReadGBuffer( i );
 		*targets[i] = ReadTexels( gpu, *surface.resource.Get(), surface.state );
 	}
 	fixture.NewList();
@@ -5672,6 +5672,9 @@ struct gbufferTexels_t {
 	fixture.recorder.EndPass();
 	if ( !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
 		return false;
+	}
+	if ( fixture.scene.Samples() > 1 ) {
+		fixture.passes.CopyDepthSample0( fixture.scene, { 0, 0, idTestRecorder::SIZE, idTestRecorder::SIZE } );
 	}
 	fixture.scene.ClearGBuffer( gpu.barriers, gpu.List(), { 0, 0, idTestRecorder::SIZE, idTestRecorder::SIZE } );
 	fixture.recorder.SetGBuffer( true );
@@ -7746,6 +7749,13 @@ void RtReflection( idTestGpu & gpu ) {
 		const D3D12_RECT blackBand = { 24, 0, 28, SIZE };
 		list.ClearRenderTargetView( rtvs[1], rough, 1, &roughBand );
 		list.ClearRenderTargetView( rtvs[1], zero, 1, &blackBand );
+		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
+		if ( target.Samples() > 1 ) {
+			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
+		}
+		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
+			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
+		}
 	};
 
 	// The reflected radiance at a pixel as the passes compute it, with the plane the ray hits at z = 10.
@@ -8072,6 +8082,13 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
 		band( 3, black, BLACK );
 		band( 3, zero, UNDRAWN );
+		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
+		if ( target.Samples() > 1 ) {
+			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
+		}
+		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
+			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
+		}
 	};
 	const auto viewOf = [&]( uint32 epoch, uint32 sequence, bool store ) {
 		rtView_t view;
@@ -8674,6 +8691,13 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 			if ( band.lean ) {
 				list.ClearRenderTargetView( rtvs[0], lean, 1, &rect );
 			}
+		}
+		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
+		if ( target.Samples() > 1 ) {
+			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
+		}
+		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
+			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
 		}
 	};
 	const auto worldToClip = [&]( float shift ) {
@@ -10166,6 +10190,10 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		bed.fixture.recorder.SetGBuffer( false );
 
 		bed.fixture.recorder.EndPass();
+		if ( bed.fixture.scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
+			bed.rtPasses.CopyGBufferSample0( bed.graph, bed.fixture.scene, { 0, 0, SIZE, SIZE }, nullptr );
+			bed.fixture.recorder.Invalidate();
+		}
 		if ( !Check( bed.fixture.scene.EnsureLights(), va( "%u sample(s): the light target", samples ) ) ) {
 			return {};
 		}
@@ -10366,6 +10394,43 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		gpu.WaitIdle();
 		nrd.Drop();
 		bed.rtPasses.SetNrd( nullptr );
+	}
+
+	// Under MSAA the G-buffer drawn at sample 0's position holds the bytes of the copies of sample 0. The floor's
+	// right edge lies between sample 0 of the last column and its centre: only sample 0's coverage draws that column.
+	if ( samples > 1 && bed.fixture.scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0 ) {
+		shot_t edge;
+		edge.light = soft;
+		edge.shift = edge.before = 0.55f;
+		const auto gbufferOf = [&]() {
+			bed.fixture.NewList();	// the list before was submitted
+			static_cast<void>( frame( edge ) );
+			return ReadGBuffer( gpu, bed.fixture );
+		};
+		static_cast<void>( gbufferOf() );	// the G-buffer's draws take the colour parms the frame before left
+		const gbufferTexels_t atSample0 = gbufferOf();
+		bed.fixture.scene.ForceGBufferCopies( true );
+		const gbufferTexels_t copied = gbufferOf();
+		bed.fixture.scene.ForceGBufferCopies( false );
+		const size_t edgeTexel = static_cast<size_t>( SIZE / 2 ) * SIZE + ( SIZE - 1 );
+		Check( atSample0.albedo.size() == numTexels && ( atSample0.albedo[edgeTexel] >> 24 ) != 0,
+			va( "%u samples: the floor's last column is drawn where sample 0 lies on it", samples ) );
+		const std::pair<const char *, const std::vector<uint32> gbufferTexels_t::*> targets[] = { { "normal", &gbufferTexels_t::normal },
+			{ "material", &gbufferTexels_t::material }, { "motion", &gbufferTexels_t::motion }, { "albedo", &gbufferTexels_t::albedo } };
+		for ( const auto & [name, target] : targets ) {
+			const std::vector<uint32> & drawn = atSample0.*target;
+			const std::vector<uint32> & copy = copied.*target;
+			size_t differ = 0;
+			size_t first = 0;
+			for ( size_t i = 0; i < Min( drawn.size(), copy.size() ); i++ ) {
+				if ( drawn[i] != copy[i] && differ++ == 0 ) {
+					first = i;
+				}
+			}
+			Check( drawn.size() == numTexels && copy.size() == numTexels && differ == 0, va( "%u samples: the %s drawn at sample 0 holds "
+				"the copy's bytes (%zu differ, the first at %zu,%zu: %08x, copied %08x)", samples, name, differ, first % SIZE, first / SIZE,
+				differ ? drawn[first] : 0u, differ ? copy[first] : 0u ) );
+		}
 	}
 
 	bed.fixture.recorder.SetHdr( false, 1.0f );
@@ -11606,6 +11671,7 @@ constexpr testCase_t TESTS[] = {
 
 // d3d12Tests [filter...]: the tests whose names contain any filter, in table order; none or "all" runs every test.
 int main( int argc, char ** argv ) {
+	setvbuf( stdout, nullptr, _IONBF, 0 );	// a test that crashes keeps what it printed
 	std::vector<std::string_view> filters;
 	for ( int a = 1; a < argc; a++ ) {
 		if ( idStr::Icmp( argv[a], "all" ) != 0 ) {

@@ -66,9 +66,12 @@ public:
 	// into the whole width x height R32_FLOAT target (in RENDER_TARGET), rows in order. Texels outside the scene read 0.
 	void							CopyDepth( d3d12Descriptor_t depthSrv, UINT samples, D3D12_CPU_DESCRIPTOR_HANDLE target, int x, int y,
 										int width, int height );
-	// r_gbufferDebug: a target of the G-buffer (its views, in PIXEL_SHADER_RESOURCE, sample 0) as colour over
-	// viewport of the target (in RENDER_TARGET), which has the G-buffer's size.
-	void							GBufferDebug( std::span<const d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> gbufferSrvs, UINT samples,
+	// R14 under MSAA: sample 0 of the scene's depth inside rect into its one-sample copy (ReadDepth), bit for bit,
+	// recorded into the open list; the copy is left in idD3D12SceneTarget::DEPTH_READ_STATE.
+	void							CopyDepthSample0( idD3D12SceneTarget & scene, const D3D12_RECT & rect );
+	// r_gbufferDebug: a target of the G-buffer as the passes read it (its one-sample views, in PIXEL_SHADER_RESOURCE)
+	// as colour over viewport of the target (in RENDER_TARGET), which has the G-buffer's size.
+	void							GBufferDebug( std::span<const d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> gbufferSrvs,
 										gbufferDebug_t mode, D3D12_CPU_DESCRIPTOR_HANDLE target, d3d12TargetId_t id, const renderRect_t & viewport );
 	// A stage of D3D12_InternalStages() by its name, after CreateDefaults; a fatal error for an unknown one.
 	[[nodiscard]] const d3d12HlslStage_t &	Stage( const char * name ) const;
@@ -79,8 +82,10 @@ public:
 private:
 	// The 256 bytes of root CBV b1. A full ring: submit, wait for the oldest chunk and take again, before anything is recorded.
 	[[nodiscard]] d3d12UploadSpan_t	Parms();
+	// depthTarget: target is a DSV, and the pass binds no colour.
 	void							Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE target, ID3D12PipelineState & pso,
-										const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources );
+										const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources,
+										bool depthTarget = false );
 	void							ShowPanel( ID3D12PipelineState & pso, const d3d12DrawResources_t & resources, D3D12_CPU_DESCRIPTOR_HANDLE target,
 										const renderRect_t & panel, bool alpha, float level );
 	[[nodiscard]] bool				CreateGammaLut();	// the texture, its view and the gamma blit PSO; false on a lost device
@@ -105,6 +110,7 @@ private:
 	d3d12GammaRamp_t				gamma = D3D12_IdentityGamma();
 	bool							gammaIdentity = true;
 	std::array<idComPtr<ID3D12PipelineState>, 2>	depthCopy;	// [multisampled], on first use
+	idComPtr<ID3D12PipelineState>	depthSample0;	// on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 16>	maskedClear;	// [target id * 16 + mask], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 2>	showImage;		// [target id * 2 + kind], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT>	gbufferDebug;	// [target id], on first use

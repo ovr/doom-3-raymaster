@@ -427,7 +427,9 @@ void idD3D12Device::ReadFeatures() {
 	// WARP (10.0.26100) reports it, but a PSO with DepthBoundsTestEnable passes every depth test there,
 	// even with bounds ( 0, 1 ): the world draws through walls (test RasterDepthOrder).
 	D3D12_FEATURE_DATA_D3D12_OPTIONS2 options2 = {};
-	features.depthBounds = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS2, options2 ) && options2.DepthBoundsTestSupported && !features.warp;
+	const bool haveOptions2 = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS2, options2 );
+	features.depthBounds = haveOptions2 && options2.DepthBoundsTestSupported && !features.warp;
+	features.samplePositions = haveOptions2 && options2.ProgrammableSamplePositionsTier >= D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_1;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
 	features.unalignedBlocks = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS8, options8 ) && options8.UnalignedBlockTexturesSupported;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
