@@ -391,7 +391,10 @@ void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport
 		return;
 	}
 	recorder.SetHdrGamma( gamma );
-	hdr.Encode( graph, scene, gamma, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	if ( hdr.Encode( graph, scene, gamma, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr ) ) {
+		barriers.Flush();
+		scene.SwapHdr();
+	}
 	recorder.Invalidate();
 }
 

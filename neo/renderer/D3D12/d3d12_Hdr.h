@@ -28,7 +28,8 @@
 	read back, the manual exposure.
 
 	The gamma composite: Encode turns a view's rectangle of the scene into its sRGB encoding after the lights
-	and back after the fog, each through a copy and a raster pass (per sample under MSAA).
+	and back after the fog, each a raster pass (per sample under MSAA) into the scene's other HDR surface, which
+	then becomes the scene: no copy.
 */
 
 #include "../PostProcessSettings.h"
@@ -124,8 +125,9 @@ public:
 	// read after it.
 	void							Poll();
 	[[nodiscard]] const std::optional<d3d12ExposureReadback_t> &	LastExposure() const { return lastExposure; }
-	// The HDR scene inside viewport to its sRGB encoding (toGamma) or back; executes the graph.
-	void							Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, bool toGamma,
+	// The HDR scene inside viewport to its sRGB encoding (toGamma) or back, into the scene's other surface; executes
+	// the graph. True when it drew: the caller flushes the barriers and swaps the surfaces.
+	[[nodiscard]] bool				Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, bool toGamma,
 										const renderRect_t & viewport, idD3D12DebugGroups * groups );
 	[[nodiscard]] int				LutBuilds() const { return lutBuilds; }
 

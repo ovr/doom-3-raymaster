@@ -10738,9 +10738,16 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 		Check( !texels.empty() && worst < 2e-3f && outside == 0, va( "%u sample(s), %s: worst %g (row %d, column %d, channel %d), %d changed outside",
 			samples, what, worst, worstAt / ( SIZE * 4 ), ( worstAt / 4 ) % SIZE, worstAt % 4, outside ) );
 	};
-	hdr.Encode( graph, fixture.scene, true, inner, nullptr );
+	// as idD3D12Context::SetHdrSceneGamma does
+	const auto encode = [&]( bool toGamma ) {
+		if ( Check( hdr.Encode( graph, fixture.scene, toGamma, inner, nullptr ), va( "%u sample(s): Encode drew", samples ) ) ) {
+			gpu.barriers.Flush();
+			fixture.scene.SwapHdr();
+		}
+	};
+	encode( true );
 	check( read(), true, "encoded" );
-	hdr.Encode( graph, fixture.scene, false, inner, nullptr );
+	encode( false );
 	check( read(), false, "decoded again" );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
