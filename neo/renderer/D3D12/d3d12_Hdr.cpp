@@ -494,40 +494,39 @@ ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples ) {
 struct encodeParms_t {
 	uint32							sourceSrv;
 	uint32							toGamma;
+	uint32							unused[2];
+	int32							rect[4];	// left, top, right, bottom (exclusive)
 };
+static_assert( sizeof( encodeParms_t ) == 32 );
 
-void idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, bool toGamma, const renderRect_t & viewport,
+bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, bool toGamma, const renderRect_t & viewport,
 	idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
+	idD3D12SceneTarget::surface_t * other = scene.OtherHdr();
 	const UINT samples = scene.Samples();
 	ID3D12PipelineState * pso = EncodePipeline( samples );
 	const renderRect_t rect = SceneRect( scene, viewport );
-	if ( !hdrColor.resource || pso == nullptr || rect.width == 0 || rect.height == 0 ) {
-		return;
+	if ( !hdrColor.resource || other == nullptr || pso == nullptr || rect.width == 0 || rect.height == 0 ) {
+		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
 	const uint32 height = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t sceneColor = graph.Import( "SceneColor", { hdrColor.resource.Get(), &hdrColor.state, hdrColor.srv, {},
-		scene.Rtv( false, true ), width, height } );
-	d3d12PoolDesc_t desc;
-	desc.format = d3d12TargetId_t::HDR_FORMAT;
-	desc.width = width;
-	desc.height = height;
-	desc.samples = static_cast<uint8>( samples );
-	desc.renderTarget = ( samples > 1 );	// a multisampled resource must be a target
-	const d3d12GraphResource_t copy = graph.Create( "SceneColor copy", desc );
-	graph.AddPass( "Copy SceneColor", d3d12GraphPass_t::COPY, { { sceneColor, d3d12GraphAccess_t::COPY_SOURCE }, { copy, d3d12GraphAccess_t::COPY_DEST } },
-		[sceneColor, copy]( idD3D12GraphContext & context ) {
-			context.List().CopyResource( &context.Resource( copy ), &context.Resource( sceneColor ) );
-		} );
+	const d3d12GraphResource_t sceneColor = graph.Import( "SceneColor", { hdrColor.resource.Get(), &hdrColor.state, hdrColor.srv, {}, {},
+		width, height } );
+	const d3d12GraphResource_t target = graph.Import( "SceneColor 2", { other->resource.Get(), &other->state, other->srv, {},
+		scene.OtherHdrRtv(), width, height } );
+	// the whole scene, which becomes the scene: what lies outside rect stays what it was, as with the copy of before
+	const renderRect_t whole = { 0, 0, scene.Width(), scene.Height() };
 	graph.AddPass( toGamma ? "Encode SceneColor" : "Decode SceneColor", d3d12GraphPass_t::RASTER,
-		{ { copy, d3d12GraphAccess_t::SRV }, { sceneColor, d3d12GraphAccess_t::RTV, 0 } },
-		[pso, copy, sceneColor, rect, toGamma]( idD3D12GraphContext & context ) {
-			const encodeParms_t parms = { context.Srv( copy ), toGamma ? 1u : 0u };
+		{ { sceneColor, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },
+		[pso, sceneColor, target, rect, whole, toGamma]( idD3D12GraphContext & context ) {
+			const encodeParms_t parms = { context.Srv( sceneColor ), toGamma ? 1u : 0u, {},
+				{ rect.x, rect.y, rect.x + rect.width, rect.y + rect.height } };
 			const d3d12UploadSpan_t span = context.Parms( parms );
-			context.Draw( *pso, sceneColor, 0, rect, span );
+			context.Draw( *pso, target, 0, whole, span );
 		} );
 	graph.Execute( groups );
+	return true;
 }
 
 void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,

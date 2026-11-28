@@ -15,7 +15,8 @@
 // The frame every draw, clear, copy and readback works on, in GL row order: memory row 0 is the bottom of
 // the screen, so the rectangles of shared code are used as they are and only the present blit flips rows.
 // Colour and depth are TYPELESS (UNORM + SRGB render target views, an R24 depth shader view); MSAA adds a resolve texture.
-// The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase; the
+// The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase, with
+// one more that the gamma composite draws into and then trades places with (OtherHdr, SwapHdr); the
 // G-buffer (R14) four more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
 // (R16) one more of RGBA16F, made at the first BeginTracedLights.
 class idD3D12SceneTarget {
@@ -51,6 +52,11 @@ public:
 	}
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Dsv() const { return dsvPool.Cpu( dsv ); }
 	[[nodiscard]] surface_t &		Color( bool hdr = false ) { return hdr ? hdrColor : color; }
+	// The HDR scene's other surface, made at the first call; nullptr without the HDR scene or when it cannot be made.
+	[[nodiscard]] surface_t *		OtherHdr();
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	OtherHdrRtv() const { return rtvPool.Cpu( rtvHdrOther ); }
+	// The other surface becomes the HDR scene and Rtv( false, true ) its view; no transition of either may be pending.
+	void							SwapHdr();
 	[[nodiscard]] surface_t &		Depth() { return depth; }
 	// One sample: Color(). MSAA: the colour resolved into the resolve texture first, only inside region when
 	// there is one (a copy's box), which must lie inside the scene.
@@ -63,6 +69,7 @@ public:
 private:
 	void							CreateColor( surface_t & surface, DXGI_FORMAT format, UINT sampleCount, bool renderTarget, const wchar_t * name );
 	void							CreateDepth();
+	void							CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv );
 
 	const idD3D12Device &			device;
 	idD3D12Graveyard &				graveyard;
@@ -71,9 +78,10 @@ private:
 	idD3D12DescriptorPool &			dsvPool;
 	surface_t						color, depth, resolved;
 	surface_t						hdrColor, hdrResolved;	// R13: none until EnsureHdr
+	surface_t						hdrOther;				// none until OtherHdr
 	std::array<surface_t, GBUFFER_TARGETS>	gbuffer;		// R14: none until EnsureGBuffer
 	surface_t						lights;					// R16: none until EnsureLights
-	d3d12Descriptor_t				rtvUnorm, rtvSrgb, rtvHdr, rtvLights, dsv;	// stable: Create rewrites the views, the SRVs are new
+	d3d12Descriptor_t				rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv;	// stable: Create rewrites the views, the SRVs are new
 	std::array<d3d12Descriptor_t, GBUFFER_TARGETS>	rtvGBuffer;
 	int								width = 0;
 	int								height = 0;
