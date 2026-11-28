@@ -73,6 +73,8 @@ constexpr std::array<DXGI_FORMAT, 4> GUIDE_FORMATS = { DXGI_FORMAT_R32_FLOAT, DX
 constexpr std::array<const char *, 4> GUIDE_NAMES = { "nrd view z", "nrd normal roughness", "nrd motion", "nrd specular view z" };
 constexpr DXGI_FORMAT SIGNAL_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT PENUMBRA_FORMAT = DXGI_FORMAT_R16_FLOAT;
+// SIGMA_FrontEnd_PackTranslucency's output lies in [0, 1]; NRD takes RGBA8 and up
+constexpr DXGI_FORMAT TRANSLUCENCY_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 // SIGMA keeps its history as RGBA8 of the square root (SIGMA_BackEnd_UnpackShadow) and copies its output into it
 constexpr DXGI_FORMAT SHADOW_OUT_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 // SIGMA blurs as wide as the penumbra it is given, which washes out the wide soft shadows of large lights (27_rt_shadows:
@@ -648,7 +650,7 @@ idD3D12Nrd::denoiser_t * idD3D12Nrd::Denoiser( signal_t signal, int eye, uint32 
 			&& createIo( nrd::ResourceType::OUT_DIFF_SH1, SIGNAL_FORMAT, L"doom3 nrd diffuse sh1 out" );
 	} else {
 		created = created && createIo( nrd::ResourceType::IN_PENUMBRA, PENUMBRA_FORMAT, L"doom3 nrd penumbra" )
-			&& createIo( nrd::ResourceType::IN_TRANSLUCENCY, SIGNAL_FORMAT, L"doom3 nrd translucency" )
+			&& createIo( nrd::ResourceType::IN_TRANSLUCENCY, TRANSLUCENCY_FORMAT, L"doom3 nrd translucency" )
 			&& createIo( nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY, SHADOW_OUT_FORMAT, L"doom3 nrd shadow out" );
 	}
 	created = created && ( !validate || createIo( nrd::ResourceType::OUT_VALIDATION, VALIDATION_FORMAT, L"doom3 nrd validation" ) );
