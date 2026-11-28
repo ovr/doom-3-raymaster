@@ -49,6 +49,22 @@ struct d3d12TargetId_t {
 		DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
 };
 
+// Multisampled surfaces and their PSOs take D3D's standard sample pattern, so the G-buffer can be drawn at sample
+// 0's position (R14, idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0).
+[[nodiscard]] constexpr DXGI_SAMPLE_DESC D3D12_SampleDesc( UINT samples ) {
+	return { samples, ( samples > 1 ) ? static_cast<UINT>( D3D12_STANDARD_MULTISAMPLE_PATTERN ) : 0u };
+}
+
+// Sample 0 of the standard pattern of 2, 4 or 8 samples, in 1/16 pixel from the centre.
+[[nodiscard]] constexpr D3D12_SAMPLE_POSITION D3D12_StandardSample0( UINT samples ) {
+	switch ( samples ) {
+		case 2: return { 4, 4 };
+		case 4: return { -2, -6 };
+		case 8: return { 1, -3 };
+		default: return { 0, 0 };
+	}
+}
+
 /*
 	samplerDesc_t → D3D12_SAMPLER_DESC, as the removed OpenGL backend's GL_SetTexParameters set it:
 

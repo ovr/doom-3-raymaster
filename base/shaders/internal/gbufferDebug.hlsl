@@ -17,17 +17,10 @@ cbuffer DebugParms : register( b1 ) {
 
 static const float MOTION_FULL = 8.0;	// pixels of motion at full brightness
 
-#if MULTISAMPLED
-float4 Fetch( uint srv, int2 p ) {
-	Texture2DMS<float4> target = ResourceDescriptorHeap[srv];
-	return target.Load( p, 0 );
-}
-#else
 float4 Fetch( uint srv, int2 p ) {
 	Texture2D<float4> target = ResourceDescriptorHeap[srv];
 	return target.Load( int3( p, 0 ) );
 }
-#endif
 
 float3 Hue( float h ) {
 	const float3 rgb = abs( frac( h + float3( 0.0, 2.0 / 3.0, 1.0 / 3.0 ) ) * 6.0 - 3.0 ) - 1.0;

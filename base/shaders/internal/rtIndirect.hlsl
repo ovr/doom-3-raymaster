@@ -13,7 +13,7 @@
 	                   internal/rtUpsample.hlsl takes as its aux without a filter
 
 	Three pairs of numbers per texel and frame (include/rtNoise.hlsli, at three places of the tile, each with its
-	own step): the ray's direction, the light, the point of its disk. MULTISAMPLED reads sample 0.
+	own step): the ray's direction, the light, the point of its disk.
 */
 
 #include "../include/gbuffer.hlsli"

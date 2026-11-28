@@ -212,4 +212,5 @@ private:
 	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float							preExposure = 1.0f;
 	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
+	D3D12_RECT						gbufferRect = {};	// of the last BeginGBuffer
 };

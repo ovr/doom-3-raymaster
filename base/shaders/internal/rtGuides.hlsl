@@ -5,8 +5,7 @@
 /*
 	The guides of the indirect light's grid (include/rtGuide.hlsli), from the main view's depth: a texel per stride
 	pixels a side, the first pixel of its block, the slope counted in texels. The normal is the plane's the depth
-	holds (include/rtView.hlsli), not the G-buffer's bumped one: the bounce does not follow the bumps. MULTISAMPLED
-	reads sample 0.
+	holds (include/rtView.hlsli), not the G-buffer's bumped one: the bounce does not follow the bumps.
 */
 
 #include "../include/rtGuide.hlsli"
@@ -28,13 +27,8 @@ cbuffer GuidesParms : register( b0 ) {
 	uint unused2;
 };
 
-#if MULTISAMPLED
-#define SCENE_TEXTURE( type ) Texture2DMS<type>
-#define SCENE_LOAD( texture, p ) texture.Load( p, 0 )
-#else
 #define SCENE_TEXTURE( type ) Texture2D<type>
 #define SCENE_LOAD( texture, p ) texture.Load( int3( p, 0 ) )
-#endif
 
 float4 ClipAt( SCENE_TEXTURE( float ) depthMap, int2 id ) {
 	const int2 pixel = first + id * int( stride );

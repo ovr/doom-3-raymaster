@@ -81,30 +81,24 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode", nullptr },
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode_msaa", "MULTISAMPLED=1" },
 	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug", nullptr },
-	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug_msaa", "MULTISAMPLED=1" },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug_msaa", "MULTISAMPLED=1" },
 	{ "rtReflect", shaderStageType_t::COMPUTE, "internal_rtReflect", nullptr },
-	{ "rtReflect", shaderStageType_t::COMPUTE, "internal_rtReflect_msaa", "MULTISAMPLED=1" },
 	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite", nullptr },
-	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite_msaa", "MULTISAMPLED=1" },
 	{ "rtShadowRatio", shaderStageType_t::FRAGMENT, "internal_rtShadowRatio", nullptr },
 	{ "rtShadowRatio", shaderStageType_t::FRAGMENT, "internal_rtShadowRatio_msaa", "MULTISAMPLED=1" },
 	{ "rtShadowApply", shaderStageType_t::FRAGMENT, "internal_rtShadowApply", nullptr },
 	{ "rtGuides", shaderStageType_t::COMPUTE, "internal_rtGuides", nullptr },
-	{ "rtGuides", shaderStageType_t::COMPUTE, "internal_rtGuides_msaa", "MULTISAMPLED=1" },
 	{ "rtAccumulate", shaderStageType_t::COMPUTE, "internal_rtAccumulate", nullptr },
 	{ "rtIndirect", shaderStageType_t::COMPUTE, "internal_rtIndirect", nullptr },
-	{ "rtIndirect", shaderStageType_t::COMPUTE, "internal_rtIndirect_msaa", "MULTISAMPLED=1" },
 	{ "rtUpsample", shaderStageType_t::FRAGMENT, "internal_rtUpsample", nullptr },
-	{ "rtUpsample", shaderStageType_t::FRAGMENT, "internal_rtUpsample_msaa", "MULTISAMPLED=1" },
+	{ "gbufferSample0", shaderStageType_t::COMPUTE, "internal_gbufferSample0", nullptr },
+	{ "depthSample0", shaderStageType_t::FRAGMENT, "internal_depthSample0", nullptr },
 #if defined( USE_NRD )
 	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides", nullptr },
-	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides_msaa", "MULTISAMPLED=1" },
 	{ "nrdReflectPack", shaderStageType_t::COMPUTE, "internal_nrdReflectPack", nullptr },
 	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite_nrd", "NRD=1" },
-	{ "rtComposite", shaderStageType_t::FRAGMENT, "internal_rtComposite_nrd_msaa", "NRD=1 MULTISAMPLED=1" },
 	{ "nrdIndirectPack", shaderStageType_t::COMPUTE, "internal_nrdIndirectPack", nullptr },
 	{ "nrdIndirectUnpack", shaderStageType_t::COMPUTE, "internal_nrdIndirectUnpack", nullptr },
 	{ "nrdShadowPack", shaderStageType_t::COMPUTE, "internal_nrdShadowPack", nullptr },
@@ -214,7 +208,7 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 	desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 	desc.NumRenderTargets = 1;
 	desc.RTVFormats[0] = format;
-	desc.SampleDesc.Count = samples;
+	desc.SampleDesc = D3D12_SampleDesc( samples );
 	idComPtr<ID3D12PipelineState> pso;
 	if ( device.Check( device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &pso ) ), "CreateGraphicsPipelineState (internal pass)" ) ) {
 		pso->SetName( name );
@@ -237,9 +231,13 @@ d3d12UploadSpan_t idD3D12InternalPasses::Parms() {
 }
 
 void idD3D12InternalPasses::Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE target, ID3D12PipelineState & pso,
-	const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources ) {
+	const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources, bool depthTarget ) {
 	barriers.Flush();
-	list.OMSetRenderTargets( 1, &target, FALSE, nullptr );
+	if ( depthTarget ) {
+		list.OMSetRenderTargets( 0, nullptr, FALSE, &target );
+	} else {
+		list.OMSetRenderTargets( 1, &target, FALSE, nullptr );
+	}
 	const D3D12_VIEWPORT view = { static_cast<float>( viewport.x ), static_cast<float>( viewport.y ),
 		static_cast<float>( viewport.width ), static_cast<float>( viewport.height ), 0.0f, 1.0f };
 	const D3D12_RECT scissor = { viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height };
@@ -394,13 +392,65 @@ void idD3D12InternalPasses::CopyDepth( d3d12Descriptor_t depthSrv, UINT samples,
 	Record( submitter.List(), target, *pso.Get(), { 0, 0, width, height }, parms, &resources );
 }
 
-void idD3D12InternalPasses::GBufferDebug( std::span<const d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> gbufferSrvs, UINT samples,
+void idD3D12InternalPasses::CopyDepthSample0( idD3D12SceneTarget & scene, const D3D12_RECT & rect ) {
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	idD3D12SceneTarget::surface_t & copy = scene.ReadDepth();
+	assert( scene.Samples() > 1 && copy.resource );
+	if ( !depthSample0 ) {
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+		desc.pRootSignature = root.Get();
+		desc.VS = { triangleVs.data(), triangleVs.size() };
+		const d3d12Bytecode_t & pixelShader = Stage( "internal_depthSample0" ).code;
+		desc.PS = { pixelShader.data(), pixelShader.size() };
+		desc.SampleMask = UINT_MAX;
+		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+		desc.RasterizerState.DepthClipEnable = TRUE;
+		const D3D12_DEPTH_STENCILOP_DESC keep = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS };
+		desc.DepthStencilState.DepthEnable = TRUE;
+		desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+		desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+		desc.DepthStencilState.FrontFace = keep;
+		desc.DepthStencilState.BackFace = keep;
+		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.DSVFormat = d3d12TargetId_t::DEPTH;
+		desc.SampleDesc = D3D12_SampleDesc( 1 );
+		if ( !device.Check( device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &depthSample0 ) ), "CreateGraphicsPipelineState (depth sample 0)" ) ) {
+			return;		// a lost device
+		}
+		depthSample0->SetName( L"doom3 depth sample 0" );
+	}
+	const d3d12UploadSpan_t parms = Parms();	// before anything is recorded: it may submit
+	ID3D12GraphicsCommandList4 & list = submitter.List();
+	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+	barriers.Flush();
+	const bool atSample0 = ( scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0 );
+	if ( atSample0 ) {
+		D3D12_SAMPLE_POSITION position = D3D12_StandardSample0( scene.Samples() );
+		list.SetSamplePositions( 1, 1, &position );
+	}
+	barriers.Transition( *copy.resource.Get(), copy.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+	barriers.Flush();
+	// a depth buffer starts over under the sample positions of its clear
+	list.ClearDepthStencilView( scene.DepthSample0Dsv(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr );
+	d3d12DrawResources_t resources;
+	resources.SetTexture( 0, false, depth.srv.index );
+	Record( list, scene.DepthSample0Dsv(), *depthSample0.Get(),
+		{ static_cast<int>( rect.left ), static_cast<int>( rect.top ), static_cast<int>( rect.right - rect.left ), static_cast<int>( rect.bottom - rect.top ) },
+		parms, &resources, true );
+	barriers.Transition( *copy.resource.Get(), copy.state, idD3D12SceneTarget::DEPTH_READ_STATE );
+	barriers.Flush();
+	if ( atSample0 ) {
+		list.SetSamplePositions( 0, 0, nullptr );
+	}
+}
+
+void idD3D12InternalPasses::GBufferDebug( std::span<const d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> gbufferSrvs,
 	gbufferDebug_t mode, D3D12_CPU_DESCRIPTOR_HANDLE target, d3d12TargetId_t id, const renderRect_t & viewport ) {
-	assert( id.value < d3d12TargetId_t::COUNT && id.Samples() == samples );
+	assert( id.value < d3d12TargetId_t::COUNT );
 	idComPtr<ID3D12PipelineState> & pso = gbufferDebug[id.value];
 	if ( !pso ) {
-		const char * stage = ( samples > 1 ) ? "internal_gbufferDebug_msaa" : "internal_gbufferDebug";
-		pso = CreatePipeline( Stage( stage ).code, id.ColorView(), id.Samples(), static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
+		pso = CreatePipeline( Stage( "internal_gbufferDebug" ).code, id.ColorView(), id.Samples(), static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
 			L"doom3 G-buffer debug" );
 		if ( !pso ) {
 			return;		// a lost device

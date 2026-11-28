@@ -7,7 +7,7 @@
 	filters after it leave it, times the surface's part: Schlick's Fresnel about the G-buffer's normal and the fade
 	toward the roughest that reflects (include/rtReflection.hlsli), times the scale and preExposure. The blend adds
 	it, or puts it in place of the colour (r_rtDebug 5); the write mask keeps the scene's alpha. A pixel whose
-	G-buffer reflects nothing adds nothing, whatever the filters kept there. MULTISAMPLED reads sample 0.
+	G-buffer reflects nothing adds nothing, whatever the filters kept there.
 	NRD=1 reads REBLUR_SPECULAR's output (rows from the top) for a glossy pixel, the frame's ray for a mirror.
 */
 

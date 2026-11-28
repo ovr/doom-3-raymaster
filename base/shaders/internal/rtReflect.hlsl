@@ -12,7 +12,7 @@
 	Written as include/rtReflection.hlsli names it; rows count up from the bottom as GL's, as the scene's do.
 
 	Three pairs of numbers per glossy pixel and frame (include/rtNoise.hlsli, each with its own step): the facet,
-	the light, the point of its disk. MULTISAMPLED reads sample 0.
+	the light, the point of its disk.
 
 	CHECKERBOARD (flags bit 0, under NRD): a thread per two pixels of a row. The one of NRD's checkerboard this frame
 	(REBLUR's WHITE: x + its row from the top + the frame even) sends its ray, the other only if it is a mirror.

@@ -17,15 +17,24 @@
 // Colour and depth are TYPELESS (UNORM + SRGB render target views, an R24 depth shader view); MSAA adds a resolve texture.
 // The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase, with
 // one more that the gamma composite draws into and then trades places with (OtherHdr, SwapHdr); the
-// G-buffer (R14) four more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
-// (R16) one more of RGBA16F, made at the first BeginTracedLights.
+// G-buffer (R14) four more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer (under MSAA see
+// gbufferLayout_t); the light target (R16) one more of RGBA16F, made at the first BeginTracedLights. MSAA surfaces
+// take the standard sample pattern (D3D12_SampleDesc).
 class idD3D12SceneTarget {
 public:
 	struct surface_t {
 		idComPtr<ID3D12Resource>	resource;
 		d3d12ResourceState_t		state;
 		d3d12Descriptor_t			srv;			// colour: UNORM or RGBA16F; depth: R24_UNORM_X8_TYPELESS
+		d3d12Descriptor_t			uav;			// gbufferLayout_t::COPIED: the copies' store view
 	};
+	// R14 under MSAA, whose readers read one sample (ReadGBuffer; ReadDepth: the depth's sample 0 in D24S8, copied
+	// first). AT_SAMPLE0: one sample drawn at sample 0's position against that copy, so a pixel gets what sample 0
+	// would; COPIED: multisampled, and sample 0 copied out after the draws.
+	enum class gbufferLayout_t : uint8 { SAMPLES, AT_SAMPLE0, COPIED };
+	// With AT_SAMPLE0 the depth's copy is written and transitioned only while sample 0's position is set (D3D
+	// requires it of a depth buffer), and rests in the render graph's DEPTH_READ state outside the G-buffer.
+	static constexpr D3D12_RESOURCE_STATES	DEPTH_READ_STATE = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	static constexpr size_t			GBUFFER_TARGETS = d3d12TargetId_t::GBUFFER_FORMATS.size();
 
 									idD3D12SceneTarget( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
@@ -36,6 +45,24 @@ public:
 	// The G-buffer's surfaces when they are missing; false when one could not be made (a lost device).
 	[[nodiscard]] bool				EnsureGBuffer();
 	[[nodiscard]] surface_t &		GBuffer( size_t target ) { return gbuffer[target]; }
+	[[nodiscard]] gbufferLayout_t	GBufferLayout() const;
+	[[nodiscard]] UINT				GBufferSamples() const { return ( GBufferLayout() == gbufferLayout_t::COPIED ) ? samples : 1; }
+	// Tests: COPIED under MSAA although the adapter could draw at sample 0. The G-buffer is made again.
+	void							ForceGBufferCopies( bool force );
+	[[nodiscard]] surface_t &		ReadGBuffer( size_t target ) {
+		return ( GBufferLayout() == gbufferLayout_t::COPIED ) ? gbufferSample0[target] : gbuffer[target];
+	}
+	[[nodiscard]] surface_t &		ReadDepth() { return ( samples > 1 ) ? depthSample0 : depth; }
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	DepthSample0Dsv() const { return dsvPool.Cpu( dsvSample0 ); }
+	// What the G-buffer's draws test against.
+	[[nodiscard]] surface_t &		GBufferDepth() { return ( GBufferLayout() == gbufferLayout_t::AT_SAMPLE0 ) ? depthSample0 : depth; }
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	GBufferDsv() const {
+		return dsvPool.Cpu( ( GBufferLayout() == gbufferLayout_t::AT_SAMPLE0 ) ? dsvSample0 : dsv );
+	}
+	// COPIED: the view the copy reads target through, UNORM for an sRGB one, so every value keeps its bits.
+	[[nodiscard]] d3d12Descriptor_t	GBufferCopySrv( size_t target ) const {
+		return gbufferCopySrv[target].IsValid() ? gbufferCopySrv[target] : gbuffer[target].srv;
+	}
 	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, GBUFFER_TARGETS>	GBufferRtvs() const;
 	// Every target to zero inside rect, which lies inside the scene; leaves them in RENDER_TARGET.
 	void							ClearGBuffer( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
@@ -68,7 +95,12 @@ public:
 
 private:
 	void							CreateColor( surface_t & surface, DXGI_FORMAT format, UINT sampleCount, bool renderTarget, const wchar_t * name );
+	void							CreateGBufferSurface( surface_t & surface, DXGI_FORMAT format, UINT sampleCount, bool renderTarget,
+										const wchar_t * name );
 	void							CreateDepth();
+	void							CreateDepthSample0();
+	void							Bury( surface_t & surface );
+	void							BuryGBuffer();
 	void							CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv );
 
 	const idD3D12Device &			device;
@@ -80,8 +112,12 @@ private:
 	surface_t						hdrColor, hdrResolved;	// R13: none until EnsureHdr
 	surface_t						hdrOther;				// none until OtherHdr
 	std::array<surface_t, GBUFFER_TARGETS>	gbuffer;		// R14: none until EnsureGBuffer
+	std::array<surface_t, GBUFFER_TARGETS>	gbufferSample0;	// COPIED only
+	surface_t						depthSample0;			// MSAA only, D24S8
+	std::array<d3d12Descriptor_t, GBUFFER_TARGETS>	gbufferCopySrv;	// COPIED: the UNORM views of the sRGB targets
+	bool							forceCopies = false;
 	surface_t						lights;					// R16: none until EnsureLights
-	d3d12Descriptor_t				rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv;	// stable: Create rewrites the views, the SRVs are new
+	d3d12Descriptor_t				rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv, dsvSample0;	// stable: Create rewrites the views, the SRVs are new
 	std::array<d3d12Descriptor_t, GBUFFER_TARGETS>	rtvGBuffer;
 	int								width = 0;
 	int								height = 0;

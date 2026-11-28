@@ -6,16 +6,11 @@
 
 /*
 	The main view's depth as a ray traced pass reads it: the point a pixel shows and the plane it lies in. The
-	scene's rows count up from the bottom as GL's. MULTISAMPLED reads sample 0.
+	scene's rows count up from the bottom as GL's. Under MSAA the backend hands the one-sample copies of sample 0.
 */
 
-#if MULTISAMPLED
-#define RT_SCENE_TEXTURE( type ) Texture2DMS<type>
-#define RT_SCENE_LOAD( texture, p ) texture.Load( p, 0 )
-#else
 #define RT_SCENE_TEXTURE( type ) Texture2D<type>
 #define RT_SCENE_LOAD( texture, p ) texture.Load( int3( p, 0 ) )
-#endif
 
 struct RtView {
 	float4	clipToWorld[4];	// rows: GL's clip space to world

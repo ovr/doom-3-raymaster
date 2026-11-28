@@ -105,6 +105,17 @@ struct rtShadowApplyParms_t {
 };
 static_assert( sizeof( rtShadowApplyParms_t ) == 32 );
 
+// b0 of internal/gbufferSample0.hlsl.
+struct gbufferSample0Parms_t {
+	uint32							sources[4];		// the G-buffer's copy views
+	uint32							targets[4];
+	uint32							x0;
+	uint32							y0;
+	uint32							width;
+	uint32							height;
+};
+static_assert( sizeof( gbufferSample0Parms_t ) == 48 );
+
 // b0 of internal/rtGuides.hlsl.
 struct rtGuidesParms_t {
 	float							clipToWorld[4][4];
@@ -293,9 +304,7 @@ ID3D12PipelineState * idD3D12RtPasses::CompositePipeline( UINT samples, bool add
 	idComPtr<ID3D12PipelineState> & pso = composite[( nrdOutput ? 8 : 0 ) + ( add ? 4 : 0 ) + ( std::countr_zero( samples ) & 3 )];
 	if ( !pso ) {
 		constexpr uint8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-		constexpr const char * STAGES[2][2] = { { "internal_rtComposite", "internal_rtComposite_msaa" },
-			{ "internal_rtComposite_nrd", "internal_rtComposite_nrd_msaa" } };
-		pso = passes.CreatePipeline( passes.Stage( STAGES[nrdOutput ? 1 : 0][( samples > 1 ) ? 1 : 0] ).code,
+		pso = passes.CreatePipeline( passes.Stage( nrdOutput ? "internal_rtComposite_nrd" : "internal_rtComposite" ).code,
 			d3d12TargetId_t::HDR_FORMAT, samples, RGB, add ? L"doom3 rt reflection composite" : L"doom3 rt reflection alone",
 			add ? d3d12PassBlend_t::ADD : d3d12PassBlend_t::REPLACE );
 	}
@@ -325,7 +334,7 @@ ID3D12PipelineState * idD3D12RtPasses::UpsamplePipeline( UINT samples, bool add 
 	idComPtr<ID3D12PipelineState> & pso = upsample[( add ? 4 : 0 ) + ( std::countr_zero( samples ) & 3 )];
 	if ( !pso ) {
 		constexpr uint8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-		pso = passes.CreatePipeline( passes.Stage( ( samples > 1 ) ? "internal_rtUpsample_msaa" : "internal_rtUpsample" ).code,
+		pso = passes.CreatePipeline( passes.Stage( "internal_rtUpsample" ).code,
 			d3d12TargetId_t::HDR_FORMAT, samples, RGB, add ? L"doom3 rt indirect upsample" : L"doom3 rt indirect alone",
 			add ? d3d12PassBlend_t::ADD : d3d12PassBlend_t::REPLACE );
 	}
@@ -381,6 +390,46 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 	trace.indices[d3d12TraceResources_t::SAMPLER] = linearSampler;
 	trace.indices[d3d12TraceResources_t::FLAGS] = d3d12TraceResources_t::VALID;
 	return trace;
+}
+
+void idD3D12RtPasses::CopyGBufferSample0( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const D3D12_RECT & rect,
+	idD3D12DebugGroups * groups ) {
+	assert( scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED );
+	const d3d12ComputePipeline_t * pipeline = ComputePipeline( sample0, "internal_gbufferSample0", L"doom3 G-buffer sample 0" );
+	if ( pipeline == nullptr || rect.right <= rect.left || rect.bottom <= rect.top ) {
+		return;
+	}
+	const uint32 width = static_cast<uint32>( scene.Width() );
+	const uint32 height = static_cast<uint32>( scene.Height() );
+	std::array<d3d12GraphResource_t, idD3D12SceneTarget::GBUFFER_TARGETS> sources;
+	std::array<d3d12GraphResource_t, idD3D12SceneTarget::GBUFFER_TARGETS> targets;
+	std::vector<d3d12GraphUse_t> uses;
+	for ( size_t i = 0; i < sources.size(); i++ ) {
+		idD3D12SceneTarget::surface_t & source = scene.GBuffer( i );
+		idD3D12SceneTarget::surface_t & target = scene.ReadGBuffer( i );
+		if ( !source.resource || !target.resource ) {
+			return;
+		}
+		sources[i] = graph.Import( "GBuffer", { source.resource.Get(), &source.state, scene.GBufferCopySrv( i ), {}, {}, width, height } );
+		targets[i] = graph.Import( "GBuffer sample 0", { target.resource.Get(), &target.state, target.srv, target.uav, {}, width, height } );
+		uses.push_back( { sources[i], d3d12GraphAccess_t::SRV } );
+		uses.push_back( { targets[i], d3d12GraphAccess_t::UAV, 0 } );
+	}
+	gbufferSample0Parms_t base = {};
+	base.x0 = static_cast<uint32>( rect.left );
+	base.y0 = static_cast<uint32>( rect.top );
+	base.width = static_cast<uint32>( rect.right - rect.left );
+	base.height = static_cast<uint32>( rect.bottom - rect.top );
+	graph.AddPass( "G-buffer sample 0", d3d12GraphPass_t::COMPUTE, uses, [pipeline, base, sources, targets]( idD3D12GraphContext & context ) {
+		gbufferSample0Parms_t parms = base;
+		for ( size_t i = 0; i < sources.size(); i++ ) {
+			parms.sources[i] = context.Srv( sources[i] );
+			parms.targets[i] = context.Uav( targets[i] );
+		}
+		const d3d12UploadSpan_t span = context.Parms( parms );
+		context.Dispatch( *pipeline, &span, parms.width, parms.height );
+	}, true );
+	graph.Execute( groups );
 }
 
 void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
@@ -444,22 +493,19 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	idD3D12DebugGroups * groups ) {
 	reflectionTrace.reset();
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
-	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
+	idD3D12SceneTarget::surface_t & material = scene.ReadGBuffer( 1 );
 	const renderRect_t rect = SceneRect( scene, viewport );
 	if ( !settings.enabled || !sceneColor.resource || !depth.resource || !normal.resource || !material.resource
 			|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
 		return;
 	}
-	const UINT samples = scene.Samples();
-	const bool multisampled = samples > 1;
 	const bool glossy = settings.glossy;
 	const bool reference = glossy && settings.reference;
 	const bool useNrd = glossy && !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
 	const bool checkerboard = useNrd && settings.checkerboard;
-	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( reflect[multisampled ? 1 : 0],
-		multisampled ? "internal_rtReflect_msaa" : "internal_rtReflect", L"doom3 rt reflect" );
+	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( reflect, "internal_rtReflect", L"doom3 rt reflect" );
 	if ( tracePipeline == nullptr ) {
 		return;
 	}
@@ -578,9 +624,9 @@ void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12S
 	const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups ) {
 	const std::optional<reflectionTrace_t> traced = std::exchange( reflectionTrace, std::nullopt );
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
-	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
+	idD3D12SceneTarget::surface_t & material = scene.ReadGBuffer( 1 );
 	if ( !traced || traced->generation != graph.Generation() || traced->viewport != viewport || !sceneColor.resource ) {
 		return;
 	}
@@ -640,17 +686,15 @@ void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12S
 	graph.Execute( groups );
 }
 
-// The guides are a texel per stride pixels of rect, also under MSAA (sample 0), for this graph only.
+// The guides are a texel per stride pixels of rect, for this graph only.
 std::optional<idD3D12RtPasses::guideUses_t> idD3D12RtPasses::AddGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
 	const rtView_t & view, const renderRect_t & viewport, const renderRect_t & rect, uint32 stride ) {
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & albedo = scene.ReadGBuffer( 3 );
 	if ( !depth.resource || !albedo.resource ) {
 		return std::nullopt;
 	}
-	const bool multisampled = scene.Samples() > 1;
-	const d3d12ComputePipeline_t * pipeline = ComputePipeline( guides[multisampled ? 1 : 0], multisampled ? "internal_rtGuides_msaa" : "internal_rtGuides",
-		L"doom3 rt guides" );
+	const d3d12ComputePipeline_t * pipeline = ComputePipeline( guides, "internal_rtGuides", L"doom3 rt guides" );
 	if ( pipeline == nullptr ) {
 		return std::nullopt;
 	}
@@ -843,20 +887,17 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	idD3D12DebugGroups * groups ) {
 	indirectTrace.reset();
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
-	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
+	idD3D12SceneTarget::surface_t & albedo = scene.ReadGBuffer( 3 );
 	const renderRect_t rect = SceneRect( scene, viewport );
 	if ( !settings.enabled || !sceneColor.resource || !depth.resource || !normal.resource || !albedo.resource
 			|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
 		return;
 	}
-	const UINT samples = scene.Samples();
-	const bool multisampled = samples > 1;
 	const bool reference = settings.reference;
 	const bool useNrd = !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
-	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( indirect[multisampled ? 1 : 0],
-		multisampled ? "internal_rtIndirect_msaa" : "internal_rtIndirect", L"doom3 rt indirect" );
+	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( indirect, "internal_rtIndirect", L"doom3 rt indirect" );
 	if ( tracePipeline == nullptr ) {
 		return;
 	}
@@ -975,9 +1016,9 @@ void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12Scen
 	const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups ) {
 	const std::optional<indirectTrace_t> traced = std::exchange( indirectTrace, std::nullopt );
 	idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
-	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
+	idD3D12SceneTarget::surface_t & albedo = scene.ReadGBuffer( 3 );
 	if ( !traced || traced->generation != graph.Generation() || traced->viewport != viewport || !sceneColor.resource ) {
 		return;
 	}

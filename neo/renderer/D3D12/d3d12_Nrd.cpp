@@ -673,17 +673,15 @@ bool idD3D12Nrd::WriteGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & s
 	if ( eyeGuides.written && eyeGuides.epoch == view.epoch && eyeGuides.sequence == view.sequence && eyeGuides.limits == used ) {
 		return true;
 	}
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
-	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
-	idD3D12SceneTarget::surface_t & motion = scene.GBuffer( 2 );
-	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
+	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
+	idD3D12SceneTarget::surface_t & material = scene.ReadGBuffer( 1 );
+	idD3D12SceneTarget::surface_t & motion = scene.ReadGBuffer( 2 );
+	idD3D12SceneTarget::surface_t & albedo = scene.ReadGBuffer( 3 );
 	if ( !depth.resource || !normal.resource || !material.resource || !motion.resource || !albedo.resource ) {
 		return false;
 	}
-	const bool multisampled = scene.Samples() > 1;
-	const d3d12ComputePipeline_t * pipeline = ComputePipeline( guidesPipeline[multisampled ? 1 : 0],
-		multisampled ? "internal_nrdGuides_msaa" : "internal_nrdGuides", L"doom3 nrd guides" );
+	const d3d12ComputePipeline_t * pipeline = ComputePipeline( guidesPipeline, "internal_nrdGuides", L"doom3 nrd guides" );
 	if ( pipeline == nullptr ) {
 		return false;
 	}

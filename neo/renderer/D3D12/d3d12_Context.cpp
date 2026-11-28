@@ -440,14 +440,24 @@ bool idD3D12Context::BeginGBuffer( const renderRect_t & viewport ) {
 	if ( !scene.EnsureGBuffer() ) {
 		return false;
 	}
+	if ( scene.Samples() > 1 ) {
+		passes.CopyDepthSample0( scene, *rect );
+	}
 	scene.ClearGBuffer( barriers, List(), *rect );
+	gbufferRect = *rect;
 	recorder.SetGBuffer( true );
 	return true;
 }
 
 void idD3D12Context::EndGBuffer() {
-	if ( recorder.GBuffer() ) {
-		recorder.SetGBuffer( false );
+	if ( !recorder.GBuffer() ) {
+		return;
+	}
+	recorder.SetGBuffer( false );
+	if ( scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED && !device.IsLost() ) {
+		recorder.EndPass();
+		rtPasses.CopyGBufferSample0( graph, scene, gbufferRect, ( groups.Depth() > 0 ) ? &groups : nullptr );
+		recorder.Invalidate();
 	}
 }
 
@@ -552,13 +562,13 @@ void idD3D12Context::DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t &
 	recorder.EndPass();
 	std::array<d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> views;
 	for ( size_t i = 0; i < views.size(); i++ ) {
-		idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
+		idD3D12SceneTarget::surface_t & target = scene.ReadGBuffer( i );
 		barriers.Transition( *target.resource.Get(), target.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 		views[i] = target.srv;
 	}
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.GBufferDebug( views, scene.Samples(), mode, scene.Rtv( false ), scene.Target( false ), viewport );
+	passes.GBufferDebug( views, mode, scene.Rtv( false ), scene.Target( false ), viewport );
 	recorder.Invalidate();
 }
 

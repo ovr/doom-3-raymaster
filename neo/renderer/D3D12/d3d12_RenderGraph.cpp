@@ -29,7 +29,7 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	resource.DepthOrArraySize = 1;
 	resource.MipLevels = desc.mips;
 	resource.Format = desc.format;
-	resource.SampleDesc.Count = desc.samples;
+	resource.SampleDesc = D3D12_SampleDesc( desc.samples );
 	resource.Flags = ( desc.renderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE )
 		| ( desc.unorderedAccess ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE );
 	switch ( desc.kind ) {
