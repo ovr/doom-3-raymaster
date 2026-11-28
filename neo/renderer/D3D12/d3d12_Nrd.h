@@ -62,11 +62,17 @@ public:
 
 	[[nodiscard]] static bool		Available();	// built with NRD
 
+	// What rt composite's NRD stage reads: NRD's output, rows from the top, for a glossy pixel, the ray for a mirror.
+	struct reflectionOutput_t {
+		d3d12GraphResource_t		denoised;			// OUT_SPEC_RADIANCE_HITDIST
+		d3d12GraphResource_t		normalRoughness;	// the guide: a glossy pixel's material id
+		d3d12GraphResource_t		rays;				// invalid when the frame traces nothing
+	};
 	// The glossy reflections of rect (the viewport, inside the scene) through REBLUR_SPECULAR of view's eye: rays is
 	// rt reflect's texture of rect (with settings.checkerboard only WHITE's glossy cells), invalid when the frame traces
-	// nothing (then NRD's last output stands). Returns what rt composite reads; nullopt without a G-buffer, an output
-	// of the frame before, or a lost device.
-	[[nodiscard]] std::optional<d3d12GraphResource_t>	Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+	// nothing (then NRD's last output stands). nullopt without a G-buffer, an output of the frame before, or a lost
+	// device.
+	[[nodiscard]] std::optional<reflectionOutput_t>	Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
 										const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & rect, d3d12GraphResource_t rays );
 	struct indirectOutput_t {
 		d3d12GraphResource_t		amount;
@@ -78,12 +84,13 @@ public:
 	[[nodiscard]] std::optional<indirectOutput_t>	Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
 										const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & rect, uint32 stride,
 										d3d12GraphResource_t amount, d3d12GraphResource_t chroma );
-	// The traced shadows of rect (the viewport, inside the scene) through SIGMA_SHADOW_TRANSLUCENCY: ratio is rt shadow
-	// ratio's, lights the light target with the penumbrae in its alpha (R16), read unless view.held (then NRD's last
-	// output stands). Returns what rt shadow apply reads; nullopt as Reflections.
+	// The traced shadows of rect (the viewport, inside the scene) through SIGMA_SHADOW_TRANSLUCENCY: sceneColor holds
+	// the traced lights without shadows, lights the light target with the penumbrae in its alpha (R16), read unless
+	// view.held (then NRD's last output stands). Returns OUT_SHADOW_TRANSLUCENCY, rows from the top, which rt shadow
+	// apply's NRD stage reads; nullopt as Reflections.
 	[[nodiscard]] std::optional<d3d12GraphResource_t>	Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
 										const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & rect,
-										d3d12GraphResource_t ratio, d3d12GraphResource_t lights );
+										d3d12GraphResource_t sceneColor, d3d12GraphResource_t lights );
 	// After the resolve: the validation view of the last signal run with settings.validation over viewport of the
 	// output, once, executed. Nothing when there is none of that size.
 	void							DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const renderRect_t & viewport,
@@ -178,11 +185,9 @@ private:
 	std::unordered_map<const void *, idComPtr<ID3D12PipelineState>>	pipelines;	// by NRD's DXIL
 	std::array<d3d12ComputePipeline_t, 2>	guidesPipeline;		// by multisampled
 	d3d12ComputePipeline_t			reflectPack;
-	d3d12ComputePipeline_t			reflectUnpack;
 	d3d12ComputePipeline_t			indirectPack;
 	d3d12ComputePipeline_t			indirectUnpack;
 	std::array<d3d12ComputePipeline_t, 2>	shadowPack;		// by multisampled
-	d3d12ComputePipeline_t			shadowUnpack;
 	std::array<idComPtr<ID3D12PipelineState>, 4>	validation;	// by log2 of the output's samples
 	uint64							bytes = 0;
 	uint32							creations = 0;

@@ -28,7 +28,7 @@ struct d3d12InternalStage_t {
 	const char *					file;
 	shaderStageType_t				type;
 	const char *					name;
-	const char *					define;		// nullptr or "NAME=VALUE"
+	const char *					define;		// nullptr or "NAME=VALUE", several apart by spaces
 };
 [[nodiscard]] std::span<const d3d12InternalStage_t>	D3D12_InternalStages();
 // The stage's file with its define; nullopt when the file is missing.

@@ -31,7 +31,7 @@ bool idD3D12Nrd::Available() {
 	return false;
 }
 
-std::optional<d3d12GraphResource_t> idD3D12Nrd::Reflections( idD3D12RenderGraph &, idD3D12SceneTarget &, const rtReflectionSettings_t &,
+std::optional<idD3D12Nrd::reflectionOutput_t> idD3D12Nrd::Reflections( idD3D12RenderGraph &, idD3D12SceneTarget &, const rtReflectionSettings_t &,
 	const rtView_t &, const renderRect_t &, d3d12GraphResource_t ) {
 	return std::nullopt;
 }
@@ -116,18 +116,6 @@ struct nrdReflectPackParms_t {
 };
 static_assert( sizeof( nrdReflectPackParms_t ) == 48 );
 
-// b0 of internal/nrdReflectUnpack.hlsl.
-struct nrdReflectUnpackParms_t {
-	uint32							size[2];
-	uint32							denoisedSrv;
-	uint32							raysSrv;
-	uint32							normalRoughnessSrv;
-	uint32							outputUav;
-	uint32							flags;			// bit 0: the frame's rays are there
-	uint32							unused;
-};
-static_assert( sizeof( nrdReflectUnpackParms_t ) == 32 );
-
 // b0 of internal/nrdIndirectPack.hlsl.
 struct nrdIndirectPackParms_t {
 	float							hitDistParams[4];
@@ -157,7 +145,7 @@ static_assert( sizeof( nrdIndirectUnpackParms_t ) == 32 );
 struct nrdShadowPackParms_t {
 	int32							first[2];
 	uint32							size[2];
-	uint32							ratioSrv;
+	uint32							sceneSrv;
 	uint32							lightsSrv;
 	uint32							samples;
 	float							penumbraScale;	// the light target's alpha over its luminance to world units
@@ -166,14 +154,6 @@ struct nrdShadowPackParms_t {
 	uint32							unused[2];
 };
 static_assert( sizeof( nrdShadowPackParms_t ) == 48 );
-
-// b0 of internal/nrdShadowUnpack.hlsl.
-struct nrdShadowUnpackParms_t {
-	uint32							size[2];
-	uint32							shadowSrv;
-	uint32							outputUav;
-};
-static_assert( sizeof( nrdShadowUnpackParms_t ) == 16 );
 
 // b1 of internal/nrdValidation.hlsl.
 struct nrdValidationParms_t {
@@ -949,7 +929,7 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 	return true;
 }
 
-std::optional<d3d12GraphResource_t> idD3D12Nrd::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+std::optional<idD3D12Nrd::reflectionOutput_t> idD3D12Nrd::Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
 	const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & rect, d3d12GraphResource_t rays ) {
 	const int eye = Eye( view );
 	const uint32 width = static_cast<uint32>( rect.width );
@@ -958,8 +938,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Reflections( idD3D12RenderGraph 
 	guides_t * eyeGuides = Guides( eye, PIXELS, size[0], size[1], 1 );
 	denoiser_t * denoiser = ( eyeGuides != nullptr ) ? Denoiser( signal_t::REFLECTION, eye, size[0], size[1], 1, settings.validation ) : nullptr;
 	const d3d12ComputePipeline_t * pack = ComputePipeline( reflectPack, "internal_nrdReflectPack", L"doom3 nrd reflect pack" );
-	const d3d12ComputePipeline_t * unpack = ComputePipeline( reflectUnpack, "internal_nrdReflectUnpack", L"doom3 nrd reflect unpack" );
-	if ( denoiser == nullptr || pack == nullptr || unpack == nullptr ) {
+	if ( denoiser == nullptr || pack == nullptr ) {
 		return std::nullopt;
 	}
 	std::unordered_map<const texture_t *, d3d12GraphResource_t> imported;
@@ -1017,29 +996,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Reflections( idD3D12RenderGraph 
 
 	const d3d12GraphResource_t denoised = Import( graph, "nrd specular out", denoiser->io[static_cast<size_t>( nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST )],
 		size[0], size[1], imported );
-	d3d12PoolDesc_t desc;
-	desc.format = SIGNAL_FORMAT;
-	desc.width = width;
-	desc.height = height;
-	desc.unorderedAccess = true;
-	const d3d12GraphResource_t output = graph.Create( "rt reflection nrd", desc );
-	std::vector<d3d12GraphUse_t> uses = { { denoised, d3d12GraphAccess_t::SRV }, { normalRoughness, d3d12GraphAccess_t::SRV },
-		{ output, d3d12GraphAccess_t::UAV, 0 } };
-	if ( trace ) {
-		uses.push_back( { rays, d3d12GraphAccess_t::SRV } );
-	}
-	const nrdReflectUnpackParms_t unpackBase = { { width, height }, 0, 0, 0, 0, trace ? 1u : 0u, 0 };
-	graph.AddPass( "nrd reflect unpack", d3d12GraphPass_t::COMPUTE, uses, [unpack, unpackBase, denoised, normalRoughness, output, rays, trace](
-		idD3D12GraphContext & context ) {
-		nrdReflectUnpackParms_t parms = unpackBase;
-		parms.denoisedSrv = context.Srv( denoised );
-		parms.raysSrv = trace ? context.Srv( rays ) : 0;
-		parms.normalRoughnessSrv = context.Srv( normalRoughness );
-		parms.outputUav = context.Uav( output );
-		const d3d12UploadSpan_t span = context.Parms( parms );
-		context.Dispatch( *unpack, &span, parms.size[0], parms.size[1] );
-	} );
-	return output;
+	return reflectionOutput_t{ denoised, normalRoughness, trace ? rays : d3d12GraphResource_t() };
 }
 
 std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
@@ -1141,7 +1098,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 }
 
 std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtShadowSettings_t & settings,
-	const rtView_t & view, const renderRect_t & rect, d3d12GraphResource_t ratio, d3d12GraphResource_t lights ) {
+	const rtView_t & view, const renderRect_t & rect, d3d12GraphResource_t sceneColor, d3d12GraphResource_t lights ) {
 	const int eye = Eye( view );
 	const uint32 width = static_cast<uint32>( rect.width );
 	const uint32 height = static_cast<uint32>( rect.height );
@@ -1151,8 +1108,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 	denoiser_t * denoiser = ( eyeGuides != nullptr ) ? Denoiser( signal_t::SHADOW, eye, size[0], size[1], 1, false ) : nullptr;
 	const d3d12ComputePipeline_t * pack = ComputePipeline( shadowPack[( samples > 1 ) ? 1 : 0],
 		( samples > 1 ) ? "internal_nrdShadowPack_msaa" : "internal_nrdShadowPack", L"doom3 nrd shadow pack" );
-	const d3d12ComputePipeline_t * unpack = ComputePipeline( shadowUnpack, "internal_nrdShadowUnpack", L"doom3 nrd shadow unpack" );
-	if ( denoiser == nullptr || pack == nullptr || unpack == nullptr ) {
+	if ( denoiser == nullptr || pack == nullptr ) {
 		return std::nullopt;
 	}
 	std::unordered_map<const texture_t *, d3d12GraphResource_t> imported;
@@ -1174,11 +1130,11 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 		packBase.size[1] = height;
 		packBase.samples = samples;
 		packBase.penumbraScale = SIGMA_PENUMBRA / rtShadowSettings_t::PENUMBRA_SCALE;
-		graph.AddPass( "nrd shadow pack", d3d12GraphPass_t::COMPUTE, { { ratio, d3d12GraphAccess_t::SRV }, { lights, d3d12GraphAccess_t::SRV },
+		graph.AddPass( "nrd shadow pack", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { lights, d3d12GraphAccess_t::SRV },
 			{ penumbra, d3d12GraphAccess_t::UAV, 0 }, { translucency, d3d12GraphAccess_t::UAV, 0 } },
-			[pack, packBase, ratio, lights, penumbra, translucency]( idD3D12GraphContext & context ) {
+			[pack, packBase, sceneColor, lights, penumbra, translucency]( idD3D12GraphContext & context ) {
 				nrdShadowPackParms_t parms = packBase;
-				parms.ratioSrv = context.Srv( ratio );
+				parms.sceneSrv = context.Srv( sceneColor );
 				parms.lightsSrv = context.Srv( lights );
 				parms.penumbraUav = context.Uav( penumbra );
 				parms.translucencyUav = context.Uav( translucency );
@@ -1197,23 +1153,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 		return std::nullopt;
 	}
 
-	const d3d12GraphResource_t denoised = io( nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY );
-	d3d12PoolDesc_t desc;
-	desc.format = SIGNAL_FORMAT;
-	desc.width = width;
-	desc.height = height;
-	desc.unorderedAccess = true;
-	const d3d12GraphResource_t output = graph.Create( "rt shadow nrd", desc );
-	const nrdShadowUnpackParms_t unpackBase = { { width, height }, 0, 0 };
-	graph.AddPass( "nrd shadow unpack", d3d12GraphPass_t::COMPUTE, { { denoised, d3d12GraphAccess_t::SRV }, { output, d3d12GraphAccess_t::UAV, 0 } },
-		[unpack, unpackBase, denoised, output]( idD3D12GraphContext & context ) {
-			nrdShadowUnpackParms_t parms = unpackBase;
-			parms.shadowSrv = context.Srv( denoised );
-			parms.outputUav = context.Uav( output );
-			const d3d12UploadSpan_t span = context.Parms( parms );
-			context.Dispatch( *unpack, &span, parms.size[0], parms.size[1] );
-		} );
-	return output;
+	return io( nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY );
 }
 
 void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const renderRect_t & viewport,
