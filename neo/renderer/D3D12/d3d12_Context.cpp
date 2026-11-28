@@ -331,6 +331,7 @@ void idD3D12Context::EndFrameStats() {
 	samplers.ResetFrameCounters();
 	groups.ResetFrameCounters();
 	timers.ResetFrameCounters();
+	graph.Reset();		// what a trace held for a composite that never came
 	resourcePool.EndFrame();
 }
 
@@ -501,12 +502,30 @@ void idD3D12Context::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view,
 	recorder.Invalidate();
 }
 
+void idD3D12Context::TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
+	if ( !settings.enabled || !hdrScene || recorder.HdrGamma() || device.IsLost() ) {
+		return;
+	}
+	recorder.EndPass();
+	rtPasses.TraceReflections( graph, scene, rtHistory, rayTracing, gpuScene, settings, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+}
+
+void idD3D12Context::TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
+	if ( !settings.enabled || !hdrScene || recorder.HdrGamma() || device.IsLost() ) {
+		return;
+	}
+	recorder.EndPass();
+	rtPasses.TraceIndirect( graph, scene, rtHistory, rayTracing, gpuScene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+}
+
 void idD3D12Context::DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
 	if ( !settings.enabled || !hdrScene || recorder.HdrGamma() || device.IsLost() ) {
 		return;
 	}
 	recorder.EndPass();
-	rtPasses.Reflections( graph, scene, rtHistory, rayTracing, gpuScene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	rtPasses.CompositeReflections( graph, scene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }
 
@@ -515,7 +534,7 @@ void idD3D12Context::DrawRayTracedIndirect( const rtIndirectSettings_t & setting
 		return;
 	}
 	recorder.EndPass();
-	rtPasses.Indirect( graph, scene, rtHistory, rayTracing, gpuScene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	rtPasses.CompositeIndirect( graph, scene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }
 

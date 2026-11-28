@@ -449,6 +449,9 @@ void idD3D12RenderGraph::AddPass( const char * name, d3d12GraphPass_t type, std:
 // Backwards: a pass is kept when it writes an import or what a kept pass after it reads.
 void idD3D12RenderGraph::Cull() {
 	std::vector<bool> needed( resources.size(), false );
+	for ( size_t i = 0; i < resources.size(); i++ ) {
+		needed[i] = ( resources[i].heldIn == batch );
+	}
 	for ( size_t p = passes.size(); p-- > 0; ) {
 		pass_t & pass = passes[p];
 		pass.kept = pass.neverCull || std::ranges::any_of( Uses( pass ), [this, &needed]( const d3d12GraphUse_t & use ) {
@@ -511,11 +514,24 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	}
 }
 
+void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
+	if ( !resource.IsValid() ) {
+		return;
+	}
+	assert( resource.index < resources.size() );
+	resources[resource.index].heldIn = batch;
+}
+
 void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 	stats = {};
 	if ( device.IsLost() ) {
 		Clear();
 		return;
+	}
+	for ( resource_t & made : resources ) {
+		made.first = -1;
+		made.last = -1;
+		made.lastStructureAccess.reset();
 	}
 	Cull();
 	for ( size_t p = 0; p < passes.size(); p++ ) {
@@ -524,10 +540,8 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 		}
 		for ( const d3d12GraphUse_t & use : Uses( passes[p] ) ) {
 			resource_t & made = resources[use.resource.index];
-			if ( !made.imported ) {
-				made.first = ( made.first < 0 ) ? static_cast<int>( p ) : made.first;
-				made.last = static_cast<int>( p );
-			}
+			made.first = ( made.first < 0 ) ? static_cast<int>( p ) : made.first;
+			made.last = static_cast<int>( p );
 		}
 	}
 	for ( const resource_t & made : resources ) {
@@ -540,7 +554,8 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			continue;
 		}
 		for ( resource_t & made : resources ) {
-			if ( made.first == static_cast<int>( p ) && ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+			if ( made.first == static_cast<int>( p ) && !made.imported && made.pooled == nullptr
+					&& ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
 				Clear();		// a lost device: nothing more is recorded
 				return;
 			}
@@ -566,9 +581,12 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			passTimer->End( submitter.List() );
 		}
 		for ( resource_t & made : resources ) {
-			if ( made.last == static_cast<int>( p ) ) {
-				pool.Release( *made.pooled );
-				made.pooled = nullptr;
+			if ( made.last == static_cast<int>( p ) && made.heldIn != batch ) {
+				if ( made.pooled != nullptr ) {
+					pool.Release( *made.pooled );
+					made.pooled = nullptr;
+				}
+				made.heldIn = -1;
 			}
 		}
 	}
@@ -581,7 +599,13 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 	}
 	barriers.Flush();
 	lastStats = stats;
-	Clear();
+	if ( std::ranges::none_of( resources, []( const resource_t & made ) { return made.heldIn >= 0; } ) ) {
+		Clear();
+		return;
+	}
+	passes.clear();
+	uses.clear();
+	batch++;
 }
 
 // Resources still held (an abandoned Execute) go back to the pool.
@@ -594,4 +618,6 @@ void idD3D12RenderGraph::Clear() {
 	resources.clear();
 	passes.clear();
 	uses.clear();
+	batch = 0;
+	generation++;
 }

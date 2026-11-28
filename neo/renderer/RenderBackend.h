@@ -180,7 +180,9 @@ If you have questions concerning this license or the applicable additional terms
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'
 		resolve lights the pixel whole and the other passes add nothing. Without a filter
 		(rtDenoiser_t::NONE) every frame's rays go as they are.
-	R19	DrawRayTracedIndirect, in the linear phase after the lights, with the G-buffer of the frame: a ray per
+	R19	TraceRayTracedIndirect after the G-buffer of the frame, before the lights, and DrawRayTracedIndirect
+		with the same viewport in the linear phase after the lights (the trace's rays and filter read nothing
+		the lights write, so they may overlap them; without a trace the draw adds nothing): a ray per
 		texel of a grid of settings.stride pixels of the main view gathers the light of one bounce (the hit lit
 		by one light of the update's, picked by what it adds, with a shadow ray also for a light that casts no
 		stencil shadow, only not for an ambient one, plus what the hit emits), kept as its amount and
@@ -190,7 +192,7 @@ If you have questions concerning this license or the applicable additional terms
 		and nothing where it holds nothing. Shared code dims the lights that stand in for bounced light
 		(R_FillLight) by rayTracingSettings_t::fillLightScale, in the main view's interactions and for the rays.
 		Through NRD (settings.denoiser) the grid is REBLUR_DIFFUSE_SH's; without a filter every frame's rays.
-	R20	DrawRayTracedReflections, in the linear phase after the lights, with the G-buffer of the frame: a ray per
+	R20	TraceRayTracedReflections and DrawRayTracedReflections, as R19's: a ray per
 		pixel of the main view whose G-buffer reflects (F0 above 0, roughness below settings.maxRoughness).
 		Smoother than settings.mirrorRoughness, or without settings.glossy, the pixel is a mirror: the ray
 		leaves about its normal and the hit is lit by the first settings.maxLights lights of the update's
@@ -297,6 +299,12 @@ public:
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
 	// R15, after the resolve: r_rtDebug's view over the viewport of the output.
 	virtual void			DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {}
+	// R20, R19, in the linear phase after the G-buffer and before the lights: the rays and their filters, which
+	// read only the G-buffer, the GPU scene and the history; the Draw of the same viewport adds them later.
+	virtual void			TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view,
+								const renderRect_t & viewport ) {}
+	virtual void			TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view,
+								const renderRect_t & viewport ) {}
 	// R20 and R14, in the linear phase after the lights: the reflections into the viewport of the scene.
 	virtual void			DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view,
 								const renderRect_t & viewport ) {}

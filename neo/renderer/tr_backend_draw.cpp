@@ -2739,25 +2739,38 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		RB_FillGBuffer( drawSurfs, numDrawSurfs );
 	}
 
+	// R20, R19: the rays and their filters read the G-buffer and the GPU scene only, so they go before the lights,
+	// and the reflections and the indirect light add to the lights in linear, before the passes that blend in gamma
+	const rayTracingSettings_t & rayTracing = viewDef->rayTracing;
+	const bool traced = backEnd.gbufferView && viewDef->gpuScene != nullptr && ( rayTracing.reflection.enabled || rayTracing.indirect.enabled );
+	const renderRect_t rtViewport = { viewDef->viewport.x1, viewDef->viewport.y1, viewDef->viewport.GetWidth(), viewDef->viewport.GetHeight() };
+	if ( traced ) {
+		if ( rayTracing.reflection.enabled ) {
+			renderLog.OpenMainBlock( MRB_RT_REFLECTIONS );
+			renderBackend->TraceRayTracedReflections( rayTracing.reflection, RB_RayTracingView( *viewDef ), rtViewport );
+			renderLog.CloseMainBlock();
+		}
+		if ( rayTracing.indirect.enabled ) {
+			renderLog.OpenMainBlock( MRB_RT_INDIRECT );
+			renderBackend->TraceRayTracedIndirect( rayTracing.indirect, RB_RayTracingView( *viewDef ), rtViewport );
+			renderLog.CloseMainBlock();
+		}
+	}
+
 	//-------------------------------------------------
 	// main light renderer
 	//-------------------------------------------------
 	RB_DrawInteractions();
 
-	// R20, R19: the reflections and the indirect light add to the lights in linear, before the passes that
-	// blend in gamma
-	const rayTracingSettings_t & rayTracing = viewDef->rayTracing;
-	if ( backEnd.gbufferView && viewDef->gpuScene != nullptr && ( rayTracing.reflection.enabled || rayTracing.indirect.enabled ) ) {
-		const idScreenRect & v = viewDef->viewport;
-		const renderRect_t viewport = { v.x1, v.y1, v.GetWidth(), v.GetHeight() };
+	if ( traced ) {
 		if ( rayTracing.reflection.enabled ) {
 			renderLog.OpenMainBlock( MRB_RT_REFLECTIONS );
-			renderBackend->DrawRayTracedReflections( rayTracing.reflection, RB_RayTracingView( *viewDef ), viewport );
+			renderBackend->DrawRayTracedReflections( rayTracing.reflection, RB_RayTracingView( *viewDef ), rtViewport );
 			renderLog.CloseMainBlock();
 		}
 		if ( rayTracing.indirect.enabled ) {
 			renderLog.OpenMainBlock( MRB_RT_INDIRECT );
-			renderBackend->DrawRayTracedIndirect( rayTracing.indirect, RB_RayTracingView( *viewDef ), viewport );
+			renderBackend->DrawRayTracedIndirect( rayTracing.indirect, RB_RayTracingView( *viewDef ), rtViewport );
 			renderLog.CloseMainBlock();
 		}
 	}

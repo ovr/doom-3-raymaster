@@ -222,6 +222,16 @@ void idRenderBackendD3D12::DrawRayTracingDebug( rtDebug_t mode, const rtView_t &
 	context->DrawRayTracingDebug( mode, view, viewport );
 }
 
+void idRenderBackendD3D12::TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
+	assert( IsOwnerThread() && inFrame );
+	context->TraceRayTracedReflections( settings, view, viewport );
+}
+
+void idRenderBackendD3D12::TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
+	assert( IsOwnerThread() && inFrame );
+	context->TraceRayTracedIndirect( settings, view, viewport );
+}
+
 void idRenderBackendD3D12::DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
 	assert( IsOwnerThread() && inFrame );
 	context->DrawRayTracedReflections( settings, view, viewport );
