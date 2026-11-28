@@ -392,6 +392,7 @@ void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport
 		return;
 	}
 	recorder.SetHdrGamma( gamma );
+	gammaViewport = viewport;
 	if ( hdr.Encode( graph, scene, gamma, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr ) ) {
 		barriers.Flush();
 		scene.SwapHdr();
@@ -403,12 +404,18 @@ void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 	if ( !hdrScene ) {
 		return;
 	}
-	SetHdrSceneGamma( false, viewport );
+	// under MSAA the resolve decodes the samples it reads: no pass over every sample of its own
+	const bool encoded = recorder.HdrGamma() && scene.Samples() > 1 && gammaViewport == viewport;
+	if ( encoded ) {
+		recorder.SetHdrGamma( false );
+	} else {
+		SetHdrSceneGamma( false, viewport );
+	}
 	EndHdrScene();
 	if ( device.IsLost() ) {
 		return;
 	}
-	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, ( groups.Depth() > 0 ) ? &groups : nullptr, encoded );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }

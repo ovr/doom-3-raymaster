@@ -2801,7 +2801,11 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// so they are properly dimmed down
 	//-------------------------------------------------
 	RB_FogAllLights();
-	RB_SetHdrGamma( false );
+	// the resolve decodes a scene still in gamma itself (R13), under MSAA without a pass of its own: only what draws
+	// after this in linear needs the decode first
+	if ( ( processed < numDrawSurfs && !r_skipPostProcess.GetBool() ) || r_motionBlur.GetInteger() > 0 || debugTools ) {
+		RB_SetHdrGamma( false );
+	}
 
 	//-------------------------------------------------
 	// capture the depth for the motion blur before rendering any post process surfaces that may contribute to the depth

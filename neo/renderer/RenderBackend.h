@@ -126,7 +126,8 @@ If you have questions concerning this license or the applicable additional terms
 		sets (backEnd.hdrPhase). ResolveHdrScene tonemaps the scene into the output's rectangle, and the
 		draws after it go to the output as without HDR; EndHdrScene ends a phase no resolve ended.
 		SetHdrSceneGamma( true ) turns a view's rectangle of the scene into its sRGB encoding, and the
-		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma).
+		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma);
+		a ResolveHdrScene of a scene still in gamma decodes it first.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
 		read back chose (a frame or more late).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
