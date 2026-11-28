@@ -530,7 +530,8 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 }
 
 void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups ) {
+	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups, bool encoded ) {
+	assert( !encoded || scene.Samples() > 1 );
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
 	ID3D12PipelineState * tonemapPso = Tonemap( scene.Samples() );
@@ -573,8 +574,9 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		desc.unorderedAccess = true;
 		input = graph.Create( "SceneColor resolved", desc );
 		graph.AddPass( "MSAA resolve", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
-			[this, sceneColor, input, samples, lumaScale, rect]( idD3D12GraphContext & context ) {
-				const std::array<uint32, 8> constants = { context.Srv( sceneColor ), context.Uav( input ), samples, std::bit_cast<uint32>( lumaScale ),
+			[this, sceneColor, input, samples, encoded, lumaScale, rect]( idD3D12GraphContext & context ) {
+				const std::array<uint32, 8> constants = { context.Srv( sceneColor ), context.Uav( input ), samples | ( encoded ? 0x10000u : 0u ),
+					std::bit_cast<uint32>( lumaScale ),
 					static_cast<uint32>( rect.x ), static_cast<uint32>( rect.y ), static_cast<uint32>( rect.width ), static_cast<uint32>( rect.height ) };
 				context.Dispatch( msaaResolve, nullptr, static_cast<uint32>( rect.width ), static_cast<uint32>( rect.height ), 1, constants );
 			} );

@@ -114,9 +114,11 @@ public:
 	// After the internal passes: the compute pipelines, the LUT and its sampler, the eye adaptation's buffers.
 	void							CreateDefaults();
 	// The HDR scene inside viewport, drawn with preExposure, into the output, which must both exist; the eye
-	// adaptation moves by step. Executes the graph.
+	// adaptation moves by step. Executes the graph. encoded (MSAA only): viewport holds the gamma composite, which
+	// the MSAA resolve decodes.
 	void							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups );
+										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups,
+										bool encoded = false );
 	// The next resolve's adaptation jumps to its target (a level load, a new output size). The readbacks are
 	// dropped: the gamma-phase blends depend on preExposure, so the frames until the next one are drawn with
 	// the manual exposure, as after Init, and give the same target whatever ran before.

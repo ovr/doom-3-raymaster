@@ -211,4 +211,5 @@ private:
 	uint64							shownFence = 0;		// the last Present's frame: the next Present waits for it
 	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float							preExposure = 1.0f;
+	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
 };

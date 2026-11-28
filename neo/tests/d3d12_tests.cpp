@@ -10745,10 +10745,28 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 			fixture.scene.SwapHdr();
 		}
 	};
+	// under MSAA the resolve of a scene still in gamma decodes its samples itself, to the decode pass's bits
+	postProcessSettings_t settings;
+	settings.autoExposure = false;
+	settings.bloomQuality = 0;
+	settings.localExposure = false;
+	settings.dither = false;
+	const auto resolve = [&]( bool encoded ) {
+		hdr.Resolve( graph, fixture.scene, settings, inner, 0.25f, hdrExposureStep_t(), nullptr, encoded );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
+		const std::vector<uint32> texels = fixture.Read( *resolved.resource.Get(), resolved.state );
+		fixture.Bind();
+		return texels;
+	};
 	encode( true );
 	check( read(), true, "encoded" );
+	const std::vector<uint32> fromGamma = ( samples > 1 ) ? resolve( true ) : std::vector<uint32>();
 	encode( false );
 	check( read(), false, "decoded again" );
+	if ( samples > 1 ) {
+		const std::vector<uint32> fromLinear = resolve( false );
+		Check( !fromLinear.empty() && fromGamma == fromLinear, "the resolve of the scene in gamma gives the bytes of the decoded scene's" );
+	}
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
