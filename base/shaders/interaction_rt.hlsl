@@ -40,7 +40,8 @@ PSOutput PSMain( VSOutput input ) {
 	PSOutput output;
 	output.scene = SceneOutput( InteractionColor( input ) );
 	output.lights = float4( 0.0, 0.0, 0.0, 0.0 );
-	if ( !RtDrawValid() || !any( output.scene.rgb > 0.0 ) ) {
+	// a helper lane's ray would hold up its wave for an output nobody reads: no derivative follows
+	if ( !RtDrawValid() || !any( output.scene.rgb > 0.0 ) || IsHelperLane() ) {
 		return output;
 	}
 
