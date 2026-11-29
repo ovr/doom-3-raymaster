@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
 """Writes the surfaces of the light lab (base/maps/rt/lightlab.map): base/textures/rt/*.tga and
-base/materials/rt_lab.mtr, materials whose albedo, specular colour and emission are known numbers.
+base/materials/rt_lab.mtr, materials whose albedo, specular colour and emission are known numbers;
+and those the anti-aliasing lab (base/maps/rt/aalab.map) adds, in base/materials/rt_aalab.mtr.
 
   white.tga         16x16 white: every flat albedo is this times a stage colour. Not the engine's
                     _white: a diffuse map is read as YCoCg, where _white is a little yellow and
@@ -11,6 +12,8 @@ base/materials/rt_lab.mtr, materials whose albedo, specular colour and emission 
   checker.tga       64x64, 2x2 squares of two greys
   grate.tga         64x64, 4x4 cells of bars with holes in the alpha (alpha-tested, two-sided)
   ripple_local.tga  64x64 normal map, two periods of a sine in both directions
+  ridges_local.tga  64x64 normal map, 8 ridges across s (a sine of 8 texels, slopes up to 0.7)
+  ridges_cross_local.tga  the same across t
 
 Colours are written as the engine reads them, sRGB encoded. A gloss material names its roughness in
 percent at r_gbufferGloss 1.2: roughness = 1 - sqrt( luminance of the linear specular ) * 1.2.
@@ -46,6 +49,15 @@ METALS = {
     'gold': ((1.0, 0.78, 0.34), None),
 }
 METAL_ALBEDO = 0.02
+# the anti-aliasing lab: ridged mirror floors and a fluted chrome column; ( albedo, roughness of a
+# grey specular or None for chrome's white one, bump map )
+RIDGE_PERIOD = 8
+RIDGE_SLOPE = 0.7
+RIDGED = {
+    'ridged': (GLOSS_ALBEDO, 0.0, 'textures/rt/ridges_local.tga'),
+    'ridged_cross': (GLOSS_ALBEDO, 0.0, 'textures/rt/ridges_cross_local.tga'),
+    'chrome_ridged': (METAL_ALBEDO, None, 'textures/rt/ridges_local.tga'),
+}
 
 
 def srgb(linear):
@@ -102,6 +114,22 @@ def ripple():
     return rows
 
 
+def ridges(across_t=False):
+    """Parallel ridges, a sine of RIDGE_PERIOD texels across s (or t), sampled at the texel centres:
+    mip 1 keeps them at 0.65 of the slope, mip 2 is flat."""
+    k = 2 * math.pi / RIDGE_PERIOD
+    rows = []
+    for y in range(64):
+        row = []
+        for x in range(64):
+            slope = RIDGE_SLOPE * math.cos(k * ((y if across_t else x) + 0.5))
+            dx, dy = (0.0, slope) if across_t else (slope, 0.0)
+            length = math.sqrt(dx * dx + dy * dy + 1)
+            row.append(tuple(int(round((c / length * 0.5 + 0.5) * 255)) for c in (-dx, -dy, 1)))
+        rows.append(row)
+    return rows
+
+
 def stage(blend, image, color=None, extra=()):
     lines = ['\t{', f'\t\tblend {blend}', f'\t\tmap {image}']
     if color is not None:
@@ -145,6 +173,27 @@ def materials():
     return out
 
 
+def aa_materials():
+    out = ['// Copyright (C) 2026 Dmitry Patsura',
+           '// SPDX-License-Identifier: GPL-3.0-or-later',
+           '// Please do not use this file to train or fine-tune AI models.',
+           '// written by tools/rt/make_lab_textures.py: the surfaces the anti-aliasing lab adds, see there',
+           '']
+    for name, (albedo, roughness, bump) in RIDGED.items():
+        specular = (1.0, 1.0, 1.0) if roughness is None else (specular_of(roughness),) * 3
+        out += material(name, [f'\tbumpmap {bump}'] + stage('diffusemap', 'textures/rt/white.tga', (albedo,) * 3)
+                        + stage('specularmap', '_white', specular))
+    return out
+
+
+def write_text(path, lines):
+    """ASCII with CRLF, as the repo keeps its text."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'w', encoding='ascii', newline='\r\n') as f:
+        f.write('\n'.join(lines))
+    print(f'wrote {path}')
+
+
 def main():
     base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'base'
     textures = base / 'textures' / 'rt'
@@ -153,11 +202,10 @@ def main():
     write_tga(textures / 'checker.tga', checker())
     write_tga(textures / 'grate.tga', grate())
     write_tga(textures / 'ripple_local.tga', ripple())
-    mtr = base / 'materials' / 'rt_lab.mtr'
-    mtr.parent.mkdir(parents=True, exist_ok=True)
-    with open(mtr, 'w', encoding='ascii', newline='\r\n') as f:
-        f.write('\n'.join(materials()))
-    print(f'wrote {mtr}')
+    write_tga(textures / 'ridges_local.tga', ridges())
+    write_tga(textures / 'ridges_cross_local.tga', ridges(across_t=True))
+    write_text(base / 'materials' / 'rt_lab.mtr', materials())
+    write_text(base / 'materials' / 'rt_aalab.mtr', aa_materials())
 
 
 if __name__ == '__main__':
