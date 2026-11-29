@@ -3014,12 +3014,13 @@ static gbufferLastView_t & RB_LastMainView( const viewDef_t & viewDef ) {
 }
 
 // The HDR main view's place in its eye's history (R14, R18): it follows the frame before when that drew the same
-// view at the same size and no later time; else a new epoch starts, and nothing of before may be read.
+// view at the same size and no later time, with no cut between; else a new epoch starts, and nothing of before is read.
 static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	const gbufferLastView_t & last = RB_LastMainView( viewDef );
 	const idScreenRect & v = viewDef.viewport;
 	backEnd.viewFollows = last.valid && last.viewID == viewDef.renderView.viewID && last.frame == viewDef.rayTracing.frameCount - 1
-		&& last.width == v.GetWidth() && last.height == v.GetHeight() && viewDef.renderView.time[0] >= last.time;
+		&& last.width == v.GetWidth() && last.height == v.GetHeight() && viewDef.renderView.time[0] >= last.time
+		&& last.viewCut == viewDef.renderView.viewCut;
 	backEnd.viewEpoch = backEnd.viewFollows ? last.epoch : ++backEnd.historyEpochs;
 	backEnd.viewSequence = backEnd.viewFollows ? last.sequence + 1 : 0;
 }
@@ -3040,6 +3041,7 @@ static void RB_EndMainViewHistory( const viewDef_t & viewDef ) {
 	last.width = viewDef.viewport.GetWidth();
 	last.height = viewDef.viewport.GetHeight();
 	last.time = viewDef.renderView.time[0];
+	last.viewCut = viewDef.renderView.viewCut;
 	last.epoch = backEnd.viewEpoch;
 	last.sequence = backEnd.viewSequence;
 	last.valid = true;

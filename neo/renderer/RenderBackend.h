@@ -175,8 +175,9 @@ If you have questions concerning this license or the applicable additional terms
 		(rtDenoiser_t::NRD, with caps.nrd), or with settings.reference the plain mean of its rays while the
 		eye stands still (it starts again when the eye moves). It reads only what the frame before of the
 		same rtView_t::epoch stored (sequence - 1): shared code starts an epoch for a new view, viewport
-		size, a frame without the view, or a time that went back, and the backend drops everything at
-		ResizeOutput and EndLevelLoad. With rtView_t::store false (a screenshot) the pass reads the history
+		size, a frame without the view, a time that went back or a cut (renderView_t::viewCut), and the
+		backend drops everything at ResizeOutput and EndLevelLoad.
+		With rtView_t::store false (a screenshot) the pass reads the history
 		and leaves it as it is: the frame after is the one without the screenshot. NRD finds what it reads
 		through the G-buffer's motion, so it needs the G-buffer of its frame. With rtView_t::held the frame
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'

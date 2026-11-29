@@ -706,6 +706,7 @@ struct gbufferLastView_t {
 	int					width;
 	int					height;
 	int					time;					// renderView.time[0], ms
+	int					viewCut;				// renderView.viewCut
 	uint32				epoch;					// rtView_t's
 	uint32				sequence;
 	bool				valid;

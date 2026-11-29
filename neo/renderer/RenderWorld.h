@@ -236,6 +236,9 @@ typedef struct renderView_s {
 	// the viewEyeBuffer may be of a different polarity than stereoScreenSeparation if the eyes have been swapped
 	int						viewEyeBuffer;				// -1 = left eye, 1 = right eye, 0 = monoscopic view or GUI
 	float					stereoScreenSeparation;		// projection matrix horizontal offset, positive or negative based on camera eye
+
+	// counts the view's cuts (a camera cut, a teleport): a new value starts the histories of the frames again
+	int						viewCut;
 } renderView_t;
 
 
