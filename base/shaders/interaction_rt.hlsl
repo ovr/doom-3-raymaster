@@ -16,7 +16,9 @@
 	itself. While nothing may be traced (rtFlags) the light target gets nothing: the frame stays lit.
 	With rpRtShadow.z (NRD's SIGMA) the ray finds the caster nearest to the surface, and the alpha of the light target
 	sums the radius of its penumbra (SIGMA_FrontEnd_PackPenumbra's for a local light) times the luminance it takes
-	times rpRtShadow.z, for internal/nrdShadowPack.hlsl. SKINNED=1 is interaction_rt_skinned.
+	times rpRtShadow.z, for internal/nrdShadowPack.hlsl. No ray where the light adds less than rpRtShadow.w to
+	every channel (rtShadowSettings_t::LEAST_LIGHT): the dim edges of a light trace nothing.
+	SKINNED=1 is interaction_rt_skinned.
 */
 
 #define INTERACTION_RT 1
@@ -41,7 +43,7 @@ PSOutput PSMain( VSOutput input ) {
 	output.scene = SceneOutput( InteractionColor( input ) );
 	output.lights = float4( 0.0, 0.0, 0.0, 0.0 );
 	// a helper lane's ray would hold up its wave for an output nobody reads: no derivative follows
-	if ( !RtDrawValid() || !any( output.scene.rgb > 0.0 ) || IsHelperLane() ) {
+	if ( !RtDrawValid() || !( max( max( output.scene.r, output.scene.g ), output.scene.b ) > rpRtShadow.w ) || IsHelperLane() ) {
 		return output;
 	}
 

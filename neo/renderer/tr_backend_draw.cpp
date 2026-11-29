@@ -1192,6 +1192,7 @@ struct tracedLight_t {
 	uint32	mask;		// gpuSceneInstance_t::MASK_SHADOW*: the casters the surfaces drawn take shadows of
 	int		noise;		// the index of the noise: the point of the light's disk a pixel aims at
 	float	penumbra;	// rtShadowSettings_t::PENUMBRA_SCALE for NRD, else 0
+	float	least;		// rtShadowSettings_t::LEAST_LIGHT, 0 for the reference
 };
 
 static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t * vLight, int depthFunc, bool performStencilTest, bool useLightDepthBounds,
@@ -1204,7 +1205,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 	if ( traced != nullptr ) {
 		const idVec3 & origin = vLight->globalLightOrigin;
 		const float rtLight[4] = { origin.x, origin.y, origin.z, vLight->emitterRadius };
-		const float rtShadow[4] = { static_cast<float>( traced->mask ), static_cast<float>( traced->noise ), traced->penumbra, 0.0f };
+		const float rtShadow[4] = { static_cast<float>( traced->mask ), static_cast<float>( traced->noise ), traced->penumbra, traced->least };
 		SetFragmentParm( RENDERPARM_RT_LIGHT, rtLight );
 		SetFragmentParm( RENDERPARM_RT_SHADOW, rtShadow );
 	}
@@ -1827,6 +1828,7 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 	const rtShadowSettings_t & shadow = backEnd.viewDef->rayTracing.shadow;
 	tracedLight_t traced = {};
 	traced.penumbra = shadow.Penumbrae() ? rtShadowSettings_t::PENUMBRA_SCALE : 0.0f;
+	traced.least = shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
 	const int sequence = shadow.history ? static_cast<int>( backEnd.viewSequence & 0xFFFFu ) : 0;
 	for ( const viewLight_t * vLight = backEnd.viewDef->viewLights; vLight != nullptr; vLight = vLight->next ) {
 		if ( !RB_LightTracesShadows( *vLight ) ) {
