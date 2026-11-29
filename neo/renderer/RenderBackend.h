@@ -128,7 +128,7 @@ If you have questions concerning this license or the applicable additional terms
 		SetHdrSceneGamma( true ) turns a view's rectangle of the scene into its sRGB encoding, and the
 		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma);
 		a copy meanwhile is the decoded scene, linear as any, and a ResolveHdrScene of a scene still in
-		gamma decodes it first.
+		gamma decodes it first. SetHdrSceneGamma leaves the stencil undefined.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
 		read back chose (a frame or more late).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the

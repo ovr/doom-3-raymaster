@@ -22,7 +22,7 @@
 	An acceleration structure never leaves RAYTRACING_ACCELERATION_STRUCTURE: an AS_READ or AS_WRITE after an
 	AS_WRITE of it, and an AS_WRITE after an AS_READ, get a UAV barrier instead; an imported one the graph wrote
 	last gets one at the end, so a later graph of the same list reads it built. DEPTH_READ: an imported depth as
-	depth and SRV.
+	depth and SRV. DEPTH_WRITE: an imported depth-stencil bound by its DSV (read and written).
 	Not yet: async compute, aliasing of placed resources, the scene's passes (the draw recorder records them).
 */
 
@@ -113,7 +113,7 @@ struct d3d12GraphResource_t {
 };
 
 // AS_READ: a ray query, or a TLAS build over this BLAS. AS_WRITE: the destination of a build.
-enum class d3d12GraphAccess_t : uint8 { SRV, UAV, RTV, COPY_SOURCE, COPY_DEST, AS_READ, AS_WRITE, DEPTH_READ };
+enum class d3d12GraphAccess_t : uint8 { SRV, UAV, RTV, COPY_SOURCE, COPY_DEST, AS_READ, AS_WRITE, DEPTH_READ, DEPTH_WRITE };
 enum class d3d12GraphPass_t : uint8 { RASTER, COMPUTE, COPY, AS_BUILD };
 
 struct d3d12GraphUse_t {
@@ -130,6 +130,7 @@ struct d3d12GraphImport_t {
 	d3d12Descriptor_t				srv;
 	d3d12Descriptor_t				uav;
 	D3D12_CPU_DESCRIPTOR_HANDLE		rtv = {};
+	D3D12_CPU_DESCRIPTOR_HANDLE		dsv = {};			// a depth's, for DEPTH_WRITE
 	uint32							width = 0;
 	uint32							height = 0;
 };
@@ -146,6 +147,7 @@ public:
 	[[nodiscard]] uint32			Srv( d3d12GraphResource_t resource, uint16 mip = d3d12GraphUse_t::ALL_MIPS ) const;
 	[[nodiscard]] uint32			Uav( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Rtv( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Dsv( d3d12GraphResource_t resource ) const;
 	[[nodiscard]] uint32			Width( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] uint32			Height( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	// 256-aligned parms in the constants ring. A full ring submits the open list and waits, so take them first.
@@ -161,6 +163,10 @@ public:
 	// The pso has the graphics root signature, which every list of the backend has set.
 	void							Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
 										const d3d12UploadSpan_t & parms );
+	// The same with the DSV of depth's DEPTH_WRITE use bound and stencilRef set.
+	void							Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
+										const d3d12UploadSpan_t & parms, d3d12GraphResource_t depth, uint8 stencilRef );
+	void							ClearStencil( d3d12GraphResource_t depth, uint8 value );
 	// Between two dispatches of one pass that write and then read the same UAV.
 	void							UavBarrier( d3d12GraphResource_t resource );
 	// Groups of compiled shaders that bind registers (NRD's) under a root signature of their own: parms the root
@@ -172,6 +178,8 @@ private:
 	friend class idD3D12RenderGraph;
 	explicit						idD3D12GraphContext( idD3D12RenderGraph & owner ) : graph( owner ) {}
 	void							CheckUse( d3d12GraphResource_t resource, std::initializer_list<d3d12GraphAccess_t> accesses ) const;
+	void							DrawTriangle( ID3D12PipelineState & pso, D3D12_CPU_DESCRIPTOR_HANDLE rtv, const D3D12_CPU_DESCRIPTOR_HANDLE * dsv,
+										const renderRect_t & viewport, const d3d12UploadSpan_t & parms );
 
 	idD3D12RenderGraph &			graph;
 	int								pass = -1;
