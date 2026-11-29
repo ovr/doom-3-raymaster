@@ -123,6 +123,9 @@ struct rtIndirectSettings_t {
 struct rtShadowSettings_t {
 	// NRD: the light target's alpha holds the luminance a caster takes times its penumbra's radius times this
 	static constexpr float	PENUMBRA_SCALE = 1.0f / 64.0f;
+	// No shadow ray where a light adds less than this to every channel of the exposed scene (1 about white):
+	// unshadowed, it lifts a black pixel by 2 of 255 at most after the curve; r_rtReference traces them
+	static constexpr float	LEAST_LIGHT = 1.0f / 2048.0f;
 	rtDenoiser_t		denoiser = rtDenoiser_t::NRD;
 	bool				enabled = false;	// with scene; never in a view that is not its frame's main one
 	bool				volumes = true;		// the view's traced lights have their stencil shadow volumes

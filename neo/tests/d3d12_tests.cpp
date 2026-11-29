@@ -9337,6 +9337,7 @@ public:
 	programHandle_t					traced = programHandle_t::NONE;		// interaction_rt
 	programHandle_t					plain = programHandle_t::NONE;		// interaction
 	bool							traceable = true;	// false: the recorder is told that nothing may be traced
+	float							least = 0.0f;		// rpRtShadow.w: no ray where the light adds less to every channel
 	int								asked = 0;			// how often it asked
 	bool							leans = false;		// the bump leans toward +x: a light above the floor lights it
 	float							penumbraScale = 0.0f;	// rpRtShadow.z: NRD's penumbrae into the light target's alpha
@@ -9540,7 +9541,7 @@ void idTestTracedFloor::Draw( programHandle_t program, const light_t & light, ui
 	parms[RENDERPARM_LOCALLIGHTORIGIN].Set( ( light.origin.x + 32.0f ) / 16.0f, ( light.origin.y + 32.0f ) / 16.0f, light.origin.z, 1.0f );
 	parms[RENDERPARM_DIFFUSEMODIFIER].Set( light.color.x, light.color.y, light.color.z, 1.0f );
 	parms[RENDERPARM_RT_LIGHT].Set( light.origin.x, light.origin.y, light.origin.z, light.radius );
-	parms[RENDERPARM_RT_SHADOW].Set( static_cast<float>( mask ), static_cast<float>( noiseIndex ), penumbraScale, 0.0f );
+	parms[RENDERPARM_RT_SHADOW].Set( static_cast<float>( mask ), static_cast<float>( noiseIndex ), penumbraScale, least );
 	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = leans ? leaning : bump;
 	DrawQuad( program, depthFunc | GLS_DEPTHMASK | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
 }
@@ -9662,12 +9663,12 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 	// The light target is the scene inside the shadows of casters and zero outside, a quarter unit clear of their
 	// edges; the scene is times what interaction.vfp drew, and lit everywhere.
 	const auto checkHard = [&]( const char * label, const pair_t & texels, std::span<const rect_t> casters, const std::vector<idVec4> & reference,
-		float times ) {
+		float times, float least = 0.0f ) {
 		if ( !Check( texels.scene.size() == numTexels && texels.lights.size() == numTexels && reference.size() == numTexels,
 				va( "%u sample(s), %s: read", samples, label ) ) ) {
 			return;
 		}
-		int wrongLights = 0, wrongScene = 0, dark = 0, shadowed = 0;
+		int wrongLights = 0, wrongScene = 0, dark = 0, shadowed = 0, unsent = 0;
 		idStr first;
 		for ( int row = 0; row < SIZE; row++ ) {
 			for ( int column = 0; column < SIZE; column++ ) {
@@ -9679,8 +9680,10 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 				if ( idMath::Fabs( depth ) < 0.25f ) {
 					continue;
 				}
-				const idVec3 want = ( depth > 0.0f ) ? scene.ToVec3() : vec3_zero;
-				shadowed += ( depth > 0.0f ) ? 1 : 0;
+				const bool sent = Max( Max( scene.x, scene.y ), scene.z ) > least;
+				const idVec3 want = ( depth > 0.0f && sent ) ? scene.ToVec3() : vec3_zero;
+				shadowed += ( depth > 0.0f && sent ) ? 1 : 0;
+				unsent += ( depth > 0.0f && !sent ) ? 1 : 0;
 				if ( !same( texels.lights[at], want, 1e-3f ) && wrongLights++ == 0 ) {
 					first = va( "( %d, %d ) holds %s, not %s", column, row, texels.lights[at].ToString( 4 ), want.ToString( 4 ) );
 				}
@@ -9688,7 +9691,8 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 		}
 		Check( wrongLights == 0, va( "%u sample(s), %s: %d pixels of the light target are wrong; %s", samples, label, wrongLights, first.c_str() ) );
 		Check( wrongScene == 0 && dark == 0, va( "%u sample(s), %s: %d pixels of the scene unlike interaction.vfp's, %d dark", samples, label, wrongScene, dark ) );
-		Check( casters.empty() == ( shadowed == 0 ), va( "%u sample(s), %s: %d pixels in shadow", samples, label, shadowed ) );
+		Check( casters.empty() == ( shadowed + unsent == 0 ), va( "%u sample(s), %s: %d pixels in shadow, %d of them under the least light", samples,
+			label, shadowed + unsent, unsent ) );
 	};
 
 	constexpr rect_t BOTH[] = { LOCAL_CASTER, GLOBAL_CASTER };
@@ -9705,6 +9709,26 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 		draw( traced, EVERY, 0.0f, 0 );
 		checkHard( "every caster", read( true ), BOTH, reference, 1.0f );
 		Check( asked == 1, va( "a traced draw asks once: %d", asked ) );
+	}
+	// no ray where the light adds less than least to every channel: a hundredth over the shadows' brightest
+	// pixel none of them is shadowed, a hundredth under their darkest all are
+	float dimmest = idMath::INFINITY, brightest = 0.0f;
+	for ( int row = 0; row < SIZE; row++ ) {
+		for ( int column = 0; column < SIZE; column++ ) {
+			const idVec4 & c = reference[static_cast<size_t>( row ) * SIZE + column];
+			if ( depthIn( column - 31.5f, row - 31.5f, BOTH ) > 0.25f ) {
+				dimmest = Min( dimmest, Max( Max( c.x, c.y ), c.z ) );
+				brightest = Max( brightest, Max( Max( c.x, c.y ), c.z ) );
+			}
+		}
+	}
+	for ( const float least : { brightest * 1.01f, dimmest * 0.99f } ) {
+		if ( begin( true ) ) {
+			bed.least = least;
+			draw( traced, EVERY, 0.0f, 0 );
+			bed.least = 0.0f;
+			checkHard( ( least > brightest ) ? "a light under the least" : "a light over the least", read( true ), BOTH, reference, 1.0f, least );
+		}
 	}
 	// a local surface takes only the shadows of the casters that are not local
 	if ( begin( true ) ) {
