@@ -10785,6 +10785,49 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 		}
 	}
 	const renderRect_t inner = { 16, 8, 32, 40 };
+	// under MSAA sample 1 of split, across inner's left and top edges, is odd: those pixels go through the pass per
+	// sample, the rest through the one per pixel. Their averages are exact in fp16.
+	const renderRect_t split = { 12, 4, 16, 12 };
+	const idVec4 odd( 0.5f, 0.125f, 2.0f, 0.5f );
+	const auto inSplit = [&]( int column, int row ) {
+		return samples > 1 && column >= split.x && column < split.x + split.width && row >= split.y && row < split.y + split.height;
+	};
+	if ( samples > 1 ) {
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+		desc.pRootSignature = fixture.root.Get();
+		const d3d12Bytecode_t & vertex = fixture.passes.Stage( "internal_triangle" ).code;
+		const d3d12Bytecode_t & pixel = fixture.passes.Stage( "internal_clear" ).code;
+		desc.VS = { vertex.data(), vertex.size() };
+		desc.PS = { pixel.data(), pixel.size() };
+		desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+		desc.SampleMask = 1u << 1;
+		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+		desc.RasterizerState.DepthClipEnable = TRUE;
+		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.NumRenderTargets = 1;
+		desc.RTVFormats[0] = d3d12TargetId_t::HDR_FORMAT;
+		desc.SampleDesc = D3D12_SampleDesc( samples );
+		idComPtr<ID3D12PipelineState> sample1;
+		const std::optional<d3d12UploadSpan_t> parms = fixture.constants.TryAllocate( 256, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
+		if ( !Check( parms.has_value() && gpu.device.Check( gpu.device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &sample1 ) ),
+				"CreateGraphicsPipelineState (sample 1)" ), "the draw of sample 1" ) ) {
+			return;
+		}
+		memcpy( parms->cpu, odd.ToFloatPtr(), sizeof( odd ) );
+		ID3D12GraphicsCommandList4 & list = gpu.List();
+		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = fixture.scene.Rtv( false, true );
+		list.OMSetRenderTargets( 1, &rtv, FALSE, nullptr );
+		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>( SIZE ), static_cast<float>( SIZE ), 0.0f, 1.0f };
+		const D3D12_RECT scissor = { split.x, split.y, split.x + split.width, split.y + split.height };
+		list.RSSetViewports( 1, &view );
+		list.RSSetScissorRects( 1, &scissor );
+		list.SetPipelineState( sample1.Get() );
+		list.IASetPrimitiveTopology( D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+		list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), parms->gpu );
+		list.DrawInstanced( 3, 1, 0, 0 );
+		gpu.graveyard.Bury( std::move( sample1 ) );
+	}
 	const auto read = [&]() {
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu, std::nullopt, true );
 		std::vector<idVec4> texels;
@@ -10801,9 +10844,15 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 		for ( int row = 0; row < SIZE && !texels.empty(); row++ ) {
 			for ( int column = 0; column < SIZE; column++ ) {
 				const bool inside = column >= inner.x && column < inner.x + inner.width && row >= inner.y && row < inner.y + inner.height;
-				idVec4 want = value( column, row );
-				if ( inside && encoded ) {
-					want.Set( R_LinearToSRGB( want.x ), R_LinearToSRGB( want.y ), R_LinearToSRGB( want.z ), want.w );
+				const auto convert = [inside, encoded]( idVec4 v ) {
+					if ( inside && encoded ) {
+						v.Set( R_LinearToSRGB( v.x ), R_LinearToSRGB( v.y ), R_LinearToSRGB( v.z ), v.w );
+					}
+					return v;
+				};
+				idVec4 want = convert( value( column, row ) );
+				if ( inSplit( column, row ) ) {
+					want = ( want * 3.0f + convert( odd ) ) * 0.25f;
 				}
 				const idVec4 & got = texels[static_cast<size_t>( row ) * SIZE + column];
 				for ( int c = 0; c < 4; c++ ) {

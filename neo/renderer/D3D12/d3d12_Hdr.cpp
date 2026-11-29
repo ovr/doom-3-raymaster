@@ -472,12 +472,28 @@ ID3D12PipelineState * idD3D12HdrPipeline::Tonemap( UINT samples ) {
 	return pso.Get();
 }
 
-ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples ) {
-	idComPtr<ID3D12PipelineState> & pso = encode[std::countr_zero( samples ) & 3];
-	if ( !pso ) {
-		pso = passes.CreatePipeline( passes.Stage( ( samples > 1 ) ? "internal_hdrEncode_msaa" : "internal_hdrEncode" ).code,
-			d3d12TargetId_t::HDR_FORMAT, samples, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 HDR encode" );
+ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples, bool uniform ) {
+	assert( !uniform || samples > 1 );
+	idComPtr<ID3D12PipelineState> & pso = ( uniform ? encodeUniform : encode )[std::countr_zero( samples ) & 3];
+	if ( pso ) {
+		return pso.Get();
 	}
+	const uint8 all = static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL );
+	if ( samples == 1 ) {
+		pso = passes.CreatePipeline( passes.Stage( "internal_hdrEncode" ).code, d3d12TargetId_t::HDR_FORMAT, 1, all, L"doom3 HDR encode" );
+		return pso.Get();
+	}
+	// the pass per pixel sets the stencil of what it converts to 1, the pass per sample converts what is not
+	D3D12_DEPTH_STENCIL_DESC stencil = {};
+	stencil.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+	stencil.StencilEnable = TRUE;
+	stencil.StencilReadMask = 0xff;
+	stencil.StencilWriteMask = uniform ? 0xff : 0;
+	stencil.FrontFace = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, uniform ? D3D12_STENCIL_OP_REPLACE : D3D12_STENCIL_OP_KEEP,
+		uniform ? D3D12_COMPARISON_FUNC_ALWAYS : D3D12_COMPARISON_FUNC_NOT_EQUAL };
+	stencil.BackFace = stencil.FrontFace;
+	pso = passes.CreatePipeline( passes.Stage( uniform ? "internal_hdrEncode_uniform" : "internal_hdrEncode_msaa" ).code, d3d12TargetId_t::HDR_FORMAT,
+		samples, all, uniform ? L"doom3 HDR encode per pixel" : L"doom3 HDR encode per sample", d3d12PassBlend_t::REPLACE, &stencil );
 	return pso.Get();
 }
 
@@ -494,7 +510,8 @@ ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples ) {
 struct encodeParms_t {
 	uint32							sourceSrv;
 	uint32							toGamma;
-	uint32							unused[2];
+	uint32							samples;
+	uint32							unused;
 	int32							rect[4];	// left, top, right, bottom (exclusive)
 };
 static_assert( sizeof( encodeParms_t ) == 32 );
@@ -504,9 +521,12 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t * other = scene.OtherHdr();
 	const UINT samples = scene.Samples();
-	ID3D12PipelineState * pso = EncodePipeline( samples );
+	ID3D12PipelineState * pso = EncodePipeline( samples, false );
+	ID3D12PipelineState * uniformPso = ( samples > 1 ) ? EncodePipeline( samples, true ) : nullptr;
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	const renderRect_t rect = SceneRect( scene, viewport );
-	if ( !hdrColor.resource || other == nullptr || pso == nullptr || rect.width == 0 || rect.height == 0 ) {
+	if ( !hdrColor.resource || other == nullptr || pso == nullptr || ( samples > 1 && ( uniformPso == nullptr || !depth.resource ) )
+		|| rect.width == 0 || rect.height == 0 ) {
 		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
@@ -517,13 +537,24 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 		scene.OtherHdrRtv(), width, height } );
 	// the whole scene, which becomes the scene: what lies outside rect stays what it was, as with the copy of before
 	const renderRect_t whole = { 0, 0, scene.Width(), scene.Height() };
-	graph.AddPass( toGamma ? "Encode SceneColor" : "Decode SceneColor", d3d12GraphPass_t::RASTER,
-		{ { sceneColor, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },
-		[pso, sceneColor, target, rect, whole, toGamma]( idD3D12GraphContext & context ) {
-			const encodeParms_t parms = { context.Srv( sceneColor ), toGamma ? 1u : 0u, {},
+	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } };
+	d3d12GraphResource_t stencil = {};
+	if ( samples > 1 ) {
+		stencil = graph.Import( "Depth", { depth.resource.Get(), &depth.state, {}, {}, {}, scene.Dsv(), width, height } );
+		uses.push_back( { stencil, d3d12GraphAccess_t::DEPTH_WRITE } );
+	}
+	graph.AddPass( toGamma ? "Encode SceneColor" : "Decode SceneColor", d3d12GraphPass_t::RASTER, uses,
+		[pso, uniformPso, sceneColor, target, stencil, samples, rect, whole, toGamma]( idD3D12GraphContext & context ) {
+			const encodeParms_t parms = { context.Srv( sceneColor ), toGamma ? 1u : 0u, samples, 0,
 				{ rect.x, rect.y, rect.x + rect.width, rect.y + rect.height } };
 			const d3d12UploadSpan_t span = context.Parms( parms );
-			context.Draw( *pso, target, 0, whole, span );
+			if ( samples == 1 ) {
+				context.Draw( *pso, target, 0, whole, span );
+				return;
+			}
+			context.ClearStencil( stencil, 0 );
+			context.Draw( *uniformPso, target, 0, whole, span, stencil, 1 );
+			context.Draw( *pso, target, 0, whole, span, stencil, 1 );
 		} );
 	graph.Execute( groups );
 	return true;

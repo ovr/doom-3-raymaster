@@ -80,6 +80,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "localExposureBlur", shaderStageType_t::COMPUTE, "internal_localExposureBlur", nullptr },
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode", nullptr },
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode_msaa", "MULTISAMPLED=1" },
+	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode_uniform", "MULTISAMPLED=1 UNIFORM=1" },
 	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug", nullptr },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
@@ -178,7 +179,7 @@ const d3d12HlslStage_t & idD3D12InternalPasses::Stage( const char * name ) const
 }
 
 idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, UINT samples,
-	uint8 writeMask, const wchar_t * name, d3d12PassBlend_t blend ) const {
+	uint8 writeMask, const wchar_t * name, d3d12PassBlend_t blend, const D3D12_DEPTH_STENCIL_DESC * stencil ) const {
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
 	desc.pRootSignature = root.Get();
 	desc.VS = { triangleVs.data(), triangleVs.size() };
@@ -207,6 +208,10 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 	desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
 	desc.DepthStencilState.FrontFace = keep;
 	desc.DepthStencilState.BackFace = keep;
+	if ( stencil != nullptr ) {
+		desc.DepthStencilState = *stencil;
+		desc.DSVFormat = d3d12TargetId_t::DEPTH;
+	}
 	desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 	desc.NumRenderTargets = 1;
 	desc.RTVFormats[0] = format;

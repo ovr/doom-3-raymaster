@@ -28,8 +28,9 @@
 	read back, the manual exposure.
 
 	The gamma composite: Encode turns a view's rectangle of the scene into its sRGB encoding after the lights
-	and back after the fog, each a raster pass (per sample under MSAA) into the scene's other HDR surface, which
-	then becomes the scene: no copy.
+	and back after the fog, each a raster pass into the scene's other HDR surface, which then becomes the scene:
+	no copy. Under MSAA a pass per pixel converts the pixels whose samples are all equal and sets their stencil to
+	1, then a pass per sample the rest (stencil not 1): the scene's stencil is undefined after it.
 */
 
 #include "../PostProcessSettings.h"
@@ -136,7 +137,8 @@ public:
 private:
 	// on first use per sample count
 	[[nodiscard]] ID3D12PipelineState *	Tonemap( UINT samples );
-	[[nodiscard]] ID3D12PipelineState *	EncodePipeline( UINT samples );
+	// uniform (MSAA only): the pass per pixel
+	[[nodiscard]] ID3D12PipelineState *	EncodePipeline( UINT samples, bool uniform );
 	// The bloom chain's passes from input's viewport rect; returns the resource whose mip 0 holds the sum.
 	[[nodiscard]] d3d12GraphResource_t	AddBloom( idD3D12RenderGraph & graph, const postProcessSettings_t & settings, d3d12GraphResource_t input,
 										uint32 inputWidth, uint32 inputHeight, const renderRect_t & rect, uint32 levels );
@@ -160,6 +162,7 @@ private:
 	d3d12ComputePipeline_t			localExposureBlur;
 	std::array<idComPtr<ID3D12PipelineState>, 4>	tonemap;	// by log2 of the sample count
 	std::array<idComPtr<ID3D12PipelineState>, 4>	encode;
+	std::array<idComPtr<ID3D12PipelineState>, 4>	encodeUniform;
 	idComPtr<ID3D12Resource>		lut;
 	d3d12ResourceState_t			lutState;
 	d3d12Descriptor_t				lutSrv;
