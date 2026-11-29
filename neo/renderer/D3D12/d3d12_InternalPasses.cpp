@@ -95,6 +95,8 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "rtUpsample", shaderStageType_t::FRAGMENT, "internal_rtUpsample", nullptr },
 	{ "gbufferSample0", shaderStageType_t::COMPUTE, "internal_gbufferSample0", nullptr },
 	{ "depthSample0", shaderStageType_t::FRAGMENT, "internal_depthSample0", nullptr },
+	{ "sceneCopy", shaderStageType_t::FRAGMENT, "internal_sceneCopy", nullptr },
+	{ "sceneCopy", shaderStageType_t::FRAGMENT, "internal_sceneCopy_msaa", "MULTISAMPLED=1" },
 #if defined( USE_NRD )
 	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides", nullptr },
 	{ "nrdReflectPack", shaderStageType_t::COMPUTE, "internal_nrdReflectPack", nullptr },
@@ -390,6 +392,25 @@ void idD3D12InternalPasses::CopyDepth( d3d12Descriptor_t depthSrv, UINT samples,
 	const int32 origin[4] = { x, y, 0, 0 };
 	memcpy( parms.cpu, origin, sizeof( origin ) );
 	Record( submitter.List(), target, *pso.Get(), { 0, 0, width, height }, parms, &resources );
+}
+
+void idD3D12InternalPasses::CopyDecodedScene( d3d12Descriptor_t sceneSrv, UINT samples, D3D12_CPU_DESCRIPTOR_HANDLE target,
+	const renderRect_t & viewport, int x, int y, const D3D12_RECT & encoded ) {
+	const size_t multisampled = ( samples > 1 ) ? 1 : 0;
+	idComPtr<ID3D12PipelineState> & pso = sceneCopy[multisampled];
+	if ( !pso ) {
+		pso = CreatePipeline( Stage( ( multisampled != 0 ) ? "internal_sceneCopy_msaa" : "internal_sceneCopy" ).code, d3d12TargetId_t::HDR_FORMAT, 1,
+			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 scene copy" );
+		if ( !pso ) {
+			return;		// a lost device
+		}
+	}
+	d3d12DrawResources_t resources;
+	resources.SetTexture( 0, false, sceneSrv.index );
+	const d3d12UploadSpan_t parms = Parms();
+	const int32 values[8] = { x, y, static_cast<int32>( samples ), 0, encoded.left, encoded.top, encoded.right, encoded.bottom };
+	memcpy( parms.cpu, values, sizeof( values ) );
+	Record( submitter.List(), target, *pso.Get(), viewport, parms, &resources );
 }
 
 void idD3D12InternalPasses::CopyDepthSample0( idD3D12SceneTarget & scene, const D3D12_RECT & rect ) {

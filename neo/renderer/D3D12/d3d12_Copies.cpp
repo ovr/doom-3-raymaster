@@ -19,7 +19,7 @@ idD3D12ScreenCopies::idD3D12ScreenCopies( idD3D12Submitter & submit, idD3D12Barr
 }
 
 // Only the part of the box inside the scene is copied; it lands at its offset in the texture.
-void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int width, int height, bool hdr ) {
+void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int width, int height, bool hdr, std::optional<D3D12_RECT> gamma ) {
 	d3d12TextureSurface_t * target = textures.PrepareCopyTarget( texture, d3d12CopyKind_t::COLOR, width, height, hdr );
 	if ( target == nullptr ) {
 		return;
@@ -30,6 +30,13 @@ void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int widt
 	const int x1 = Min( x + width, scene.Width() );
 	const int y1 = Min( y + height, scene.Height() );
 	if ( x1 <= x0 || y1 <= y0 ) {
+		return;
+	}
+	if ( hdr && gamma ) {
+		idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
+		barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		passes.CopyDecodedScene( sceneColor.srv, scene.Samples(), rtvPool.Cpu( target->rtv ), { x0 - x, y0 - y, x1 - x0, y1 - y0 }, x, y, *gamma );
 		return;
 	}
 	const D3D12_RECT region = { x0, y0, x1, y1 };

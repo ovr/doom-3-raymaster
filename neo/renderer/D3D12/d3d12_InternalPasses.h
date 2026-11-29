@@ -66,6 +66,10 @@ public:
 	// into the whole width x height R32_FLOAT target (in RENDER_TARGET), rows in order. Texels outside the scene read 0.
 	void							CopyDepth( d3d12Descriptor_t depthSrv, UINT samples, D3D12_CPU_DESCRIPTOR_HANDLE target, int x, int y,
 										int width, int height );
+	// R13: the HDR scene (in PIXEL_SHADER_RESOURCE) from (x, y) on into viewport of the RGBA16F target (in RENDER_TARGET),
+	// each sample decoded from the gamma composite inside encoded, then the samples averaged. Target row r is scene row y + r.
+	void							CopyDecodedScene( d3d12Descriptor_t sceneSrv, UINT samples, D3D12_CPU_DESCRIPTOR_HANDLE target,
+										const renderRect_t & viewport, int x, int y, const D3D12_RECT & encoded );
 	// R14 under MSAA: sample 0 of the scene's depth inside rect into its one-sample copy (ReadDepth), bit for bit,
 	// recorded into the open list; the copy is left in idD3D12SceneTarget::DEPTH_READ_STATE.
 	void							CopyDepthSample0( idD3D12SceneTarget & scene, const D3D12_RECT & rect );
@@ -111,6 +115,7 @@ private:
 	bool							gammaIdentity = true;
 	std::array<idComPtr<ID3D12PipelineState>, 2>	depthCopy;	// [multisampled], on first use
 	idComPtr<ID3D12PipelineState>	depthSample0;	// on first use
+	std::array<idComPtr<ID3D12PipelineState>, 2>	sceneCopy;	// [multisampled], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 16>	maskedClear;	// [target id * 16 + mask], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 2>	showImage;		// [target id * 2 + kind], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT>	gbufferDebug;	// [target id], on first use

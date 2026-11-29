@@ -248,7 +248,8 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			d3d12TextureSurface_t created;
 			d3d12FormatInfo_t format = texture->format;
 			if ( linear ) {
-				format.resource = format.srv = d3d12TargetId_t::HDR_FORMAT;
+				// an RTV for the copy pass of a scene in gamma (idD3D12ScreenCopies::Color)
+				format.resource = format.srv = format.rtv = d3d12TargetId_t::HDR_FORMAT;
 				format.mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 				format.blockBytes = 8;
 			}

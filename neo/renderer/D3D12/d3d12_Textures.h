@@ -45,7 +45,7 @@ struct d3d12TextureSurface_t {
 	idComPtr<ID3D12Resource>		resource;
 	d3d12ResourceState_t			state;
 	d3d12Descriptor_t				srv;			// in the SRV pool, with the format's mapping
-	d3d12Descriptor_t				rtv;			// a format with an RTV only (DEPTH_COPY)
+	d3d12Descriptor_t				rtv;			// a format with an RTV only (DEPTH_COPY, a linear COLOR_COPY)
 	int								width = 0;
 	int								height = 0;
 	int								levels = 0;

@@ -10488,6 +10488,23 @@ void HdrCopies( idTestGpu & gpu, UINT samples ) {
 	}
 	Check( !raw.empty() && wrong == 0, va( "%u sample(s): %d texels unlike the HDR scene", samples, wrong ) );
 
+	// the gamma composite over the box's left half: there the copy is the decoded scene, the scene elsewhere
+	const D3D12_RECT encoded = { 0, 0, box.x + box.width / 2, SIZE };
+	fixture.Bind();
+	fixture.copies.Color( texture, box.x, box.y, box.width, box.height, true, encoded );
+	const std::vector<uint64> decoded = ReadTexels<uint64>( gpu, *made.surface.resource.Get(), made.surface.state );
+	wrong = 0;
+	for ( int row = 0; row < box.height && !decoded.empty(); row++ ) {
+		for ( int column = 0; column < box.width; column++ ) {
+			idVec4 expected = value( box.x + column, box.y + row );
+			if ( box.x + column < encoded.right ) {
+				expected.Set( R_SRGBToLinear( expected.x ), R_SRGBToLinear( expected.y ), R_SRGBToLinear( expected.z ), expected.w );
+			}
+			wrong += HalfTexel( decoded[static_cast<size_t>( row ) * box.width + column] ).Compare( expected, 0.02f ) ? 0 : 1;
+		}
+	}
+	Check( !decoded.empty() && wrong == 0, va( "%u sample(s): %d texels unlike the decoded HDR scene", samples, wrong ) );
+
 	fixture.Bind();
 	fixture.copies.Color( texture, box.x, box.y, box.width, box.height, false );
 	Check( !made.surface.linear && made.surface.resource->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM, "an LDR copy: the UNORM surface" );

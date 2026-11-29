@@ -363,7 +363,11 @@ void idD3D12Context::CopyOutputToTexture( textureHandle_t texture, int x, int y,
 		return;
 	}
 	recorder.EndPass();
-	copies.Color( texture, x, y, width, height, hdrScene );
+	const bool gamma = hdrScene && recorder.HdrGamma();
+	copies.Color( texture, x, y, width, height, hdrScene, gamma ? SceneRect( gammaViewport ) : std::nullopt );
+	if ( gamma ) {
+		recorder.Invalidate();
+	}
 }
 
 // preExposure: the manual exposure, or the auto exposure of the last resolve read back (Present waits for the

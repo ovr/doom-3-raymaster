@@ -127,7 +127,8 @@ If you have questions concerning this license or the applicable additional terms
 		draws after it go to the output as without HDR; EndHdrScene ends a phase no resolve ended.
 		SetHdrSceneGamma( true ) turns a view's rectangle of the scene into its sRGB encoding, and the
 		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma);
-		a ResolveHdrScene of a scene still in gamma decodes it first.
+		a copy meanwhile is the decoded scene, linear as any, and a ResolveHdrScene of a scene still in
+		gamma decodes it first.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
 		read back chose (a frame or more late).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
@@ -135,8 +136,9 @@ If you have questions concerning this license or the applicable additional terms
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
-		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and
-		sample count and holds until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
+		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size (under
+		MSAA what the scene's sample 0 holds) until the next BeginGBuffer; DrawGBufferDebug shows one target
+		in the output.
 	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
 		the backend's persistent copy of the scene and takes its instances for the frame. It applies a full update,
 		or one whose writes follow the update it applied last (same scene, base that sequence), and the same one
