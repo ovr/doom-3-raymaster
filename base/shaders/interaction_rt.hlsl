@@ -47,8 +47,7 @@ PSOutput PSMain( VSOutput input ) {
 		return output;
 	}
 
-	// under MSAA a pixel's centre may lie beside its triangle, inside the wall next to it
-	const float3 position = EvaluateAttributeCentroid( input.worldPosition ).xyz;
+	const float3 position = input.worldPosition.xyz;
 	const float radius = rpRtLight.w;
 	const float2 disk = RtDisk( RtNoise( rtNoise, uint2( input.position.xy ), uint( rpRtShadow.y ) ) ) * radius;
 

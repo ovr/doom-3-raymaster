@@ -400,8 +400,6 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	lutSampler = samplers.Acquire( D3D12_PackSampler( { samplerFilter_t::LINEAR, samplerAddress_t::CLAMP, 1.0f, 0.0f } ) );
 	const d3d12HlslStage_t & lutStage = passes.Stage( "internal_combineLut" );
 	combineLut = D3D12_CreateComputePipeline( device, computeRoot, lutStage.code, lutStage.reflection, L"doom3 combine LUT" );
-	const d3d12HlslStage_t & resolveStage = passes.Stage( "internal_hdrResolve" );
-	msaaResolve = D3D12_CreateComputePipeline( device, computeRoot, resolveStage.code, resolveStage.reflection, L"doom3 HDR MSAA resolve" );
 	const d3d12HlslStage_t & histogramStage = passes.Stage( "internal_exposureHistogram" );
 	exposureHistogram = D3D12_CreateComputePipeline( device, computeRoot, histogramStage.code, histogramStage.reflection, L"doom3 exposure histogram" );
 	const d3d12HlslStage_t & adaptStage = passes.Stage( "internal_exposureAdapt" );
@@ -463,38 +461,20 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	srvPool.CreateUav( lutUav, *lut.Get(), uav );
 }
 
-ID3D12PipelineState * idD3D12HdrPipeline::Tonemap( UINT samples ) {
-	idComPtr<ID3D12PipelineState> & pso = tonemap[std::countr_zero( samples ) & 3];
-	if ( !pso ) {
-		pso = passes.CreatePipeline( passes.Stage( "internal_tonemap" ).code, d3d12TargetId_t::Of( false, samples ).ColorView(), samples,
+ID3D12PipelineState * idD3D12HdrPipeline::Tonemap() {
+	if ( !tonemap ) {
+		tonemap = passes.CreatePipeline( passes.Stage( "internal_tonemap" ).code, d3d12TargetId_t::Of( false ).ColorView(),
 			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 tonemap" );
 	}
-	return pso.Get();
+	return tonemap.Get();
 }
 
-ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples, bool uniform ) {
-	assert( !uniform || samples > 1 );
-	idComPtr<ID3D12PipelineState> & pso = ( uniform ? encodeUniform : encode )[std::countr_zero( samples ) & 3];
-	if ( pso ) {
-		return pso.Get();
+ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline() {
+	if ( !encode ) {
+		encode = passes.CreatePipeline( passes.Stage( "internal_hdrEncode" ).code, d3d12TargetId_t::HDR_FORMAT,
+			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 HDR encode" );
 	}
-	const uint8 all = static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL );
-	if ( samples == 1 ) {
-		pso = passes.CreatePipeline( passes.Stage( "internal_hdrEncode" ).code, d3d12TargetId_t::HDR_FORMAT, 1, all, L"doom3 HDR encode" );
-		return pso.Get();
-	}
-	// the pass per pixel sets the stencil of what it converts to 1, the pass per sample converts what is not
-	D3D12_DEPTH_STENCIL_DESC stencil = {};
-	stencil.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-	stencil.StencilEnable = TRUE;
-	stencil.StencilReadMask = 0xff;
-	stencil.StencilWriteMask = uniform ? 0xff : 0;
-	stencil.FrontFace = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, uniform ? D3D12_STENCIL_OP_REPLACE : D3D12_STENCIL_OP_KEEP,
-		uniform ? D3D12_COMPARISON_FUNC_ALWAYS : D3D12_COMPARISON_FUNC_NOT_EQUAL };
-	stencil.BackFace = stencil.FrontFace;
-	pso = passes.CreatePipeline( passes.Stage( uniform ? "internal_hdrEncode_uniform" : "internal_hdrEncode_msaa" ).code, d3d12TargetId_t::HDR_FORMAT,
-		samples, all, uniform ? L"doom3 HDR encode per pixel" : L"doom3 HDR encode per sample", d3d12PassBlend_t::REPLACE, &stencil );
-	return pso.Get();
+	return encode.Get();
 }
 
 // viewport inside the scene, empty when nothing of it is.
@@ -510,8 +490,7 @@ ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline( UINT samples, bool uni
 struct encodeParms_t {
 	uint32							sourceSrv;
 	uint32							toGamma;
-	uint32							samples;
-	uint32							unused;
+	uint32							unused[2];
 	int32							rect[4];	// left, top, right, bottom (exclusive)
 };
 static_assert( sizeof( encodeParms_t ) == 32 );
@@ -520,13 +499,9 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t * other = scene.OtherHdr();
-	const UINT samples = scene.Samples();
-	ID3D12PipelineState * pso = EncodePipeline( samples, false );
-	ID3D12PipelineState * uniformPso = ( samples > 1 ) ? EncodePipeline( samples, true ) : nullptr;
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	ID3D12PipelineState * pso = EncodePipeline();
 	const renderRect_t rect = SceneRect( scene, viewport );
-	if ( !hdrColor.resource || other == nullptr || pso == nullptr || ( samples > 1 && ( uniformPso == nullptr || !depth.resource ) )
-		|| rect.width == 0 || rect.height == 0 ) {
+	if ( !hdrColor.resource || other == nullptr || pso == nullptr || rect.width == 0 || rect.height == 0 ) {
 		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
@@ -537,45 +512,31 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 		scene.OtherHdrRtv(), width, height } );
 	// the whole scene, which becomes the scene: what lies outside rect stays what it was, as with the copy of before
 	const renderRect_t whole = { 0, 0, scene.Width(), scene.Height() };
-	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } };
-	d3d12GraphResource_t stencil = {};
-	if ( samples > 1 ) {
-		stencil = graph.Import( "Depth", { depth.resource.Get(), &depth.state, {}, {}, {}, scene.Dsv(), width, height } );
-		uses.push_back( { stencil, d3d12GraphAccess_t::DEPTH_WRITE } );
-	}
-	graph.AddPass( toGamma ? "Encode SceneColor" : "Decode SceneColor", d3d12GraphPass_t::RASTER, uses,
-		[pso, uniformPso, sceneColor, target, stencil, samples, rect, whole, toGamma]( idD3D12GraphContext & context ) {
-			const encodeParms_t parms = { context.Srv( sceneColor ), toGamma ? 1u : 0u, samples, 0,
+	graph.AddPass( toGamma ? "Encode SceneColor" : "Decode SceneColor", d3d12GraphPass_t::RASTER,
+		{ { sceneColor, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },
+		[pso, sceneColor, target, rect, whole, toGamma]( idD3D12GraphContext & context ) {
+			const encodeParms_t parms = { context.Srv( sceneColor ), toGamma ? 1u : 0u, { 0, 0 },
 				{ rect.x, rect.y, rect.x + rect.width, rect.y + rect.height } };
 			const d3d12UploadSpan_t span = context.Parms( parms );
-			if ( samples == 1 ) {
-				context.Draw( *pso, target, 0, whole, span );
-				return;
-			}
-			context.ClearStencil( stencil, 0 );
-			context.Draw( *uniformPso, target, 0, whole, span, stencil, 1 );
-			context.Draw( *pso, target, 0, whole, span, stencil, 1 );
+			context.Draw( *pso, target, 0, whole, span );
 		} );
 	graph.Execute( groups );
 	return true;
 }
 
 void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups, bool encoded ) {
-	assert( !encoded || scene.Samples() > 1 );
+	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
-	ID3D12PipelineState * tonemapPso = Tonemap( scene.Samples() );
+	ID3D12PipelineState * tonemapPso = Tonemap();
 	const renderRect_t rect = SceneRect( scene, viewport );
-	if ( !hdrColor.resource || !output.resource || !lut || !combineLut || !msaaResolve || !exposureHistogram || !exposureAdapt || !eyeReadback
+	if ( !hdrColor.resource || !output.resource || !lut || !combineLut || !exposureHistogram || !exposureAdapt || !eyeReadback
 		|| tonemapPso == nullptr || rect.width == 0 || rect.height == 0 ) {
 		return;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
 	const uint32 height = static_cast<uint32>( scene.Height() );
 	const float invPreExposure = 1.0f / Max( preExposure, 1e-20f );
-	// the Karis weights see about what the tonemapper will: the scene is drawn with the last exposure
-	const float lumaScale = settings.autoExposure ? 1.0f : R_ManualExposure( settings ) / Max( preExposure, 1e-20f );
 
 	const d3d12GraphResource_t sceneColor = graph.Import( "SceneColor", { hdrColor.resource.Get(), &hdrColor.state, hdrColor.srv, {}, {}, width, height } );
 	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ), width, height } );
@@ -595,31 +556,13 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		} );
 	}
 
-	d3d12GraphResource_t input = sceneColor;
-	const UINT samples = scene.Samples();
-	if ( samples > 1 ) {
-		d3d12PoolDesc_t desc;
-		desc.format = d3d12TargetId_t::HDR_FORMAT;
-		desc.width = width;
-		desc.height = height;
-		desc.unorderedAccess = true;
-		input = graph.Create( "SceneColor resolved", desc );
-		graph.AddPass( "MSAA resolve", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
-			[this, sceneColor, input, samples, encoded, lumaScale, rect]( idD3D12GraphContext & context ) {
-				const std::array<uint32, 8> constants = { context.Srv( sceneColor ), context.Uav( input ), samples | ( encoded ? 0x10000u : 0u ),
-					std::bit_cast<uint32>( lumaScale ),
-					static_cast<uint32>( rect.x ), static_cast<uint32>( rect.y ), static_cast<uint32>( rect.width ), static_cast<uint32>( rect.height ) };
-				context.Dispatch( msaaResolve, nullptr, static_cast<uint32>( rect.width ), static_cast<uint32>( rect.height ), 1, constants );
-			} );
-	}
-
 	const float binWidth = Max( settings.histogramMaxEV - settings.histogramMinEV, 1.0f ) / static_cast<float>( d3d12Exposure::BINS );
 	const histogramParms_t histogramBase = { 0, 0, static_cast<uint32>( rect.x ), static_cast<uint32>( rect.y ), static_cast<uint32>( rect.width ),
 		static_cast<uint32>( rect.height ), invPreExposure, idMath::ClampFloat( 0.0f, 1.0f, settings.meteringMask ), settings.histogramMinEV, 1.0f / binWidth };
-	graph.AddPass( "Exposure histogram", d3d12GraphPass_t::COMPUTE, { { input, d3d12GraphAccess_t::SRV }, { histogramBuffer, d3d12GraphAccess_t::UAV } },
-		[this, histogramBase, input, histogramBuffer]( idD3D12GraphContext & context ) {
+	graph.AddPass( "Exposure histogram", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { histogramBuffer, d3d12GraphAccess_t::UAV } },
+		[this, histogramBase, sceneColor, histogramBuffer]( idD3D12GraphContext & context ) {
 			histogramParms_t histogramParms = histogramBase;
-			histogramParms.sceneSrv = context.Srv( input );
+			histogramParms.sceneSrv = context.Srv( sceneColor );
 			histogramParms.histogramUav = context.Uav( histogramBuffer );
 			const d3d12UploadSpan_t span = context.Parms( histogramParms );
 			context.Dispatch( exposureHistogram, &span, ( histogramParms.width + 1 ) / 2, ( histogramParms.height + 1 ) / 2 );
@@ -646,9 +589,9 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	}, true );
 
 	const uint32 bloomLevels = ( bloomDownsample && bloomBlur ) ? d3d12Bloom::Levels( settings, rect.width, rect.height ) : 0;
-	const d3d12GraphResource_t bloom = ( bloomLevels > 0 ) ? AddBloom( graph, settings, input, width, height, rect, bloomLevels ) : d3d12GraphResource_t();
+	const d3d12GraphResource_t bloom = ( bloomLevels > 0 ) ? AddBloom( graph, settings, sceneColor, width, height, rect, bloomLevels ) : d3d12GraphResource_t();
 	const bool local = localExposureGrid && localExposureBlur && d3d12LocalExposure::Active( settings );
-	const auto [grid, blurred] = local ? AddLocalExposure( graph, settings, input, rect, invPreExposure ) : std::pair<d3d12GraphResource_t, d3d12GraphResource_t>();
+	const auto [grid, blurred] = local ? AddLocalExposure( graph, settings, sceneColor, rect, invPreExposure ) : std::pair<d3d12GraphResource_t, d3d12GraphResource_t>();
 	const bool hidden = ( settings.visualize == 3 && bloomLevels == 0 ) || ( settings.visualize == 4 && !local );
 	const uint32 visualize = hidden ? 0u : Min( static_cast<uint32>( settings.visualize ), 4u );
 	const float bloomIntensity = ( bloomLevels > 0 ) ? idMath::ClampFloat( 0.0f, 1.0f, settings.bloomIntensity ) : 0.0f;
@@ -660,7 +603,7 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		Max( settings.localHighlightContrast, 0.0f ), Max( settings.localShadowContrast, 0.0f ), Max( settings.localDetailStrength, 0.0f ),
 		idMath::ClampFloat( 0.0f, 1.0f, settings.localBlurredBlend ), GridMinLog( settings ), 1.0f / GridLogRange( settings ),
 		1.0f / static_cast<float>( tiles[0] * d3d12LocalExposure::TILE ), 1.0f / static_cast<float>( tiles[1] * d3d12LocalExposure::TILE ) };
-	std::vector<d3d12GraphUse_t> uses = { { input, d3d12GraphAccess_t::SRV }, { lutTexture, d3d12GraphAccess_t::SRV }, { eye, d3d12GraphAccess_t::SRV },
+	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { lutTexture, d3d12GraphAccess_t::SRV }, { eye, d3d12GraphAccess_t::SRV },
 		{ target, d3d12GraphAccess_t::RTV, 0 } };
 	if ( bloom.IsValid() ) {
 		uses.push_back( { bloom, d3d12GraphAccess_t::SRV, 0 } );
@@ -669,10 +612,10 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		uses.push_back( { grid, d3d12GraphAccess_t::SRV } );
 		uses.push_back( { blurred, d3d12GraphAccess_t::SRV } );
 	}
-	graph.AddPass( "Tonemap", d3d12GraphPass_t::RASTER, uses, [tonemapPso, tonemapBase, input, lutTexture, eye, target, bloom, grid, blurred, rect](
+	graph.AddPass( "Tonemap", d3d12GraphPass_t::RASTER, uses, [tonemapPso, tonemapBase, sceneColor, lutTexture, eye, target, bloom, grid, blurred, rect](
 		idD3D12GraphContext & context ) {
 		tonemapParms_t tonemapParms = tonemapBase;
-		tonemapParms.sceneSrv = context.Srv( input );
+		tonemapParms.sceneSrv = context.Srv( sceneColor );
 		tonemapParms.lutSrv = context.Srv( lutTexture );
 		tonemapParms.eyeSrv = context.Srv( eye );
 		tonemapParms.bloomSrv = bloom.IsValid() ? context.Srv( bloom, 0 ) : 0;

@@ -1226,7 +1226,6 @@ public:
 		int originalFullscreen;
 		bool originalBorderless;
 		int originalMaxFPS;
-		int originalAntialias;
 		int originalMotionBlur;
 		int originalVsync;
 		float originalBrightness;

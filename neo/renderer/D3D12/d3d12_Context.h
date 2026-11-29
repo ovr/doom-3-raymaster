@@ -37,7 +37,7 @@
 	      ├── idD3D12PipelineJournal          every key drawn with, by program name: renderprogs/dxbc/pipelines.journal
 	      ├── optional<idD3D12PipelineLibrary>  ID3D12PipelineLibrary1 over renderprogs/dxbc/pipelines.bin
 	      ├── idD3D12PipelineFactory          normalized pipelineKey_t → a PSO kept with its program; the depth bias slots
-	      ├── idD3D12SceneTarget              colour + depth in GL row order, the MSAA resolve texture
+	      ├── idD3D12SceneTarget              colour + depth in GL row order, the HDR scene, the G-buffer, the light target
 	      ├── optional<idD3D12SwapChain>      IDXGISwapChain3, 3 back buffers + RTVs, latency object
 	      ├── idD3D12InternalPasses           the present blit with the gamma LUT, the masked clear, the depth copy, r_d3d12ShowImage
 	      ├── idD3D12Readback                 copies into a READBACK buffer for ReadOutputPixels
@@ -65,7 +65,7 @@
 	Resize and EndLevelLoad drop what one frame keeps for the next: the eye adaptation's readbacks and the history.
 
 	vid_restart only changes the window (R_SetNewMode( false )) and reaches the context as a Resize; the
-	device, the sample count and every resource but the swap chain buffers and the scene target live on.
+	device and every resource but the swap chain buffers and the scene target live on.
 
 	PSOs: a draw's new key compiles its PSO in the frame and goes into the journal. The journal is written
 	after each level load and at Shutdown, the library at Shutdown; the next run's CreateProgram makes the
@@ -196,7 +196,7 @@ public:
 
 private:
 									idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
-	[[nodiscard]] std::expected<void, idStr>	CreateOutput( HWND window, int width, int height, UINT samples );
+	[[nodiscard]] std::expected<void, idStr>	CreateOutput( HWND window, int width, int height );
 	void							CreateDefaults();	// the fallback textures, the internal passes and the default buffers
 	void							Retire( uint64 waitedFence );	// ring chunks and graves up to an explicitly waited fence
 	// The scene, resolved, into the back buffer through the present blit; leaves it in RENDER_TARGET.
@@ -212,5 +212,4 @@ private:
 	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float							preExposure = 1.0f;
 	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
-	D3D12_RECT						gbufferRect = {};	// of the last BeginGBuffer
 };

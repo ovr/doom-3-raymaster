@@ -158,7 +158,6 @@ struct renderCaps_t {
 	int				maxTextureSize;
 	float			maxAnisotropy;			// 1 when anisotropic filtering is missing
 	int				uniformBufferOffsetAlignment;	// joint offsets are multiples of this; at most 256
-	int				maxSamples;
 	int				depthBits;				// printed by gfxInfo only
 	int				maxDebugGroupDepth;
 	bool			depthBoundsTest;
@@ -173,7 +172,6 @@ struct renderCaps_t {
 struct renderBackendInit_t {
 	void *		nativeWindow;		// HWND
 	int			width, height;		// client area
-	int			multiSamples;		// fixed until Shutdown
 };
 
 // what a stage reads; filled by CreateShaderStage

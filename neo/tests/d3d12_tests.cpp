@@ -52,7 +52,7 @@
 	to neo/tests/d3d12_golden/renderProgInfo.txt (id's programs as GL reported them on mars_city1).
 	The pipeline state map runs per GLS family and on random keys; the PSO factory, the journal replayed
 	into the next run, the pipeline library and the render graph's compute and raster passes on WARP. The screen
-	copies run on a 64 x 64 scene target with one and four samples, on WARP and the GPU, and so do the
+	copies run on a 64 x 64 scene target, on WARP and the GPU, and so do the
 	GPU timers of r_pix and the draw recorder over every placement of the vertex cache's FRAME buffers.
 
 	Usage: d3d12Tests [filter]     filter: run the tests whose name contains it; "all" runs every test
@@ -2139,8 +2139,6 @@ constexpr d3d12DepthBias_t TEST_BIAS = { -100, -2.0f };
 	for ( uint32 i = 0; i < desc.numTargets; i++ ) {
 		put( desc.colorFormats[i] );
 	}
-	put( desc.sample.Count );
-	put( desc.sample.Quality );
 	put( desc.numInputs );
 	put( desc.defaultAttribs );
 	for ( uint32 i = 0; i < desc.numInputs; i++ ) {
@@ -2317,20 +2315,17 @@ void Test_PipelineRaster() {
 		"no depth bias on lines: GL offsets polygons only" );
 	Check( D3D12_DepthBiasFor( -2.0f, -100.4f ) == d3d12DepthBias_t{ -100, -2.0f } && D3D12_DepthBiasFor( 1.5f, 2.5f ).bias == 3, "units round to an INT" );
 
-	const d3d12PipelineDesc_t plain = Desc( TargetKey( d3d12TargetId_t::Of( false, 1 ) ) );
-	Check( plain.numTargets == 1 && plain.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM && plain.sample.Count == 1 && plain.sample.Quality == 0,
-		"target 0: UNORM, one sample" );
-	const d3d12PipelineDesc_t srgb = Desc( TargetKey( d3d12TargetId_t::Of( true, 4 ) ) );
-	Check( srgb.numTargets == 1 && srgb.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && srgb.sample.Count == 4,
-		"the target id: the sRGB view, 4 samples" );
-	const d3d12PipelineDesc_t gbuffer = Desc( TargetKey( d3d12TargetId_t::GBuffer( 2 ) ) );
+	const d3d12PipelineDesc_t plain = Desc( TargetKey( d3d12TargetId_t::Of( false ) ) );
+	Check( plain.numTargets == 1 && plain.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM, "target 0: UNORM" );
+	const d3d12PipelineDesc_t srgb = Desc( TargetKey( d3d12TargetId_t::Of( true ) ) );
+	Check( srgb.numTargets == 1 && srgb.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the target id: the sRGB view" );
+	const d3d12PipelineDesc_t gbuffer = Desc( TargetKey( d3d12TargetId_t::GBuffer() ) );
 	Check( gbuffer.numTargets == 4 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-		&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-		&& gbuffer.sample.Count == 2, "the G-buffer: four targets, the scene's samples" );
-	const d3d12PipelineDesc_t lights = Desc( TargetKey( d3d12TargetId_t::Lights( 4 ), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
+		&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the G-buffer: four targets" );
+	const d3d12PipelineDesc_t lights = Desc( TargetKey( d3d12TargetId_t::Lights(), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
 	const D3D12_RENDER_TARGET_BLEND_DESC & second = lights.blend.RenderTarget[1];
-	Check( lights.numTargets == 2 && lights.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.colorFormats[1] == DXGI_FORMAT_R16G16B16A16_FLOAT
-		&& lights.sample.Count == 4, "the scene with the light target: two float targets, the scene's samples" );
+	Check( lights.numTargets == 2 && lights.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.colorFormats[1] == DXGI_FORMAT_R16G16B16A16_FLOAT,
+		"the scene with the light target: two float targets" );
 	Check( lights.blend.IndependentBlendEnable && second.BlendEnable && second.SrcBlend == D3D12_BLEND_ONE && second.DestBlend == D3D12_BLEND_ONE
 		&& lights.blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_MAX && second.BlendOpAlpha == D3D12_BLEND_OP_ADD,
 		"the light target takes the scene's blend, its alpha added where the scene's goes by MAX (R16)" );
@@ -2499,7 +2494,7 @@ void Test_PipelineJournal() {
 	d3d12JournalEntry_t c = a;
 	c.key.layout = LAYOUT_DRAW_SHADOW_VERT;
 	c.key.raster = D3D12_KEY_LINES;
-	c.key.target = d3d12TargetId_t::Of( true, 4 ).value;
+	c.key.target = d3d12TargetId_t::Of( true ).value;
 	journal.Record( "interaction|interaction", a );
 	journal.Record( "interaction|interaction", b );
 	journal.Record( "shadow|-", c );
@@ -2530,11 +2525,11 @@ void Test_PipelineJournal() {
 	longer.push_back( 0 );
 	Check( !read.Read( longer ), "nor one with bytes after its end" );
 	Check( !read.Read( {} ), "nor no file" );
-	// a layout the backend has not, a raster bit that was the target's, the light target's bit without the HDR scene
+	// a layout the backend has not, a raster bit that was the target's, a target byte that is no id
 	std::array<d3d12JournalEntry_t, 3> bad = { a, a, a };
 	bad[0].key.layout = NUM_VERTEX_LAYOUTS;
 	bad[1].key.raster = 0x08;
-	bad[2].key.target = 16;
+	bad[2].key.target = d3d12TargetId_t::COUNT;
 	for ( size_t i = 0; i < bad.size(); i++ ) {
 		idD3D12PipelineJournal foreign;
 		foreign.Record( "gui|gui", bad[i] );
@@ -2555,14 +2550,14 @@ void Test_PipelineJournal() {
 		names.push_back( D3D12_PipelineLibraryName( program, entry, false ) );
 	}
 	const bool readBack = read.Read( targets.Write() );
-	Check( readBack && targets.NumEntries() == 20 && std::ranges::equal( read.EntriesFor( "interaction|interaction" ),
+	Check( readBack && targets.NumEntries() == d3d12TargetId_t::COUNT && std::ranges::equal( read.EntriesFor( "interaction|interaction" ),
 		targets.EntriesFor( "interaction|interaction" ) ), "every target id is read back" );
 	std::ranges::sort( names );
 	Check( std::ranges::adjacent_find( names ) == names.end(), "and has a name of its own in the pipeline library" );
 }
 
-// pipelineKey_t::target: any byte reads as one of 20 ids. The HDR scene has no sRGB view, its bit is the G-buffer's,
-// and the light target's bit counts only with the HDR scene.
+// pipelineKey_t::target: any byte reads as one of 5 ids, a byte past them as the output's UNORM one. The HDR scene
+// has no sRGB view.
 void Test_PipelineTargetIds() {
 	int ids = 0;
 	for ( int value = 0; value < 256; value++ ) {
@@ -2571,30 +2566,26 @@ void Test_PipelineTargetIds() {
 		const pipelineKey_t key = TargetKey( id );
 		Check( normal.value < d3d12TargetId_t::COUNT && normal.Normalized() == normal && D3D12_KeyTarget( key ) == normal
 			&& D3D12_NormalizeKey( key ).target == normal.value, va( "target byte %d: its id is %u", value, normal.value ) );
-		Check( normal.Samples() == id.Samples() && normal.NumTargets() == id.NumTargets() && normal.ColorView() == id.ColorView() && normal.Hdr() == id.Hdr()
+		Check( normal.NumTargets() == id.NumTargets() && normal.ColorView() == id.ColorView() && normal.Hdr() == id.Hdr() && normal.Srgb() == id.Srgb()
 			&& normal.IsGBuffer() == id.IsGBuffer() && normal.IsLights() == id.IsLights(), va( "target byte %d reads as its id", value ) );
 		ids += ( normal == id ) ? 1 : 0;
 	}
-	Check( ids == 20, va( "%d ids: not 8 of the output and 4 each of the HDR scene, the G-buffer and the scene with the light target", ids ) );
-	for ( UINT samples : { 1u, 2u, 4u, 8u } ) {
-		const d3d12TargetId_t hdr = d3d12TargetId_t::Of( true, samples, true );
-		Check( hdr.Hdr() && !hdr.Srgb() && hdr.Samples() == samples && hdr.ColorView() == DXGI_FORMAT_R16G16B16A16_FLOAT,
-			va( "the HDR scene of %u samples: RGBA16F, no sRGB view", samples ) );
-		const d3d12TargetId_t ldr = d3d12TargetId_t::Of( true, samples );
-		Check( !ldr.Hdr() && ldr.Srgb() && ldr.Samples() == samples && ldr.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-			va( "the output of %u samples keeps its ids", samples ) );
-		const d3d12TargetId_t gbuffer = d3d12TargetId_t::GBuffer( samples );
-		Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.Samples() == samples && gbuffer.NumTargets() == 4
-			&& !hdr.IsGBuffer() && !ldr.IsGBuffer() && ldr.NumTargets() == 1, va( "the G-buffer of %u samples is an id of its own", samples ) );
-		const d3d12TargetId_t lights = d3d12TargetId_t::Lights( samples );
-		Check( lights.IsLights() && lights.Hdr() && !lights.IsGBuffer() && !lights.Srgb() && lights.Samples() == samples && lights.NumTargets() == 2
-			&& lights.Format( 0 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Format( 1 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Normalized() == lights
-			&& !hdr.IsLights() && hdr.NumTargets() == 1 && !gbuffer.IsLights() && !ldr.IsLights(),
-			va( "the scene with the light target of %u samples: two float targets", samples ) );
-		Check( d3d12TargetId_t{ static_cast<uint8>( gbuffer.value | 16 ) }.Normalized() == gbuffer
-			&& d3d12TargetId_t{ static_cast<uint8>( ldr.value | 16 ) }.Normalized() == ldr, "the light target's bit counts only with the HDR scene" );
-	}
-	pipelineKey_t key = TargetKey( d3d12TargetId_t::GBuffer( 2 ), 0, 0xFF );
+	Check( ids == d3d12TargetId_t::COUNT, va( "%d ids: not the output's two, the HDR scene, the G-buffer and the scene with the light target", ids ) );
+	const d3d12TargetId_t unorm = d3d12TargetId_t::Of( false );
+	const d3d12TargetId_t hdr = d3d12TargetId_t::Of( true, true );
+	Check( hdr.Hdr() && !hdr.Srgb() && hdr.ColorView() == DXGI_FORMAT_R16G16B16A16_FLOAT, "the HDR scene: RGBA16F, no sRGB view" );
+	const d3d12TargetId_t ldr = d3d12TargetId_t::Of( true );
+	Check( !ldr.Hdr() && ldr.Srgb() && ldr.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && !unorm.Srgb() && unorm.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM,
+		"the output: its sRGB and its UNORM view" );
+	const d3d12TargetId_t gbuffer = d3d12TargetId_t::GBuffer();
+	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 4 && !hdr.IsGBuffer() && !ldr.IsGBuffer()
+		&& ldr.NumTargets() == 1, "the G-buffer is an id of its own" );
+	const d3d12TargetId_t lights = d3d12TargetId_t::Lights();
+	Check( lights.IsLights() && lights.Hdr() && !lights.IsGBuffer() && !lights.Srgb() && lights.NumTargets() == 2
+		&& lights.Format( 0 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Format( 1 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Normalized() == lights
+		&& !hdr.IsLights() && hdr.NumTargets() == 1 && !gbuffer.IsLights() && !ldr.IsLights(), "the scene with the light target: two float targets" );
+	Check( d3d12TargetId_t{ 200 }.Normalized() == unorm, "a byte past the ids is the output's UNORM" );
+	pipelineKey_t key = TargetKey( d3d12TargetId_t::GBuffer(), 0, 0xFF );
 	const pipelineKey_t normal = D3D12_NormalizeKey( key );
 	Check( normal.target == key.target && normal.raster == ( D3D12_KEY_LINES | D3D12_KEY_STRICT_DEPTH ), "the raster byte holds no target" );
 }
@@ -2620,13 +2611,8 @@ struct testPrograms_t {
 	return testPrograms_t{ std::move( *gui ), std::move( *shadow ) };
 }
 
-[[nodiscard]] UINT KeySamples( const pipelineKey_t & key ) {
-	return D3D12_KeyTarget( key ).Samples();
-}
-
-// Every family of keys, the line key with the bias of slot, and per sample count the adapter has a key of the
-// output and one of the scene with the light target.
-[[nodiscard]] std::vector<pipelineKey_t> TestKeys( const idTestGpu & gpu, uint8 slot ) {
+// Every family of keys, the line key with the bias of slot, a key of the output and one of the scene with the light target.
+[[nodiscard]] std::vector<pipelineKey_t> TestKeys( uint8 slot ) {
 	std::vector<pipelineKey_t> keys = {
 		Key( 0, D3D12_KEY_STRICT_DEPTH ),
 		Key( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS, 0 ),
@@ -2639,12 +2625,8 @@ struct testPrograms_t {
 		Key( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE, D3D12_KEY_LINES ),
 	};
 	keys[7].depthBias = slot;
-	for ( int samples = 1, index = 0; samples <= 8; samples *= 2, index++ ) {
-		if ( gpu.device.Features().samples[static_cast<size_t>( index )] ) {
-			keys.push_back( TargetKey( d3d12TargetId_t::Of( true, static_cast<UINT>( samples ) ) ) );
-			keys.push_back( TargetKey( d3d12TargetId_t::Lights( static_cast<UINT>( samples ) ), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
-		}
-	}
+	keys.push_back( TargetKey( d3d12TargetId_t::Of( true ) ) );
+	keys.push_back( TargetKey( d3d12TargetId_t::Lights(), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
 	return keys;
 }
 
@@ -2677,7 +2659,7 @@ void Test_WarpPipelines() {
 	}
 	idD3D12RootSignature root( gpu->device, gpu->library );
 	idD3D12PipelineFactory factory( gpu->device, root, nullptr, nullptr );
-	const std::vector<pipelineKey_t> keys = TestKeys( *gpu, factory.Bias().Slot( -2.0f, -100.0f ) );
+	const std::vector<pipelineKey_t> keys = TestKeys( factory.Bias().Slot( -2.0f, -100.0f ) );
 	const int pipelines = DrawTestKeys( factory, *programs, keys );
 	Check( factory.CreatedThisFrame() == pipelines && static_cast<int>( programs->gui.pipelines.size() + programs->shadow.pipelines.size() ) == pipelines,
 		"one PSO per key" );
@@ -2689,7 +2671,7 @@ void Test_WarpPipelines() {
 }
 
 // A run draws and records; the next one reads the journal and the library back, its bias slots in another
-// order, and warms every key of its sample count from the library, so its draws create none of them.
+// order, and warms every key from the library, so its draws create none of them.
 void PipelineWarm( idTestGpu & gpu ) {
 	idD3D12HlslCompiler compiler( gpu.library, RepoReader(), false );
 	idD3D12RootSignature root( gpu.device, gpu.library );
@@ -2701,7 +2683,6 @@ void PipelineWarm( idTestGpu & gpu ) {
 	std::vector<byte> journalFile;
 	std::vector<byte> libraryFile;
 	int pipelines = 0;
-	int ofOneSample = 0;
 	{
 		std::optional<testPrograms_t> programs = LinkTestPrograms( compiler );
 		if ( !programs ) {
@@ -2709,9 +2690,8 @@ void PipelineWarm( idTestGpu & gpu ) {
 		}
 		idD3D12PipelineJournal journal;
 		idD3D12PipelineFactory factory( gpu.device, root, &journal, firstLibrary ? &*firstLibrary : nullptr );
-		const std::vector<pipelineKey_t> keys = TestKeys( gpu, factory.Bias().Slot( -2.0f, -100.0f ) );
+		const std::vector<pipelineKey_t> keys = TestKeys( factory.Bias().Slot( -2.0f, -100.0f ) );
 		pipelines = DrawTestKeys( factory, *programs, keys );
-		ofOneSample = 2 * static_cast<int>( std::ranges::count_if( keys, []( const pipelineKey_t & key ) { return KeySamples( key ) == 1; } ) );
 		Check( journal.Dirty() && journal.NumPrograms() == 2 && journal.NumEntries() == pipelines, "every key drawn is in the journal" );
 		Check( !firstLibrary || firstLibrary->Dirty(), "and every PSO in the library" );
 		journalFile = journal.Write();
@@ -2731,20 +2711,19 @@ void PipelineWarm( idTestGpu & gpu ) {
 	Check( !firstLibrary || ( library && library->FromFile() && !library->Dirty() ), "and opens the library over its file" );
 	idD3D12PipelineFactory factory( gpu.device, root, &journal, library ? &*library : nullptr );
 	Check( factory.Bias().Slot( 3.0f, 30.0f ) == 1, "another bias takes slot 1 first" );
-	factory.Warm( programs->gui, 1 );
-	factory.Warm( programs->shadow, 1 );
+	factory.Warm( programs->gui );
+	factory.Warm( programs->shadow );
 	const idD3D12PipelineFactory::stats_t warm = factory.TotalStats();
-	Check( warm.warmed == ofOneSample && warm.drawn == 0 && warm.loaded == ( library ? ofOneSample : 0 ) && factory.CreatedThisFrame() == 0,
-		va( "the journal's %d keys of one sample warmed (%d), %d from the library", ofOneSample, warm.warmed, warm.loaded ) );
+	Check( warm.warmed == pipelines && warm.drawn == 0 && warm.loaded == ( library ? pipelines : 0 ) && factory.CreatedThisFrame() == 0,
+		va( "the journal's %d keys warmed (%d), %d from the library", pipelines, warm.warmed, warm.loaded ) );
 	Check( factory.Bias().Num() == 2 && factory.Bias().SlotOf( d3d12DepthBias_t{ -100, -2.0f } ) == 2, "the journal's bias took slot 2" );
-	factory.Warm( programs->gui, 1 );
-	Check( factory.TotalStats().warmed == ofOneSample, "a warmed key is not made again" );
+	factory.Warm( programs->gui );
+	Check( factory.TotalStats().warmed == pipelines, "a warmed key is not made again" );
 
-	const std::vector<pipelineKey_t> keys = TestKeys( gpu, factory.Bias().Slot( -2.0f, -100.0f ) );
+	const std::vector<pipelineKey_t> keys = TestKeys( factory.Bias().Slot( -2.0f, -100.0f ) );
 	Check( DrawTestKeys( factory, *programs, keys ) == pipelines, "the same draws" );
-	Check( factory.CreatedThisFrame() == pipelines - ofOneSample, va( "only the keys of other sample counts are made by draws: %d of %d",
-		factory.CreatedThisFrame(), pipelines - ofOneSample ) );
-	Check( factory.TotalStats().loaded == ( library ? pipelines : 0 ), "and those come from the library too" );
+	Check( factory.CreatedThisFrame() == 0, va( "the draws make none of the keys: %d made", factory.CreatedThisFrame() ) );
+	Check( factory.TotalStats().loaded == ( library ? pipelines : 0 ), "the library gave each one" );
 	Check( !journal.Dirty() && ( !library || !library->Dirty() ), "nothing new for the journal or the library" );
 
 	if ( library ) {
@@ -2968,7 +2947,7 @@ idTestRaster::idTestRaster( idTestGpu & owner ) :
 	colorDesc.Height = SIZE;
 	colorDesc.DepthOrArraySize = 1;
 	colorDesc.MipLevels = 1;
-	colorDesc.Format = d3d12TargetId_t::Of( false, 1 ).ColorView();
+	colorDesc.Format = d3d12TargetId_t::Of( false ).ColorView();
 	colorDesc.SampleDesc.Count = 1;
 	colorDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 	D3D12_RESOURCE_DESC depthDesc = colorDesc;
@@ -3099,7 +3078,7 @@ void idTestRaster::Draw( d3d12Program_t & program, const draw_t & draw, std::spa
 	key.stateBits = draw.stateBits & GLS_PIPELINE_BITS;
 	key.layout = LAYOUT_DRAW_VERT;
 	key.raster = draw.raster;
-	key.target = d3d12TargetId_t::Of( false, 1 ).value;
+	key.target = d3d12TargetId_t::Of( false ).value;
 	key.depthBias = draw.depthBias;
 	key.program = program.dense;
 	ID3D12PipelineState * pso = factory.Get( program, D3D12_NormalizeKey( key ) );
@@ -3611,13 +3590,13 @@ public:
 	// inside, the whole scene, past the right and top, past the left and bottom (GL's coordinates)
 	static constexpr std::array<box_t, 4>	BOXES = { { { 5, 3, 20, 11 }, { 0, 0, SIZE, SIZE }, { 50, 40, 30, 30 }, { -6, -2, 16, 12 } } };
 
-									idTestCopies( idTestGpu & gpu, UINT samples );
+	explicit						idTestCopies( idTestGpu & gpu );
 									~idTestCopies();
 									idTestCopies( const idTestCopies & ) = delete;
 	idTestCopies &					operator=( const idTestCopies & ) = delete;
 	[[nodiscard]] bool				Ready() const { return ready; }
 	void							Bind();
-	// The scene colour: a different RGBA per pixel with one sample (an upload), per 4 x 4 block with MSAA (clears).
+	// The scene colour: a different RGBA per pixel (an upload).
 	void							FillColor();
 	[[nodiscard]] uint32			ColorAt( int column, int row ) const;	// what FillColor wrote, R | G << 8 | B << 16 | A << 24
 	// The scene depth: a different value per 4 x 4 block (clears).
@@ -3628,7 +3607,6 @@ public:
 	[[nodiscard]] static bool		InScene( int column, int row ) { return column >= 0 && row >= 0 && column < SIZE && row < SIZE; }
 
 	idTestGpu &						gpu;
-	UINT							samples;
 	idD3D12HlslCompiler				hlslCompiler;
 	idD3D12RootSignature			root;
 	idD3D12DescriptorPool			dsvPool;
@@ -3642,9 +3620,8 @@ private:
 	bool							ready = false;
 };
 
-idTestCopies::idTestCopies( idTestGpu & owner, UINT sampleCount ) :
+idTestCopies::idTestCopies( idTestGpu & owner ) :
 	gpu( owner ),
-	samples( sampleCount ),
 	hlslCompiler( owner.library, RepoReader(), false ),
 	root( owner.device, owner.library ),
 	dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
@@ -3660,9 +3637,9 @@ idTestCopies::idTestCopies( idTestGpu & owner, UINT sampleCount ) :
 		Check( false, "the root signature" );
 		return;
 	}
-	scene.Create( SIZE, SIZE, samples );
+	scene.Create( SIZE, SIZE );
 	passes.CreateDefaults();
-	ready = Check( scene.Color().resource && scene.Depth().resource, va( "a %u-sample scene target", samples ) );
+	ready = Check( scene.Color().resource && scene.Depth().resource, "the scene target" );
 }
 
 idTestCopies::~idTestCopies() {
@@ -3687,46 +3664,31 @@ void idTestCopies::Bind() {
 }
 
 uint32 idTestCopies::ColorAt( int column, int row ) const {
-	return ( samples == 1 ) ? ScenePattern( column, row ) : ScenePattern( column & ~3, row & ~3 );
+	return ScenePattern( column, row );
 }
 
 float idTestCopies::DepthAt( int column, int row ) {
 	return static_cast<float>( ( row / 4 ) * ( SIZE / 4 ) + column / 4 + 1 ) / 257.0f;
 }
 
-// A multisampled texture takes no copy from a buffer, and a clear sets every sample.
 void idTestCopies::FillColor() {
 	idD3D12SceneTarget::surface_t & color = scene.Color();
-	if ( samples == 1 ) {
-		const D3D12_RESOURCE_DESC desc = color.resource->GetDesc();
-		D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed = {};
-		UINT rows = 0;
-		UINT64 total = 0;
-		gpu.device.Get().GetCopyableFootprints( &desc, 0, 1, 0, &placed, &rows, nullptr, &total );
-		const std::optional<d3d12UploadSpan_t> span = gpu.uploader.Stage( total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT );
-		if ( !Check( span.has_value(), "staging for the scene pattern" ) ) {
-			return;
-		}
-		for ( int row = 0; row < SIZE; row++ ) {
-			for ( int column = 0; column < SIZE; column++ ) {
-				const uint32 texel = ScenePattern( column, row );
-				memcpy( span->cpu + static_cast<size_t>( row ) * placed.Footprint.RowPitch + column * 4, &texel, 4 );
-			}
-		}
-		gpu.uploader.TextureRegion( *color.resource.Get(), color.state, 0, *span, placed.Footprint, rows );
+	const D3D12_RESOURCE_DESC desc = color.resource->GetDesc();
+	D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed = {};
+	UINT rows = 0;
+	UINT64 total = 0;
+	gpu.device.Get().GetCopyableFootprints( &desc, 0, 1, 0, &placed, &rows, nullptr, &total );
+	const std::optional<d3d12UploadSpan_t> span = gpu.uploader.Stage( total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT );
+	if ( !Check( span.has_value(), "staging for the scene pattern" ) ) {
 		return;
 	}
-	gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	gpu.barriers.Flush();
-	for ( int row = 0; row < SIZE; row += 4 ) {
-		for ( int column = 0; column < SIZE; column += 4 ) {
+	for ( int row = 0; row < SIZE; row++ ) {
+		for ( int column = 0; column < SIZE; column++ ) {
 			const uint32 texel = ScenePattern( column, row );
-			const float rgba[4] = { Unorm8( static_cast<byte>( texel ) ), Unorm8( static_cast<byte>( texel >> 8 ) ), Unorm8( static_cast<byte>( texel >> 16 ) ),
-				Unorm8( static_cast<byte>( texel >> 24 ) ) };
-			const D3D12_RECT rect = { column, row, column + 4, row + 4 };
-			gpu.List().ClearRenderTargetView( scene.Rtv( false ), rgba, 1, &rect );
+			memcpy( span->cpu + static_cast<size_t>( row ) * placed.Footprint.RowPitch + column * 4, &texel, 4 );
 		}
 	}
+	gpu.uploader.TextureRegion( *color.resource.Get(), color.state, 0, *span, placed.Footprint, rows );
 }
 
 void idTestCopies::FillDepth() {
@@ -3786,9 +3748,9 @@ std::vector<uint32> idTestCopies::Read( ID3D12Resource & resource, d3d12Resource
 }
 
 // Every box into one texture, which takes the box's size: texel (c, r) is the scene pixel (x + c, y + r),
-// GL's row order, and the same as idD3D12Readback reads from the (resolved) scene. Texels off the scene are undefined.
-void CopyColorBoxes( idTestGpu & gpu, UINT samples ) {
-	idTestCopies fixture( gpu, samples );
+// GL's row order, and the same as idD3D12Readback reads from the scene. Texels off the scene are undefined.
+void CopyColorBoxes( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -3803,8 +3765,8 @@ void CopyColorBoxes( idTestGpu & gpu, UINT samples ) {
 		d3d12TextureSurface_t & surface = gpu.textures.Get( handle ).surface;
 		const std::vector<uint32> texels = fixture.Read( *surface.resource.Get(), surface.state );
 		std::vector<byte> rgb( static_cast<size_t>( box.width ) * box.height * 3 );
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
-		fixture.readback.Read( *resolved.resource.Get(), resolved.state, box.x, box.y, box.width, box.height, rgb.data(), false );
+		idD3D12SceneTarget::surface_t & color = fixture.scene.Color();
+		fixture.readback.Read( *color.resource.Get(), color.state, box.x, box.y, box.width, box.height, rgb.data(), false );
 		if ( !Check( surface.width == box.width && surface.height == box.height && texels.size() == rgb.size() / 3,
 				va( "the texture is the box's %d x %d", box.width, box.height ) ) ) {
 			continue;
@@ -3837,9 +3799,9 @@ void CopyColorBoxes( idTestGpu & gpu, UINT samples ) {
 }
 
 // The depth-copy pass: texel (c, r) holds the depth of scene pixel (x + c, y + r) as the float of its 24 bits,
-// sample 0 under MSAA; 0 off the scene. With one sample the 24 bits are read back as well.
-void CopyDepthBoxes( idTestGpu & gpu, UINT samples ) {
-	idTestCopies fixture( gpu, samples );
+// 0 off the scene; the 24 bits are read back as well.
+void CopyDepthBoxes( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -3848,13 +3810,10 @@ void CopyDepthBoxes( idTestGpu & gpu, UINT samples ) {
 		return;
 	}
 	fixture.FillDepth();
-	std::vector<uint32> written;
-	if ( samples == 1 ) {
-		idD3D12SceneTarget::surface_t & depth = fixture.scene.Depth();
-		written = fixture.Read( *depth.resource.Get(), depth.state );
-		for ( uint32 & value : written ) {
-			value &= 0xFFFFFFu;
-		}
+	idD3D12SceneTarget::surface_t & depth = fixture.scene.Depth();
+	std::vector<uint32> written = fixture.Read( *depth.resource.Get(), depth.state );
+	for ( uint32 & value : written ) {
+		value &= 0xFFFFFFu;
 	}
 	constexpr double STEPS = 16777215.0;
 	double maxSteps = 0.0;
@@ -3911,22 +3870,6 @@ void CopyDepthBoxes( idTestGpu & gpu, UINT samples ) {
 	gpu.textures.Destroy( handle );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
-}
-
-void CopyColor1( idTestGpu & gpu ) {
-	CopyColorBoxes( gpu, 1 );
-}
-
-void CopyColor4( idTestGpu & gpu ) {
-	CopyColorBoxes( gpu, 4 );
-}
-
-void CopyDepth1( idTestGpu & gpu ) {
-	CopyDepthBoxes( gpu, 1 );
-}
-
-void CopyDepth4( idTestGpu & gpu ) {
-	CopyDepthBoxes( gpu, 4 );
 }
 
 // The path of d3d12_removeDevice on WARP with DRED (debug level 3): work in flight, RemoveDevice, every wait
@@ -4011,27 +3954,10 @@ void Test_GammaIdentity() {
 	Check( !D3D12_GammaIsIdentity( ramp ), "one value that rounds to the next byte, in one channel, is no identity" );
 }
 
-void Test_SceneSamples() {
-	constexpr std::array<bool, 4> ALL = { true, true, true, true };
-	constexpr std::array<bool, 4> NO_8 = { true, true, true, false };
-	constexpr std::array<bool, 4> ONLY_1 = { true, false, false, false };
-	constexpr std::array<bool, 4> NO_2 = { true, false, true, true };
-	const struct {
-		int							requested;
-		const std::array<bool, 4> *	supported;
-		UINT						samples;
-	} CASES[] = { { 0, &ALL, 1 }, { 1, &ALL, 1 }, { -4, &ALL, 1 }, { 2, &ALL, 2 }, { 3, &ALL, 2 }, { 4, &ALL, 4 }, { 8, &ALL, 8 }, { 16, &ALL, 8 },
-		{ 8, &NO_8, 4 }, { 4, &ONLY_1, 1 }, { 2, &NO_2, 1 }, { 4, &NO_2, 4 } };
-	for ( const auto & c : CASES ) {
-		const UINT samples = D3D12_SceneSamples( c.requested, *c.supported );
-		Check( samples == c.samples, va( "r_multiSamples %d: %u samples, expected %u", c.requested, samples, c.samples ) );
-	}
-}
-
 // The present blit into a stand-in back buffer: rows flipped, the bytes exact under an identity ramp, each colour
-// channel through its LUT under r_gamma 1.5 and alpha kept. With MSAA it reads the resolved scene.
-void PresentBlitRamps( idTestGpu & gpu, UINT samples ) {
-	idTestCopies fixture( gpu, samples );
+// channel through its LUT under r_gamma 1.5 and alpha kept.
+void PresentBlitRamps( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -4066,7 +3992,7 @@ void PresentBlitRamps( idTestGpu & gpu, UINT samples ) {
 	for ( const auto & step : RAMPS ) {
 		fixture.passes.SetGamma( *step.ramp );
 		Check( fixture.passes.GammaIsIdentity() == ( step.ramp == &identity ), va( "%s: GammaIsIdentity", step.name ) );
-		idD3D12SceneTarget::surface_t & source = fixture.scene.Resolved( gpu.barriers, gpu );
+		idD3D12SceneTarget::surface_t & source = fixture.scene.Color();
 		gpu.barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 		gpu.barriers.Transition( *back.Get(), backState, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		fixture.Bind();
@@ -4091,19 +4017,11 @@ void PresentBlitRamps( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( wrong == 0, va( "%s, %u sample(s): %d channels unlike the scene through the ramp (%d off by one)", step.name, samples, wrong, offByOne ) );
+		Check( wrong == 0, va( "%s: %d channels unlike the scene through the ramp (%d off by one)", step.name, wrong, offByOne ) );
 	}
 	gpu.WaitIdle();
 	gpu.rtvPool.Free( rtv );
 	CheckNoLayerErrors( gpu );
-}
-
-void PresentBlit1( idTestGpu & gpu ) {
-	PresentBlitRamps( gpu, 1 );
-}
-
-void PresentBlit4( idTestGpu & gpu ) {
-	PresentBlitRamps( gpu, 4 );
 }
 
 // ---- the draw recorder --------------------------------------------------------------------------------------
@@ -4114,7 +4032,7 @@ class idTestRecorder {
 public:
 	static constexpr int			SIZE = 64;
 
-									idTestRecorder( idTestGpu & gpu, d3d12BufferPlacement_t framePlacement, UINT samples = 1 );
+									idTestRecorder( idTestGpu & gpu, d3d12BufferPlacement_t framePlacement );
 									~idTestRecorder();
 									idTestRecorder( const idTestRecorder & ) = delete;
 	idTestRecorder &				operator=( const idTestRecorder & ) = delete;
@@ -4141,7 +4059,7 @@ private:
 	bool							ready = false;
 };
 
-idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t framePlacement, UINT samples ) :
+idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t framePlacement ) :
 	gpu( owner ),
 	hlslCompiler( owner.library, RepoReader(), false ),
 	root( owner.device, owner.library ),
@@ -4161,7 +4079,7 @@ idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t frameP
 		return;
 	}
 	buffers.CreateDefaults();
-	scene.Create( SIZE, SIZE, samples );
+	scene.Create( SIZE, SIZE );
 	passes.CreateDefaults();
 	ready = Check( scene.Color().resource && scene.Depth().resource && buffers.ZeroJoints() != 0, "the scene target and the zero joints" );
 }
@@ -4686,7 +4604,7 @@ constexpr const char * GRAPH_PIXEL =
 	  chain     a = fill, b = a + 1, c = b + 1, added = c + 1      c takes a's pooled resource
 */
 void RenderGraph( idTestGpu & gpu ) {
-	idTestCopies fixture( gpu, 1 );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -4702,7 +4620,7 @@ void RenderGraph( idTestGpu & gpu ) {
 	if ( !Check( pixel.has_value(), pixel ? "" : pixel.error().c_str() ) || !computeRoot.Get() || !fill || !down || !add || !clear || !count ) {
 		return;
 	}
-	const idComPtr<ID3D12PipelineState> drawPso = fixture.passes.CreatePipeline( pixel->code, DXGI_FORMAT_R32G32B32A32_FLOAT, 1,
+	const idComPtr<ID3D12PipelineState> drawPso = fixture.passes.CreatePipeline( pixel->code, DXGI_FORMAT_R32G32B32A32_FLOAT,
 		static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"test graph draw" );
 
 	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -4841,7 +4759,7 @@ void RenderGraph( idTestGpu & gpu ) {
 		std::vector<idVec4> expected = before;
 		for ( const d3d12PassBlend_t blend : { d3d12PassBlend_t::MULTIPLY, d3d12PassBlend_t::ADD } ) {
 			const bool multiply = ( blend == d3d12PassBlend_t::MULTIPLY );
-			const idComPtr<ID3D12PipelineState> pso = fixture.passes.CreatePipeline( factor->code, FLOAT4, 1, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
+			const idComPtr<ID3D12PipelineState> pso = fixture.passes.CreatePipeline( factor->code, FLOAT4, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
 				L"test graph blend", blend );
 			fixture.Bind();
 			const d3d12GraphResource_t outputs = graph.Import( "test output", { output.Get(), &outputState, {}, {}, gpu.rtvPool.Cpu( outputRtv ), 8, 8 } );
@@ -4915,7 +4833,7 @@ constexpr const char * COLORSPACE_COMPUTE =
 	"}\n";
 
 void ColorSpace( idTestGpu & gpu ) {
-	idTestCopies fixture( gpu, 1 );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -5071,7 +4989,7 @@ public:
 	static constexpr uint32			BYTES = WIDTH * HEIGHT * 32;
 	static constexpr std::array<triIndex_t, 6>	INDEXES = { 0, 1, 2, 0, 2, 3 };
 
-	explicit						idTestRayScene( idTestGpu & gpu, UINT samples = 1 );
+	explicit						idTestRayScene( idTestGpu & gpu );
 									~idTestRayScene();
 									idTestRayScene( const idTestRayScene & ) = delete;
 	idTestRayScene &				operator=( const idTestRayScene & ) = delete;
@@ -5101,9 +5019,9 @@ private:
 	bool							ready = false;
 };
 
-idTestRayScene::idTestRayScene( idTestGpu & owner, UINT samples ) :
+idTestRayScene::idTestRayScene( idTestGpu & owner ) :
 	gpu( owner ),
-	fixture( owner, samples ),
+	fixture( owner ),
 	computeRoot( owner.device, owner.library ),
 	pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
 	graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ) {
@@ -5385,7 +5303,7 @@ constexpr const char * DEPTH_READ_COMPUTE =
 	"}\n";
 
 void RenderGraphDepth( idTestGpu & gpu ) {
-	idTestCopies fixture( gpu, 1 );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -5638,7 +5556,7 @@ struct gbufferTexels_t {
 	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo };
 	static_assert( std::size( targets ) == idD3D12SceneTarget::GBUFFER_TARGETS );
 	for ( size_t i = 0; i < std::size( targets ); i++ ) {
-		idD3D12SceneTarget::surface_t & surface = fixture.scene.ReadGBuffer( i );
+		idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( i );
 		*targets[i] = ReadTexels( gpu, *surface.resource.Get(), surface.state );
 	}
 	fixture.NewList();
@@ -5672,9 +5590,6 @@ struct gbufferTexels_t {
 	fixture.recorder.EndPass();
 	if ( !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
 		return false;
-	}
-	if ( fixture.scene.Samples() > 1 ) {
-		fixture.passes.CopyDepthSample0( fixture.scene, { 0, 0, idTestRecorder::SIZE, idTestRecorder::SIZE } );
 	}
 	fixture.scene.ClearGBuffer( gpu.barriers, gpu.List(), { 0, 0, idTestRecorder::SIZE, idTestRecorder::SIZE } );
 	fixture.recorder.SetGBuffer( true );
@@ -6527,27 +6442,9 @@ constexpr const char * LIGHT_PAIR_PROGRAM =
 	return fixture.shaders.AddProgram( std::move( *program ) );
 }
 
-// Level 0 of an RGBA16F surface; a multisampled one is averaged into a texture of one sample first.
+// Level 0 of an RGBA16F surface.
 [[nodiscard]] std::vector<idVec4> ReadFloatSurface( idTestGpu & gpu, idD3D12SceneTarget::surface_t & surface ) {
-	D3D12_RESOURCE_DESC desc = surface.resource->GetDesc();
-	std::vector<uint64> raw;
-	if ( desc.SampleDesc.Count == 1 ) {
-		raw = ReadTexels<uint64>( gpu, *surface.resource.Get(), surface.state );
-	} else {
-		desc.SampleDesc.Count = 1;
-		desc.Alignment = 0;		// the multisampled source's is 4 MB
-		desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-		const idComPtr<ID3D12Resource> resolved = GraphTarget( gpu, desc );
-		if ( !Check( resolved != nullptr, "the resolve texture" ) ) {
-			return {};
-		}
-		d3d12ResourceState_t resolvedState;
-		gpu.barriers.Transition( *surface.resource.Get(), surface.state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE );
-		gpu.barriers.Transition( *resolved.Get(), resolvedState, D3D12_RESOURCE_STATE_RESOLVE_DEST );
-		gpu.barriers.Flush();
-		gpu.List().ResolveSubresource( resolved.Get(), 0, surface.resource.Get(), 0, desc.Format );
-		raw = ReadTexels<uint64>( gpu, *resolved.Get(), resolvedState );
-	}
+	const std::vector<uint64> raw = ReadTexels<uint64>( gpu, *surface.resource.Get(), surface.state );
 	std::vector<idVec4> texels;
 	texels.reserve( raw.size() );
 	for ( const uint64 texel : raw ) {
@@ -6565,7 +6462,7 @@ constexpr const char * LIGHT_PAIR_PROGRAM =
 	  2  nothing in a bracket; 1 added by color.vfp after the first: the scene alone
 	  3  c once in the first bracket; outside the second one's rectangle, so it holds
 */
-void LightTarget( idTestGpu & gpu, UINT samples ) {
+void LightTarget( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
 	constexpr float PRE_EXPOSURE = 0.5f;
@@ -6573,7 +6470,7 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 	constexpr uint64 REPLACE = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO;
 	const idVec4 c( 2.0f, 1.0f, 0.5f, 0.75f );
 	const idVec4 white( 1.0f, 1.0f, 1.0f, 1.0f );
-	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD, samples );
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -6590,7 +6487,7 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
 		quads.indexes.data() );
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE,
-			va( "%u sample(s): the HDR scene and the quads", samples ) ) ) {
+			va( "the HDR scene and the quads" ) ) ) {
 		return;
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
@@ -6620,7 +6517,7 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 	};
 	const auto begin = [&]( const D3D12_RECT & rect ) {
 		fixture.recorder.EndPass();
-		if ( !Check( fixture.scene.EnsureLights(), va( "%u sample(s): the light target", samples ) ) ) {
+		if ( !Check( fixture.scene.EnsureLights(), va( "the light target" ) ) ) {
 			return false;
 		}
 		fixture.scene.ClearLights( gpu.barriers, gpu.List(), rect );
@@ -6640,7 +6537,7 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 		return texels;
 	};
 	const auto checkStripe = [&]( const std::vector<idVec4> & texels, int stripe, const idVec4 & expected, const char * what ) {
-		if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, va( "%u sample(s), %s: read", samples, what ) ) ) {
+		if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, va( "%s: read", what ) ) ) {
 			return;
 		}
 		int wrong = 0;
@@ -6650,7 +6547,7 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 			}
 		}
 		const idVec4 & first = texels[static_cast<size_t>( stripe ) * STRIPE];
-		Check( wrong == 0, va( "%u sample(s), %s: %d pixels unlike %s (%s)", samples, what, wrong, expected.ToString( 4 ), first.ToString( 4 ) ) );
+		Check( wrong == 0, va( "%s: %d pixels unlike %s (%s)", what, wrong, expected.ToString( 4 ), first.ToString( 4 ) ) );
 	};
 
 	fixture.recorder.SetHdr( true, PRE_EXPOSURE );
@@ -6706,13 +6603,6 @@ void LightTarget( idTestGpu & gpu, UINT samples ) {
 	fixture.buffers.Destroy( vertexBuffer );
 	fixture.buffers.Destroy( indexBuffer );
 	CheckNoLayerErrors( gpu );
-}
-
-void LightTargetAllSamples( idTestGpu & gpu ) {
-	LightTarget( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		LightTarget( gpu, 4 );
-	}
 }
 
 // ---- WARP: the acceleration structures of the GPU scene ---------------------------------------------------------
@@ -6789,7 +6679,7 @@ struct rtTestFrame_t {
 class idTestRtScene {
 public:
 	explicit						idTestRtScene( idTestGpu & gpu, uint64 unusedBuilds = idD3D12RayTracing::UNUSED_BUILDS,
-										uint64 scratchBudget = idD3D12RayTracing::SCRATCH_BUDGET, UINT samples = 1 );
+										uint64 scratchBudget = idD3D12RayTracing::SCRATCH_BUDGET );
 									~idTestRtScene();
 									idTestRtScene( const idTestRtScene & ) = delete;
 	idTestRtScene &					operator=( const idTestRtScene & ) = delete;
@@ -6812,9 +6702,9 @@ private:
 	bool							ready = false;
 };
 
-idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget, UINT samples ) :
+idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) :
 	gpu( owner ),
-	rays( owner, samples ),
+	rays( owner ),
 	gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
 	rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
 	if ( !rays.Ready() ) {
@@ -7749,13 +7639,6 @@ void RtReflection( idTestGpu & gpu ) {
 		const D3D12_RECT blackBand = { 24, 0, 28, SIZE };
 		list.ClearRenderTargetView( rtvs[1], rough, 1, &roughBand );
 		list.ClearRenderTargetView( rtvs[1], zero, 1, &blackBand );
-		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
-		if ( target.Samples() > 1 ) {
-			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
-		}
-		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
-			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
-		}
 	};
 
 	// The reflected radiance at a pixel as the passes compute it, with the plane the ray hits at z = 10.
@@ -7891,8 +7774,8 @@ void RtReflection( idTestGpu & gpu ) {
 	Of the room a floor point takes what the wall sends it: the wall's radiance times the two cosines over pi r^2,
 	summed over the wall. The rays leave 1.02 above the floor: 0.02 plus a thousandth of the eye's distance.
 */
-void RtIndirect( idTestGpu & gpu, UINT samples ) {
-	idTestRtScene scene( gpu, idD3D12RayTracing::UNUSED_BUILDS, idD3D12RayTracing::SCRATCH_BUDGET, samples );
+void RtIndirect( idTestGpu & gpu ) {
+	idTestRtScene scene( gpu );
 	if ( !scene.Ready() ) {
 		return;
 	}
@@ -7961,7 +7844,7 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 	target.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && diffuse != textureHandle_t::NONE
 			&& bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
-			va( "%u sample(s): the geometry, the textures, the HDR scene and the G-buffer", samples ) ) ) {
+			va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
 		release();
 		return;
 	}
@@ -8045,7 +7928,7 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		const int instances = static_cast<int>( frame.instances.size() );
 		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == static_cast<int>( lamps.size() )
 			&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
-			va( "%u sample(s): update %u and its build: %s", samples, sceneSequence, RtStats( stats ).c_str() ) );
+			va( "update %u and its build: %s", sceneSequence, RtStats( stats ).c_str() ) );
 	};
 
 	// the floor: depth 0.5, the G-buffer's bands, the scene's colour
@@ -8082,13 +7965,6 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
 		band( 3, black, BLACK );
 		band( 3, zero, UNDRAWN );
-		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
-		if ( target.Samples() > 1 ) {
-			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
-		}
-		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
-			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
-		}
 	};
 	const auto viewOf = [&]( uint32 epoch, uint32 sequence, bool store ) {
 		rtView_t view;
@@ -8188,7 +8064,7 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		return result;
 	};
 	const auto report = [&]( const char * label, const region_t & region, const error_t & error, float worst, float mean ) {
-		Check( error.worst <= worst && error.mean <= mean, va( "%u sample(s), %s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", samples, label,
+		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label,
 			region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
 	};
 	const auto inBand = []( int column, const int * columns ) { return column >= columns[0] && column < columns[1]; };
@@ -8236,7 +8112,7 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 			for ( const idVec4 & texel : texels ) {
 				alpha = alpha && texel.w == base.w;
 			}
-			Check( alpha, va( "%u sample(s), %s: the alpha stays", samples, label.c_str() ) );
+			Check( alpha, va( "%s: the alpha stays", label.c_str() ) );
 		};
 		checkFlat( "added", single, 1.0f );
 		rtIndirectSettings_t changed = single;
@@ -8255,7 +8131,7 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 	{
 		const std::vector<idVec4> first = run( single, 0, base );
 		const std::vector<idVec4> later = run( single, 7, base );
-		Check( sameBytes( first, later ), va( "%u sample(s): without a history every frame is the same bytes", samples ) );
+		Check( sameBytes( first, later ), va( "without a history every frame is the same bytes" ) );
 	}
 	// over the frames a constant stays what it is, and a leaning surface takes of an even glow what is above its own
 	// horizon: ( 1 + cos 60 ) / 2
@@ -8377,8 +8253,8 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 						}
 					}
 					const double ratio = got / flatWant;
-					Check( toward ? ( ratio > 1.3 && ratio < 3.0 ) : ( ratio > 0.05 && ratio < 0.7 ), va( "%u sample(s), %s: a floor leaning %s the wall takes "
-						"%g of a flat one's", samples, label.c_str(), toward ? "toward" : "away from", ratio ) );
+					Check( toward ? ( ratio > 1.3 && ratio < 3.0 ) : ( ratio > 0.05 && ratio < 0.7 ), va( "%s: a floor leaning %s the wall takes "
+						"%g of a flat one's", label.c_str(), toward ? "toward" : "away from", ratio ) );
 				}
 			}
 		}
@@ -8386,15 +8262,14 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		// a frame that cannot trace shows them, and without them nothing is added
 		whiteReference.stride = 2;
 		const std::vector<idVec4> texels = runFrames( whiteReference, 16, dark );
-		Check( sameBytes( texels, runFrames( whiteReference, 16, dark ) ), va( "%u sample(s), the reference: the same frames of another epoch give "
-			"the same bytes", samples ) );
+		Check( sameBytes( texels, runFrames( whiteReference, 16, dark ) ), va( "the reference: the same frames of another epoch give "
+			"the same bytes" ) );
 		const std::vector<idVec4> shot = run( whiteReference, 16, dark, false );
 		const std::vector<idVec4> stored = run( whiteReference, 16, dark );
-		Check( !sameBytes( shot, texels ) && sameBytes( shot, stored ), va( "%u sample(s), the reference: the frame after a screenshot is the one "
-			"without it", samples ) );
+		Check( !sameBytes( shot, texels ) && sameBytes( shot, stored ), va( "the reference: the frame after a screenshot is the one "
+			"without it" ) );
 		scene.rt.Invalidate();
-		Check( sameBytes( run( whiteReference, 17, dark ), stored ), va( "%u sample(s), the reference: a frame that cannot trace shows the means",
-			samples ) );
+		Check( sameBytes( run( whiteReference, 17, dark ), stored ), va( "the reference: a frame that cannot trace shows the means" ) );
 		epoch++;
 		const std::vector<idVec4> empty = run( whiteReference, 0, base );
 		report( "the room, nothing to trace and no means", { "the floor", 0, 63, 0, 63 },
@@ -8435,8 +8310,8 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		const auto checkRoom = [&]( const char * label, const std::vector<idVec4> & texels, double sumError, double contrast ) {
 			const double sum = floorSum( texels ) / referenceSum;
 			const double ratio = regionMean( texels, lit ) / Max( Max( regionMean( texels, shadowed ), regionMean( texels, behind ) ), 1e-9 );
-			Check( idMath::Fabs( static_cast<float>( sum - 1.0 ) ) <= sumError && ratio >= contrast, va( "%u sample(s), %s: the floor's sum %g of the "
-				"reference's (%g off allowed), before the wall %g times beside or behind it (%g at least)", samples, label, sum, sumError, ratio, contrast ) );
+			Check( idMath::Fabs( static_cast<float>( sum - 1.0 ) ) <= sumError && ratio >= contrast, va( "%s: the floor's sum %g of the "
+				"reference's (%g off allowed), before the wall %g times beside or behind it (%g at least)", label, sum, sumError, ratio, contrast ) );
 		};
 		// a first frame is NRD's spatial passes alone: 0.99 of the sum, as bright beside the wall as before it
 		// right after the sky at the same stride: a cut keeps nothing of it (NRD's RESTART left 4.3 times the light)
@@ -8446,17 +8321,17 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 		std::vector<idVec4> texels = runFrames( whiteNrd, 32, dark );
 		checkRoom( "the room, 32 frames through NRD", texels, 0.1, 1.3 );
 		const std::vector<idVec4> again = runFrames( whiteNrd, 32, dark );
-		Check( sameBytes( texels, again ), va( "%u sample(s), NRD: the same frames of another epoch give the same bytes", samples ) );
+		Check( sameBytes( texels, again ), va( "NRD: the same frames of another epoch give the same bytes" ) );
 		// a screenshot's instance starts anew and leaves the eye's as it is
 		const std::vector<idVec4> shot = run( whiteNrd, 32, dark, false );
 		const std::vector<idVec4> nextStored = run( whiteNrd, 32, dark );
 		runFrames( whiteNrd, 32, dark );
-		Check( !shot.empty() && sameBytes( nextStored, run( whiteNrd, 32, dark ) ), va( "%u sample(s), NRD: the frame after a screenshot is the one "
-			"without it", samples ) );
+		Check( !shot.empty() && sameBytes( nextStored, run( whiteNrd, 32, dark ) ), va( "NRD: the frame after a screenshot is the one "
+			"without it" ) );
 		// NRD's last output stands while nothing can be traced, and with none of the epoch nothing is added
 		scene.rt.Invalidate();
 		const std::vector<idVec4> held = run( whiteNrd, 33, dark );
-		Check( sameBytes( held, nextStored ), va( "%u sample(s), NRD: a frame that cannot trace shows NRD's last output", samples ) );
+		Check( sameBytes( held, nextStored ), va( "NRD: a frame that cannot trace shows NRD's last output" ) );
 		epoch++;
 		const std::vector<idVec4> empty = run( whiteNrd, 0, base );
 		report( "the room through NRD, nothing to trace and no output", { "the floor", 0, 63, 0, 63 },
@@ -8480,13 +8355,6 @@ void RtIndirect( idTestGpu & gpu, UINT samples ) {
 	CheckNoLayerErrors( gpu );
 }
 
-void RtIndirectAllSamples( idTestGpu & gpu ) {
-	RtIndirect( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		RtIndirect( gpu, 4 );
-	}
-}
-
 /*
 	idD3D12RtPasses::Reflections (R20) with glossy pixels, over a floor at z = 0 that an eye at ( shift, 0, 64 ) sees
 	straight down with perspective: a pixel of the floor a unit, x its column - 31.5 + shift, y its row - 31.5, at
@@ -8500,8 +8368,8 @@ void RtIndirectAllSamples( idTestGpu & gpu ) {
 	Under an eye that moves along x the line's image moves a fifth slower than the floor does: a history taken only
 	where the floor was would smear it over the pixels beside the line.
 */
-void RtGlossy( idTestGpu & gpu, UINT samples ) {
-	idTestRtScene scene( gpu, idD3D12RayTracing::UNUSED_BUILDS, idD3D12RayTracing::SCRATCH_BUDGET, samples );
+void RtGlossy( idTestGpu & gpu ) {
+	idTestRtScene scene( gpu );
 	if ( !scene.Ready() ) {
 		return;
 	}
@@ -8573,7 +8441,7 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 	target.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && diffuse != textureHandle_t::NONE
 			&& bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
-			va( "%u sample(s): the geometry, the textures, the HDR scene and the G-buffer", samples ) ) ) {
+			va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
 		release();
 		return;
 	}
@@ -8649,7 +8517,7 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 		const int instances = static_cast<int>( frame.instances.size() );
 		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == numLamps
 			&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
-			va( "%u sample(s): update %u and its build: %s", samples, sceneSequence, RtStats( stats ).c_str() ) );
+			va( "update %u and its build: %s", sceneSequence, RtStats( stats ).c_str() ) );
 	};
 
 	// columns or rows [first, end) of the G-buffer's material
@@ -8691,13 +8559,6 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 			if ( band.lean ) {
 				list.ClearRenderTargetView( rtvs[0], lean, 1, &rect );
 			}
-		}
-		// under MSAA the passes read one sample, made as idD3D12Context::BeginGBuffer and EndGBuffer make it
-		if ( target.Samples() > 1 ) {
-			fixture.passes.CopyDepthSample0( target, { 0, 0, SIZE, SIZE } );
-		}
-		if ( target.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
-			rtPasses.CopyGBufferSample0( scene.rays.graph, target, { 0, 0, SIZE, SIZE }, nullptr );
 		}
 	};
 	const auto worldToClip = [&]( float shift ) {
@@ -8829,7 +8690,7 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 		return result;
 	};
 	const auto report = [&]( const char * label, const region_t & region, const error_t & error, float worst, float mean ) {
-		Check( error.worst <= worst && error.mean <= mean, va( "%u sample(s), %s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", samples, label,
+		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label,
 			region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
 	};
 	const auto bandAt = []( std::span<const band_t> bands, int at ) -> const band_t & {
@@ -8905,7 +8766,7 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 		for ( const idVec4 & texel : texels ) {
 			alpha = alpha && texel.w == base.w;
 		}
-		Check( alpha, va( "%u sample(s), %s: the alpha stays", samples, label.c_str() ) );
+		Check( alpha, va( "%s: the alpha stays", label.c_str() ) );
 	};
 	checkSky( "one frame", single, 1 );
 	rtReflectionSettings_t changed = single;
@@ -8937,19 +8798,13 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 		shot_t part = skyShot;
 		part.width = SIZE - 8;
 		runFrames( throughNrd, part, 4 );
-		Check( nrd.Made() == made, va( "%u sample(s): NRD keeps its textures for a part of the scene (%u made, %u before)", samples, nrd.Made(),
+		Check( nrd.Made() == made, va( "NRD keeps its textures for a part of the scene (%u made, %u before)", nrd.Made(),
 			made ) );
 		checkSky( "8 frames through NRD after a part of the scene", throughNrd, 8, 0.01f, 0.006f );
 	}
 	changed = single;
 	changed.history = true;
 	checkSky( "one frame unfiltered, with a history", changed, 1 );
-	if ( samples > 1 ) {
-		release();
-		CheckNoLayerErrors( gpu );
-		return;
-	}
-
 	// ---- the ceiling of two halves ----
 	const std::array<band_t, 4> ceilingBands = { {
 		{ 0, 16, whole, 0.0f, false },
@@ -9257,13 +9112,6 @@ void RtGlossy( idTestGpu & gpu, UINT samples ) {
 	CheckNoLayerErrors( gpu );
 }
 
-void RtGlossyAllSamples( idTestGpu & gpu ) {
-	RtGlossy( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		RtGlossy( gpu, 4 );
-	}
-}
-
 /*
 	interaction_rt through the draw recorder, in the bracket of the light target, over a GPU scene whose static
 	buffers are the ones drawn. Quads seen from below without perspective, a pixel a unit: x = column - 31.5,
@@ -9302,7 +9150,7 @@ public:
 		float						radius;
 	};
 
-									idTestTracedFloor( idTestGpu & gpu, UINT samples );
+	explicit						idTestTracedFloor( idTestGpu & gpu );
 									~idTestTracedFloor();
 									idTestTracedFloor( const idTestTracedFloor & ) = delete;
 	idTestTracedFloor &				operator=( const idTestTracedFloor & ) = delete;
@@ -9325,7 +9173,6 @@ public:
 	[[nodiscard]] static bool		Same( const idVec4 & a, const idVec3 & b, float tolerance );
 
 	idTestGpu &						gpu;
-	const UINT						samples;
 	idTestRecorder					fixture;
 	idD3D12ComputeRootSignature		computeRoot;
 	idD3D12ResourcePool				pool;
@@ -9357,10 +9204,9 @@ private:
 	bool							ready = false;
 };
 
-idTestTracedFloor::idTestTracedFloor( idTestGpu & owner, UINT sampleCount ) :
+idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) :
 	gpu( owner ),
-	samples( sampleCount ),
-	fixture( owner, d3d12BufferPlacement_t::UPLOAD, sampleCount ),
+	fixture( owner, d3d12BufferPlacement_t::UPLOAD ),
 	computeRoot( owner.device, owner.library ),
 	pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
 	graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
@@ -9409,7 +9255,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner, UINT sampleCount ) :
 	defaults = true;
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE
 			&& diffuse != textureHandle_t::NONE && bump != textureHandle_t::NONE && leaning != textureHandle_t::NONE
-			&& white != textureHandle_t::NONE, va( "%u sample(s): the HDR scene, the quad and the textures", samples ) ) ) {
+			&& white != textureHandle_t::NONE, va( "the HDR scene, the quad and the textures" ) ) ) {
 		return;
 	}
 
@@ -9511,7 +9357,7 @@ bool idTestTracedFloor::MoveCasters( float shift ) {
 	const bool built = gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && rt.Build( graph, gpuScene, nullptr, stats )
 		&& stats.tlasInstances == 5 && stats.waiting == 0 && stats.traceable;
 	fixture.recorder.Invalidate();
-	return Check( built, va( "%u sample(s): the casters at %.1f, update %u and its build: %s", samples, shift, sceneSequence, RtStats( stats ).c_str() ) );
+	return Check( built, va( "the casters at %.1f, update %u and its build: %s", shift, sceneSequence, RtStats( stats ).c_str() ) );
 }
 
 bool idTestTracedFloor::Begin( bool bracket ) {
@@ -9528,7 +9374,7 @@ bool idTestTracedFloor::Begin( bool bracket ) {
 		return true;
 	}
 	fixture.recorder.EndPass();
-	if ( !Check( fixture.scene.EnsureLights(), va( "%u sample(s): the light target", samples ) ) ) {
+	if ( !Check( fixture.scene.EnsureLights(), va( "the light target" ) ) ) {
 		return false;
 	}
 	fixture.scene.ClearLights( gpu.barriers, gpu.List(), { 0, 0, SIZE, SIZE } );
@@ -9622,7 +9468,7 @@ bool idTestTracedFloor::Same( const idVec4 & a, const idVec3 & b, float toleranc
 
 // What one draw of interaction_rt leaves in both targets: the light target holds the scene's colour inside the
 // shadows and nothing outside; the scene is what interaction.vfp draws, shadowed or not.
-void RtDraw( idTestGpu & gpu, UINT samples ) {
+void RtDraw( idTestGpu & gpu ) {
 	using bed_t = idTestTracedFloor;
 	using rect_t = bed_t::rect_t;
 	using pair_t = bed_t::pair_t;
@@ -9635,7 +9481,7 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 	const idVec3 lightOrigin( 0.0f, 0.0f, -16.0f );
 	const idVec3 lightColor( 0.5f, 0.25f, 0.125f );
 
-	bed_t bed( gpu, samples );
+	bed_t bed( gpu );
 	if ( !bed.Ready() ) {
 		return;
 	}
@@ -9665,7 +9511,7 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 	const auto checkHard = [&]( const char * label, const pair_t & texels, std::span<const rect_t> casters, const std::vector<idVec4> & reference,
 		float times, float least = 0.0f ) {
 		if ( !Check( texels.scene.size() == numTexels && texels.lights.size() == numTexels && reference.size() == numTexels,
-				va( "%u sample(s), %s: read", samples, label ) ) ) {
+				va( "%s: read", label ) ) ) {
 			return;
 		}
 		int wrongLights = 0, wrongScene = 0, dark = 0, shadowed = 0, unsent = 0;
@@ -9689,9 +9535,9 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( wrongLights == 0, va( "%u sample(s), %s: %d pixels of the light target are wrong; %s", samples, label, wrongLights, first.c_str() ) );
-		Check( wrongScene == 0 && dark == 0, va( "%u sample(s), %s: %d pixels of the scene unlike interaction.vfp's, %d dark", samples, label, wrongScene, dark ) );
-		Check( casters.empty() == ( shadowed + unsent == 0 ), va( "%u sample(s), %s: %d pixels in shadow, %d of them under the least light", samples,
+		Check( wrongLights == 0, va( "%s: %d pixels of the light target are wrong; %s", label, wrongLights, first.c_str() ) );
+		Check( wrongScene == 0 && dark == 0, va( "%s: %d pixels of the scene unlike interaction.vfp's, %d dark", label, wrongScene, dark ) );
+		Check( casters.empty() == ( shadowed + unsent == 0 ), va( "%s: %d pixels in shadow, %d of them under the least light",
 			label, shadowed + unsent, unsent ) );
 	};
 
@@ -9793,7 +9639,7 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 	const pair_t first = soft( 0 );
 	const pair_t again = soft( 0 );
 	const pair_t other = soft( 1 );
-	if ( Check( first.lights.size() == numTexels && again.lights.size() == numTexels && other.lights.size() == numTexels, va( "%u sample(s): the soft shadows are read", samples ) ) ) {
+	if ( Check( first.lights.size() == numTexels && again.lights.size() == numTexels && other.lights.size() == numTexels, va( "the soft shadows are read" ) ) ) {
 		int wrong = 0, umbra = 0, edge = 0, edgeShadowed = 0, moved = 0, movedOutside = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
 			for ( int column = 0; column < SIZE; column++ ) {
@@ -9810,25 +9656,18 @@ void RtDraw( idTestGpu & gpu, UINT samples ) {
 					edgeShadowed += shadowed ? 1 : 0;
 					moved += differs ? 1 : 0;
 				}
-				// all of the light or none; under MSAA the quad's two triangles may disagree on its diagonal's pixels
+				// all of the light or none
 				const bool whole = !shadowed || same( first.lights[at], first.scene[at].ToVec3(), 1e-3f );
-				wrong += ( whole || ( kind == 0 && samples > 1 && column == row ) ) ? 0 : 1;
+				wrong += whole ? 0 : 1;
 			}
 		}
-		Check( wrong == 0 && umbra > 50, va( "%u sample(s), radius %g: %d pixels wrong outside the penumbra, %d in the umbra", samples, LIGHT_RADIUS, wrong,
+		Check( wrong == 0 && umbra > 50, va( "radius %g: %d pixels wrong outside the penumbra, %d in the umbra", LIGHT_RADIUS, wrong,
 			umbra ) );
-		Check( edgeShadowed * 5 > edge && edgeShadowed * 5 < edge * 4, va( "%u sample(s), radius %g: %d of %d penumbra pixels in shadow", samples,
+		Check( edgeShadowed * 5 > edge && edgeShadowed * 5 < edge * 4, va( "radius %g: %d of %d penumbra pixels in shadow",
 			LIGHT_RADIUS, edgeShadowed, edge ) );
-		Check( moved * 10 > edge && movedOutside == 0, va( "%u sample(s): noise index 1 moves %d of %d penumbra pixels and %d others", samples, moved, edge,
+		Check( moved * 10 > edge && movedOutside == 0, va( "noise index 1 moves %d of %d penumbra pixels and %d others", moved, edge,
 			movedOutside ) );
-		Check( first.lights == again.lights && first.scene == again.scene, va( "%u sample(s): the same noise index gives the same frame", samples ) );
-	}
-}
-
-void RtDrawAllSamples( idTestGpu & gpu ) {
-	RtDraw( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		RtDraw( gpu, 4 );
+		Check( first.lights == again.lights && first.scene == again.scene, va( "the same noise index gives the same frame" ) );
 	}
 }
 
@@ -9837,7 +9676,7 @@ void RtDrawAllSamples( idTestGpu & gpu ) {
 	interaction_rt per light, the resolve. The scene then holds every light but inside its own shadows, whatever
 	the other lights do there.
 */
-void RtShadows( idTestGpu & gpu, UINT samples ) {
+void RtShadows( idTestGpu & gpu ) {
 	using bed_t = idTestTracedFloor;
 	using rect_t = bed_t::rect_t;
 	using light_t = bed_t::light_t;
@@ -9849,7 +9688,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 	const light_t first = { idVec3( 0.0f, 0.0f, -16.0f ), idVec3( 0.5f, 0.25f, 0.0f ), 0.0f };
 	const light_t second = { idVec3( 0.0f, 24.0f, -16.0f ), idVec3( 0.0f, 0.25f, 0.125f ), 0.0f };
 
-	bed_t bed( gpu, samples );
+	bed_t bed( gpu );
 	if ( !bed.Ready() ) {
 		return;
 	}
@@ -9878,7 +9717,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 	};
 	const std::vector<idVec4> firstAlone = alone( first );
 	const std::vector<idVec4> secondAlone = alone( second );
-	if ( !Check( firstAlone.size() == numTexels && secondAlone.size() == numTexels, va( "%u sample(s): the lights alone", samples ) ) ) {
+	if ( !Check( firstAlone.size() == numTexels && secondAlone.size() == numTexels, va( "the lights alone" ) ) ) {
 		return;
 	}
 
@@ -9901,7 +9740,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 			casts = casts || !drawn.casters.empty() || drawn.above;
 		}
 		const std::vector<idVec4> scene = resolve( false );
-		if ( !Check( scene.size() == numTexels, va( "%u sample(s), %s: read", samples, label ) ) ) {
+		if ( !Check( scene.size() == numTexels, va( "%s: read", label ) ) ) {
 			return;
 		}
 		int wrong = 0, shadowed = 0;
@@ -9929,8 +9768,8 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( wrong == 0, va( "%u sample(s), %s: %d pixels of the scene are wrong; %s", samples, label, wrong, firstWrong.c_str() ) );
-		Check( casts == ( shadowed > 100 ), va( "%u sample(s), %s: %d pixels in a shadow", samples, label, shadowed ) );
+		Check( wrong == 0, va( "%s: %d pixels of the scene are wrong; %s", label, wrong, firstWrong.c_str() ) );
+		Check( casts == ( shadowed > 100 ), va( "%s: %d pixels in a shadow", label, shadowed ) );
 	};
 
 	// N and F stand between the light and the floor, and the floor under them is expected lit
@@ -9963,12 +9802,12 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 	const light_t above = { idVec3( 48.0f, 0.0f, 1.0f ), idVec3( 0.5f, 0.5f, 0.5f ), 0.0f };
 	bed.leans = true;
 	const std::vector<idVec4> aboveAlone = alone( above );
-	if ( Check( aboveAlone.size() == numTexels, va( "%u sample(s): the light above the floor alone", samples ) ) ) {
+	if ( Check( aboveAlone.size() == numTexels, va( "the light above the floor alone" ) ) ) {
 		int lit = 0;
 		for ( const idVec4 & texel : aboveAlone ) {
 			lit += ( texel.x > 1e-3f ) ? 1 : 0;
 		}
-		Check( lit == SIZE * SIZE, va( "%u sample(s): the leaning bump takes the light above the floor in %d pixels", samples, lit ) );
+		Check( lit == SIZE * SIZE, va( "the leaning bump takes the light above the floor in %d pixels", lit ) );
 		const drawn_t own[] = { { &above, &aboveAlone, {}, EVERY, true } };
 		checkHard( "a light above the floor", own );
 	}
@@ -9978,7 +9817,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 	if ( bed.Begin( true ) ) {
 		bed.Draw( bed.traced, first, EVERY, 0 );
 		const std::vector<idVec4> shown = resolve( true );
-		if ( Check( shown.size() == numTexels, va( "%u sample(s), shown: read", samples ) ) ) {
+		if ( Check( shown.size() == numTexels, va( "shown: read" ) ) ) {
 			int wrong = 0;
 			for ( int row = 0; row < SIZE; row++ ) {
 				for ( int column = 0; column < SIZE; column++ ) {
@@ -9988,7 +9827,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 					wrong += ( right || idMath::Fabs( depth ) < 0.25f ) ? 0 : 1;
 				}
 			}
-			Check( wrong == 0, va( "%u sample(s), shown: %d pixels are neither all of the light nor none", samples, wrong ) );
+			Check( wrong == 0, va( "shown: %d pixels are neither all of the light nor none", wrong ) );
 		}
 	}
 
@@ -10009,7 +9848,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 			}
 		}
 	}
-	if ( Check( read, va( "%u sample(s): the soft shadows are read", samples ) ) ) {
+	if ( Check( read, va( "the soft shadows are read" ) ) ) {
 		float worst = 0.0f, total = 0.0f;
 		int penumbra = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
@@ -10022,8 +9861,8 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 			}
 		}
 		const float mean = total / static_cast<float>( numTexels );
-		Check( worst < 0.12f && mean < 0.006f && penumbra > 200, va( "%u sample(s), radius %g over %u noise indices: the shadow is off the hidden part of "
-			"the light by %.3f at most and %.4f on average, %d pixels of penumbra", samples, wide.radius, ROUNDS, worst, mean, penumbra ) );
+		Check( worst < 0.12f && mean < 0.006f && penumbra > 200, va( "radius %g over %u noise indices: the shadow is off the hidden part of "
+			"the light by %.3f at most and %.4f on average, %d pixels of penumbra", wide.radius, ROUNDS, worst, mean, penumbra ) );
 	}
 
 	// NRD's penumbrae: where a caster takes the light, the light target's alpha holds the luminance taken times the
@@ -10042,7 +9881,7 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 	};
 	const std::vector<idVec4> plainAlpha = alphaOf( 0.0f );
 	const std::vector<idVec4> penumbrae = alphaOf( rtShadowSettings_t::PENUMBRA_SCALE );
-	if ( Check( plainAlpha.size() == numTexels && penumbrae.size() == numTexels, va( "%u sample(s): the light target's alpha is read", samples ) ) ) {
+	if ( Check( plainAlpha.size() == numTexels && penumbrae.size() == numTexels, va( "the light target's alpha is read" ) ) ) {
 		int nonzero = 0, taken = 0, wrong = 0;
 		idStr firstWrong;
 		const float lift = bed_t::START;
@@ -10070,15 +9909,8 @@ void RtShadows( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( nonzero == 0 && taken > 300 && wrong == 0, va( "%u sample(s): without the penumbrae %d pixels of the light target's alpha are not 0; "
-			"with them %d of %d taken pixels hold another radius; %s", samples, nonzero, wrong, taken, firstWrong.c_str() ) );
-	}
-}
-
-void RtShadowsAllSamples( idTestGpu & gpu ) {
-	RtShadows( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		RtShadows( gpu, 4 );
+		Check( nonzero == 0 && taken > 300 && wrong == 0, va( "without the penumbrae %d pixels of the light target's alpha are not 0; "
+			"with them %d of %d taken pixels hold another radius; %s", nonzero, wrong, taken, firstWrong.c_str() ) );
 	}
 }
 
@@ -10094,7 +9926,7 @@ void RtShadowsAllSamples( idTestGpu & gpu ) {
 	  NRD                 SIGMA's error after one frame and 16, a hard shadow softened only at its edges, the same
 	                      bytes for another epoch, a held frame, a screenshot
 */
-void RtHistory( idTestGpu & gpu, UINT samples ) {
+void RtHistory( idTestGpu & gpu ) {
 	using bed_t = idTestTracedFloor;
 	using rect_t = bed_t::rect_t;
 	using light_t = bed_t::light_t;
@@ -10110,13 +9942,13 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 	light_t hard = soft;
 	hard.radius = 0.0f;
 
-	bed_t bed( gpu, samples );
+	bed_t bed( gpu );
 	if ( !bed.Ready() ) {
 		return;
 	}
 	const programHandle_t depthProgram = bed.fixture.Program( "depth" );
 	const programHandle_t gbufferProgram = bed.fixture.Program( "gbuffer" );
-	if ( !Check( depthProgram != programHandle_t::NONE && gbufferProgram != programHandle_t::NONE, va( "%u sample(s): depth and gbuffer", samples ) ) ) {
+	if ( !Check( depthProgram != programHandle_t::NONE && gbufferProgram != programHandle_t::NONE, va( "depth and gbuffer" ) ) ) {
 		return;
 	}
 	const size_t numTexels = static_cast<size_t>( SIZE ) * SIZE;
@@ -10214,11 +10046,7 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		bed.fixture.recorder.SetGBuffer( false );
 
 		bed.fixture.recorder.EndPass();
-		if ( bed.fixture.scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED ) {
-			bed.rtPasses.CopyGBufferSample0( bed.graph, bed.fixture.scene, { 0, 0, SIZE, SIZE }, nullptr );
-			bed.fixture.recorder.Invalidate();
-		}
-		if ( !Check( bed.fixture.scene.EnsureLights(), va( "%u sample(s): the light target", samples ) ) ) {
+		if ( !Check( bed.fixture.scene.EnsureLights(), va( "the light target" ) ) ) {
 			return {};
 		}
 		bed.fixture.scene.ClearLights( gpu.barriers, gpu.List(), { 0, 0, SIZE, SIZE } );
@@ -10245,7 +10073,7 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		return texels;
 	};
 	const std::vector<idVec4> softAlone = alone( soft, 0.0f );
-	if ( !Check( softAlone.size() == numTexels, va( "%u sample(s): the light alone", samples ) ) ) {
+	if ( !Check( softAlone.size() == numTexels, va( "the light alone" ) ) ) {
 		return;
 	}
 	// what a frame left of the light, against the part of its disk no caster hides: the root mean square over the penumbra
@@ -10305,12 +10133,12 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 	const float after1 = penumbraError( run( base, 0, 0 ), softAlone, 0.0f, &penumbra );
 	shot_t reference = base;
 	reference.settings.reference = true;
-	Check( sameBytes( run( reference, 0, 0 ), run( base, 0, 0 ) ), va( "%u sample(s): the reference's first frame is the frame alone", samples ) );
+	Check( sameBytes( run( reference, 0, 0 ), run( base, 0, 0 ) ), va( "the reference's first frame is the frame alone" ) );
 	const float after4 = penumbraError( run( reference, 1, 3 ), softAlone, 0.0f );
 	const float after16 = penumbraError( run( reference, 4, 15 ), softAlone, 0.0f );
 	const float after32 = penumbraError( run( reference, 16, 31 ), softAlone, 0.0f );
-	Check( penumbra > 200 && after4 < after1 * 0.75f && after16 < after4 * 0.75f && after16 < 0.12f && after32 < after16, va( "%u sample(s): over 1, "
-		"4, 16 and 32 frames of the reference the penumbra's %d pixels are off by %.3f, %.3f, %.3f and %.3f", samples, penumbra, after1, after4,
+	Check( penumbra > 200 && after4 < after1 * 0.75f && after16 < after4 * 0.75f && after16 < 0.12f && after32 < after16, va( "over 1, "
+		"4, 16 and 32 frames of the reference the penumbra's %d pixels are off by %.3f, %.3f, %.3f and %.3f", penumbra, after1, after4,
 		after16, after32 ) );
 	// the hard shadow of a frame alone, for NRD's below
 	shot_t raw = base;
@@ -10320,13 +10148,13 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 
 	// a sequence drawn twice reads the same mean before and writes the same surface
 	const std::vector<idVec4> once = run( reference, 0, 3 );
-	Check( sameBytes( once, run( reference, 3, 3 ) ), va( "%u sample(s): the reference: a sequence drawn twice gives the same bytes", samples ) );
+	Check( sameBytes( once, run( reference, 3, 3 ) ), va( "the reference: a sequence drawn twice gives the same bytes" ) );
 	// a screenshot reads the mean and leaves it: the frame after it is the one without it
 	shot_t screenshot = reference;
 	screenshot.store = false;
 	const std::vector<idVec4> captured = run( screenshot, 4, 4 );
-	Check( sameBytes( captured, run( reference, 4, 4 ) ), va( "%u sample(s): the reference: a screenshot's frame and the frame after it are the "
-		"same bytes", samples ) );
+	Check( sameBytes( captured, run( reference, 4, 4 ) ), va( "the reference: a screenshot's frame and the frame after it are the "
+		"same bytes" ) );
 	// an eye that moved starts the mean again: that frame alone
 	static_cast<void>( run( reference, 0, 7 ) );
 	shot_t moved = reference;
@@ -10336,7 +10164,7 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 	movedFirst.before = moved.shift;
 	movedFirst.epoch = ++epoch;
 	movedFirst.sequence = movedFirst.noise = 8;
-	Check( sameBytes( movedMean, frame( movedFirst ) ), va( "%u sample(s): the reference starts again when the eye moves", samples ) );
+	Check( sameBytes( movedMean, frame( movedFirst ) ), va( "the reference starts again when the eye moves" ) );
 
 	// A frame that traces nothing (R17: its view has no shadow volumes and its update was refused) draws its lights
 	// whole. Held, it shows the shadows of the mean, to the byte, and the frame after it goes on as if it had not
@@ -10346,21 +10174,21 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 	heldShot.held = true;
 	const std::vector<idVec4> held16 = run( heldShot, 16, 16 );
 	const float afterHeld = penumbraError( run( reference, 17, 17 ), softAlone, 0.0f );
-	Check( sameBytes( traced16, held16 ) && afterHeld < after16 * 1.1f, va( "%u sample(s): the reference: a frame that traces nothing keeps the "
-		"shadows of the frame before; the one after is off by %.3f (%.3f after 16)", samples, afterHeld, after16 ) );
+	Check( sameBytes( traced16, held16 ) && afterHeld < after16 * 1.1f, va( "the reference: a frame that traces nothing keeps the "
+		"shadows of the frame before; the one after is off by %.3f (%.3f after 16)", afterHeld, after16 ) );
 	const std::vector<idVec4> heldFirst = run( heldShot, 0, 0 );
 	const std::vector<idVec4> afterHeldFirst = run( reference, 1, 1 );
 	shot_t lone = reference;
 	lone.epoch = ++epoch;
 	lone.sequence = lone.noise = 1;
 	const std::vector<idVec4> secondAlone = frame( lone );
-	if ( Check( heldFirst.size() == numTexels, va( "%u sample(s): the held first frame is read", samples ) ) ) {
+	if ( Check( heldFirst.size() == numTexels, va( "the held first frame is read" ) ) ) {
 		int shadowed = 0;
 		for ( size_t at = 0; at < numTexels; at++ ) {
 			shadowed += ( idMath::Fabs( heldFirst[at].x - softAlone[at].x ) > 0.002f * Max( softAlone[at].x, 1e-5f ) ) ? 1 : 0;
 		}
-		Check( shadowed == 0 && sameBytes( afterHeldFirst, secondAlone ), va( "%u sample(s): held without a mean %d pixels are not the light alone; "
-			"the frame after it is a first frame", samples, shadowed ) );
+		Check( shadowed == 0 && sameBytes( afterHeldFirst, secondAlone ), va( "held without a mean %d pixels are not the light alone; "
+			"the frame after it is a first frame", shadowed ) );
 	}
 
 	// NRD (r_rtDenoiser 1): SIGMA_SHADOW_TRANSLUCENCY over the same frames, from the light target's penumbrae
@@ -10375,14 +10203,14 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		const float sigma1 = penumbraError( run( sigma, 0, 0 ), softAlone, 0.0f );
 		const std::vector<idVec4> sigma16 = run( sigma, 1, 15 );
 		const float sigmaAfter16 = penumbraError( sigma16, softAlone, 0.0f );
-		Check( sigma1 < after1 * 0.9f && sigmaAfter16 < after16 * 1.4f, va( "%u sample(s): NRD leaves one frame off by %.3f (%.3f unfiltered) and 16 by "
-			"%.3f (%.3f the reference)", samples, sigma1, after1, sigmaAfter16, after16 ) );
+		Check( sigma1 < after1 * 0.9f && sigmaAfter16 < after16 * 1.4f, va( "NRD leaves one frame off by %.3f (%.3f unfiltered) and 16 by "
+			"%.3f (%.3f the reference)", sigma1, after1, sigmaAfter16, after16 ) );
 		// A hard shadow is a penumbra of no width, but a lit pixel has none of its own: SIGMA's first 5x5 mixes its
 		// neighbours in, and the edge softens by a pixel or two. Further off it nothing changes.
 		shot_t sigmaSharp = sigma;
 		sigmaSharp.light = hard;
 		const std::vector<idVec4> sigmaHard = run( sigmaSharp, 0, 4 );
-		if ( Check( sigmaHard.size() == numTexels && unfiltered.size() == numTexels, va( "%u sample(s): NRD's hard shadow is read", samples ) ) ) {
+		if ( Check( sigmaHard.size() == numTexels && unfiltered.size() == numTexels, va( "NRD's hard shadow is read" ) ) ) {
 			int blurred = 0, away = 0;
 			for ( int row = 0; row < SIZE; row++ ) {
 				for ( int column = 0; column < SIZE; column++ ) {
@@ -10393,8 +10221,8 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 					away += ( differs && idMath::Fabs( depth ) > 2.5f ) ? 1 : 0;
 				}
 			}
-			Check( away == 0 && blurred < 160, va( "%u sample(s): NRD softens a hard shadow in %d pixels, %d of them over 2.5 pixels off its edges",
-				samples, blurred, away ) );
+			Check( away == 0 && blurred < 160, va( "NRD softens a hard shadow in %d pixels, %d of them over 2.5 pixels off its edges",
+				blurred, away ) );
 		}
 		// the same bytes for another epoch; a held frame shows NRD's last output; a screenshot leaves the history
 		const std::vector<idVec4> again16 = run( sigma, 0, 15 );
@@ -10407,54 +10235,17 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 		sigmaShot.store = false;
 		static_cast<void>( run( sigmaShot, 17, 17 ) );
 		const std::vector<idVec4> after17 = run( sigma, 17, 17 );
-		Check( sameBytes( sigma16, again16 ) && sameBytes( again16, heldSigma ) && sameBytes( stored17, after17 ), va( "%u sample(s): through NRD another "
-			"epoch gives the same bytes %s, a held frame %s, a screenshot leaves the history %s", samples, sameBytes( sigma16, again16 ) ? "yes" : "no",
+		Check( sameBytes( sigma16, again16 ) && sameBytes( again16, heldSigma ) && sameBytes( stored17, after17 ), va( "through NRD another "
+			"epoch gives the same bytes %s, a held frame %s, a screenshot leaves the history %s", sameBytes( sigma16, again16 ) ? "yes" : "no",
 			sameBytes( again16, heldSigma ) ? "yes" : "no", sameBytes( stored17, after17 ) ? "yes" : "no" ) );
 		// a level load keeps the instances (Restart): their first frames are those of new ones
 		nrd.Restart();
-		Check( sameBytes( sigma16, run( sigma, 0, 15 ) ), va( "%u sample(s): after a level load NRD gives the bytes of new instances", samples ) );
+		Check( sameBytes( sigma16, run( sigma, 0, 15 ) ), va( "after a level load NRD gives the bytes of new instances" ) );
 		bed.penumbraScale = 0.0f;
 		bed.fixture.recorder.EndPass();
 		gpu.WaitIdle();
 		nrd.Drop();
 		bed.rtPasses.SetNrd( nullptr );
-	}
-
-	// Under MSAA the G-buffer drawn at sample 0's position holds the bytes of the copies of sample 0. The floor's
-	// right edge lies between sample 0 of the last column and its centre: only sample 0's coverage draws that column.
-	if ( samples > 1 && bed.fixture.scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0 ) {
-		shot_t edge;
-		edge.light = soft;
-		edge.shift = edge.before = 0.55f;
-		const auto gbufferOf = [&]() {
-			bed.fixture.NewList();	// the list before was submitted
-			static_cast<void>( frame( edge ) );
-			return ReadGBuffer( gpu, bed.fixture );
-		};
-		static_cast<void>( gbufferOf() );	// the G-buffer's draws take the colour parms the frame before left
-		const gbufferTexels_t atSample0 = gbufferOf();
-		bed.fixture.scene.ForceGBufferCopies( true );
-		const gbufferTexels_t copied = gbufferOf();
-		bed.fixture.scene.ForceGBufferCopies( false );
-		const size_t edgeTexel = static_cast<size_t>( SIZE / 2 ) * SIZE + ( SIZE - 1 );
-		Check( atSample0.albedo.size() == numTexels && ( atSample0.albedo[edgeTexel] >> 24 ) != 0,
-			va( "%u samples: the floor's last column is drawn where sample 0 lies on it", samples ) );
-		const std::pair<const char *, const std::vector<uint32> gbufferTexels_t::*> targets[] = { { "normal", &gbufferTexels_t::normal },
-			{ "material", &gbufferTexels_t::material }, { "motion", &gbufferTexels_t::motion }, { "albedo", &gbufferTexels_t::albedo } };
-		for ( const auto & [name, target] : targets ) {
-			const std::vector<uint32> & drawn = atSample0.*target;
-			const std::vector<uint32> & copy = copied.*target;
-			size_t differ = 0;
-			size_t first = 0;
-			for ( size_t i = 0; i < Min( drawn.size(), copy.size() ); i++ ) {
-				if ( drawn[i] != copy[i] && differ++ == 0 ) {
-					first = i;
-				}
-			}
-			Check( drawn.size() == numTexels && copy.size() == numTexels && differ == 0, va( "%u samples: the %s drawn at sample 0 holds "
-				"the copy's bytes (%zu differ, the first at %zu,%zu: %08x, copied %08x)", samples, name, differ, first % SIZE, first / SIZE,
-				differ ? drawn[first] : 0u, differ ? copy[first] : 0u ) );
-		}
 	}
 
 	bed.fixture.recorder.SetHdr( false, 1.0f );
@@ -10463,18 +10254,11 @@ void RtHistory( idTestGpu & gpu, UINT samples ) {
 	CheckNoLayerErrors( gpu );
 }
 
-void RtHistoryAllSamples( idTestGpu & gpu ) {
-	RtHistory( gpu, 1 );
-	if ( gpu.device.Features().samples[2] ) {
-		RtHistory( gpu, 4 );
-	}
-}
-
 // A float copy of the HDR scene keeps its values; an LDR copy of the output into the same texture is UNORM as
 // before; switching between the two formats swaps the spare in and creates nothing.
-void HdrCopies( idTestGpu & gpu, UINT samples ) {
+void HdrCopies( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -10510,7 +10294,7 @@ void HdrCopies( idTestGpu & gpu, UINT samples ) {
 			wrong += HalfTexel( raw[static_cast<size_t>( row ) * box.width + column] ).Compare( value( box.x + column, box.y + row ) ) ? 0 : 1;
 		}
 	}
-	Check( !raw.empty() && wrong == 0, va( "%u sample(s): %d texels unlike the HDR scene", samples, wrong ) );
+	Check( !raw.empty() && wrong == 0, va( "%d texels unlike the HDR scene", wrong ) );
 
 	// the gamma composite over the box's left half: there the copy is the decoded scene, the scene elsewhere
 	const D3D12_RECT encoded = { 0, 0, box.x + box.width / 2, SIZE };
@@ -10527,7 +10311,7 @@ void HdrCopies( idTestGpu & gpu, UINT samples ) {
 			wrong += HalfTexel( decoded[static_cast<size_t>( row ) * box.width + column] ).Compare( expected, 0.02f ) ? 0 : 1;
 		}
 	}
-	Check( !decoded.empty() && wrong == 0, va( "%u sample(s): %d texels unlike the decoded HDR scene", samples, wrong ) );
+	Check( !decoded.empty() && wrong == 0, va( "%d texels unlike the decoded HDR scene", wrong ) );
 
 	fixture.Bind();
 	fixture.copies.Color( texture, box.x, box.y, box.width, box.height, false );
@@ -10539,7 +10323,7 @@ void HdrCopies( idTestGpu & gpu, UINT samples ) {
 			wrong += ( ldr[static_cast<size_t>( row ) * box.width + column] != fixture.ColorAt( box.x + column, box.y + row ) ) ? 1 : 0;
 		}
 	}
-	Check( !ldr.empty() && wrong == 0, va( "%u sample(s): %d texels unlike the output", samples, wrong ) );
+	Check( !ldr.empty() && wrong == 0, va( "%d texels unlike the output", wrong ) );
 	for ( int i = 0; i < 3; i++ ) {
 		fixture.Bind();
 		fixture.copies.Color( texture, box.x, box.y, box.width, box.height, ( i & 1 ) == 0 );
@@ -10548,11 +10332,6 @@ void HdrCopies( idTestGpu & gpu, UINT samples ) {
 	gpu.WaitIdle();
 	gpu.textures.Destroy( texture );
 	CheckNoLayerErrors( gpu );
-}
-
-void HdrCopiesAllSamples( idTestGpu & gpu ) {
-	HdrCopies( gpu, 1 );
-	HdrCopies( gpu, 4 );
 }
 
 // The CPU's reference of internal/combineLut.hlsl, in double.
@@ -10635,18 +10414,18 @@ void HdrCopiesAllSamples( idTestGpu & gpu ) {
 
 /*
 	The HDR resolve on a test scene of 8 x 8 blocks, each one colour, through the Combine LUT and the tonemap
-	into the output, with and without MSAA:
+	into the output:
 
 	  clamp, neutral    the sRGB encoding of the clamped colour within 1 of 255, also between LUT texels
 	  AgX, filmic       the CPU's curves within 1 of 255 for colours on LUT texels
 	  the viewport      the pixels outside it keep the output's clear
 	  the LUT           built once for the same parms, again when they change
 */
-void CombineLut( idTestGpu & gpu, UINT samples ) {
+void CombineLut( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
 	constexpr int BLOCK = 8;
 	constexpr int BLOCKS = SIZE / BLOCK;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -10695,7 +10474,7 @@ void CombineLut( idTestGpu & gpu, UINT samples ) {
 	const auto run = [&]( const postProcessSettings_t & settings, const renderRect_t & viewport ) {
 		fill();
 		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
 	const auto compare = [&]( const std::vector<uint32> & texels, const char * what, int blocks, auto expected ) {
@@ -10718,7 +10497,7 @@ void CombineLut( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( !texels.empty() && worst <= 1, va( "%u sample(s), %s: %d of 255 from the CPU's (block %d)", samples, what, worst, worstBlock ) );
+		Check( !texels.empty() && worst <= 1, va( "%s: %d of 255 from the CPU's (block %d)", what, worst, worstBlock ) );
 	};
 	const renderRect_t whole = { 0, 0, SIZE, SIZE };
 	postProcessSettings_t settings;
@@ -10776,11 +10555,11 @@ void CombineLut( idTestGpu & gpu, UINT samples ) {
 }
 
 // The gamma composite's conversion: inside the rectangle the sRGB encoding (above 1 too), outside nothing, and
-// back to the values the scene had, with and without MSAA.
-void HdrEncode( idTestGpu & gpu, UINT samples ) {
+// back to the values the scene had.
+void HdrEncode( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
 	constexpr int BLOCK = 8;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -10809,53 +10588,10 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 		}
 	}
 	const renderRect_t inner = { 16, 8, 32, 40 };
-	// under MSAA sample 1 of split, across inner's left and top edges, is odd: those pixels go through the pass per
-	// sample, the rest through the one per pixel. Their averages are exact in fp16.
-	const renderRect_t split = { 12, 4, 16, 12 };
-	const idVec4 odd( 0.5f, 0.125f, 2.0f, 0.5f );
-	const auto inSplit = [&]( int column, int row ) {
-		return samples > 1 && column >= split.x && column < split.x + split.width && row >= split.y && row < split.y + split.height;
-	};
-	if ( samples > 1 ) {
-		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
-		desc.pRootSignature = fixture.root.Get();
-		const d3d12Bytecode_t & vertex = fixture.passes.Stage( "internal_triangle" ).code;
-		const d3d12Bytecode_t & pixel = fixture.passes.Stage( "internal_clear" ).code;
-		desc.VS = { vertex.data(), vertex.size() };
-		desc.PS = { pixel.data(), pixel.size() };
-		desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-		desc.SampleMask = 1u << 1;
-		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-		desc.RasterizerState.DepthClipEnable = TRUE;
-		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-		desc.NumRenderTargets = 1;
-		desc.RTVFormats[0] = d3d12TargetId_t::HDR_FORMAT;
-		desc.SampleDesc = D3D12_SampleDesc( samples );
-		idComPtr<ID3D12PipelineState> sample1;
-		const std::optional<d3d12UploadSpan_t> parms = fixture.constants.TryAllocate( 256, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
-		if ( !Check( parms.has_value() && gpu.device.Check( gpu.device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &sample1 ) ),
-				"CreateGraphicsPipelineState (sample 1)" ), "the draw of sample 1" ) ) {
-			return;
-		}
-		memcpy( parms->cpu, odd.ToFloatPtr(), sizeof( odd ) );
-		ID3D12GraphicsCommandList4 & list = gpu.List();
-		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = fixture.scene.Rtv( false, true );
-		list.OMSetRenderTargets( 1, &rtv, FALSE, nullptr );
-		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>( SIZE ), static_cast<float>( SIZE ), 0.0f, 1.0f };
-		const D3D12_RECT scissor = { split.x, split.y, split.x + split.width, split.y + split.height };
-		list.RSSetViewports( 1, &view );
-		list.RSSetScissorRects( 1, &scissor );
-		list.SetPipelineState( sample1.Get() );
-		list.IASetPrimitiveTopology( D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-		list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), parms->gpu );
-		list.DrawInstanced( 3, 1, 0, 0 );
-		gpu.graveyard.Bury( std::move( sample1 ) );
-	}
 	const auto read = [&]() {
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu, std::nullopt, true );
+		idD3D12SceneTarget::surface_t & hdrColor = fixture.scene.Color( true );
 		std::vector<idVec4> texels;
-		for ( uint64 texel : ReadTexels<uint64>( gpu, *resolved.resource.Get(), resolved.state ) ) {
+		for ( uint64 texel : ReadTexels<uint64>( gpu, *hdrColor.resource.Get(), hdrColor.state ) ) {
 			texels.push_back( HalfTexel( texel ) );
 		}
 		fixture.Bind();
@@ -10874,10 +10610,7 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 					}
 					return v;
 				};
-				idVec4 want = convert( value( column, row ) );
-				if ( inSplit( column, row ) ) {
-					want = ( want * 3.0f + convert( odd ) ) * 0.25f;
-				}
+				const idVec4 want = convert( value( column, row ) );
 				const idVec4 & got = texels[static_cast<size_t>( row ) * SIZE + column];
 				for ( int c = 0; c < 4; c++ ) {
 					// in the encoded space, where one fp16 step of the encoding is what the round trip may lose
@@ -10890,45 +10623,22 @@ void HdrEncode( idTestGpu & gpu, UINT samples ) {
 				}
 			}
 		}
-		Check( !texels.empty() && worst < 2e-3f && outside == 0, va( "%u sample(s), %s: worst %g (row %d, column %d, channel %d), %d changed outside",
-			samples, what, worst, worstAt / ( SIZE * 4 ), ( worstAt / 4 ) % SIZE, worstAt % 4, outside ) );
+		Check( !texels.empty() && worst < 2e-3f && outside == 0, va( "%s: worst %g (row %d, column %d, channel %d), %d changed outside",
+			what, worst, worstAt / ( SIZE * 4 ), ( worstAt / 4 ) % SIZE, worstAt % 4, outside ) );
 	};
 	// as idD3D12Context::SetHdrSceneGamma does
 	const auto encode = [&]( bool toGamma ) {
-		if ( Check( hdr.Encode( graph, fixture.scene, toGamma, inner, nullptr ), va( "%u sample(s): Encode drew", samples ) ) ) {
+		if ( Check( hdr.Encode( graph, fixture.scene, toGamma, inner, nullptr ), va( "Encode drew" ) ) ) {
 			gpu.barriers.Flush();
 			fixture.scene.SwapHdr();
 		}
 	};
-	// under MSAA the resolve of a scene still in gamma decodes its samples itself, to the decode pass's bits
-	postProcessSettings_t settings;
-	settings.autoExposure = false;
-	settings.bloomQuality = 0;
-	settings.localExposure = false;
-	settings.dither = false;
-	const auto resolve = [&]( bool encoded ) {
-		hdr.Resolve( graph, fixture.scene, settings, inner, 0.25f, hdrExposureStep_t(), nullptr, encoded );
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
-		const std::vector<uint32> texels = fixture.Read( *resolved.resource.Get(), resolved.state );
-		fixture.Bind();
-		return texels;
-	};
 	encode( true );
 	check( read(), true, "encoded" );
-	const std::vector<uint32> fromGamma = ( samples > 1 ) ? resolve( true ) : std::vector<uint32>();
 	encode( false );
 	check( read(), false, "decoded again" );
-	if ( samples > 1 ) {
-		const std::vector<uint32> fromLinear = resolve( false );
-		Check( !fromLinear.empty() && fromGamma == fromLinear, "the resolve of the scene in gamma gives the bytes of the decoded scene's" );
-	}
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
-}
-
-void HdrEncodeAllSamples( idTestGpu & gpu ) {
-	HdrEncode( gpu, 1 );
-	HdrEncode( gpu, 4 );
 }
 
 // The mean EV100 of counts between low and high of their weight, as internal/exposureAdapt.hlsl takes it, for a
@@ -10952,7 +10662,7 @@ void HdrEncodeAllSamples( idTestGpu & gpu ) {
 
 /*
 	The eye adaptation on a scene of 8 x 8 blocks, each a grey at the centre of a histogram bin (EV100 -8 to 8, a
-	quarter EV a bin), drawn with preExposure 2, with and without MSAA:
+	quarter EV a bin), drawn with preExposure 2:
 
 	  histogram   the read-back counts are the CPU's: 32 per 2 x 2 pixels, black and darker than the range none,
 	              brighter in the last bin, only inside the viewport
@@ -10961,12 +10671,12 @@ void HdrEncodeAllSamples( idTestGpu & gpu ) {
 	  exposure    auto 2^( compensation + bias - adapted ) / 1.2, manual the CPU's; the tonemap shows radiance times it
 	  visualize   1 and 2 change the output, without a layer message
 */
-void Exposure( idTestGpu & gpu, UINT samples ) {
+void Exposure( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
 	constexpr int BLOCK = 8;
 	constexpr int BLOCKS = SIZE / BLOCK;
 	constexpr float PRE_EXPOSURE = 2.0f;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -11034,7 +10744,7 @@ void Exposure( idTestGpu & gpu, UINT samples ) {
 		return hdr.LastExposure().value_or( d3d12ExposureReadback_t() );
 	};
 	const auto readOutput = [&]() {
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
 	const auto within = []( double value, double want, double tolerance ) { return std::abs( value - want ) <= tolerance * Max( 1.0, std::abs( want ) ); };
@@ -11063,10 +10773,10 @@ void Exposure( idTestGpu & gpu, UINT samples ) {
 	d3d12ExposureReadback_t read = run( settings, whole, reset );
 	Check( hdr.LastExposure().has_value() && read.exposure.preExposure == PRE_EXPOSURE, "the EyeAdaptation is read back with its preExposure" );
 	const std::array<double, d3d12Exposure::BINS> counts = expectedCounts( whole, 0.0f );
-	Check( wrongBins( read, counts ) == 0, va( "%u sample(s): %d bins differ from the CPU's (the last %u, want %.0f)", samples, wrongBins( read, counts ),
+	Check( wrongBins( read, counts ) == 0, va( "%d bins differ from the CPU's (the last %u, want %.0f)", wrongBins( read, counts ),
 		read.histogram[63], counts[63] ) );
 	const double mean = ExposureMeanRef( counts, 0.0, 1.0 );
-	Check( within( read.exposure.measuredEV100, mean, 1e-3 ), va( "%u sample(s): measured %.4f EV100, the CPU's %.4f", samples, read.exposure.measuredEV100, mean ) );
+	Check( within( read.exposure.measuredEV100, mean, 1e-3 ), va( "measured %.4f EV100, the CPU's %.4f", read.exposure.measuredEV100, mean ) );
 	const float stepped = std::nearbyint( read.exposure.measuredEV100 * d3d12Exposure::TARGET_STEPS ) / d3d12Exposure::TARGET_STEPS;
 	Check( read.exposure.targetEV100 == stepped && read.exposure.adaptedEV100 == stepped, va( "a reset adapts at once to the target in steps: %.5f, want %.5f",
 		read.exposure.adaptedEV100, stepped ) );
@@ -11080,7 +10790,7 @@ void Exposure( idTestGpu & gpu, UINT samples ) {
 			worst = Max( worst, std::abs( static_cast<int>( plain[static_cast<size_t>( row ) * SIZE + column] & 0xFF ) - ToByte( shown ) ) );
 		}
 	}
-	Check( !plain.empty() && worst <= 1, va( "%u sample(s): the tonemap shows radiance times the exposure within %d of 255", samples, worst ) );
+	Check( !plain.empty() && worst <= 1, va( "the tonemap shows radiance times the exposure within %d of 255", worst ) );
 
 	// frames in flight: Poll reads the newest resolve waited for, tagged with its preExposure, never an older one after it
 	const auto resolveFrame = [&]( float framePreExposure ) {
@@ -11146,7 +10856,7 @@ void Exposure( idTestGpu & gpu, UINT samples ) {
 	settings.meteringMask = 0.0f;
 	const renderRect_t inner = { 16, 8, 32, 40 };
 	read = run( settings, inner, reset );
-	Check( wrongBins( read, expectedCounts( inner, 0.0f ) ) == 0, va( "%u sample(s): only the viewport counts", samples ) );
+	Check( wrongBins( read, expectedCounts( inner, 0.0f ) ) == 0, va( "only the viewport counts" ) );
 
 	settings.visualize = 1;
 	static_cast<void>( run( settings, whole, reset ) );
@@ -11157,11 +10867,6 @@ void Exposure( idTestGpu & gpu, UINT samples ) {
 	Check( !overlay.empty() && overlay != plain && !falseColor.empty() && falseColor != plain, "visualize 1 and 2 draw" );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
-}
-
-void ExposureAllSamples( idTestGpu & gpu ) {
-	Exposure( gpu, 1 );
-	Exposure( gpu, 4 );
 }
 
 // The 13-tap downsample of internal/bloomDownsample.hlsl without the Karis weights: ( w + 1 ) / 2 x ( h + 1 ) / 2
@@ -11194,7 +10899,7 @@ void ExposureAllSamples( idTestGpu & gpu ) {
 }
 
 /*
-	The bloom on a 64 x 64 scene (levels 32 x 32 down to 1 x 1), with and without MSAA, through the clamp curve at
+	The bloom on a 64 x 64 scene (levels 32 x 32 down to 1 x 1), through the clamp curve at
 	exposure 4; the blocks are dim, so the first level's Karis weights stay within 0.5 % of even:
 
 	  flat       a flat field stays as it is with the bloom at intensity 1
@@ -11206,9 +10911,9 @@ void ExposureAllSamples( idTestGpu & gpu ) {
 	  viewport   a bright scene outside the viewport does not reach the bloom inside it
 	  off        quality 0 and intensity 0 give the same bytes as no bloom; visualize 3 without levels the frame
 */
-void Bloom( idTestGpu & gpu, UINT samples ) {
+void Bloom( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -11245,7 +10950,7 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
 		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
 		gpu.WaitIdle();
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
 	const auto channel = []( const std::vector<uint32> & texels, int x, int y, int c ) {
@@ -11284,7 +10989,7 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 			worst = Max( worst, std::abs( static_cast<int>( ( flatPlain[i] >> ( c * 8 ) ) & 0xFF ) - static_cast<int>( ( flatBloom[i] >> ( c * 8 ) ) & 0xFF ) ) );
 		}
 	}
-	Check( !flatBloom.empty() && worst <= 2, va( "%u sample(s): a flat field under a full bloom moves by %d of 255", samples, worst ) );
+	Check( !flatBloom.empty() && worst <= 2, va( "a flat field under a full bloom moves by %d of 255", worst ) );
 
 	const D3D12_RECT square = { 24, 24, 40, 40 };
 	postProcessSettings_t alone = base;
@@ -11297,7 +11002,7 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 			asymmetry = Max( asymmetry, std::abs( channel( block, x, y, 0 ) - channel( block, x, SIZE - 1 - y, 0 ) ) );
 		}
 	}
-	Check( !block.empty() && asymmetry <= 1, va( "%u sample(s): the bloom of a centred block is symmetric within %d of 255", samples, asymmetry ) );
+	Check( !block.empty() && asymmetry <= 1, va( "the bloom of a centred block is symmetric within %d of 255", asymmetry ) );
 	Check( !block.empty() && channel( block, 0, 0, 0 ) > 0 && channel( block, 20, 32, 0 ) > channel( block, 10, 32, 0 ), "the bloom spreads beyond the block" );
 	postProcessSettings_t dithered = alone;
 	dithered.dither = true;
@@ -11305,7 +11010,7 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 	const std::vector<uint32> spread = run( dithered, whole, 0.0f, { { square, RADIANCE } } );
 	const double blockEnergy = 16.0 * 16.0 * RADIANCE * EXPOSURE;
 	const double spreadEnergy = spread.empty() ? 0.0 : energy( spread, 0, 0, SIZE, SIZE );
-	Check( std::abs( spreadEnergy / blockEnergy - 1.0 ) <= 0.02, va( "%u sample(s): the bloom keeps %.4f of the block's energy", samples, spreadEnergy / blockEnergy ) );
+	Check( std::abs( spreadEnergy / blockEnergy - 1.0 ) <= 0.02, va( "the bloom keeps %.4f of the block's energy", spreadEnergy / blockEnergy ) );
 
 	postProcessSettings_t last = alone;
 	last.bloomTints.fill( vec3_zero );
@@ -11347,8 +11052,8 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 			leaked = Max( leaked, channel( confined, x, y, 0 ) );
 		}
 	}
-	Check( !confined.empty() && leaked == 0, va( "%u sample(s): the scene outside the viewport stays out of its bloom (%d)",
-		samples, leaked ) );
+	Check( !confined.empty() && leaked == 0, va( "the scene outside the viewport stays out of its bloom (%d)",
+		leaked ) );
 
 	postProcessSettings_t zero = base;
 	zero.bloomIntensity = 0.0f;
@@ -11361,13 +11066,8 @@ void Bloom( idTestGpu & gpu, UINT samples ) {
 	CheckNoLayerErrors( gpu );
 }
 
-void BloomAllSamples( idTestGpu & gpu ) {
-	Bloom( gpu, 1 );
-	Bloom( gpu, 4 );
-}
-
 /*
-	The local exposure on a 64 x 64 scene (one tile), with and without MSAA, through the clamp curve at exposure 1:
+	The local exposure on a 64 x 64 scene (one tile), through the clamp curve at exposure 1:
 
 	  step      a left half of 0.05 and a right half of 0.6, 7 bins apart, under the grid alone: each half keeps its
 	            own base up to the edge, so shadows of contrast 1.5 and highlights of 0.5 give 0.18 ( L / 0.18 )^c
@@ -11376,9 +11076,9 @@ void BloomAllSamples( idTestGpu & gpu ) {
 	  viewport  a bright scene outside the viewport does not reach its grid or blurred luminance
 	  off       all 1, or the local exposure off, give the bytes without it; visualize 4 draws only when it is on
 */
-void LocalExposure( idTestGpu & gpu, UINT samples ) {
+void LocalExposure( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
-	idTestCopies fixture( gpu, samples );
+	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -11414,7 +11114,7 @@ void LocalExposure( idTestGpu & gpu, UINT samples ) {
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
 		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
 		gpu.WaitIdle();
-		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Resolved( gpu.barriers, gpu );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
 	// the largest channel difference from expected( x, y ) over rect; 255 for an empty read
@@ -11451,7 +11151,7 @@ void LocalExposure( idTestGpu & gpu, UINT samples ) {
 	const int shadow = encoded( contrast( 0.05, 1.5 ) );
 	const int highlight = encoded( contrast( 0.6, 0.5 ) );
 	const int stepError = worst( stepped, whole, [&]( int x, int ) { return ( x < SIZE / 2 ) ? shadow : highlight; } );
-	Check( stepError <= 1, va( "%u sample(s): the grid keeps each half's base up to the edge (%d, %d), off by %d", samples, shadow, highlight, stepError ) );
+	Check( stepError <= 1, va( "the grid keeps each half's base up to the edge (%d, %d), off by %d", shadow, highlight, stepError ) );
 
 	postProcessSettings_t flat = base;
 	flat.localBlurredBlend = 1.0f;
@@ -11464,12 +11164,12 @@ void LocalExposure( idTestGpu & gpu, UINT samples ) {
 	}
 	const std::vector<uint32> flattened = run( flat, whole, 0.1f, { squares } );
 	const int flatError = worst( flattened, whole, [&]( int, int ) { return encoded( 0.2 ); } );
-	Check( flatError <= 1, va( "%u sample(s): detail 0 makes the squares the blurred base 0.2, off by %d", samples, flatError ) );
+	Check( flatError <= 1, va( "detail 0 makes the squares the blurred base 0.2, off by %d", flatError ) );
 	postProcessSettings_t sharp = flat;
 	sharp.localDetailStrength = 2.0f;
 	const std::vector<uint32> sharpened = run( sharp, whole, 0.1f, { squares } );
 	const int sharpError = worst( sharpened, whole, [&]( int x, int y ) { return encoded( ( ( x / 2 + y / 2 ) & 1 ) ? 0.05 : 0.8 ); } );
-	Check( sharpError <= 1, va( "%u sample(s): detail 2 puts the squares at 0.05 and 0.8, off by %d", samples, sharpError ) );
+	Check( sharpError <= 1, va( "detail 2 puts the squares at 0.05 and 0.8, off by %d", sharpError ) );
 
 	postProcessSettings_t inside = base;
 	inside.localBlurredBlend = 1.0f;
@@ -11477,7 +11177,7 @@ void LocalExposure( idTestGpu & gpu, UINT samples ) {
 	const renderRect_t inner = { 16, 16, 32, 32 };
 	const std::vector<uint32> confined = run( inside, inner, 4.0f, { { { { 16, 16, 48, 48 } }, 0.05f } } );
 	const int insideError = worst( confined, inner, [&]( int, int ) { return encoded( contrast( 0.05, 0.5 ) ); } );
-	Check( insideError <= 1, va( "%u sample(s): the scene outside the viewport stays out of its local exposure, off by %d", samples, insideError ) );
+	Check( insideError <= 1, va( "the scene outside the viewport stays out of its local exposure, off by %d", insideError ) );
 
 	postProcessSettings_t neutral = base;
 	neutral.localBlurredBlend = 0.6f;
@@ -11494,16 +11194,6 @@ void LocalExposure( idTestGpu & gpu, UINT samples ) {
 	Check( !visualized.empty() && visualized != plain && visualized != stepped, "visualize 4 draws the local exposure" );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
-}
-
-void LocalExposureAllSamples( idTestGpu & gpu ) {
-	LocalExposure( gpu, 1 );
-	LocalExposure( gpu, 4 );
-}
-
-void CombineLutAllSamples( idTestGpu & gpu ) {
-	CombineLut( gpu, 1 );
-	CombineLut( gpu, 4 );
 }
 
 // White balance and grading are skipped at their neutral values; a warm white is made neutral by cooling.
@@ -11678,22 +11368,15 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RasterDepthBias", OnWarp<RasterDepthBias> },
 	{ "Gpu_RasterDepthBias", OnGpu<RasterDepthBias> },
 	{ "Warp_CopyTargets", Test_WarpCopyTargets },
-	{ "Warp_CopyColor", OnWarp<CopyColor1> },
-	{ "Gpu_CopyColor", OnGpu<CopyColor1> },
-	{ "Warp_CopyColorMsaa", OnWarp<CopyColor4> },
-	{ "Gpu_CopyColorMsaa", OnGpu<CopyColor4> },
-	{ "Warp_CopyDepth", OnWarp<CopyDepth1> },
-	{ "Gpu_CopyDepth", OnGpu<CopyDepth1> },
-	{ "Warp_CopyDepthMsaa", OnWarp<CopyDepth4> },
-	{ "Gpu_CopyDepthMsaa", OnGpu<CopyDepth4> },
+	{ "Warp_CopyColor", OnWarp<CopyColorBoxes> },
+	{ "Gpu_CopyColor", OnGpu<CopyColorBoxes> },
+	{ "Warp_CopyDepth", OnWarp<CopyDepthBoxes> },
+	{ "Gpu_CopyDepth", OnGpu<CopyDepthBoxes> },
 	{ "Warp_DeviceLoss", Test_DeviceLoss },
 	{ "Output_BreadcrumbText", Test_BreadcrumbText },
 	{ "Output_GammaIdentity", Test_GammaIdentity },
-	{ "Output_SceneSamples", Test_SceneSamples },
-	{ "Warp_PresentBlit", OnWarp<PresentBlit1> },
-	{ "Gpu_PresentBlit", OnGpu<PresentBlit1> },
-	{ "Warp_PresentBlitMsaa", OnWarp<PresentBlit4> },
-	{ "Gpu_PresentBlitMsaa", OnGpu<PresentBlit4> },
+	{ "Warp_PresentBlit", OnWarp<PresentBlitRamps> },
+	{ "Gpu_PresentBlit", OnGpu<PresentBlitRamps> },
 	{ "Warp_DrawFrameBuffers", OnWarp<DrawFrameBufferPlacements> },
 	{ "Warp_DrawBindless", OnWarp<DrawBindless> },
 	{ "Gpu_DrawBindless", OnGpu<DrawBindless> },
@@ -11711,8 +11394,8 @@ constexpr testCase_t TESTS[] = {
 #endif
 	{ "Warp_HdrScene", OnWarp<HdrScene> },
 	{ "Warp_GBuffer", OnWarp<GBuffer> },
-	{ "Warp_LightTarget", OnWarp<LightTargetAllSamples> },
-	{ "Gpu_LightTarget", OnGpu<LightTargetAllSamples> },
+	{ "Warp_LightTarget", OnWarp<LightTarget> },
+	{ "Gpu_LightTarget", OnGpu<LightTarget> },
 	{ "Warp_MotionVectors", OnWarp<MotionVectors> },
 	{ "GBuffer_JointLayout", Test_JointMotionLayout },
 	{ "GpuScene_Ranges", Test_GpuSceneRanges },
@@ -11733,28 +11416,28 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RtHit", OnGpu<RtHit> },
 	{ "Warp_RtReflection", OnWarp<RtReflection> },
 	{ "Gpu_RtReflection", OnGpu<RtReflection> },
-	{ "Warp_RtIndirect", OnWarp<RtIndirectAllSamples> },
-	{ "Gpu_RtIndirect", OnGpu<RtIndirectAllSamples> },
-	{ "Warp_RtGlossy", OnWarp<RtGlossyAllSamples> },
-	{ "Gpu_RtGlossy", OnGpu<RtGlossyAllSamples> },
-	{ "Warp_RtDraw", OnWarp<RtDrawAllSamples> },
-	{ "Gpu_RtDraw", OnGpu<RtDrawAllSamples> },
-	{ "Warp_RtShadows", OnWarp<RtShadowsAllSamples> },
-	{ "Gpu_RtShadows", OnGpu<RtShadowsAllSamples> },
-	{ "Warp_RtHistory", OnWarp<RtHistoryAllSamples> },
-	{ "Gpu_RtHistory", OnGpu<RtHistoryAllSamples> },
+	{ "Warp_RtIndirect", OnWarp<RtIndirect> },
+	{ "Gpu_RtIndirect", OnGpu<RtIndirect> },
+	{ "Warp_RtGlossy", OnWarp<RtGlossy> },
+	{ "Gpu_RtGlossy", OnGpu<RtGlossy> },
+	{ "Warp_RtDraw", OnWarp<RtDraw> },
+	{ "Gpu_RtDraw", OnGpu<RtDraw> },
+	{ "Warp_RtShadows", OnWarp<RtShadows> },
+	{ "Gpu_RtShadows", OnGpu<RtShadows> },
+	{ "Warp_RtHistory", OnWarp<RtHistory> },
+	{ "Gpu_RtHistory", OnGpu<RtHistory> },
 	{ "Gpu_HdrScene", OnGpu<HdrScene> },
-	{ "Warp_HdrCopies", OnWarp<HdrCopiesAllSamples> },
-	{ "Warp_CombineLut", OnWarp<CombineLutAllSamples> },
-	{ "Warp_HdrEncode", OnWarp<HdrEncodeAllSamples> },
-	{ "Gpu_HdrEncode", OnGpu<HdrEncodeAllSamples> },
-	{ "Warp_Exposure", OnWarp<ExposureAllSamples> },
-	{ "Gpu_Exposure", OnGpu<ExposureAllSamples> },
-	{ "Warp_Bloom", OnWarp<BloomAllSamples> },
-	{ "Gpu_Bloom", OnGpu<BloomAllSamples> },
-	{ "Warp_LocalExposure", OnWarp<LocalExposureAllSamples> },
-	{ "Gpu_LocalExposure", OnGpu<LocalExposureAllSamples> },
-	{ "Gpu_CombineLut", OnGpu<CombineLutAllSamples> },
+	{ "Warp_HdrCopies", OnWarp<HdrCopies> },
+	{ "Warp_CombineLut", OnWarp<CombineLut> },
+	{ "Warp_HdrEncode", OnWarp<HdrEncode> },
+	{ "Gpu_HdrEncode", OnGpu<HdrEncode> },
+	{ "Warp_Exposure", OnWarp<Exposure> },
+	{ "Gpu_Exposure", OnGpu<Exposure> },
+	{ "Warp_Bloom", OnWarp<Bloom> },
+	{ "Gpu_Bloom", OnGpu<Bloom> },
+	{ "Warp_LocalExposure", OnWarp<LocalExposure> },
+	{ "Gpu_LocalExposure", OnGpu<LocalExposure> },
+	{ "Gpu_CombineLut", OnGpu<CombineLut> },
 };
 
 }	// namespace

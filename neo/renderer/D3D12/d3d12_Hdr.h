@@ -7,8 +7,8 @@
 /*
 	The resolve of the HDR scene (R13) into the output, on the render graph:
 
-	  SceneColor (RGBA16F, radiance x preExposure) ──[MSAA: Karis resolve, compute]──┬──────────────────────────┐
-	    ├─[Exposure histogram, compute: 64 bins of EV100, a value per 2 x 2]──────────┘                          │
+	  SceneColor (RGBA16F, radiance x preExposure) ──────────────────────────────────────────────────────────────┐
+	    ├─[Exposure histogram, compute: 64 bins of EV100, a value per 2 x 2]                                     │
 	    │   └─[Eye adaptation, one thread]─→ EyeAdaptation ─[copy]─→ readback: the next frame's preExposure      │
 	    ├─[Bloom downsample: 13 taps, Karis on the first]─→ chain (RGBA16F, mips 1/2 .. 1/64 of the viewport)    │
 	    │   └─ per level, smallest first: [blur X]─→[blur Y, x tint, + the smaller level's sum]─→ Bloom ───────┤
@@ -29,8 +29,7 @@
 
 	The gamma composite: Encode turns a view's rectangle of the scene into its sRGB encoding after the lights
 	and back after the fog, each a raster pass into the scene's other HDR surface, which then becomes the scene:
-	no copy. Under MSAA a pass per pixel converts the pixels whose samples are all equal and sets their stencil to
-	1, then a pass per sample the rest (stencil not 1): the scene's stencil is undefined after it.
+	no copy.
 */
 
 #include "../PostProcessSettings.h"
@@ -115,11 +114,9 @@ public:
 	// After the internal passes: the compute pipelines, the LUT and its sampler, the eye adaptation's buffers.
 	void							CreateDefaults();
 	// The HDR scene inside viewport, drawn with preExposure, into the output, which must both exist; the eye
-	// adaptation moves by step. Executes the graph. encoded (MSAA only): viewport holds the gamma composite, which
-	// the MSAA resolve decodes.
+	// adaptation moves by step. Executes the graph.
 	void							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups,
-										bool encoded = false );
+										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups );
 	// The next resolve's adaptation jumps to its target (a level load, a new output size). The readbacks are
 	// dropped: the gamma-phase blends depend on preExposure, so the frames until the next one are drawn with
 	// the manual exposure, as after Init, and give the same target whatever ran before.
@@ -135,10 +132,9 @@ public:
 	[[nodiscard]] int				LutBuilds() const { return lutBuilds; }
 
 private:
-	// on first use per sample count
-	[[nodiscard]] ID3D12PipelineState *	Tonemap( UINT samples );
-	// uniform (MSAA only): the pass per pixel
-	[[nodiscard]] ID3D12PipelineState *	EncodePipeline( UINT samples, bool uniform );
+	// on first use
+	[[nodiscard]] ID3D12PipelineState *	Tonemap();
+	[[nodiscard]] ID3D12PipelineState *	EncodePipeline();
 	// The bloom chain's passes from input's viewport rect; returns the resource whose mip 0 holds the sum.
 	[[nodiscard]] d3d12GraphResource_t	AddBloom( idD3D12RenderGraph & graph, const postProcessSettings_t & settings, d3d12GraphResource_t input,
 										uint32 inputWidth, uint32 inputHeight, const renderRect_t & rect, uint32 levels );
@@ -153,16 +149,14 @@ private:
 	idD3D12SamplerHeap &			samplers;
 	idD3D12DescriptorPool &			srvPool;
 	d3d12ComputePipeline_t			combineLut;
-	d3d12ComputePipeline_t			msaaResolve;
 	d3d12ComputePipeline_t			exposureHistogram;
 	d3d12ComputePipeline_t			exposureAdapt;
 	d3d12ComputePipeline_t			bloomDownsample;
 	d3d12ComputePipeline_t			bloomBlur;
 	d3d12ComputePipeline_t			localExposureGrid;
 	d3d12ComputePipeline_t			localExposureBlur;
-	std::array<idComPtr<ID3D12PipelineState>, 4>	tonemap;	// by log2 of the sample count
-	std::array<idComPtr<ID3D12PipelineState>, 4>	encode;
-	std::array<idComPtr<ID3D12PipelineState>, 4>	encodeUniform;
+	idComPtr<ID3D12PipelineState>	tonemap;
+	idComPtr<ID3D12PipelineState>	encode;
 	idComPtr<ID3D12Resource>		lut;
 	d3d12ResourceState_t			lutState;
 	d3d12Descriptor_t				lutSrv;

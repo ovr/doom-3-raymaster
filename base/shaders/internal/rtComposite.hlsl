@@ -58,9 +58,9 @@ float3 NrdReflection( Texture2D<float4> denoised, int2 texel ) {
 #endif
 
 float4 PSMain( float4 position : SV_Position ) : SV_Target {
-	RT_SCENE_TEXTURE( float4 ) materialMap = ResourceDescriptorHeap[materialSrv];
+	Texture2D<float4> materialMap = ResourceDescriptorHeap[materialSrv];
 	const int2 pixel = int2( position.xy );
-	const float4 material = RT_SCENE_LOAD( materialMap, pixel );
+	const float4 material = materialMap.Load( int3( pixel, 0 ) );
 	RtView eye;
 	eye.clipToWorld = clipToWorld;
 	eye.eye = origin.xyz;
@@ -72,8 +72,8 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 		return float4( 0.0, 0.0, 0.0, 0.0 );
 	}
 	Texture2D<float4> reflection = ResourceDescriptorHeap[reflectionSrv];
-	RT_SCENE_TEXTURE( float2 ) normalMap = ResourceDescriptorHeap[normalSrv];
-	const float3 normal = DecodeOctahedral( RT_SCENE_LOAD( normalMap, pixel ) );
+	Texture2D<float2> normalMap = ResourceDescriptorHeap[normalSrv];
+	const float3 normal = DecodeOctahedral( normalMap.Load( int3( pixel, 0 ) ) );
 	const float3 view = normalize( RtPositionAt( eye, pixel, depth ) - origin.xyz );
 	const float3 fresnel = RtReflectFresnel( material.rgb, material.a, dot( -view, normal ) );
 #if NRD

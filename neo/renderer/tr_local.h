@@ -918,7 +918,6 @@ extern idCVar r_vidMode;					// video mode number
 extern idCVar r_displayRefresh;				// optional display refresh rate option for vid mode
 extern idCVar r_fullscreen;					// 0 = windowed, 1 = full screen
 extern idCVar r_borderless;					// fullscreen as a borderless window at desktop resolution
-extern idCVar r_multiSamples;				// number of antialiasing samples
 
 extern idCVar r_znear;						// near Z clip plane
 

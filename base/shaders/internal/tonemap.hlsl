@@ -27,7 +27,7 @@
 #include "../include/srgb.hlsli"
 
 cbuffer TonemapParms : register( b1 ) {
-	uint sceneSrv;			// RGBA16F, one sample: the scene or its MSAA resolve
+	uint sceneSrv;			// RGBA16F, the scene
 	uint lutSrv;			// Texture3D 32^3
 	uint lutSampler;		// linear, clamp
 	uint dither;

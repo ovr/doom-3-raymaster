@@ -59,9 +59,9 @@ static const float GLOSS_SPREAD = 0.1;
 
 // The ray of the pixel at texel; a glossy one only with glossyHere, nothing reflected without it.
 float4 Reflect( uint2 texel, bool glossyHere ) {
-	RT_SCENE_TEXTURE( float4 ) materialMap = ResourceDescriptorHeap[materialSrv];
+	Texture2D<float4> materialMap = ResourceDescriptorHeap[materialSrv];
 	const int2 pixel = first + int2( texel );
-	const float4 material = RT_SCENE_LOAD( materialMap, pixel );
+	const float4 material = materialMap.Load( int3( pixel, 0 ) );
 	RtView eye;
 	eye.clipToWorld = clipToWorld;
 	eye.eye = origin.xyz;
@@ -72,9 +72,9 @@ float4 Reflect( uint2 texel, bool glossyHere ) {
 
 	float4 reflected = float4( 0.0, 0.0, 0.0, RT_REFLECT_NONE );
 	if ( depth < 1.0 && RtReflectWeight( roughness, limits.yz ) > 0.0 && any( material.rgb > 0.0 ) && ( glossyHere || roughness < limits.w ) ) {
-		RT_SCENE_TEXTURE( float2 ) normalMap = ResourceDescriptorHeap[normalSrv];
+		Texture2D<float2> normalMap = ResourceDescriptorHeap[normalSrv];
 		const float3 position = RtPositionAt( eye, pixel, depth );
-		const float3 normal = DecodeOctahedral( RT_SCENE_LOAD( normalMap, pixel ) );
+		const float3 normal = DecodeOctahedral( normalMap.Load( int3( pixel, 0 ) ) );
 		const float3 plane = RtDepthNormal( eye, pixel, depth, position );
 		const float eyeDistance = length( position - origin.xyz );
 		const float3 view = ( position - origin.xyz ) / max( eyeDistance, 1e-6 );

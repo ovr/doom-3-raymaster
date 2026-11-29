@@ -71,13 +71,13 @@ Tap TapOf( int2 q, float2 at, float clipW, float3 plane, float3 normal ) {
 }
 
 float4 PSMain( float4 position : SV_Position ) : SV_Target {
-	RT_SCENE_TEXTURE( float4 ) albedoMap = ResourceDescriptorHeap[albedoSrv];
+	Texture2D<float4> albedoMap = ResourceDescriptorHeap[albedoSrv];
 	const int2 pixel = int2( position.xy );
-	const float4 albedo = RT_SCENE_LOAD( albedoMap, pixel );
+	const float4 albedo = albedoMap.Load( int3( pixel, 0 ) );
 	if ( !GBufferDrawn( albedo.a ) ) {
 		return float4( 0.0, 0.0, 0.0, 0.0 );
 	}
-	RT_SCENE_TEXTURE( float2 ) normalMap = ResourceDescriptorHeap[normalSrv];
+	Texture2D<float2> normalMap = ResourceDescriptorHeap[normalSrv];
 
 	RtView view;
 	view.clipToWorld = clipToWorld;
@@ -88,7 +88,7 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	const float2 ndc = ( float2( pixel ) + 0.5 - viewport.xy ) / viewport.zw * 2.0 - 1.0;
 	const float clipW = 1.0 / dot( clipToWorld[3], float4( ndc, depth * 2.0 - 1.0, 1.0 ) );
 	const float3 plane = RtDepthNormal( view, pixel, depth, RtPositionAt( view, pixel, depth ) );
-	const float3 normal = DecodeOctahedral( RT_SCENE_LOAD( normalMap, pixel ) );
+	const float3 normal = DecodeOctahedral( normalMap.Load( int3( pixel, 0 ) ) );
 
 	// a texel is its block's first pixel
 	const float2 at = float2( pixel - first ) / float( stride );

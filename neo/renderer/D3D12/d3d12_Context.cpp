@@ -101,11 +101,7 @@ std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( co
 		return std::unexpected( created.error() );
 	}
 	std::unique_ptr<idD3D12Context> context( new idD3D12Context( std::move( *loaded ), std::move( *created ) ) );
-	const UINT samples = D3D12_SceneSamples( init.multiSamples, context->device.Features().samples );
-	if ( init.multiSamples > 1 && static_cast<int>( samples ) != init.multiSamples ) {
-		common->Printf( "d3d12: r_multiSamples %d is not a sample count the adapter has for RGBA8 + D24S8: %u\n", init.multiSamples, samples );
-	}
-	if ( auto output = context->CreateOutput( static_cast<HWND>( init.nativeWindow ), init.width, init.height, samples ); !output ) {
+	if ( auto output = context->CreateOutput( static_cast<HWND>( init.nativeWindow ), init.width, init.height ); !output ) {
 		return std::unexpected( output.error() );
 	}
 	context->CreateDefaults();
@@ -178,14 +174,13 @@ idD3D12Context::~idD3D12Context() {
 	device.DrainMessages();
 }
 
-// The sample count holds until Shutdown, as the contract says: resizes keep it.
-std::expected<void, idStr> idD3D12Context::CreateOutput( HWND window, int width, int height, UINT samples ) {
+std::expected<void, idStr> idD3D12Context::CreateOutput( HWND window, int width, int height ) {
 	auto created = idD3D12SwapChain::Create( device, queue, rtvPool, window, width, height, FramesInFlight() );
 	if ( !created ) {
 		return std::unexpected( created.error() );
 	}
 	swapChain.emplace( std::move( *created ) );
-	scene.Create( swapChain->Width(), swapChain->Height(), samples );
+	scene.Create( swapChain->Width(), swapChain->Height() );
 	return {};
 }
 
@@ -271,7 +266,7 @@ void idD3D12Context::EndFrame() {
 
 void idD3D12Context::BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back ) {
 	recorder.EndPass();
-	idD3D12SceneTarget::surface_t & source = scene.Resolved( barriers, *this );
+	idD3D12SceneTarget::surface_t & source = scene.Color();
 	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	barriers.Transition( *back.resource.Get(), back.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	passes.PresentBlit( source.srv, rtvPool.Cpu( back.rtv ), scene.Width(), scene.Height() );
@@ -354,7 +349,7 @@ void idD3D12Context::ShowImage( textureHandle_t handle ) {
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	passes.ShowImage( textures.SampledView( handle, texture->kind ), texture->kind, texture->surface.width, texture->surface.height,
-		scene.Rtv( false ), scene.Target( false ), scene.Width(), scene.Height() );
+		scene.Rtv( false ), d3d12TargetId_t::Of( false ), scene.Width(), scene.Height() );
 	recorder.Invalidate();
 }
 
@@ -408,18 +403,12 @@ void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 	if ( !hdrScene ) {
 		return;
 	}
-	// under MSAA the resolve decodes the samples it reads: no pass over every sample of its own
-	const bool encoded = recorder.HdrGamma() && scene.Samples() > 1 && gammaViewport == viewport;
-	if ( encoded ) {
-		recorder.SetHdrGamma( false );
-	} else {
-		SetHdrSceneGamma( false, viewport );
-	}
+	SetHdrSceneGamma( false, viewport );
 	EndHdrScene();
 	if ( device.IsLost() ) {
 		return;
 	}
-	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, ( groups.Depth() > 0 ) ? &groups : nullptr, encoded );
+	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }
@@ -444,24 +433,14 @@ bool idD3D12Context::BeginGBuffer( const renderRect_t & viewport ) {
 	if ( !scene.EnsureGBuffer() ) {
 		return false;
 	}
-	if ( scene.Samples() > 1 ) {
-		passes.CopyDepthSample0( scene, *rect );
-	}
 	scene.ClearGBuffer( barriers, List(), *rect );
-	gbufferRect = *rect;
 	recorder.SetGBuffer( true );
 	return true;
 }
 
 void idD3D12Context::EndGBuffer() {
-	if ( !recorder.GBuffer() ) {
-		return;
-	}
-	recorder.SetGBuffer( false );
-	if ( scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::COPIED && !device.IsLost() ) {
-		recorder.EndPass();
-		rtPasses.CopyGBufferSample0( graph, scene, gbufferRect, ( groups.Depth() > 0 ) ? &groups : nullptr );
-		recorder.Invalidate();
+	if ( recorder.GBuffer() ) {
+		recorder.SetGBuffer( false );
 	}
 }
 
@@ -566,13 +545,13 @@ void idD3D12Context::DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t &
 	recorder.EndPass();
 	std::array<d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> views;
 	for ( size_t i = 0; i < views.size(); i++ ) {
-		idD3D12SceneTarget::surface_t & target = scene.ReadGBuffer( i );
+		idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
 		barriers.Transition( *target.resource.Get(), target.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 		views[i] = target.srv;
 	}
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.GBufferDebug( views, mode, scene.Rtv( false ), scene.Target( false ), viewport );
+	passes.GBufferDebug( views, mode, scene.Rtv( false ), d3d12TargetId_t::Of( false ), viewport );
 	recorder.Invalidate();
 }
 
@@ -601,7 +580,7 @@ void idD3D12Context::ReadOutputPixels( int x, int y, int width, int height, byte
 		readback.Read( *back.resource.Get(), back.state, x, y, width, height, rgb, true );
 		return;
 	}
-	idD3D12SceneTarget::surface_t & source = scene.Resolved( barriers, *this );
+	idD3D12SceneTarget::surface_t & source = scene.Color();
 	readback.Read( *source.resource.Get(), source.state, x, y, width, height, rgb, false );
 }
 
@@ -614,7 +593,7 @@ void idD3D12Context::Resize( int width, int height ) {
 	}
 	WaitIdle();
 	swapChain->Resize( width, height );
-	scene.Create( swapChain->Width(), swapChain->Height(), scene.Samples() );
+	scene.Create( swapChain->Width(), swapChain->Height() );
 	recorder.Invalidate();
 	hdr.ResetExposure();
 	rtHistory.Drop();
@@ -639,7 +618,7 @@ void idD3D12Context::SetGamma( const d3d12GammaRamp_t & ramp ) {
 programHandle_t idD3D12Context::CreateProgram( shaderHandle_t vertex, shaderHandle_t fragment, const char * name, programInfo_t & info ) {
 	const programHandle_t handle = shaders.CreateProgram( vertex, fragment, name, info );
 	if ( handle != programHandle_t::NONE && !device.IsLost() ) {
-		pipelines.Warm( shaders.Program( handle ), scene.Samples() );
+		pipelines.Warm( shaders.Program( handle ) );
 	}
 	return handle;
 }
@@ -688,8 +667,8 @@ void idD3D12Context::PrintInfo() const {
 	if ( swapChain ) {
 		common->Printf( "D3D12 swap chain: %d x %d, %u flip-discard buffers\n", swapChain->Width(), swapChain->Height(), idD3D12SwapChain::BUFFERS );
 	}
-	common->Printf( "D3D12 scene target: %d x %d, RGBA8 + D24S8, %u sample(s), %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
-		scene.Width(), scene.Height(), scene.Samples(), recorder.Srgb() ? "sRGB" : "UNORM", passes.GammaIsIdentity() ? "identity" : "through the LUT",
+	common->Printf( "D3D12 scene target: %d x %d, RGBA8 + D24S8, %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
+		scene.Width(), scene.Height(), recorder.Srgb() ? "sRGB" : "UNORM", passes.GammaIsIdentity() ? "identity" : "through the LUT",
 		static_cast<unsigned long long>( constants.Size() >> 20 ), static_cast<unsigned long long>( staging.Size() >> 20 ) );
 	common->Printf( "D3D12 buffers: %d, FRAME %.1f MB in %s, STATIC %.1f MB in DEFAULT heaps; %.1f MB CPU mirrors\n", buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),

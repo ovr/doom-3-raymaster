@@ -36,9 +36,8 @@ std::expected<void, idStr> idRenderBackendD3D12::Init( const renderBackendInit_t
 	outputHeight = init.height;
 
 	const d3d12Features_t & features = context->device.Features();
-	common->Printf( "d3d12: adapter %s, %llu MB, %s, debug level %d, %u sample(s)\n", features.adapterName.c_str(),
-		static_cast<unsigned long long>( features.dedicatedVideoMemory >> 20 ), features.versionString.c_str(), context->device.DebugLevel(),
-		context->scene.Samples() );
+	common->Printf( "d3d12: adapter %s, %llu MB, %s, debug level %d\n", features.adapterName.c_str(),
+		static_cast<unsigned long long>( features.dedicatedVideoMemory >> 20 ), features.versionString.c_str(), context->device.DebugLevel() );
 	return {};
 }
 

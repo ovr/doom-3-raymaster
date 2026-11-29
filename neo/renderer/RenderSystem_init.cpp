@@ -43,7 +43,6 @@ idCVar r_debugContext( "r_debugContext", "0", CVAR_RENDERER, "read at startup: 1
 idCVar r_debugMaxDraws( "r_debugMaxDraws", "-1", CVAR_RENDERER | CVAR_INTEGER, "draw only the first N draws of every frame, -1 = all" );
 idCVar r_hashDrawStream( "r_hashDrawStream", "0", CVAR_RENDERER | CVAR_BOOL, "print a hash of the draws of every frame, without handle values" );
 idCVar r_testClearPattern( "r_testClearPattern", "0", CVAR_RENDERER | CVAR_BOOL, "end every frame with the clear pattern tools/vdemo/check-pattern.py checks" );
-idCVar r_multiSamples( "r_multiSamples", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "number of antialiasing samples" );
 idCVar r_vidMode( "r_vidMode", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "fullscreen video mode number" );
 idCVar r_displayRefresh( "r_displayRefresh", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_NOCHEAT, "optional display refresh rate option for vid mode", 0.0f, 240.0f );
 idCVar r_fullscreen( "r_fullscreen", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "0 = windowed, 1 = full screen on monitor 1, 2 = full screen on monitor 2, etc" );
@@ -446,7 +445,6 @@ void R_SetNewMode( const bool fullInit ) {
 				init.nativeWindow = Sys_GetNativeWindow();
 				init.width = screenConfig.nativeScreenWidth;
 				init.height = screenConfig.nativeScreenHeight;
-				init.multiSamples = r_multiSamples.GetInteger();
 				const std::expected<void, idStr> started = renderBackend->Init( init );
 				if ( started ) {
 					break;
@@ -474,7 +472,6 @@ safeMode:
 		r_vidMode.SetInteger( 0 );
 		r_fullscreen.SetInteger( 1 );
 		r_displayRefresh.SetInteger( 0 );
-		r_multiSamples.SetInteger( 0 );
 	}
 }
 

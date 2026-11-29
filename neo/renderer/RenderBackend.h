@@ -110,8 +110,8 @@ If you have questions concerning this license or the applicable additional terms
 	R8	Present blocks until the GPU has finished the frame before the one it shows, which may stay in
 		flight (the vertex cache keeps three sets). ReadOutputPixels is legal after EndFrame and before
 		Present and reads the frame just drawn.
-	R9	One device per run: a mode switch or vid_restart calls ResizeOutput, and the device and its
-		sample count stay until Shutdown.
+	R9	One device per run: a mode switch or vid_restart calls ResizeOutput, and the device stays until
+		Shutdown.
 	R10	A pipeline backend opens its pass at the first draw or clear after BeginFrame or after a
 		copy, and closes it at a copy and in EndFrame. SetDefaultState does not close the pass.
 	R11	A slot the program samples and shared code did not bind reads as opaque black, from a 2D
@@ -128,7 +128,7 @@ If you have questions concerning this license or the applicable additional terms
 		SetHdrSceneGamma( true ) turns a view's rectangle of the scene into its sRGB encoding, and the
 		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma);
 		a copy meanwhile is the decoded scene, linear as any, and a ResolveHdrScene of a scene still in
-		gamma decodes it first. SetHdrSceneGamma leaves the stencil undefined.
+		gamma decodes it first.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
 		read back chose (a frame or more late).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
@@ -136,9 +136,8 @@ If you have questions concerning this license or the applicable additional terms
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
-		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size (under
-		MSAA what the scene's sample 0 holds) until the next BeginGBuffer; DrawGBufferDebug shows one target
-		in the output.
+		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
+		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
 	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
 		the backend's persistent copy of the scene and takes its instances for the frame. It applies a full update,
 		or one whose writes follow the update it applied last (same scene, base that sequence), and the same one
@@ -154,7 +153,7 @@ If you have questions concerning this license or the applicable additional terms
 		main view against what the last applied update built and draws what it hits over the output, and
 		nothing while the scene is refused.
 	R16	In the HDR scene's linear phase: BeginTracedLights clears a rectangle of the light target (a second
-		float surface of the scene's size and sample count) to zero and sends the draws until EndTracedLights
+		float surface of the scene's size) to zero and sends the draws until EndTracedLights
 		to both: a program's first colour output to the scene, its second to the light target, each through
 		the draw's one blend; where it keeps the destination's alpha (ONE), the light target's alpha adds.
 		Only programs with both outputs draw there, and nothing clears. The light target holds until the
@@ -253,7 +252,7 @@ public:
 	const renderCaps_t &	Caps() const { return caps; }
 	// True on the thread that created the backend. Every other method asserts it.
 	bool					IsOwnerThread() const { return Sys_GetCurrentThreadID() == ownerThread; }
-	// The window's client area changed (mode switch, vid_restart). Sample count does not change.
+	// The window's client area changed (mode switch, vid_restart).
 	virtual void			ResizeOutput( int width, int height ) = 0;
 	// The size of the last Init or ResizeOutput.
 	int						OutputWidth() const { return outputWidth; }

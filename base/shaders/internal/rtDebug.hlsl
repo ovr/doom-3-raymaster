@@ -6,7 +6,7 @@
 	r_rtDebug (RayTracingSettings.h): a ray per pixel of the main view from the eye through the pixel's centre,
 	from the near plane on, against the GPU scene (include/raytracing.hlsli), drawn over the output after the
 	resolve. Rows count up from the bottom as GL's, so the pixel's clip position is its place in the viewport.
-	PRIMARY compares the hit with the scene's depth (sample 0 under MSAA) at the same pixel.
+	PRIMARY compares the hit with the scene's depth at the same pixel.
 */
 
 #include "../include/raytracing.hlsli"
@@ -34,17 +34,10 @@ float3 ClipToWorld( float4 clip ) {
 	return p.xyz / p.w;
 }
 
-#if MULTISAMPLED
-float SceneDepth( int2 p ) {
-	Texture2DMS<float> depth = ResourceDescriptorHeap[depthSrv];
-	return depth.Load( p, 0 );
-}
-#else
 float SceneDepth( int2 p ) {
 	Texture2D<float> depth = ResourceDescriptorHeap[depthSrv];
 	return depth.Load( int3( p, 0 ) );
 }
-#endif
 
 // A colour per instance that does not depend on the frame.
 float3 InstanceColor( uint id ) {

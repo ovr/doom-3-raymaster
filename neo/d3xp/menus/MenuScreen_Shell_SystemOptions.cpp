@@ -31,7 +31,6 @@ If you have questions concerning this license or the applicable additional terms
 
 const static int NUM_SYSTEM_OPTIONS_OPTIONS = 8;
 
-extern idCVar r_multiSamples;
 extern idCVar r_motionBlur;
 extern idCVar r_swapInterval;
 extern idCVar s_volume_dB;
@@ -94,8 +93,8 @@ static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, b
 UpdateDisabledControls
 
 Controls that cannot apply are shown dimmed, without arrows: the resolution of a borderless window
-(always the desktop's), the tonemap without an HDR scene, the look of a curve other than AgX,
-ray tracing without an HDR scene or on a GPU that cannot trace.
+(always the desktop's), anti-aliasing (no mode yet), the tonemap without an HDR scene, the look of a
+curve other than AgX, ray tracing without an HDR scene or on a GPU that cannot trace.
 ========================
 */
 static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
@@ -105,6 +104,7 @@ static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
 	using fields_t = idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings;
 	const bool hdr = renderSystem->HasHdrScene();
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RESOLUTION, GetWindowMode() == WINDOW_MODE_BORDERLESS );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, true );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_TONEMAP, !hdr );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_COLORLOOK, !hdr || r_hdrTonemap.GetInteger() != TONEMAP_AGX );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RAYTRACING, !renderSystem->HasRayTracing() );
@@ -478,7 +478,6 @@ idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 */
 void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData() {
 	originalMaxFPS = com_maxFPS.GetInteger();
-	originalAntialias = r_multiSamples.GetInteger();
 	originalMotionBlur = r_motionBlur.GetInteger();
 	originalVsync = r_swapInterval.GetInteger();
 	originalBrightness = r_lightScale.GetFloat();
@@ -511,10 +510,8 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadMode
 idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsRestartRequired
 ========================
 */
+// No setting of the screen needs one now; the dialog stays for one that will.
 bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsRestartRequired() const {
-	if ( originalAntialias != r_multiSamples.GetInteger() ) {
-		return true;
-	}
 	return false;
 }
 
@@ -601,12 +598,6 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			static const int numValues = 3;
 			static const int values[numValues] = { 0, 1, 2 };
 			r_swapInterval.SetInteger( AdjustOption( r_swapInterval.GetInteger(), values, numValues, adjustAmount ) );
-			break;
-		}
-		case SYSTEM_FIELD_ANTIALIASING: {
-			static const int numValues = 5;
-			static const int values[numValues] = { 0, 2, 4, 8, 16 };
-			r_multiSamples.SetInteger( AdjustOption( r_multiSamples.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_MOTIONBLUR: {
@@ -709,10 +700,7 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 				return "#str_swf_disabled";
 			}
 		case SYSTEM_FIELD_ANTIALIASING:
-			if ( r_multiSamples.GetInteger() == 0 ) {
-				return "#str_swf_disabled";
-			}
-			return va( "%dx", r_multiSamples.GetInteger() );
+			return "#str_swf_disabled";
 		case SYSTEM_FIELD_MOTIONBLUR:
 			if ( r_motionBlur.GetInteger() == 0 ) {
 				return "#str_swf_disabled";
@@ -749,9 +737,6 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 	if ( originalMaxFPS != com_maxFPS.GetInteger() ) {
-		return true;
-	}
-	if ( originalAntialias != r_multiSamples.GetInteger() ) {
 		return true;
 	}
 	if ( originalMotionBlur != r_motionBlur.GetInteger() ) {

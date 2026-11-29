@@ -1004,7 +1004,7 @@ previous frame's camera and model matrix (and joints) to this one's.
 static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 	const viewDef_t * viewDef = backEnd.viewDef;
 	const idScreenRect & v = viewDef->viewport;
-	// the block holds what BeginGBuffer records: the clear and, under MSAA, the copy of the depth's sample 0
+	// the block holds what BeginGBuffer records: the clear
 	renderLog.OpenMainBlock( MRB_GBUFFER );
 	if ( !renderBackend->BeginGBuffer( { v.x1, v.y1, v.GetWidth(), v.GetHeight() } ) ) {
 		renderBackend->EndGBuffer();
@@ -2805,8 +2805,8 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// so they are properly dimmed down
 	//-------------------------------------------------
 	RB_FogAllLights();
-	// the resolve decodes a scene still in gamma itself (R13), under MSAA without a pass of its own, and so does a
-	// copy for the post-process surfaces, which blend in gamma too: only what draws after this in linear needs it
+	// the resolve decodes a scene still in gamma itself (R13), and so does a copy for the post-process surfaces,
+	// which blend in gamma too: only what draws after this in linear needs it
 	if ( r_motionBlur.GetInteger() > 0 || debugTools ) {
 		RB_SetHdrGamma( false );
 	}

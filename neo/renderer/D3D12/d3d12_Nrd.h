@@ -187,8 +187,8 @@ private:
 	d3d12ComputePipeline_t			reflectPack;
 	d3d12ComputePipeline_t			indirectPack;
 	d3d12ComputePipeline_t			indirectUnpack;
-	std::array<d3d12ComputePipeline_t, 2>	shadowPack;		// by multisampled
-	std::array<idComPtr<ID3D12PipelineState>, 4>	validation;	// by log2 of the output's samples
+	d3d12ComputePipeline_t			shadowPack;
+	idComPtr<ID3D12PipelineState>	validation;		// on first use
 	uint64							bytes = 0;
 	uint32							creations = 0;
 	int								validationEye = -1;		// whose signal left a validation view to draw

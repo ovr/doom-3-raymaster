@@ -414,22 +414,11 @@ void idD3D12Device::ReadFeatures() {
 	features.versionString = va( "Direct3D 12, feature level 12_2, shader model %s, %s runtime, driver %s",
 		ShaderModelText( features.shaderModel ).c_str(), features.runtime.c_str(), VersionText( features.driverVersion ).c_str() );
 
-	for ( size_t i = 0; i < features.samples.size(); i++ ) {
-		bool supported = true;
-		for ( DXGI_FORMAT format : { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_D24_UNORM_S8_UINT } ) {
-			D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels = {};
-			levels.Format = format;
-			levels.SampleCount = 1u << i;
-			supported = supported && Feature( d3d, D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, levels ) && levels.NumQualityLevels > 0;
-		}
-		features.samples[i] = supported;
-	}
 	// WARP (10.0.26100) reports it, but a PSO with DepthBoundsTestEnable passes every depth test there,
 	// even with bounds ( 0, 1 ): the world draws through walls (test RasterDepthOrder).
 	D3D12_FEATURE_DATA_D3D12_OPTIONS2 options2 = {};
 	const bool haveOptions2 = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS2, options2 );
 	features.depthBounds = haveOptions2 && options2.DepthBoundsTestSupported && !features.warp;
-	features.samplePositions = haveOptions2 && options2.ProgrammableSamplePositionsTier >= D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_1;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
 	features.unalignedBlocks = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS8, options8 ) && options8.UnalignedBlockTexturesSupported;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
@@ -472,11 +461,6 @@ void idD3D12Device::FillCaps( renderCaps_t & caps ) const {
 	caps.maxTextureSize = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 	caps.maxAnisotropy = static_cast<float>( D3D12_MAX_MAXANISOTROPY );
 	caps.uniformBufferOffsetAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
-	for ( size_t i = 0; i < features.samples.size(); i++ ) {
-		if ( features.samples[i] ) {
-			caps.maxSamples = 1 << i;
-		}
-	}
 	caps.depthBits = 24;
 	caps.maxDebugGroupDepth = idD3D12DebugGroups::MAX_DEPTH;
 	caps.depthBoundsTest = features.depthBounds;
@@ -601,13 +585,6 @@ void idD3D12Device::PrintInfo() const {
 		static_cast<unsigned long long>( memory.used >> 20 ), static_cast<unsigned long long>( memory.budget >> 20 ) );
 	common->Printf( "D3D12 driver: %s, runtime: %s, shader model %s\n", VersionText( features.driverVersion ).c_str(), features.runtime.c_str(),
 		ShaderModelText( features.shaderModel ).c_str() );
-	idStr samples;
-	for ( size_t i = 0; i < features.samples.size(); i++ ) {
-		if ( features.samples[i] ) {
-			samples += va( " %d", 1 << i );
-		}
-	}
-	common->Printf( "D3D12 MSAA sample counts:%s\n", samples.c_str() );
 	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d\n",
 		features.depthBounds, features.unalignedBlocks, features.gpuUploadHeap, features.dynamicDepthBias, features.anisoPointMip, features.tearing );
 	common->Printf( "D3D12 ray tracing: %s\n", RaytracingTierText( features.raytracingTier ) );

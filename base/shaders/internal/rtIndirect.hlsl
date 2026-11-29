@@ -61,9 +61,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	}
 	RWTexture2D<float4> amount = ResourceDescriptorHeap[amountUav];
 	RWTexture2D<float4> chroma = ResourceDescriptorHeap[chromaUav];
-	RT_SCENE_TEXTURE( float4 ) albedoMap = ResourceDescriptorHeap[albedoSrv];
+	Texture2D<float4> albedoMap = ResourceDescriptorHeap[albedoSrv];
 	const int2 pixel = first + int2( id.xy ) * int( stride );
-	const float drawn = RT_SCENE_LOAD( albedoMap, pixel ).a;
+	const float drawn = albedoMap.Load( int3( pixel, 0 ) ).a;
 
 	float3 radiance = float3( 0.0, 0.0, 0.0 );
 	float3 direction = float3( 0.0, 0.0, 1.0 );

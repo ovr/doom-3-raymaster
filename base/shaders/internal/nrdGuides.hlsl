@@ -56,9 +56,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	RWTexture2D<float> viewZOut = ResourceDescriptorHeap[viewZUav];
 	RWTexture2D<float4> normalRoughnessOut = ResourceDescriptorHeap[normalRoughnessUav];
 	RWTexture2D<float4> motionOut = ResourceDescriptorHeap[motionUav];
-	RT_SCENE_TEXTURE( float4 ) albedoMap = ResourceDescriptorHeap[albedoSrv];
+	Texture2D<float4> albedoMap = ResourceDescriptorHeap[albedoSrv];
 	const int2 pixel = first + int2( id.x, size.y - 1 - id.y ) * int( stride );
-	const float drawn = RT_SCENE_LOAD( albedoMap, pixel ).a;
+	const float drawn = albedoMap.Load( int3( pixel, 0 ) ).a;
 
 	RtView eye;
 	eye.clipToWorld = clipToWorld;
@@ -76,9 +76,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		motionOut[id.xy] = float4( 0.0, 0.0, 0.0, 0.0 );
 		return;
 	}
-	RT_SCENE_TEXTURE( float2 ) normalMap = ResourceDescriptorHeap[normalSrv];
-	RT_SCENE_TEXTURE( float4 ) materialMap = ResourceDescriptorHeap[materialSrv];
-	RT_SCENE_TEXTURE( float2 ) motionMap = ResourceDescriptorHeap[motionSrv];
+	Texture2D<float2> normalMap = ResourceDescriptorHeap[normalSrv];
+	Texture2D<float4> materialMap = ResourceDescriptorHeap[materialSrv];
+	Texture2D<float2> motionMap = ResourceDescriptorHeap[motionSrv];
 	const float3 position = RtPositionAt( eye, pixel, depth );
 	const bool weapon = GBufferWeapon( drawn );
 	// the depth hack: a quarter of the clip z is four times the distance, along the same line
@@ -86,13 +86,13 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	const float w = dot( clipW, float4( position, 1.0 ) ) * scale;
 	const float prevW = dot( prevClipW, float4( position, 1.0 ) );
 
-	const float4 material = RT_SCENE_LOAD( materialMap, pixel );
+	const float4 material = materialMap.Load( int3( pixel, 0 ) );
 	const bool plane = ( flags & 1u ) != 0;
 	const float roughness = plane ? 1.0 : material.a;
 	const bool glossy = !plane && RtReflectWeight( roughness, limits.xy ) > 0.0 && any( material.rgb > 0.0 ) && roughness >= limits.z;
-	const float3 normal = plane ? RtDepthNormal( eye, pixel, depth, position ) : DecodeOctahedral( RT_SCENE_LOAD( normalMap, pixel ) );
+	const float3 normal = plane ? RtDepthNormal( eye, pixel, depth, position ) : DecodeOctahedral( normalMap.Load( int3( pixel, 0 ) ) );
 	// the motion is this frame's position minus the frame before's, in pixels, +y up
-	const float2 motion = RT_SCENE_LOAD( motionMap, pixel );
+	const float2 motion = motionMap.Load( int3( pixel, 0 ) );
 
 	viewZOut[id.xy] = w;
 	if ( ( flags & 2u ) != 0 ) {

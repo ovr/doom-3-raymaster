@@ -95,10 +95,10 @@ struct d3d12JournalEntry_t {
 
 // Every key the game drew with, by the program's journal name ("<vs>|<ps>"), which unlike a handle is the same in
 // every run. The context reads it at Init and writes it after each level load and at Shutdown; CreateProgram warms
-// its keys. It only grows: a key of another sample count waits for the run that has it.
+// its keys. It only grows.
 class idD3D12PipelineJournal {
 public:
-	static constexpr uint32			VERSION = 3;	// bump when the bits of pipelineKey_t change their meaning
+	static constexpr uint32			VERSION = 4;	// bump when the bits of pipelineKey_t change their meaning
 
 	void							Record( std::string_view journalName, const d3d12JournalEntry_t & entry );	// a known one is ignored
 	[[nodiscard]] std::span<const d3d12JournalEntry_t>	EntriesFor( std::string_view journalName ) const;
@@ -130,7 +130,7 @@ struct d3d12PipelineName_t {
 // other.
 class idD3D12PipelineLibrary {
 public:
-	static constexpr uint32			VERSION = 5;	// bump when the root signature or the pipeline stream changes
+	static constexpr uint32			VERSION = 6;	// bump when the root signature, the pipeline stream or the key's bits change
 
 	// nullopt: the adapter keeps no pipeline library. A file of another driver, adapter or VERSION, or a corrupt
 	// one, gives an empty library, whose Write then replaces the file.
@@ -181,8 +181,8 @@ public:
 										idD3D12PipelineJournal * journal, idD3D12PipelineLibrary * library );
 	// nullptr only on a lost device.
 	[[nodiscard]] ID3D12PipelineState *	Get( d3d12Program_t & program, const pipelineKey_t & key );
-	// CreateProgram: the PSOs of the program's journal keys whose target has the scene's sample count.
-	void							Warm( d3d12Program_t & program, UINT samples );
+	// CreateProgram: the PSOs of the program's journal keys.
+	void							Warm( d3d12Program_t & program );
 	[[nodiscard]] idD3D12DepthBiasTable &	Bias() { return bias; }
 	[[nodiscard]] const idD3D12DepthBiasTable &	Bias() const { return bias; }
 	[[nodiscard]] int				CreatedThisFrame() const { return created; }	// by draws
