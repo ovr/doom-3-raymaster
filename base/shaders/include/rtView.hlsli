@@ -6,11 +6,8 @@
 
 /*
 	The main view's depth as a ray traced pass reads it: the point a pixel shows and the plane it lies in. The
-	scene's rows count up from the bottom as GL's. Under MSAA the backend hands the one-sample copies of sample 0.
+	scene's rows count up from the bottom as GL's.
 */
-
-#define RT_SCENE_TEXTURE( type ) Texture2D<type>
-#define RT_SCENE_LOAD( texture, p ) texture.Load( int3( p, 0 ) )
 
 struct RtView {
 	float4	clipToWorld[4];	// rows: GL's clip space to world
@@ -20,8 +17,8 @@ struct RtView {
 };
 
 float RtDepthAt( RtView view, int2 pixel ) {
-	RT_SCENE_TEXTURE( float ) depth = ResourceDescriptorHeap[view.depthSrv];
-	return RT_SCENE_LOAD( depth, pixel );
+	Texture2D<float> depth = ResourceDescriptorHeap[view.depthSrv];
+	return depth.Load( int3( pixel, 0 ) );
 }
 
 float3 RtPositionAt( RtView view, int2 pixel, float depth ) {

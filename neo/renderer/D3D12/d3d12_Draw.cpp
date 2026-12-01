@@ -51,16 +51,9 @@ idD3D12DrawRecorder::idD3D12DrawRecorder( const idD3D12Device & owner, idD3D12Su
 }
 
 void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
-	if ( gbuffer && scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0 ) {
-		// one sample where the depth pass had sample 0: its coverage and its depth, so depth EQUAL holds; what is
-		// pending goes first, under the standard pattern
-		barriers.Flush();
-		D3D12_SAMPLE_POSITION position = D3D12_StandardSample0( scene.Samples() );
-		list.SetSamplePositions( 1, 1, &position );
-	}
-	idD3D12SceneTarget::surface_t & depth = gbuffer ? scene.GBufferDepth() : scene.Depth();
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
-	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = gbuffer ? scene.GBufferDsv() : scene.Dsv();
+	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = scene.Dsv();
 	if ( gbuffer ) {
 		for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
 			idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
@@ -89,12 +82,6 @@ void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
 void idD3D12DrawRecorder::SetGBuffer( bool enable ) {
 	assert( !enable || ( hdr && !lights ) );
 	EndPass();
-	if ( gbuffer && !enable && scene.GBufferLayout() == idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0 ) {
-		idD3D12SceneTarget::surface_t & copy = scene.GBufferDepth();
-		barriers.Transition( *copy.resource.Get(), copy.state, idD3D12SceneTarget::DEPTH_READ_STATE );
-		barriers.Flush();
-		submitter.List().SetSamplePositions( 0, 0, nullptr );	// the standard pattern again
-	}
 	gbuffer = enable;
 }
 
@@ -117,6 +104,7 @@ void idD3D12DrawRecorder::SetHdr( bool enable, float scenePreExposure ) {
 	hdr = enable;
 	hdrGamma = false;
 	lights = false;
+	taaResponsive = false;
 	preExposure = scenePreExposure;
 }
 
@@ -171,7 +159,7 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 	if ( mask != 0 && mask != 0xF ) {
 		idD3D12SceneTarget::surface_t & color = scene.Color( hdr );
 		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.MaskedClear( scene.Rtv( srgb, hdr ), scene.Target( srgb, hdr ), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
+		passes.MaskedClear( scene.Rtv( srgb, hdr ), d3d12TargetId_t::Of( srgb, hdr ), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
 		Invalidate();
 	}
 }
@@ -221,12 +209,16 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	prepared_t prepared;
 	pipelineKey_t key = sharedKey;
 	key.program = program.dense;
-	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer( scene.GBufferSamples() ) : lights ? d3d12TargetId_t::Lights( scene.Samples() )
-		: scene.Target( srgb, hdr ) ).value;
+	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer() : lights ? d3d12TargetId_t::Lights() : d3d12TargetId_t::Of( srgb, hdr ) ).value;
 	if ( ( latch.stateBits & GLS_POLYGON_OFFSET ) != 0 && dc.topology == primitive_t::TRIANGLES ) {
 		key.depthBias = pipelines.Bias().Slot( latch.polyOfsScale, latch.polyOfsBias );
 	}
+	if ( !taaResponsive ) {
+		key.stateBits &= ~GLS_TAA_RESPONSIVE;
+	}
 	prepared.key = D3D12_NormalizeKey( key );
+	prepared.stencilRef = ( prepared.key.stateBits & GLS_TAA_RESPONSIVE ) != 0 ? D3D12_TAA_RESPONSIVE_STENCIL
+		: static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
 	prepared.pso = pipelines.Get( program, prepared.key );
 	if ( prepared.pso == nullptr ) {
 		return std::nullopt;
@@ -253,7 +245,7 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 		const d3d12Texture_t * texture = textures.Find( handle );
 		uint32 sampler = 0;
 		if ( texture != nullptr && texture->kind == kind ) {
-			sampler = texture->samplerSlot;
+			sampler = ( latch.lodBias != 0.0f ) ? samplers.Biased( texture->samplerSlot, latch.lodBias ) : texture->samplerSlot;
 			incomplete |= texture->IncompleteCopy();
 			colorFlags |= texture->surface.linear ? static_cast<uint32>( bit ) : 0u;
 		} else {
@@ -324,7 +316,7 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 		bound.key = prepared.key;
 		stats.psoBinds++;
 	}
-	BindDynamicState( list, latch, dc.topology );
+	BindDynamicState( list, latch, dc.topology, prepared.stencilRef );
 	BindParms( list, reserved, latch, dc, program );
 	BindJoints( list, used.joints );
 	BindResources( list, prepared, program );
@@ -342,7 +334,7 @@ std::array<int, 4> idD3D12DrawRecorder::SceneScissor( const renderLatch_t & latc
 }
 
 // GL's rectangles in GL row order are the scene's; the scissor is cut to the scene, as D3D12 asks.
-void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology ) {
+void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology, uint8 stencilRef ) {
 	if ( bound.topology != topology ) {
 		list.IASetPrimitiveTopology( ( topology == primitive_t::LINES ) ? D3D_PRIMITIVE_TOPOLOGY_LINELIST : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 		bound.topology = topology;
@@ -361,7 +353,6 @@ void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, c
 		list.RSSetScissorRects( 1, &rect );
 		bound.scissor = scissor;
 	}
-	const uint8 stencilRef = static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
 	if ( bound.stencilRef != stencilRef ) {
 		list.OMSetStencilRef( stencilRef );
 		bound.stencilRef = stencilRef;

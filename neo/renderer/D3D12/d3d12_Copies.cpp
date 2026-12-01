@@ -36,11 +36,10 @@ void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int widt
 		idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
 		barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.CopyDecodedScene( sceneColor.srv, scene.Samples(), rtvPool.Cpu( target->rtv ), { x0 - x, y0 - y, x1 - x0, y1 - y0 }, x, y, *gamma );
+		passes.CopyDecodedScene( sceneColor.srv, rtvPool.Cpu( target->rtv ), { x0 - x, y0 - y, x1 - x0, y1 - y0 }, x, y, *gamma );
 		return;
 	}
-	const D3D12_RECT region = { x0, y0, x1, y1 };
-	idD3D12SceneTarget::surface_t & source = scene.Resolved( barriers, submitter, region, hdr );
+	idD3D12SceneTarget::surface_t & source = scene.Color( hdr );
 	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
 	barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_COPY_DEST );
 	barriers.Flush();
@@ -66,7 +65,7 @@ void idD3D12ScreenCopies::Depth( textureHandle_t texture, int x, int y, int widt
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.CopyDepth( depth.srv, scene.Samples(), rtvPool.Cpu( target->rtv ), x, y, width, height );
+	passes.CopyDepth( depth.srv, rtvPool.Cpu( target->rtv ), x, y, width, height );
 }
 
 idD3D12ScreenCopies::stats_t idD3D12ScreenCopies::TakeStats() {

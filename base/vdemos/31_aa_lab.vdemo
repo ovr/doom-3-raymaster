@@ -1,0 +1,42 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 31_aa_lab: three rooms of our own map (tools/rt/make_aalab.py), 36 s. Bars of 1 and 2 units at 0, 15 and 45 degrees,
+# a fence, rods and pipes against a bright wall; a mirror floor of fine ridges under two low lights; glowing strips, dots
+# and fireflies in the dark. A room: a far and a near still stop of 2 s, a pan of 4 degrees in 4 s, a strafe of 11 units
+# a second. A stop starts one tic after a captured one: its frames are all still.
+map rt/aalab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# grates: the four panels, the pit's grate and the strips from afar, then the 45 degree panel and the fence up close
+at 1 setviewpos 512 64 160 90
+at 121 setviewpos 700 380 150 90
+# a pan to the right and down, a strafe to the right
+at 241 setviewpos 512 64 160 92
+move 242 481 yaw=-1 pitch=0.5
+at 481 setviewpos 384 96 160 90
+move 482 721 right=12
+# speculars: low over the ridges toward both highlights, then the fluted column, the pillar and the glossy box
+at 721 setviewpos 1664 40 60 90
+move 721 722 pitch=240
+at 841 setviewpos 1600 300 96 83
+move 841 842 pitch=480
+at 961 setviewpos 1664 40 60 92
+move 961 962 pitch=240
+move 962 1201 yaw=-1
+at 1201 setviewpos 1560 100 64 90
+move 1201 1202 pitch=240
+move 1202 1441 right=12
+# dark: the north wall from afar and up close
+at 1441 setviewpos 3968 48 120 90
+at 1561 setviewpos 4048 400 130 90
+at 1681 setviewpos 3968 48 120 92
+move 1682 1921 yaw=-1 pitch=0.5
+at 1921 setviewpos 3840 200 120 90
+move 1922 2161 right=12
+end 2160
+capture 0 2160 every=6 fps=60

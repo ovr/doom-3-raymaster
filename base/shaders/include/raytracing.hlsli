@@ -288,17 +288,21 @@ RtHit RtTrace( RtHeap heap, RayDesc ray, uint mask, float pixelSpread, uint samp
 			query.CommitNonOpaqueTriangleHit();
 		}
 	}
-	RtHit hit;
+	RtHit hit = (RtHit)0;
 	hit.hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-	hit.t = hit.hit ? start + query.CommittedRayT() : ray.TMax;
-	hit.instanceId = query.CommittedInstanceID();
-	hit.instanceIndex = query.CommittedInstanceIndex();
-	hit.record = query.CommittedInstanceID() + query.CommittedGeometryIndex();
-	hit.primitive = query.CommittedPrimitiveIndex();
-	hit.barycentrics = query.CommittedTriangleBarycentrics();
-	hit.frontFace = query.CommittedTriangleFrontFace();
-	hit.objectToWorld = query.CommittedObjectToWorld3x4();
-	hit.worldToObject = query.CommittedWorldToObject3x4();
+	hit.t = ray.TMax;
+	// the committed hit only once there is one: AMD's query that met no instance (an empty TLAS) reads it at address 0
+	if ( hit.hit ) {
+		hit.t = start + query.CommittedRayT();
+		hit.instanceId = query.CommittedInstanceID();
+		hit.instanceIndex = query.CommittedInstanceIndex();
+		hit.record = query.CommittedInstanceID() + query.CommittedGeometryIndex();
+		hit.primitive = query.CommittedPrimitiveIndex();
+		hit.barycentrics = query.CommittedTriangleBarycentrics();
+		hit.frontFace = query.CommittedTriangleFrontFace();
+		hit.objectToWorld = query.CommittedObjectToWorld3x4();
+		hit.worldToObject = query.CommittedWorldToObject3x4();
+	}
 	return hit;
 }
 
@@ -350,8 +354,9 @@ bool RtNearestOccluder( RtHeap heap, float3 origin, float3 direction, float tMax
 			query.CommitNonOpaqueTriangleHit();
 		}
 	}
-	t = query.CommittedRayT();
-	return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+	const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+	t = hit ? query.CommittedRayT() : tMax;		// as RtTrace: nothing committed is read
+	return hit;
 }
 
 // The ray from a point of a surface to a point of a light's disk, which faces it. side: the surface's plane toward

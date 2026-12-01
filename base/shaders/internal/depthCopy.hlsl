@@ -10,17 +10,9 @@ cbuffer DepthCopyParms : register( b1 ) {
 	int4 origin;		// x, y of the box in the scene
 };
 
-#if MULTISAMPLED
-TEXTURE2D( Texture2DMS<float>, depth, 0 );
-#else
 TEXTURE2D( Texture2D<float>, depth, 0 );
-#endif
 
 float PSMain( float4 position : SV_Position ) : SV_Target {
 	int2 pixel = int2( position.xy ) + origin.xy;
-#if MULTISAMPLED
-	return depth.Load( pixel, 0 );
-#else
 	return depth.Load( int3( pixel, 0 ) );
-#endif
 }

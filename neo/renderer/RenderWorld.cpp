@@ -860,6 +860,8 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 	}
 	// the indirect light's stride by the height before the resolution scale: a scale that moves keeps the grid
 	parms->rayTracing.indirect.stride = R_IndirectStride( windowHeight );
+	parms->windowWidth = windowWidth;
+	parms->windowHeight = windowHeight;
 	if ( !cropped ) {
 		tr.PerformResolutionScaling( windowWidth, windowHeight );
 	}
@@ -869,8 +871,11 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 		windowWidth = ( windowWidth * r_screenFraction.GetInteger() ) / 100;
 		windowHeight = ( windowHeight * r_screenFraction.GetInteger() ) / 100;
 	}
+	// what RB_PostProcess stretches the view to, TAAU's output (R13); a cropped view is not stretched
+	const idScreenRect output = tr.renderCrops[tr.currentRenderCrop];
 	tr.CropRenderSize( windowWidth, windowHeight );
 	tr.GetCroppedViewport( &parms->viewport );
+	parms->outputViewport = cropped ? parms->viewport : output;
 
 	// the scissor bounds may be shrunk in subviews even if
 	// the viewport stays the same

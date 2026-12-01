@@ -29,7 +29,7 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	resource.DepthOrArraySize = 1;
 	resource.MipLevels = desc.mips;
 	resource.Format = desc.format;
-	resource.SampleDesc = D3D12_SampleDesc( desc.samples );
+	resource.SampleDesc.Count = 1;
 	resource.Flags = ( desc.renderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE )
 		| ( desc.unorderedAccess ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE );
 	switch ( desc.kind ) {
@@ -62,10 +62,6 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 	switch ( desc.kind ) {
 		case d3d12PoolDesc_t::kind_t::TEXTURE_2D:
-			if ( desc.samples > 1 ) {
-				view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
-				break;
-			}
 			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 			view.Texture2D.MostDetailedMip = all ? 0 : mip;
 			view.Texture2D.MipLevels = all ? desc.mips : 1;
@@ -118,19 +114,18 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 		case d3d12GraphAccess_t::COPY_SOURCE:	return D3D12_RESOURCE_STATE_COPY_SOURCE;
 		case d3d12GraphAccess_t::COPY_DEST:		return D3D12_RESOURCE_STATE_COPY_DEST;
 		case d3d12GraphAccess_t::DEPTH_READ:	return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		case d3d12GraphAccess_t::DEPTH_WRITE:	return D3D12_RESOURCE_STATE_DEPTH_WRITE;
 		default:								return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 	}
 }
 
 [[nodiscard]] constexpr bool Writes( d3d12GraphAccess_t access ) {
 	return access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::RTV || access == d3d12GraphAccess_t::COPY_DEST
-		|| access == d3d12GraphAccess_t::AS_WRITE || access == d3d12GraphAccess_t::DEPTH_WRITE;
+		|| access == d3d12GraphAccess_t::AS_WRITE;
 }
 
 [[nodiscard]] constexpr bool Reads( d3d12GraphAccess_t access ) {
 	return access == d3d12GraphAccess_t::SRV || access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::COPY_SOURCE
-		|| access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::DEPTH_READ || access == d3d12GraphAccess_t::DEPTH_WRITE;
+		|| access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::DEPTH_READ;
 }
 
 [[nodiscard]] constexpr bool IsStructureAccess( d3d12GraphAccess_t access ) {
@@ -184,7 +179,6 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	assert( desc.mips >= 1 && ( desc.kind != d3d12PoolDesc_t::kind_t::BUFFER || ( desc.mips == 1 && desc.width % 4 == 0 ) ) );
 	assert( !structure || ( desc.mips == 1 && desc.width % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT == 0 ) );
 	assert( !desc.renderTarget || desc.kind == d3d12PoolDesc_t::kind_t::TEXTURE_2D );
-	assert( desc.samples == 1 || ( desc.kind == d3d12PoolDesc_t::kind_t::TEXTURE_2D && desc.mips == 1 && !desc.unorderedAccess ) );
 	auto pooled = std::make_unique<d3d12PooledResource_t>();
 	pooled->desc = desc;
 	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( desc );
@@ -225,7 +219,7 @@ void idD3D12ResourcePool::CreateViews( d3d12PooledResource_t & pooled ) {
 		if ( desc.renderTarget ) {
 			D3D12_RENDER_TARGET_VIEW_DESC view = {};
 			view.Format = desc.format;
-			view.ViewDimension = ( desc.samples > 1 ) ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+			view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 			view.Texture2D.MipSlice = mip;
 			pooled.rtvs.push_back( rtvPool.Allocate() );
 			device.Get().CreateRenderTargetView( &resource, &view, rtvPool.Cpu( pooled.rtvs.back() ) );
@@ -317,11 +311,6 @@ D3D12_CPU_DESCRIPTOR_HANDLE idD3D12GraphContext::Rtv( d3d12GraphResource_t resou
 	return made.imported ? made.import.rtv : graph.rtvPool.Cpu( made.pooled->rtvs[mip] );
 }
 
-D3D12_CPU_DESCRIPTOR_HANDLE idD3D12GraphContext::Dsv( d3d12GraphResource_t resource ) const {
-	CheckUse( resource, { d3d12GraphAccess_t::DEPTH_WRITE } );
-	return graph.resources[resource.index].import.dsv;
-}
-
 uint32 idD3D12GraphContext::Width( d3d12GraphResource_t resource, uint16 mip ) const {
 	const idD3D12RenderGraph::resource_t & made = graph.resources[resource.index];
 	return made.imported ? made.import.width : made.desc.MipWidth( mip );
@@ -369,27 +358,10 @@ void idD3D12GraphContext::Dispatch( const d3d12ComputePipeline_t & pipeline, con
 
 void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
 	const d3d12UploadSpan_t & parms ) {
-	DrawTriangle( pso, Rtv( target, mip ), nullptr, viewport, parms );
-}
-
-void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
-	const d3d12UploadSpan_t & parms, d3d12GraphResource_t depth, uint8 stencilRef ) {
-	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = Dsv( depth );
-	List().OMSetStencilRef( stencilRef );
-	DrawTriangle( pso, Rtv( target, mip ), &dsv, viewport, parms );
-}
-
-void idD3D12GraphContext::ClearStencil( d3d12GraphResource_t depth, uint8 value ) {
-	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = Dsv( depth );
-	graph.barriers.Flush();
-	List().ClearDepthStencilView( dsv, D3D12_CLEAR_FLAG_STENCIL, 1.0f, value, 0, nullptr );
-}
-
-void idD3D12GraphContext::DrawTriangle( ID3D12PipelineState & pso, D3D12_CPU_DESCRIPTOR_HANDLE rtv, const D3D12_CPU_DESCRIPTOR_HANDLE * dsv,
-	const renderRect_t & viewport, const d3d12UploadSpan_t & parms ) {
 	ID3D12GraphicsCommandList4 & list = List();
 	graph.barriers.Flush();
-	list.OMSetRenderTargets( 1, &rtv, FALSE, dsv );
+	const D3D12_CPU_DESCRIPTOR_HANDLE rtv = Rtv( target, mip );
+	list.OMSetRenderTargets( 1, &rtv, FALSE, nullptr );
 	const D3D12_VIEWPORT view = { static_cast<float>( viewport.x ), static_cast<float>( viewport.y ),
 		static_cast<float>( viewport.width ), static_cast<float>( viewport.height ), 0.0f, 1.0f };
 	const D3D12_RECT scissor = { viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height };
@@ -508,7 +480,7 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 		made.lastStructureAccess = use.access;
 		return;
 	}
-	assert( ( use.access != d3d12GraphAccess_t::DEPTH_READ && use.access != d3d12GraphAccess_t::DEPTH_WRITE ) || made.imported );
+	assert( use.access != d3d12GraphAccess_t::DEPTH_READ || made.imported );
 	const D3D12_RESOURCE_STATES after = StateFor( use.access );
 	const bool uav = ( use.access == d3d12GraphAccess_t::UAV );
 	if ( made.imported ) {

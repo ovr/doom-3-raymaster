@@ -9,7 +9,6 @@
 	casters' penumbrae weighted by the luminance each takes (the light target's alpha over its colour's luminance,
 	interaction_rt.hlsl), times d3d12_Nrd.cpp's SIGMA_PENUMBRA.
 	NRD_FP16_MAX where no caster stands, 0 (a surface that faces away) where no traced light reaches.
-	MULTISAMPLED averages the scene's and the light target's samples.
 */
 
 #include "../include/rtShadowRatio.hlsli"
@@ -18,14 +17,14 @@
 cbuffer PackParms : register( b0 ) {
 	int2 first;				// the viewport's first pixel in the scene
 	uint2 size;				// pixels
-	uint sceneSrv;			// RGBA16F, the scene's samples: the traced lights' sum without shadows
-	uint lightsSrv;			// RGBA16F, the light target's samples
-	uint samples;
+	uint sceneSrv;			// RGBA16F, the scene: the traced lights' sum without shadows
+	uint lightsSrv;			// RGBA16F, the light target
 	float penumbraScale;	// the light target's alpha over its luminance to the radius SIGMA blurs over
 	uint penumbraUav;
 	uint translucencyUav;
 	uint unused0;
 	uint unused1;
+	uint unused2;
 };
 
 // World units: a hard shadow, which 0 would make a surface that faces away; the most SIGMA_FrontEnd_PackPenumbra gives.
@@ -41,23 +40,10 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	RWTexture2D<float4> translucencies = ResourceDescriptorHeap[translucencyUav];
 	const int2 texel = int2( id.x, size.y - 1 - id.y );
 	const int2 pixel = first + texel;
-#if MULTISAMPLED
-	Texture2DMS<float4> sceneTarget = ResourceDescriptorHeap[sceneSrv];
-	Texture2DMS<float4> lightTarget = ResourceDescriptorHeap[lightsSrv];
-	float3 sum = float3( 0.0, 0.0, 0.0 );
-	float4 lights = float4( 0.0, 0.0, 0.0, 0.0 );
-	for ( uint i = 0; i < samples; i++ ) {
-		sum += max( sceneTarget.Load( pixel, i ).rgb, 0.0 );
-		lights += max( lightTarget.Load( pixel, i ), 0.0 );
-	}
-	sum /= float( samples );
-	lights /= float( samples );
-#else
 	Texture2D<float4> sceneTarget = ResourceDescriptorHeap[sceneSrv];
 	Texture2D<float4> lightTarget = ResourceDescriptorHeap[lightsSrv];
 	const float3 sum = max( sceneTarget.Load( int3( pixel, 0 ) ).rgb, 0.0 );
 	const float4 lights = max( lightTarget.Load( int3( pixel, 0 ) ), 0.0 );
-#endif
 	const float4 ratio = HalfStored( RtShadowRatio( sum, lights.rgb ) );
 	const float taken = dot( lights.rgb, float3( 0.2126, 0.7152, 0.0722 ) );
 	float penumbra = NRD_FP16_MAX;

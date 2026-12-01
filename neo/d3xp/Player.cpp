@@ -9157,6 +9157,10 @@ void idPlayer::RecordTicView( const ticViewMode_t mode, const idCamera * camera 
 		|| mode == ticViewMode_t::STOP_TIME || prev.mode != mode
 		|| prev.camera != cur.camera || prev.cameraCut != cur.cameraCut
 		|| R_PoseJumped( prev.renderView.vieworg, prev.renderView.viewaxis, cur.renderView.vieworg, cur.renderView.viewaxis, VIEW_SNAP_DIST );
+	// once per snapping tic, however many frames draw it; a second call in the tic counts from the tic before again
+	cur.viewCut = prev.viewCut + ( cur.snap ? 1 : 0 );
+	cur.renderView.viewCut = cur.viewCut;
+	renderView->viewCut = cur.viewCut;
 }
 
 /*

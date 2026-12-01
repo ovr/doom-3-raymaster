@@ -52,6 +52,10 @@ class idD3D12InternalPasses;
 class idD3D12SceneTarget;
 class idD3D12DebugGroups;
 
+// NRD's cameraJitter of rtView_t's (pixels, +y up) for a denoiser of stride pixels a texel: NRD's sample lies at its
+// texel's uv plus it, and its uv counts down, so x turns.
+[[nodiscard]] std::array<float, 2>	D3D12_NrdCameraJitter( const float jitter[2], uint32 stride );
+
 class idD3D12Nrd {
 public:
 									idD3D12Nrd( const idD3D12Device & device, const idD3D12Library & library, idD3D12Graveyard & graveyard,
@@ -187,8 +191,8 @@ private:
 	d3d12ComputePipeline_t			reflectPack;
 	d3d12ComputePipeline_t			indirectPack;
 	d3d12ComputePipeline_t			indirectUnpack;
-	std::array<d3d12ComputePipeline_t, 2>	shadowPack;		// by multisampled
-	std::array<idComPtr<ID3D12PipelineState>, 4>	validation;	// by log2 of the output's samples
+	d3d12ComputePipeline_t			shadowPack;
+	idComPtr<ID3D12PipelineState>	validation;		// on first use
 	uint64							bytes = 0;
 	uint32							creations = 0;
 	int								validationEye = -1;		// whose signal left a validation view to draw

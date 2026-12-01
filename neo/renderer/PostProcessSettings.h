@@ -28,9 +28,20 @@
 	                  viewport's width; the base is scaled around mid grey by localHighlightContrast above it and
 	                  localShadowContrast below, the pixel's detail around the base by localDetailStrength; all 1
 	                  is the identity and costs nothing
+	  anti-aliasing   TAA (the main view of an HDR scene only): its samples move by R_TaaJitter every frame, and the
+	                  resolve's first pass blends them into the history of the frames before, this frame's weight at
+	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples;
+	                  up to taaResponsive where the stencil's responsive mask is set (translucents that move or
+	                  animate), as much as they changed the pixel; 0 = no mask. A view drawn smaller than its output
+	                  (the resolution scale) is brought to the output's size by the same pass (TAAU, R13). Then a
+	                  contrast-adaptive sharpen of taaSharpness (0 none, 1 its strongest lobe) held inside each
+	                  pixel's cross of neighbours; the history stays unsharpened
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
+
+// r_antiAliasing.
+enum class antiAliasing_t : uint8 { NONE, TAA, COUNT };
 
 // x, y, z per channel and w over all three.
 struct colorGrade_t {
@@ -79,6 +90,15 @@ struct postProcessSettings_t {
 	float							localDetailStrength = 1.0f;
 	float							localBlurredBlend = 0.6f;		// 0 the grid alone, 1 the Gaussian alone
 	float							localBlurredKernel = 50.0f;		// percent of the viewport's width, 6 sigma
+	antiAliasing_t					antiAliasing = antiAliasing_t::NONE;
+	uint8							taaSamples = 8;				// the jitter's cycle, Halton(2,3)
+	float							taaCurrentFrameWeight = 0.04f;
+	float							taaFilterSize = 1.0f;		// pixels: 1 the Blackman-Harris of a pixel's width
+	float							taaResponsive = 0.3f;		// this frame's weight inside the responsive mask
+	float							taaSharpness = 0.5f;		// the sharpen after TAA: 0 none, 1 its strongest lobe
+	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue), 2 the mask (green)
+
+	[[nodiscard]] bool				Taa() const { return hdr && antiAliasing == antiAliasing_t::TAA; }
 };
 
 // How the eye adaptation moves at a resolve: by seconds of the main view's time, or at once to the target.
@@ -109,4 +129,46 @@ struct hdrExposure_t {
 // sRGB → linear, the exact curve; above 1 the same formula goes on, so an overbright colour keeps its ratio.
 [[nodiscard]] inline float R_SRGBToLinear( float c ) {
 	return ( c <= 0.04045f ) ? c * ( 1.0f / 12.92f ) : idMath::Pow( ( c + 0.055f ) * ( 1.0f / 1.055f ), 2.4f );
+}
+
+// Halton's radical inverse of index in base, in [0, 1).
+[[nodiscard]] inline float R_Halton( uint32 index, uint32 base ) {
+	float result = 0.0f;
+	float fraction = 1.0f;
+	for ( ; index > 0; index /= base ) {
+		fraction /= static_cast<float>( base );
+		result += fraction * static_cast<float>( index % base );
+	}
+	return result;
+}
+
+// TAA's jitter of the frame at sequence: pixels of GL's window, +y up, each in (-0.5, 0.5). The clip matrices move
+// every point by it, so a pixel's sample lies at its centre minus the jitter. Index 0 of Halton would be a corner.
+[[nodiscard]] inline std::array<float, 2> R_TaaJitter( uint32 sequence, uint32 samples ) {
+	const uint32 index = sequence % Max( samples, 1u ) + 1;
+	return { R_Halton( index, 2 ) - 0.5f, R_Halton( index, 3 ) - 0.5f };
+}
+
+// The jitter in GL's clip space of a viewport of width x height: what a clip matrix's rows 0 and 1 add of row 3.
+[[nodiscard]] inline std::array<float, 2> R_TaaJitterClip( const std::array<float, 2> & pixels, int width, int height ) {
+	return { 2.0f * pixels[0] / static_cast<float>( Max( width, 1 ) ), 2.0f * pixels[1] / static_cast<float>( Max( height, 1 ) ) };
+}
+
+// TAAU's jitter cycle for a view drawn at input and shown at output size: samples times the ratio of the areas (rounded
+// up, at most 64), so an output pixel sees as many samples fall near it as without the upscale.
+[[nodiscard]] inline uint32 R_TaaUpscaleSamples( uint32 samples, int inputWidth, int inputHeight, int outputWidth, int outputHeight ) {
+	const uint64 input = static_cast<uint64>( Max( inputWidth, 1 ) ) * static_cast<uint64>( Max( inputHeight, 1 ) );
+	const uint64 output = static_cast<uint64>( Max( outputWidth, 1 ) ) * static_cast<uint64>( Max( outputHeight, 1 ) );
+	return static_cast<uint32>( Min<uint64>( ( Max( samples, 1u ) * output + input - 1 ) / input, 64 ) );
+}
+
+// TAAU's texture LOD bias: log2 of the scale (the axes' geometric mean), so textures keep the output size's detail.
+// In quarter mips from 0 down to -2: every value is a set of sampler slots.
+[[nodiscard]] inline float R_TaaLodBias( int inputWidth, int inputHeight, int outputWidth, int outputHeight ) {
+	const double input = static_cast<double>( Max( inputWidth, 1 ) ) * static_cast<double>( Max( inputHeight, 1 ) );
+	const double output = static_cast<double>( Max( outputWidth, 1 ) ) * static_cast<double>( Max( outputHeight, 1 ) );
+	// math.h's double functions: <cmath> here would give every renderer file float overloads of the C maths, and their
+	// other rounding changes frames
+	const double quarters = ::round( 2.0 * ::log2( input / output ) );
+	return static_cast<float>( Min( Max( quarters, -8.0 ), 0.0 ) ) * 0.25f;
 }

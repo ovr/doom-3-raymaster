@@ -209,6 +209,7 @@ typedef struct {
 	float				privatePolygonOffset;	// a per-stage polygon offset
 
 	newShaderStage_t	*newStage;			// vertex / fragment program based stage
+	bool				timeVarying;		// R13: it changes on its own, by the time, a sound or a cinematic
 } shaderStage_t;
 
 typedef enum {
@@ -628,6 +629,7 @@ private:
 	void				SortInteractionStages();
 	void				AddImplicitStages( const textureRepeat_t trpDefault = TR_REPEAT );
 	void				CheckForConstantRegisters();
+	void				CheckForTimeVaryingStages();
 	void				SetFastPathImages();
 
 private:

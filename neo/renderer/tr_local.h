@@ -456,6 +456,11 @@ struct viewDef_t {
 	idPlane				clipPlanes[MAX_CLIP_PLANES];		// in world space, the positive side
 												// of the plane is the visible side
 	idScreenRect		viewport;				// in real pixels and proper Y flip
+	int					windowWidth;			// the viewport's size before the resolution scale: TAA's history follows it (R18)
+	int					windowHeight;
+	// the viewport before the resolution scale and r_screenFraction, which RB_PostProcess stretches the view to: TAAU's
+	// output (R13); zero in a view RenderScene did not make
+	idScreenRect		outputViewport;
 	postProcessSettings_t	postProcess;		// R_DefaultPostProcessSettings; the back end reads the main view's
 	rayTracingSettings_t	rayTracing;			// R_DefaultRayTracingSettings; the same
 	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame
@@ -688,9 +693,10 @@ const int MAX_DEBUG_BATCHES	= 64;
 // from the front end state
 // The main view at its last HDR resolve, for the eye adaptation's step (R13).
 struct hdrLastResolve_t {
+	const idRenderWorldLocal *	renderWorld;	// compared, never read
 	int					time;					// renderView.time[0], ms
 	int					viewID;
-	int					width;
+	int					width;					// viewDef_t::windowWidth: a new resolution scale keeps the adaptation
 	int					height;
 	bool				valid;
 };
@@ -706,8 +712,15 @@ struct gbufferLastView_t {
 	int					width;
 	int					height;
 	int					time;					// renderView.time[0], ms
+	int					viewCut;				// renderView.viewCut
 	uint32				epoch;					// rtView_t's
 	uint32				sequence;
+	const idRenderWorldLocal *	renderWorld;	// TAA's rule (R18), compared, never read
+	int					windowWidth;			// viewDef_t's
+	int					windowHeight;
+	uint32				taaEpoch;				// rtView_t's
+	uint32				taaSequence;
+	float				jitter[2];				// rtView_t's, 0 without TAA
 	bool				valid;
 };
 
@@ -722,6 +735,7 @@ struct backEndState_t {
 	bool				hdrPhase;				// BeginHdrScene .. ResolveHdrScene: the colour parms decode from sRGB (R13)
 	bool				hdrGamma;				// in hdrPhase, the gamma composite: they do not
 	bool				gbufferView;			// the view being drawn is the HDR main view and writes the G-buffer (R14)
+	bool				gbufferWritten;			// and its BeginGBuffer took it: rtView_t::gbuffer
 	bool				tracedShadows;			// it is the HDR main view and its lights trace their shadows (R16, R17)
 	bool				tracedHeld;				// they have no volumes and the frame cannot trace: the history's shadows stand (R18)
 	rtShadowLatch_t		shadowLatch;			// of the frame being drawn
@@ -730,6 +744,17 @@ struct backEndState_t {
 	uint32				viewEpoch;				// rtView_t's epoch and sequence of the HDR main view being drawn
 	uint32				viewSequence;
 	uint32				historyEpochs;			// epochs started so far
+	bool				taaFollows;				// by TAA's rule: the same as viewFollows but for the size before the scale, the world
+	uint32				taaEpoch;				// rtView_t's
+	uint32				taaSequence;
+	uint32				taaEpochs;
+	bool				viewJitter;				// RB_SetMVP adds TAA's jitter: the HDR main view, between its history's begin and end
+	bool				taaResponsive;			// its shader passes mark TAA's responsive mask (BeginTaaResponsive)
+	bool				taaResponsiveBegun;		// at the first stage that marks it
+	float				jitter[2];				// rtView_t's, 0 without TAA
+	float				jitterClip[2];			// in clip space (R_TaaJitterClip)
+	renderRect_t		taaOutput;				// what the HDR main view resolves into: its viewport, or under TAAU the larger output
+	const viewDef_t *	upscaledView;			// the view TAAU brought to its output this frame (or eye): RB_PostProcess leaves it
 	hdrLastResolve_t	hdrLastResolve;
 	gbufferLastView_t	gbufferLast[2];
 
@@ -918,7 +943,6 @@ extern idCVar r_vidMode;					// video mode number
 extern idCVar r_displayRefresh;				// optional display refresh rate option for vid mode
 extern idCVar r_fullscreen;					// 0 = windowed, 1 = full screen
 extern idCVar r_borderless;					// fullscreen as a borderless window at desktop resolution
-extern idCVar r_multiSamples;				// number of antialiasing samples
 
 extern idCVar r_znear;						// near Z clip plane
 
@@ -1389,6 +1413,11 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView = fals
 bool RB_ViewDraws( const viewDef_t * viewDef );
 void RB_CopyRender( const void *data );
 void RB_PostProcess( const void *data );
+// rpWindowCoord of the surfaces that read the view's copy in _currentRender: xy scale a window pixel to 0..1 over the
+// viewport, zw are its origin, away from 0 in a scaled or cropped view (the heat haze programs subtract it).
+[[nodiscard]] inline idVec4 RB_WindowCoordParm( const idScreenRect & viewport ) {
+	return idVec4( 1.0f / viewport.GetWidth(), 1.0f / viewport.GetHeight(), viewport.x1, viewport.y1 );
+}
 
 /*
 =============================================================
@@ -1407,6 +1436,7 @@ void RB_AddDebugPolygon( const idVec4 &color, const idWinding &winding, const in
 void RB_ClearDebugPolygons( int time );
 void RB_SnapshotDebugGeometry();
 void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs );
+[[nodiscard]] bool RB_DebugToolsDraw();		// RB_RenderDebugTools draws something over a 3D view this frame
 void RB_ShutdownDebugTools();
 
 // front end, game thread, outside jobs: lines and text drawn in the frame being built

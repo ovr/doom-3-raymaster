@@ -1226,13 +1226,13 @@ public:
 		int originalFullscreen;
 		bool originalBorderless;
 		int originalMaxFPS;
-		int originalAntialias;
 		int originalMotionBlur;
 		int originalVsync;
 		float originalBrightness;
 		int originalTonemap;
 		int originalColorLook;
 		bool originalRayTracing;
+		int originalAntiAliasing;
 		float originalVolume;
 
 		idList<vidMode_t>			modeList;

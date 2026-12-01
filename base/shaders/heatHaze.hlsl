@@ -85,8 +85,10 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float4 bump = ( bumpMap.Sample( bumpSampler, input.texcoord0.xy ) * 2.0 ) - 1.0;
 	const float2 localNormal = bump.wy;
 
-	// the screen texcoord in the 0.0 to 1.0 range
-	float2 screenTexCoord = FragCoord( input.position ).xy * rpWindowCoord.xy;
+	// the screen texcoord in the 0.0 to 1.0 range of the viewport's copy, from its origin zw (away from 0 under the
+	// resolution scale and in a cropped view); keep id's order of the adds: another order fuses another
+	// multiply-add on AMD and changes the frames at scale 1
+	float2 screenTexCoord = ( FragCoord( input.position ).xy - rpWindowCoord.zw ) * rpWindowCoord.xy;
 	screenTexCoord += ( localNormal * input.texcoord1.xy );
 	screenTexCoord = saturate( screenTexCoord );
 

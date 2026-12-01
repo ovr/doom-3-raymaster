@@ -102,6 +102,9 @@ public:
 	// R16, in the linear phase: draws go to the HDR scene and the light target. Ends the pass.
 	void							SetLights( bool enable );
 	[[nodiscard]] bool				Lights() const { return lights; }
+	// R13: the mask bit is cleared, the draws with GLS_TAA_RESPONSIVE set it; without, they draw as without the bit.
+	void							SetTaaResponsive( bool enable ) { taaResponsive = enable; }
+	[[nodiscard]] bool				TaaResponsive() const { return taaResponsive; }
 	// What b4 holds for a draw of a program that traces, asked per such draw: it queues the transitions of what the
 	// rays read in the open list. Without a source, or while it returns nothing valid, such a draw traces nothing.
 	using traceSource_t = std::function<d3d12TraceResources_t()>;
@@ -122,6 +125,7 @@ private:
 		std::array<textureHandle_t, MAX_TEXTURE_SLOTS>	textures = {};	// the sampled ones; NONE reads a fallback
 		uint32						vertexParmBytes = 0;
 		uint32						fragmentParmBytes = 0;
+		uint8						stencilRef = 0;
 		bool						defaultAttribs = false;
 	};
 	struct reserved_t {
@@ -145,7 +149,7 @@ private:
 	void							BeginPass( ID3D12GraphicsCommandList4 & list );	// R10: the first draw or clear after EndPass
 	// The latched scissor cut to the scene: left, top, right, bottom.
 	[[nodiscard]] std::array<int, 4>	SceneScissor( const renderLatch_t & latch ) const;
-	void							BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology );
+	void							BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology, uint8 stencilRef );
 	void							BindParms( ID3D12GraphicsCommandList4 & list, const reserved_t & reserved, const renderLatch_t & latch,
 										const drawCall_t & dc, const d3d12Program_t & program );
 	// Queues the transitions, which Record flushes before it binds anything: the layer takes the state of a root
@@ -178,5 +182,6 @@ private:
 	bool							hdrGamma = false;
 	bool							gbuffer = false;
 	bool							lights = false;
+	bool							taaResponsive = false;
 	float							preExposure = 1.0f;
 };

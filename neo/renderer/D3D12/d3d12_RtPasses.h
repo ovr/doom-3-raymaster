@@ -66,10 +66,6 @@ public:
 	// open list. All zero (nothing valid) while the last build cannot be traced.
 	[[nodiscard]] d3d12TraceResources_t	DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
 
-	// R14 with idD3D12SceneTarget::gbufferLayout_t::COPIED, after the G-buffer's draws: sample 0 of its targets inside
-	// rect into the one-sample copies the passes read (ReadGBuffer), executed.
-	void							CopyGBufferSample0( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const D3D12_RECT & rect,
-										idD3D12DebugGroups * groups );
 	// After the resolve: view's rays over viewport of the output, executed. Nothing while the last build is not
 	// valid or the device is lost.
 	void							Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
@@ -144,11 +140,11 @@ private:
 	// a mean nor a signal.
 	[[nodiscard]] d3d12GraphResource_t	Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
 										rtHistorySlot_t slot, uint32 width, uint32 height, d3d12GraphResource_t signal, bool restart );
-	[[nodiscard]] ID3D12PipelineState *	DebugPipeline( UINT samples );
-	[[nodiscard]] ID3D12PipelineState *	CompositePipeline( UINT samples, bool add, bool nrdOutput );
-	[[nodiscard]] ID3D12PipelineState *	ShadowRatioPipeline( bool multisampled );
-	[[nodiscard]] ID3D12PipelineState *	ShadowApplyPipeline( UINT samples, bool show, bool nrdOutput );
-	[[nodiscard]] ID3D12PipelineState *	UpsamplePipeline( UINT samples, bool add );
+	[[nodiscard]] ID3D12PipelineState *	DebugPipeline();
+	[[nodiscard]] ID3D12PipelineState *	CompositePipeline( bool add, bool nrdOutput );
+	[[nodiscard]] ID3D12PipelineState *	ShadowRatioPipeline();
+	[[nodiscard]] ID3D12PipelineState *	ShadowApplyPipeline( bool show, bool nrdOutput );
+	[[nodiscard]] ID3D12PipelineState *	UpsamplePipeline( bool add );
 	[[nodiscard]] const d3d12ComputePipeline_t *	ComputePipeline( d3d12ComputePipeline_t & pipeline, const char * stage, const wchar_t * name );
 	// Whether the last build can be traced; makes the static buffers and the textures readable when it can.
 	[[nodiscard]] bool				Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
@@ -163,16 +159,15 @@ private:
 	textureHandle_t					noise = textureHandle_t::NONE;
 	// scene id, sequence and the store's state changes at the last MakeTexturesReadable: a draw asks per draw
 	std::optional<std::array<uint64, 3>>	readable;
-	std::array<idComPtr<ID3D12PipelineState>, 4>	debug;		// by log2 of the scene's samples, on first use
-	std::array<idComPtr<ID3D12PipelineState>, 16>	composite;	// by NRD's output, add, then log2 of the samples
+	idComPtr<ID3D12PipelineState>	debug;			// on first use, as all of them
+	std::array<idComPtr<ID3D12PipelineState>, 4>	composite;	// by NRD's output, then add
 	d3d12ComputePipeline_t			reflect;
-	std::array<idComPtr<ID3D12PipelineState>, 2>	shadowRatio;	// by multisampled
-	std::array<idComPtr<ID3D12PipelineState>, 16>	shadowApply;	// by NRD's output, show, then log2 of the samples
+	idComPtr<ID3D12PipelineState>	shadowRatio;
+	std::array<idComPtr<ID3D12PipelineState>, 4>	shadowApply;	// by NRD's output, then show
 	d3d12ComputePipeline_t			guides;
 	d3d12ComputePipeline_t			indirect;
-	d3d12ComputePipeline_t			sample0;
 	d3d12ComputePipeline_t			accumulate;
-	std::array<idComPtr<ID3D12PipelineState>, 8>	upsample;	// by add, then log2 of the samples
+	std::array<idComPtr<ID3D12PipelineState>, 2>	upsample;	// by add
 	uint32							linearSampler = 0;
 	uint32							clampSampler = 0;
 	idD3D12Nrd *					nrd = nullptr;

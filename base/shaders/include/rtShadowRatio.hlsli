@@ -14,7 +14,7 @@
 
 #include "srgb.hlsli"
 
-// sum and taken: the scene's and the light target's colour, at least 0 (under MSAA the means of the samples).
+// sum and taken: the scene's and the light target's colour, at least 0.
 float4 RtShadowRatio( float3 sum, float3 taken ) {
 	// The difference first: all of a light taken is 0 to the bit, and none of it 1. A driver's x / x may be a bit
 	// under 1, which the store into a half float drops to the value below it.

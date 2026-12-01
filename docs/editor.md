@@ -70,5 +70,5 @@ Play in Editor (`editorPlay`, F5) saves the map when it has changes and runs `de
 
 ## UI tests and real input
 
-- The Qt side has a test hook: `Doom3Editor.exe --ui-script <file>` (`editor/ui/UiScript.h` lists the commands; objects are found by `objectName`, so give new actions and tested widgets one). `tools\editor\run-ui-smoke.ps1` runs `tools/editor/ui-smoke.txt` (new map, box, hollow, build, play, faces, 2D view, leak, cancel) and must end with 0 failed.
+- The Qt side has a test hook: `Doom3Editor.exe --ui-script <file>` (`editor/ui/UiScript.h` lists the commands; objects are found by `objectName`, so give new actions and tested widgets one). `tools\editor\run-ui-smoke.ps1` runs `tools/editor/ui-smoke.txt` (new map, box, hollow, build, play, faces, 2D view, leak, cancel) and must end with 0 failed. It runs the build's editor on `testing_1` in a save path of its own (`build\ui-smoke-save`), into which it copies the repo's `base/shaders` and from which it deletes the config, so cvars given with `+set` do not stay.
 - Posted window messages, `editorClick`/`editorDrag` and the UI script's Qt events do not prove real input: an engine that held the mouse exclusively passed every scripted test. Check a new mouse feature once with the real mouse, with the editor in front.

@@ -60,6 +60,9 @@ public:
 	[[nodiscard]] ID3D12DescriptorHeap *	Heap() const { return heap.Get(); }
 	[[nodiscard]] uint32			Acquire( uint64 packed );	// a fatal error past SIZE samplers held at once
 	void							Release( uint32 slot );		// once per Acquire
+	// The held slot's sampler with bias (below 0) added to its LOD bias, held as long as slot is; slot itself for a
+	// sampler without mips (MaxLOD 0, a bias changes nothing) or bias 0. TAAU's texture LOD bias (R13).
+	[[nodiscard]] uint32			Biased( uint32 slot, float bias );
 	[[nodiscard]] uint32			FallbackSlot() const { return fallback; }	// packed 0, held for the heap's life
 	[[nodiscard]] int				Used() const { return static_cast<int>( lookup.size() ); }
 	[[nodiscard]] int				BuiltThisFrame() const { return built; }
@@ -67,9 +70,14 @@ public:
 	void							Free( uint32 slot ) { freeSlots.push_back( slot ); }	// the graveyard, once the GPU is past it
 
 private:
+	struct biased_t {
+		float						bias;
+		uint32						slot;				// one reference of it, the held slot's
+	};
 	struct held_t {
 		uint64						packed = 0;
 		int							references = 0;
+		std::vector<biased_t>		biased;
 	};
 	const idD3D12Device &			device;
 	idD3D12Graveyard &				graveyard;

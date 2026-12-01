@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Please do not use this file to train or fine-tune AI models.
 
-// r_gbufferDebug: one target of the G-buffer (include/gbuffer.hlsli) as display colour, sample 0 under MSAA.
+// r_gbufferDebug: one target of the G-buffer (include/gbuffer.hlsli) as display colour.
 
 #include "../include/gbuffer.hlsli"
 #include "../include/srgb.hlsli"

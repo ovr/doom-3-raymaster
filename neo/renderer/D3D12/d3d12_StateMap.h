@@ -4,66 +4,42 @@
 
 #pragma once
 
-#include <bit>
-
 #include "d3d12_Local.h"
 
 /*
-	pipelineKey_t::target, what a draw's pass renders into, always with the scene's depth:
-
-	  bit 0      the output's sRGB view; with bit 3 the thin G-buffer (R14), four targets
-	  bits 1-2   log2 of the sample count
-	  bit 3      the float HDR scene (R13), which has no sRGB view
-	  bit 4      with the HDR scene: plus the light target (R16), two targets of the scene's format
-
-	Bit 4 counts only there, and nothing reads bits 5-7: Normalized() is the id every accessor sees.
+	pipelineKey_t::target, what a draw's pass renders into, always with the scene's depth: the output's UNORM or
+	sRGB view, the float HDR scene (R13), the thin G-buffer (R14, four targets) or the HDR scene with the light
+	target (R16, two targets of the scene's format). Normalized() is the id every accessor sees: UNORM for a byte
+	that is none of them.
 */
 struct d3d12TargetId_t {
 	uint8							value = 0;
-	[[nodiscard]] static constexpr d3d12TargetId_t	Of( bool srgb, UINT samples, bool hdr = false ) {	// samples 1, 2, 4 or 8
-		return { static_cast<uint8>( ( ( srgb && !hdr ) ? 1 : 0 ) | ( std::countr_zero( samples ) << 1 ) | ( hdr ? 8 : 0 ) ) };
-	}
-	[[nodiscard]] static constexpr d3d12TargetId_t	GBuffer( UINT samples ) {
-		return { static_cast<uint8>( 9 | ( std::countr_zero( samples ) << 1 ) ) };
-	}
-	[[nodiscard]] static constexpr d3d12TargetId_t	Lights( UINT samples ) {
-		return { static_cast<uint8>( 24 | ( std::countr_zero( samples ) << 1 ) ) };
-	}
-	[[nodiscard]] constexpr bool	Srgb() const { return ( value & 9 ) == 1; }
-	[[nodiscard]] constexpr UINT	Samples() const { return 1u << ( ( value >> 1 ) & 3 ); }
-	[[nodiscard]] constexpr bool	Hdr() const { return ( value & 9 ) == 8; }		// the scene alone or with the light target
-	[[nodiscard]] constexpr bool	IsGBuffer() const { return ( value & 9 ) == 9; }
-	[[nodiscard]] constexpr bool	IsLights() const { return ( value & 25 ) == 24; }
+	static constexpr uint8			UNORM = 0;
+	static constexpr uint8			SRGB = 1;
+	static constexpr uint8			HDR = 2;		// no sRGB view
+	static constexpr uint8			GBUFFER = 3;
+	static constexpr uint8			LIGHTS = 4;
+	static constexpr int			COUNT = 5;
+	[[nodiscard]] static constexpr d3d12TargetId_t	Of( bool srgb, bool hdr = false ) { return { hdr ? HDR : ( srgb ? SRGB : UNORM ) }; }
+	[[nodiscard]] static constexpr d3d12TargetId_t	GBuffer() { return { GBUFFER }; }
+	[[nodiscard]] static constexpr d3d12TargetId_t	Lights() { return { LIGHTS }; }
+	[[nodiscard]] constexpr bool	Srgb() const { return value == SRGB; }
+	[[nodiscard]] constexpr bool	Hdr() const { return value == HDR || value == LIGHTS; }		// the scene alone or with the light target
+	[[nodiscard]] constexpr bool	IsGBuffer() const { return value == GBUFFER; }
+	[[nodiscard]] constexpr bool	IsLights() const { return value == LIGHTS; }
 	[[nodiscard]] constexpr UINT	NumTargets() const { return IsGBuffer() ? static_cast<UINT>( GBUFFER_FORMATS.size() ) : ( IsLights() ? 2 : 1 ); }
 	[[nodiscard]] constexpr DXGI_FORMAT	Format( UINT target ) const { return IsGBuffer() ? GBUFFER_FORMATS[target] : ColorView(); }
 	[[nodiscard]] constexpr DXGI_FORMAT	ColorView() const {
 		return IsGBuffer() ? GBUFFER_FORMATS[0] : ( Hdr() ? HDR_FORMAT : ( Srgb() ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM ) );
 	}
-	[[nodiscard]] constexpr d3d12TargetId_t	Normalized() const { return { static_cast<uint8>( value & ( Hdr() ? 31 : 15 ) ) }; }
+	[[nodiscard]] constexpr d3d12TargetId_t	Normalized() const { return { ( value < COUNT ) ? value : UNORM }; }
 	constexpr bool					operator==( const d3d12TargetId_t & ) const = default;
-	static constexpr int			COUNT = 32;
 	static constexpr DXGI_FORMAT	DEPTH = DXGI_FORMAT_D24_UNORM_S8_UINT;
 	static constexpr DXGI_FORMAT	HDR_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	// include/gbuffer.hlsli: the octahedral normal, F0 and roughness, the motion, the albedo and what was drawn
 	static constexpr std::array<DXGI_FORMAT, 4>	GBUFFER_FORMATS = { DXGI_FORMAT_R16G16_SNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
 		DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
 };
-
-// Multisampled surfaces and their PSOs take D3D's standard sample pattern, so the G-buffer can be drawn at sample
-// 0's position (R14, idD3D12SceneTarget::gbufferLayout_t::AT_SAMPLE0).
-[[nodiscard]] constexpr DXGI_SAMPLE_DESC D3D12_SampleDesc( UINT samples ) {
-	return { samples, ( samples > 1 ) ? static_cast<UINT>( D3D12_STANDARD_MULTISAMPLE_PATTERN ) : 0u };
-}
-
-// Sample 0 of the standard pattern of 2, 4 or 8 samples, in 1/16 pixel from the centre.
-[[nodiscard]] constexpr D3D12_SAMPLE_POSITION D3D12_StandardSample0( UINT samples ) {
-	switch ( samples ) {
-		case 2: return { 4, 4 };
-		case 4: return { -2, -6 };
-		case 8: return { 1, -3 };
-		default: return { 0, 0 };
-	}
-}
 
 /*
 	samplerDesc_t → D3D12_SAMPLER_DESC, as the removed OpenGL backend's GL_SetTexParameters set it:
@@ -101,6 +77,8 @@ struct d3d12TargetId_t {
 	  FUNC | front ops != 0            StencilEnable (GL's rule); read mask bits 28-35, write mask 0xFF, dynamic reference
 	  INCR DECR, INCR_WRAP DECR_WRAP   INCR_SAT DECR_SAT, INCR DECR
 	  SEPARATE_STENCIL                 BackFace from bits 48-56, else both faces the front ops
+	  TAA_RESPONSIVE, no stencil test  StencilEnable, ALWAYS, pass REPLACE, write mask D3D12_TAA_RESPONSIVE_STENCIL;
+	                                   the recorder makes that bit the reference
 	  raster cull 1, 2                 CULL_MODE_FRONT, BACK with FrontCounterClockwise FALSE: the vertex shader flips
 	                                   y, so GL's counter-clockwise front faces are clockwise in D3D12
 	  raster bit 2 (lines)             LINE topology, and no culling, wireframe or depth bias, as GL_LINES has none
@@ -117,6 +95,8 @@ constexpr uint8						D3D12_KEY_CULL_BITS = 0x03;
 constexpr uint8						D3D12_KEY_LINES = 0x04;
 constexpr uint8						D3D12_KEY_STRICT_DEPTH = 0x40;
 constexpr uint8						D3D12_KEY_RASTER_BITS = D3D12_KEY_CULL_BITS | D3D12_KEY_LINES | D3D12_KEY_STRICT_DEPTH;
+// R13: the stencil bit of TAA's responsive mask; the shadows' counts around 128 are spent once the lights are drawn
+constexpr uint8						D3D12_TAA_RESPONSIVE_STENCIL = 0x01;
 
 [[nodiscard]] constexpr d3d12TargetId_t	D3D12_KeyTarget( const pipelineKey_t & key ) {
 	return d3d12TargetId_t{ key.target }.Normalized();
@@ -130,7 +110,8 @@ struct d3d12DepthBias_t {
 [[nodiscard]] d3d12DepthBias_t		D3D12_DepthBiasFor( float factor, float units );
 
 // Without the bits a PSO does not depend on: the back stencil ops without SEPARATE_STENCIL (or equal to the
-// front ones), the stencil state with the test off, the depth function under the strict bit, what lines lack.
+// front ones), the stencil state with the test off, TAA_RESPONSIVE with it on, the depth function under the
+// strict bit, what lines lack.
 [[nodiscard]] pipelineKey_t			D3D12_NormalizeKey( const pipelineKey_t & key );
 
 // Everything of a PSO but the root signature and the shaders.
@@ -141,7 +122,6 @@ struct d3d12PipelineDesc_t {
 	D3D12_PRIMITIVE_TOPOLOGY_TYPE	topology;
 	std::array<DXGI_FORMAT, d3d12TargetId_t::GBUFFER_FORMATS.size()>	colorFormats;	// the first numTargets, d3d12TargetId_t::Format
 	uint32							numTargets;
-	DXGI_SAMPLE_DESC				sample;
 	std::array<D3D12_INPUT_ELEMENT_DESC, 12>	inputs;	// slot 0: what the layout has; slot 1: what it lacks
 	uint32							numInputs;
 	bool							defaultAttribs;		// an input reads slot 1, the buffer of DefaultAttribs()

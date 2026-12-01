@@ -36,9 +36,8 @@ std::expected<void, idStr> idRenderBackendD3D12::Init( const renderBackendInit_t
 	outputHeight = init.height;
 
 	const d3d12Features_t & features = context->device.Features();
-	common->Printf( "d3d12: adapter %s, %llu MB, %s, debug level %d, %u sample(s)\n", features.adapterName.c_str(),
-		static_cast<unsigned long long>( features.dedicatedVideoMemory >> 20 ), features.versionString.c_str(), context->device.DebugLevel(),
-		context->scene.Samples() );
+	common->Printf( "d3d12: adapter %s, %llu MB, %s, debug level %d\n", features.adapterName.c_str(),
+		static_cast<unsigned long long>( features.dedicatedVideoMemory >> 20 ), features.versionString.c_str(), context->device.DebugLevel() );
 	return {};
 }
 
@@ -174,8 +173,9 @@ void idRenderBackendD3D12::BeginHdrScene( const postProcessSettings_t & settings
 	context->BeginHdrScene( settings );
 }
 
-void idRenderBackendD3D12::ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step ) {
-	context->ResolveHdrScene( settings, viewport, step );
+bool idRenderBackendD3D12::ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+	const renderRect_t & output, const hdrExposureStep_t & step ) {
+	return context->ResolveHdrScene( settings, view, viewport, output, step );
 }
 
 void idRenderBackendD3D12::EndHdrScene() {
@@ -184,6 +184,10 @@ void idRenderBackendD3D12::EndHdrScene() {
 
 void idRenderBackendD3D12::SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) {
 	context->SetHdrSceneGamma( encoded, viewport );
+}
+
+void idRenderBackendD3D12::BeginTaaResponsive( const renderRect_t & viewport ) {
+	context->BeginTaaResponsive( viewport );
 }
 
 bool idRenderBackendD3D12::BeginGBuffer( const renderRect_t & viewport ) {

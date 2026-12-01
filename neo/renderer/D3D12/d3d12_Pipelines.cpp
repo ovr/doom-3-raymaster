@@ -165,10 +165,6 @@ static_assert( sizeof( d3d12LibraryHeader_t ) == 32 && sizeof( d3d12PipelineName
 	return entry;
 }
 
-[[nodiscard]] UINT TargetSamples( const pipelineKey_t & key ) {
-	return D3D12_KeyTarget( key ).Samples();
-}
-
 // The container's digest of the whole blob (bytes 4-19, the hash dxil.dll signs); zeros for no stage.
 [[nodiscard]] std::array<byte, 16> DxbcChecksum( const d3d12Bytecode_t & code ) {
 	std::array<byte, 16> checksum = {};
@@ -526,15 +522,11 @@ ID3D12PipelineState * idD3D12PipelineFactory::Get( d3d12Program_t & program, con
 	return program.pipelines.back().pso.Get();
 }
 
-// The sample count of a target is fixed at Init, so a key of another one can never be drawn with in this run.
-void idD3D12PipelineFactory::Warm( d3d12Program_t & program, UINT samples ) {
+void idD3D12PipelineFactory::Warm( d3d12Program_t & program ) {
 	if ( journal == nullptr ) {
 		return;
 	}
 	for ( const d3d12JournalEntry_t & entry : journal->EntriesFor( View( program.journalName ) ) ) {
-		if ( TargetSamples( entry.key ) != samples ) {
-			continue;
-		}
 		pipelineKey_t key = entry.key;
 		key.program = program.dense;
 		key.depthBias = bias.SlotOf( entry.bias );
@@ -590,7 +582,7 @@ idComPtr<ID3D12PipelineState> idD3D12PipelineFactory::Make( const d3d12Program_t
 		stream.targets.value.RTFormats[i] = desc.colorFormats[i];
 	}
 	stream.depthFormat.value = d3d12TargetId_t::DEPTH;
-	stream.sample.value = desc.sample;
+	stream.sample.value = { 1, 0 };
 	const D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = { sizeof( stream ), &stream };
 
 	d3d12PipelineName_t name;

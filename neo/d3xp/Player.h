@@ -779,6 +779,7 @@ private:
 		ticViewMode_t		mode = ticViewMode_t::FIRST_PERSON;
 		int					camera = 0;					// spawn id of the camera entity, 0 = none
 		int					cameraCut = 0;
+		int					viewCut = 0;				// the snaps so far: renderView_t::viewCut
 		int					framenum = -1;
 		bool				snap = true;				// can't be reached from the tic before: draw it as it is
 		bool				valid = false;

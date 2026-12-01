@@ -43,8 +43,8 @@ enum class rtDenoiser_t : uint8 {
 // The main view as its rays need it: GL's clip space of shared code, the eye, the angle of a pixel; and its
 // place in the eye's history (R18), which a pass reads only from the frame before of the same epoch.
 struct rtView_t {
-	float				clipToWorld[4][4] = {};	// rows of the inverse of the view's MVP
-	float				worldToClip[4][4] = {};	// rows of the MVP
+	float				clipToWorld[4][4] = {};	// rows of the inverse of the view's MVP with the jitter: a pixel's centre to its point
+	float				worldToClip[4][4] = {};	// rows of the MVP, without the jitter, as the motion has it
 	float				prevWorldToClip[4][4] = {};	// of the frame before; this frame's when there is none
 	// GL's model view of the world and projection, columns one after the other (glLoadMatrixf's order)
 	float				worldToView[16] = {};
@@ -56,9 +56,16 @@ struct rtView_t {
 	float				pixelSpread = 0.0f;		// radians per pixel of the viewport's height: the texture level of a hit
 	uint32				epoch = 0;				// changes when the history starts again: a new view, size, a gap, time going back
 	uint32				sequence = 0;			// frames of the epoch before this one
+	// TAA's own epoch and sequence: the same rule, but by the size before the resolution scale and the world (R18)
+	uint32				taaEpoch = 0;
+	uint32				taaSequence = 0;
+	// TAA's jitter (R_TaaJitter), pixels +y up: clipToWorld has it, the other matrices not; 0 without TAA
+	float				jitter[2] = {};
+	float				prevJitter[2] = {};		// of the frame before of TAA's epoch; this frame's when there is none
 	int					eye = 0;				// 0, or 1 for the second eye of a stereo pair
 	bool				store = true;			// false: a screenshot reads the history and leaves it as it is
 	bool				held = false;			// nothing of the frame could be traced: what the history holds of it stands
+	bool				gbuffer = false;		// the G-buffer holds this frame's main view (BeginGBuffer can refuse)
 };
 
 // REBLUR's optional passes, for the glossy reflections and the indirect light (SIGMA keeps its own stabilization).

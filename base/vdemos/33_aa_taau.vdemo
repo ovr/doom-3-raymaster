@@ -1,0 +1,8 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 33_aa_taau: the 31_aa_lab tour at half the resolution in both axes, 640x360 upscaled to the window by TAA
+include 31_aa_lab
+set rs_enable 3
+set rs_forceFractionX 0.5
+set rs_forceFractionY 0.5

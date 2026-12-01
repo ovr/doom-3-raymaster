@@ -110,8 +110,8 @@ If you have questions concerning this license or the applicable additional terms
 	R8	Present blocks until the GPU has finished the frame before the one it shows, which may stay in
 		flight (the vertex cache keeps three sets). ReadOutputPixels is legal after EndFrame and before
 		Present and reads the frame just drawn.
-	R9	One device per run: a mode switch or vid_restart calls ResizeOutput, and the device and its
-		sample count stay until Shutdown.
+	R9	One device per run: a mode switch or vid_restart calls ResizeOutput, and the device stays until
+		Shutdown.
 	R10	A pipeline backend opens its pass at the first draw or clear after BeginFrame or after a
 		copy, and closes it at a copy and in EndFrame. SetDefaultState does not close the pass.
 	R11	A slot the program samples and shared code did not bind reads as opaque black, from a 2D
@@ -128,17 +128,41 @@ If you have questions concerning this license or the applicable additional terms
 		SetHdrSceneGamma( true ) turns a view's rectangle of the scene into its sRGB encoding, and the
 		draws until SetHdrSceneGamma( false ) blend there in gamma without decoding (backEnd.hdrGamma);
 		a copy meanwhile is the decoded scene, linear as any, and a ResolveHdrScene of a scene still in
-		gamma decodes it first. SetHdrSceneGamma leaves the stencil undefined.
+		gamma decodes it first.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
-		read back chose (a frame or more late).
+		read back chose (a frame or more late). With settings.Taa() it anti-aliases first: shared code
+		drew the view with the jitter of rtView_t::jitter (R14), and the resolve blends the scene into
+		its eye's TAA history (R18), found through the G-buffer's motion where rtView_t::gbuffer says
+		it holds the frame, else through the camera; the tonemap reads that blend, sharpened by
+		settings.taaSharpness (0 none) inside each pixel's range of itself and its four neighbours. The
+		history keeps the blend unsharpened.
+		TAAU: given an output rectangle larger than the viewport, TAA reconstructs the view at the output's
+		size from its jittered samples (the jitter stays in the viewport's pixels), keeps the history at that
+		size, and the rest of the resolve works there: the tonemapped frame fills the output's rectangle, and
+		ResolveHdrScene says so, so shared code does not stretch it. Shared code asks for it where a main view
+		under TAA is drawn smaller than the rectangle it would be stretched to (the resolution scale), with
+		no debug view drawn over it, and draws the view with TextureLodBias of the scale. The history then
+		keeps its accumulated sample weight: a frame counts as much as its samples cover the pixel, against
+		the weight so far (held to what the current frame's weight implies), so a pixel every frame covers
+		whole blends at that weight and a sample that rarely lands on a thin feature counts in full; a still
+		thin feature that a frame's samples missed keeps its history for a few frames. A native view blends
+		as before.
+		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
+		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
+		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the
+		mask is set, a resolve with settings.taaResponsive above 0 takes up to that much of the frame, within a
+		box up to half as wide, as much as the pixel changed from the kept scene (all of it when a gamma switch
+		after BeginTaaResponsive overwrote what was kept).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
 		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
-		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size (under
-		MSAA what the scene's sample 0 holds) until the next BeginGBuffer; DrawGBufferDebug shows one target
-		in the output.
+		Under TAA every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
+		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
+		surface under a still camera still has no motion to the bit.
+		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
+		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
 	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
 		the backend's persistent copy of the scene and takes its instances for the frame. It applies a full update,
 		or one whose writes follow the update it applied last (same scene, base that sequence), and the same one
@@ -154,7 +178,7 @@ If you have questions concerning this license or the applicable additional terms
 		main view against what the last applied update built and draws what it hits over the output, and
 		nothing while the scene is refused.
 	R16	In the HDR scene's linear phase: BeginTracedLights clears a rectangle of the light target (a second
-		float surface of the scene's size and sample count) to zero and sends the draws until EndTracedLights
+		float surface of the scene's size) to zero and sends the draws until EndTracedLights
 		to both: a program's first colour output to the scene, its second to the light target, each through
 		the draw's one blend; where it keeps the destination's alpha (ONE), the light target's alpha adds.
 		Only programs with both outputs draw there, and nothing clears. The light target holds until the
@@ -176,9 +200,13 @@ If you have questions concerning this license or the applicable additional terms
 		(rtDenoiser_t::NRD, with caps.nrd), or with settings.reference the plain mean of its rays while the
 		eye stands still (it starts again when the eye moves). It reads only what the frame before of the
 		same rtView_t::epoch stored (sequence - 1): shared code starts an epoch for a new view, viewport
-		size, a frame without the view, or a time that went back, and the backend drops everything at
-		ResizeOutput and EndLevelLoad. With rtView_t::store false (a screenshot) the pass reads the history
-		and leaves it as it is: the frame after is the one without the screenshot. NRD finds what it reads
+		size, a frame without the view, a time that went back or a cut (renderView_t::viewCut), and the
+		backend drops everything at ResizeOutput and EndLevelLoad.
+		With rtView_t::store false (a screenshot) the pass reads the history
+		and leaves it as it is: the frame after is the one without the screenshot. TAA's history goes by
+		rtView_t::taaEpoch, by the same rule but for the size before the resolution scale (a new scale
+		keeps it and resamples it; under TAAU it holds the output's size, which the scale does not move)
+		and the same render world; its sequence picks the jitter. NRD finds what it reads
 		through the G-buffer's motion, so it needs the G-buffer of its frame. With rtView_t::held the frame
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'
 		resolve lights the pixel whole and the other passes add nothing. Without a filter
@@ -253,7 +281,7 @@ public:
 	const renderCaps_t &	Caps() const { return caps; }
 	// True on the thread that created the backend. Every other method asserts it.
 	bool					IsOwnerThread() const { return Sys_GetCurrentThreadID() == ownerThread; }
-	// The window's client area changed (mode switch, vid_restart). Sample count does not change.
+	// The window's client area changed (mode switch, vid_restart).
 	virtual void			ResizeOutput( int width, int height ) = 0;
 	// The size of the last Init or ResizeOutput.
 	int						OutputWidth() const { return outputWidth; }
@@ -287,10 +315,13 @@ public:
 	void					EndDrawStream() { drawStream.EndFrame(); }
 	// R13, in a frame, with caps.hdrScene: the main view's settings. Each ends the pass of a pipeline backend.
 	virtual void			BeginHdrScene( const postProcessSettings_t & settings ) {}
-	virtual void			ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport,
-								const hdrExposureStep_t & step ) {}
+	// True when TAA brought the view to output, a larger rectangle than viewport (TAAU); else the frame lies in viewport.
+	virtual bool			ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+								const renderRect_t & output, const hdrExposureStep_t & step ) { return false; }
 	virtual void			EndHdrScene() {}
 	virtual void			SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) {}
+	// R13, in the HDR scene after its lights: what GLS_TAA_RESPONSIVE marks from here to the resolve. Ends the pass.
+	virtual void			BeginTaaResponsive( const renderRect_t & viewport ) {}
 	[[nodiscard]] virtual std::optional<hdrExposure_t>	LastHdrExposure() const { return std::nullopt; }
 	// R14, in the linear phase. Each ends the pass of a pipeline backend. False: no G-buffer
 	// (a lost device), draw nothing until EndGBuffer.
@@ -342,6 +373,8 @@ public:
 	void					Viewport( int x, int y, int width, int height );
 	// Scissor for the draws and clears that follow.
 	void					Scissor( int x, int y, int width, int height );
+	// Added to the LOD bias of every sampler with mips for the draws that follow (R13, TAAU); 0 after SetDefaultState.
+	void					TextureLodBias( float bias ) { latch.lodBias = bias; }
 	// Clears inside the latched scissor, obeying the latched write masks. A depth clear needs depth writes on.
 	void					Clear( bool color, bool depth, bool stencil, byte stencilValue, float r, float g, float b, float a );
 

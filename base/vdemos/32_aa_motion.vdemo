@@ -1,0 +1,35 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 32_aa_motion: the motion room of our own map (tools/rt/make_aalab.py), 27 s. A fan, a pendulum behind glass, a bobbing
+# platform, sparks, steam before a GUI screen: two still stops, a strafe of 99 units a second past them, a 180 degree turn
+# away and back in half a second each, a cut in the middle of a strafe, then a cut to the first stop, held for 6 s.
+map rt/aalab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# everything that moves, then the glass, the platform, the steam and the screen closer
+at 1 setviewpos 2816 120 150 90
+move 1 2 pitch=180
+at 241 setviewpos 3020 360 150 100
+move 241 242 pitch=300
+# a strafe past the row, then a fast turn to the south half and back
+at 421 setviewpos 2368 340 140 90
+move 421 422 pitch=180
+move 422 902 right=22
+move 902 932 yaw=360
+move 992 1022 yaw=-360
+# a slow strafe cut halfway from the fan and the pendulum to the screen and the platform
+at 1081 setviewpos 2504 300 120 70
+move 1081 1082 pitch=240
+move 1082 1261 right=12
+at 1171 setviewpos 3264 420 160 120
+move 1171 1172 pitch=180
+# back to the first stop
+at 1261 setviewpos 2816 120 150 90
+move 1261 1262 pitch=180
+end 1620
+capture 0 1620 every=6 fps=60

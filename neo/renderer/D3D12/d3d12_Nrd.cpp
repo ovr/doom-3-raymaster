@@ -4,8 +4,6 @@
 
 #include "../../idlib/precompiled.h"
 
-#include <bit>
-
 #include "../tr_local.h"
 #include "d3d12_Dxc.h"
 #include "d3d12_InternalPasses.h"
@@ -15,6 +13,12 @@
 #if defined( USE_NRD )
 #include <NRD.h>
 #endif
+
+std::array<float, 2> D3D12_NrdCameraJitter( const float jitter[2], uint32 stride ) {
+	const float s = static_cast<float>( Max( stride, 1u ) );
+	// 0 - x: no jitter stays +0, as NRD had it before
+	return { 0.0f - jitter[0] / s, jitter[1] / s };
+}
 
 #if !defined( USE_NRD )
 
@@ -151,11 +155,10 @@ struct nrdShadowPackParms_t {
 	uint32							size[2];
 	uint32							sceneSrv;
 	uint32							lightsSrv;
-	uint32							samples;
 	float							penumbraScale;	// the light target's alpha over its luminance to world units
 	uint32							penumbraUav;
 	uint32							translucencyUav;
-	uint32							unused[2];
+	uint32							unused[3];
 };
 static_assert( sizeof( nrdShadowPackParms_t ) == 48 );
 
@@ -673,11 +676,11 @@ bool idD3D12Nrd::WriteGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & s
 	if ( eyeGuides.written && eyeGuides.epoch == view.epoch && eyeGuides.sequence == view.sequence && eyeGuides.limits == used ) {
 		return true;
 	}
-	idD3D12SceneTarget::surface_t & depth = scene.ReadDepth();
-	idD3D12SceneTarget::surface_t & normal = scene.ReadGBuffer( 0 );
-	idD3D12SceneTarget::surface_t & material = scene.ReadGBuffer( 1 );
-	idD3D12SceneTarget::surface_t & motion = scene.ReadGBuffer( 2 );
-	idD3D12SceneTarget::surface_t & albedo = scene.ReadGBuffer( 3 );
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	idD3D12SceneTarget::surface_t & normal = scene.GBuffer( 0 );
+	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
+	idD3D12SceneTarget::surface_t & motion = scene.GBuffer( 2 );
+	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
 	if ( !depth.resource || !normal.resource || !material.resource || !motion.resource || !albedo.resource ) {
 		return false;
 	}
@@ -785,6 +788,13 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 	settings.timeDeltaBetweenFrames = frameMs;
 	settings.denoisingRange = DENOISING_RANGE;
 	settings.frameIndex = view.sequence;
+	// TAA's: the guides and the signals are drawn with it
+	const std::array<float, 2> jitter = D3D12_NrdCameraJitter( view.jitter, denoiser.stride );
+	const std::array<float, 2> prevJitter = D3D12_NrdCameraJitter( view.prevJitter, denoiser.stride );
+	settings.cameraJitter[0] = jitter[0];
+	settings.cameraJitter[1] = jitter[1];
+	settings.cameraJitterPrev[0] = prevJitter[0];
+	settings.cameraJitterPrev[1] = prevJitter[1];
 	// RESTART leaves NRD's textures as they were, and a first frame read them: after a cut it showed the light of the
 	// view before (4.3 times the room's after the sky in Warp_RtIndirect)
 	settings.accumulationMode = ( denoiser.fresh || restart ) ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
@@ -1104,12 +1114,10 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 	const int eye = Eye( view );
 	const uint32 width = static_cast<uint32>( rect.width );
 	const uint32 height = static_cast<uint32>( rect.height );
-	const UINT samples = scene.Samples();
 	const std::array<uint32, 2> size = TextureSize( scene, rect, 1 );
 	guides_t * eyeGuides = Guides( eye, PIXELS, size[0], size[1], 1 );
 	denoiser_t * denoiser = ( eyeGuides != nullptr ) ? Denoiser( signal_t::SHADOW, eye, size[0], size[1], 1, false ) : nullptr;
-	const d3d12ComputePipeline_t * pack = ComputePipeline( shadowPack[( samples > 1 ) ? 1 : 0],
-		( samples > 1 ) ? "internal_nrdShadowPack_msaa" : "internal_nrdShadowPack", L"doom3 nrd shadow pack" );
+	const d3d12ComputePipeline_t * pack = ComputePipeline( shadowPack, "internal_nrdShadowPack", L"doom3 nrd shadow pack" );
 	if ( denoiser == nullptr || pack == nullptr ) {
 		return std::nullopt;
 	}
@@ -1130,7 +1138,6 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 		packBase.first[1] = rect.y;
 		packBase.size[0] = width;
 		packBase.size[1] = height;
-		packBase.samples = samples;
 		packBase.penumbraScale = SIGMA_PENUMBRA / rtShadowSettings_t::PENUMBRA_SCALE;
 		graph.AddPass( "nrd shadow pack", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { lights, d3d12GraphAccess_t::SRV },
 			{ penumbra, d3d12GraphAccess_t::UAV, 0 }, { translucency, d3d12GraphAccess_t::UAV, 0 } },
@@ -1169,13 +1176,11 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 			|| viewport.x + viewport.width > scene.Width() || viewport.y + viewport.height > scene.Height() ) {
 		return;
 	}
-	const UINT samples = scene.Samples();
-	idComPtr<ID3D12PipelineState> & pso = validation[std::countr_zero( samples ) & 3];
-	if ( !pso ) {
+	if ( !validation ) {
 		constexpr uint8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-		pso = passes.CreatePipeline( passes.Stage( "internal_nrdValidation" ).code, d3d12TargetId_t::Of( false, samples ).ColorView(), samples, RGB,
+		validation = passes.CreatePipeline( passes.Stage( "internal_nrdValidation" ).code, d3d12TargetId_t::Of( false ).ColorView(), RGB,
 			L"doom3 nrd validation", d3d12PassBlend_t::ALPHA );
-		if ( !pso ) {
+		if ( !validation ) {
 			return;
 		}
 	}
@@ -1185,7 +1190,7 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ),
 		static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
 	const nrdValidationParms_t base = { { viewport.x, viewport.y }, { denoiser->rectWidth, denoiser->rectHeight }, 0, denoiser->stride, {} };
-	ID3D12PipelineState * state = pso.Get();
+	ID3D12PipelineState * state = validation.Get();
 	graph.AddPass( "nrd validation", d3d12GraphPass_t::RASTER, { { layer, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },
 		[state, base, layer, target, viewport]( idD3D12GraphContext & context ) {
 			nrdValidationParms_t parms = base;

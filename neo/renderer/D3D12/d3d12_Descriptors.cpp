@@ -200,7 +200,7 @@ uint32 idD3D12SamplerHeap::Acquire( uint64 packed ) {
 		const D3D12_SAMPLER_DESC desc = D3D12_SamplerFor( packed, device.Features().anisoPointMip );
 		device.Get().CreateSampler( &desc, handle );
 	}
-	slots[slot] = { packed, 1 };
+	slots[slot] = { packed, 1, {} };
 	lookup.emplace( packed, slot );
 	built++;
 	return slot;
@@ -210,7 +210,30 @@ uint32 idD3D12SamplerHeap::Acquire( uint64 packed ) {
 void idD3D12SamplerHeap::Release( uint32 slot ) {
 	assert( slot < slots.size() && slots[slot].references > 0 );
 	if ( --slots[slot].references == 0 ) {
+		const std::vector<biased_t> biased = std::move( slots[slot].biased );
+		slots[slot].biased.clear();
 		lookup.erase( slots[slot].packed );
 		graveyard.Bury( *this, slot );
+		for ( const biased_t & held : biased ) {
+			Release( held.slot );
+		}
 	}
+}
+
+// The bias only grows more negative down a chain of slots, so no two hold each other.
+uint32 idD3D12SamplerHeap::Biased( uint32 slot, float bias ) {
+	assert( slot < slots.size() && slots[slot].references > 0 && bias <= 0.0f );
+	samplerDesc_t sampler = D3D12_UnpackSampler( slots[slot].packed );
+	if ( bias == 0.0f || sampler.filter == samplerFilter_t::NEAREST || sampler.filter == samplerFilter_t::LINEAR ) {
+		return slot;
+	}
+	for ( const biased_t & held : slots[slot].biased ) {
+		if ( held.bias == bias ) {
+			return held.slot;
+		}
+	}
+	sampler.lodBias += bias;
+	const uint32 biased = Acquire( D3D12_PackSampler( sampler ) );	// may grow slots
+	slots[slot].biased.push_back( { bias, biased } );
+	return biased;
 }

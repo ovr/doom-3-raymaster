@@ -16,7 +16,7 @@ namespace {
 
 constexpr int MAX_ANISOTROPY = 16;
 
-constexpr uint64 UNDEFINED_STATE_BITS = ( 0x1Full << 15 ) | ( 0x1Full << 58 );	// bits 15-19 and 58-62
+constexpr uint64 UNDEFINED_STATE_BITS = ( 0xFull << 16 ) | ( 0x1Full << 58 );	// bits 16-19 and 58-62
 constexpr uint64 STENCIL_TEST_BITS = GLS_STENCIL_FUNC_BITS | GLS_STENCIL_FRONT_OP_BITS;
 
 // By the 3-bit GLS values. GL's INCR and DECR saturate; its *_WRAP ops are D3D12's INCR and DECR.
@@ -197,8 +197,11 @@ pipelineKey_t D3D12_NormalizeKey( const pipelineKey_t & key ) {
 	}
 	if ( ( bits & STENCIL_TEST_BITS ) == 0 ) {
 		bits &= ~( GLS_STENCIL_FUNC_MASK_BITS | GLS_STENCIL_OP_BITS );
-	} else if ( ( bits & GLS_SEPARATE_STENCIL ) == 0 || ( bits & GLS_STENCIL_BACK_OP_BITS ) == GLS_BackStencilOps( bits ) ) {
-		bits &= ~( GLS_STENCIL_BACK_OP_BITS | GLS_SEPARATE_STENCIL );
+	} else {
+		bits &= ~GLS_TAA_RESPONSIVE;
+		if ( ( bits & GLS_SEPARATE_STENCIL ) == 0 || ( bits & GLS_STENCIL_BACK_OP_BITS ) == GLS_BackStencilOps( bits ) ) {
+			bits &= ~( GLS_STENCIL_BACK_OP_BITS | GLS_SEPARATE_STENCIL );
+		}
 	}
 	normal.stateBits = bits;
 	normal.raster = static_cast<uint8>( raster );
@@ -256,6 +259,11 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 		depth.StencilReadMask = static_cast<UINT8>( Field( bits, GLS_STENCIL_FUNC_MASK_BITS ) );
 		depth.FrontFace = StencilFace( bits, func );
 		depth.BackFace = ( bits & GLS_SEPARATE_STENCIL ) != 0 ? StencilFace( bits >> GLS_STENCIL_BACK_OP_SHIFT, func ) : depth.FrontFace;
+	} else if ( ( bits & GLS_TAA_RESPONSIVE ) != 0 ) {
+		depth.StencilEnable = TRUE;
+		depth.StencilReadMask = 0xFF;
+		depth.StencilWriteMask = D3D12_TAA_RESPONSIVE_STENCIL;
+		depth.FrontFace = depth.BackFace = StencilFace( GLS_STENCIL_OP_PASS_REPLACE, D3D12_COMPARISON_FUNC_ALWAYS );
 	} else {
 		depth.StencilReadMask = 0xFF;
 		depth.FrontFace = depth.BackFace = StencilFace( 0, D3D12_COMPARISON_FUNC_ALWAYS );
@@ -267,7 +275,6 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 	for ( uint32 i = 0; i < desc.numTargets; i++ ) {
 		desc.colorFormats[i] = targetId.Format( i );
 	}
-	desc.sample = D3D12_SampleDesc( targetId.Samples() );
 	FillInputs( desc, key.layout, programAttribMask );
 	return desc;
 }

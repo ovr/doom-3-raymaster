@@ -165,10 +165,12 @@ public:
 	[[nodiscard]] int				Depth() const { return depth; }
 	[[nodiscard]] int				PushedThisFrame() const { return pushed; }
 	void							ResetFrameCounters() { pushed = 0; }
+	void							SetLog( idD3D12EventLog * eventLog ) { log = eventLog; }	// every BeginEvent's name, by list
 
 private:
-	void							Begin( ID3D12GraphicsCommandList4 & list, int level ) const;
+	void							Begin( ID3D12GraphicsCommandList4 & list, int level );
 
+	idD3D12EventLog *				log = nullptr;
 	std::array<std::array<wchar_t, MAX_NAME>, MAX_DEPTH>	names = {};
 	int								depth = 0;
 	int								ignored = 0;		// pushes past MAX_DEPTH, so the pops stay balanced

@@ -37,7 +37,7 @@
 	      ├── idD3D12PipelineJournal          every key drawn with, by program name: renderprogs/dxbc/pipelines.journal
 	      ├── optional<idD3D12PipelineLibrary>  ID3D12PipelineLibrary1 over renderprogs/dxbc/pipelines.bin
 	      ├── idD3D12PipelineFactory          normalized pipelineKey_t → a PSO kept with its program; the depth bias slots
-	      ├── idD3D12SceneTarget              colour + depth in GL row order, the MSAA resolve texture
+	      ├── idD3D12SceneTarget              colour + depth in GL row order, the HDR scene, the G-buffer, the light target
 	      ├── optional<idD3D12SwapChain>      IDXGISwapChain3, 3 back buffers + RTVs, latency object
 	      ├── idD3D12InternalPasses           the present blit with the gamma LUT, the masked clear, the depth copy, r_d3d12ShowImage
 	      ├── idD3D12Readback                 copies into a READBACK buffer for ReadOutputPixels
@@ -50,7 +50,8 @@
 	      ├── idD3D12RayTracing               R15: the BLAS cache, the skinned BLAS and the TLAS, built on the graph
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
-	      └── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
+	      ├── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
+	      └── idD3D12TaaHistory               R13, R18: TAA's outputs per eye, the next frame's history
 
 	Sync points: every wait is explicit, and everything that frees or reuses memory reads
 	idD3D12Queue::Waited(), never the fence, so two runs record the same commands.
@@ -65,7 +66,7 @@
 	Resize and EndLevelLoad drop what one frame keeps for the next: the eye adaptation's readbacks and the history.
 
 	vid_restart only changes the window (R_SetNewMode( false )) and reaches the context as a Resize; the
-	device, the sample count and every resource but the swap chain buffers and the scene target live on.
+	device and every resource but the swap chain buffers and the scene target live on.
 
 	PSOs: a draw's new key compiles its PSO in the frame and goes into the journal. The journal is written
 	after each level load and at Shutdown, the library at Shutdown; the next run's CreateProgram makes the
@@ -119,10 +120,16 @@ public:
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
 	void							BeginHdrScene( const postProcessSettings_t & settings );
-	void							ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step );
+	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps. True when TAA
+	// brought the view to output, larger than viewport (TAAU).
+	[[nodiscard]] bool				ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										const renderRect_t & output, const hdrExposureStep_t & step );
 	void							EndHdrScene();
 	// The gamma composite of the view inside viewport: to the scene's sRGB encoding or back.
 	void							SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );
+	// R13, in the HDR scene after the lights: the responsive bit of the stencil cleared inside viewport, then the
+	// draws with GLS_TAA_RESPONSIVE set it until the resolve, whose TAA reads it.
+	void							BeginTaaResponsive( const renderRect_t & viewport );
 	[[nodiscard]] std::optional<hdrExposure_t>	LastHdrExposure() const;
 	// R14, in the HDR scene's linear phase: the viewport of the G-buffer cleared, then the draws go there.
 	[[nodiscard]] bool				BeginGBuffer( const renderRect_t & viewport );
@@ -193,10 +200,11 @@ public:
 	idD3D12RtPasses					rtPasses;
 	idD3D12RtHistory				rtHistory;
 	idD3D12Nrd						nrd;
+	idD3D12TaaHistory				taaHistory;
 
 private:
 									idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
-	[[nodiscard]] std::expected<void, idStr>	CreateOutput( HWND window, int width, int height, UINT samples );
+	[[nodiscard]] std::expected<void, idStr>	CreateOutput( HWND window, int width, int height );
 	void							CreateDefaults();	// the fallback textures, the internal passes and the default buffers
 	void							Retire( uint64 waitedFence );	// ring chunks and graves up to an explicitly waited fence
 	// The scene, resolved, into the back buffer through the present blit; leaves it in RENDER_TARGET.
@@ -212,5 +220,7 @@ private:
 	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float							preExposure = 1.0f;
 	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
-	D3D12_RECT						gbufferRect = {};	// of the last BeginGBuffer
+	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the
+	// marked draws by; a gamma switch writes it
+	bool							taaBase = false;
 };
