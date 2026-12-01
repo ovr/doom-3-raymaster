@@ -3382,11 +3382,11 @@ RB_PostProcess
 extern idCVar rs_enable;
 void RB_PostProcess( const void * data ) {
 
-	// only do the post process step if resolution scaling is enabled. Prevents the unnecessary copying of the framebuffer and
-	// corresponding full screen quad pass.
-	// TAAU resolved the view at the size this would stretch it to (R13)
+	// a view the resolution scale or FSR's preset drew smaller is stretched over the window, but for one TAAU or FSR
+	// already resolved at that size (R13); a debug view, or one FFX refused, under FSR is drawn small with rs_enable 0
 	const postProcessCommand_t * cmd = (const postProcessCommand_t *)data;
-	if ( rs_enable.GetInteger() == 0 || cmd->viewDef == backEnd.upscaledView ) {
+	const bool scaled = rs_enable.GetInteger() != 0 || cmd->viewDef->postProcess.Fsr();
+	if ( !scaled || cmd->viewDef == backEnd.upscaledView ) {
 		return;
 	}
 
