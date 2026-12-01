@@ -194,6 +194,10 @@ int EnableDebugLayers( const idD3D12Library & library, int debugLevel ) {
 		const D3D12_DRED_ENABLEMENT enablement = ( debugLevel >= 3 ) ? D3D12_DRED_ENABLEMENT_FORCED_ON : D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
 		dred->SetAutoBreadcrumbsEnablement( enablement );
 		dred->SetPageFaultEnablement( enablement );
+		// the names of the debug groups (r_pix 2) at the breadcrumbs: the pass where the GPU stopped
+		if ( idComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dred1; SUCCEEDED( dred.As( &dred1 ) ) ) {
+			dred1->SetBreadcrumbContextEnablement( enablement );
+		}
 	}
 	return debugLevel;
 }
@@ -203,12 +207,17 @@ bool Feature( ID3D12Device5 & device, D3D12_FEATURE feature, T & data ) {
 	return D3D12_CheckFeature( device, feature, &data, sizeof( data ) );
 }
 
-// D3D12_AUTO_BREADCRUMB_OP up to WRITEBUFFERIMMEDIATE: every operation this backend records.
+// D3D12_AUTO_BREADCRUMB_OP up to BEGIN_COMMAND_LIST, which opens every list: every operation this backend records.
 constexpr const char * BREADCRUMB_OPS[] = { "SetMarker", "BeginEvent", "EndEvent", "DrawInstanced", "DrawIndexedInstanced",
 	"ExecuteIndirect", "Dispatch", "CopyBufferRegion", "CopyTextureRegion", "CopyResource", "CopyTiles", "ResolveSubresource",
 	"ClearRenderTargetView", "ClearUnorderedAccessView", "ClearDepthStencilView", "ResourceBarrier", "ExecuteBundle", "Present",
 	"ResolveQueryData", "BeginSubmission", "EndSubmission", "DecodeFrame", "ProcessFrames", "AtomicCopyBufferUint",
-	"AtomicCopyBufferUint64", "ResolveSubresourceRegion", "WriteBufferImmediate" };
+	"AtomicCopyBufferUint64", "ResolveSubresourceRegion", "WriteBufferImmediate", "DecodeFrame1", "SetProtectedResourceSession",
+	"DecodeFrame2", "ProcessFrames1", "BuildRaytracingAccelerationStructure", "EmitRaytracingAccelerationStructurePostbuildInfo",
+	"CopyRaytracingAccelerationStructure", "DispatchRays", "InitializeMetaCommand", "ExecuteMetaCommand", "EstimateMotion",
+	"ResolveMotionVectorHeap", "SetPipelineState1", "InitializeExtensionCommand", "ExecuteExtensionCommand", "DispatchMesh",
+	"EncodeFrame", "ResolveEncoderOutputMetadata", "Barrier", "BeginCommandList" };
+static_assert( std::size( BREADCRUMB_OPS ) == D3D12_AUTO_BREADCRUMB_OP_BEGIN_COMMAND_LIST + 1 );
 
 idStr BreadcrumbOp( D3D12_AUTO_BREADCRUMB_OP op ) {
 	const size_t index = static_cast<size_t>( op );
@@ -223,6 +232,65 @@ void PrintBreadcrumb( const D3D12_AUTO_BREADCRUMB_NODE & node ) {
 	common->Printf( "d3d12 dred: %s\n", D3D12_BreadcrumbText( node ).c_str() );
 }
 
+// The name of the BeginEvent at operation i: its context string, else the event log's of a list that began as many.
+idStr EventName( const D3D12_AUTO_BREADCRUMB_NODE1 & node, UINT i, const std::vector<std::string> * logged ) {
+	for ( UINT c = 0; c < node.BreadcrumbContextsCount; c++ ) {
+		if ( node.pBreadcrumbContexts[c].BreadcrumbIndex == i && node.pBreadcrumbContexts[c].pContextString != nullptr ) {
+			idStr name;
+			for ( const wchar_t * w = node.pBreadcrumbContexts[c].pContextString; *w != L'\0'; w++ ) {
+				name.Append( ( *w < 128 ) ? static_cast<char>( *w ) : '?' );
+			}
+			return name;
+		}
+	}
+	if ( logged != nullptr ) {
+		size_t event = 0;
+		for ( UINT k = 0; k < i; k++ ) {
+			event += ( node.pCommandHistory[k] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT ) ? 1 : 0;
+		}
+		if ( event < logged->size() ) {
+			return ( *logged )[event].c_str();
+		}
+	}
+	return "?";
+}
+
+// The debug groups open where the list stopped, outermost first.
+void PrintOpenGroups( const D3D12_AUTO_BREADCRUMB_NODE1 & node, const idD3D12EventLog * log ) {
+	const UINT done = ( node.pLastBreadcrumbValue != nullptr ) ? *node.pLastBreadcrumbValue : 0;
+	size_t events = 0;
+	for ( UINT i = 0; i < node.BreadcrumbCount; i++ ) {
+		events += ( node.pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT ) ? 1 : 0;
+	}
+	const std::vector<std::string> * logged = ( log != nullptr && node.BreadcrumbContextsCount == 0 ) ? log->Find( events ) : nullptr;
+	idList<idStr> open;
+	for ( UINT i = 0; i < done && i < node.BreadcrumbCount; i++ ) {
+		if ( node.pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT ) {
+			open.Append( EventName( node, i, logged ) );
+		} else if ( node.pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_ENDEVENT && open.Num() > 0 ) {
+			open.RemoveIndex( open.Num() - 1 );
+		}
+	}
+	idStr text;
+	for ( int i = 0; i < open.Num(); i++ ) {
+		text += ( i > 0 ) ? " > " : "";
+		text += open[i];
+	}
+	common->Printf( "d3d12 dred:   in %s\n", open.Num() > 0 ? text.c_str() : "no debug group (r_pix 2 names the passes)" );
+	// the operations up to the stop tell a pass by its shape where no group names it; a group's name follows its BeginEvent
+	idStr ops;
+	for ( UINT i = 0; i < node.BreadcrumbCount && i <= done + 4; i++ ) {
+		ops += ( i == done ) ? " [" : " ";
+		ops += BreadcrumbOp( node.pCommandHistory[i] );
+		if ( node.pCommandHistory[i] == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT ) {
+			ops += va( "(%s)", EventName( node, i, logged ).c_str() );
+		}
+		ops += ( i == done ) ? "]" : "";
+	}
+	common->Printf( "d3d12 dred:   %u contexts, %zu events%s; operations:%s\n", node.BreadcrumbContextsCount, events,
+		( logged != nullptr ) ? " named from the event log" : "", ops.c_str() );
+}
+
 const char * DredDeviceState( D3D12_DRED_DEVICE_STATE state ) {
 	switch ( state ) {
 		case D3D12_DRED_DEVICE_STATE_HUNG:		return "hung";
@@ -235,11 +303,42 @@ const char * DredDeviceState( D3D12_DRED_DEVICE_STATE state ) {
 void PrintAllocations( const char * what, const D3D12_DRED_ALLOCATION_NODE * node ) {
 	constexpr int MAX_NAMES = 8;
 	for ( int i = 0; node != nullptr && i < MAX_NAMES; node = node->pNext, i++ ) {
-		common->Printf( "d3d12 dred: %s allocation %s (type %d)\n", what, OrUnnamed( node->ObjectNameA ), static_cast<int>( node->AllocationType ) );
+		// SetName names with wide strings
+		idStr name = OrUnnamed( node->ObjectNameA );
+		if ( ( node->ObjectNameA == nullptr || node->ObjectNameA[0] == '\0' ) && node->ObjectNameW != nullptr && node->ObjectNameW[0] != L'\0' ) {
+			name.Clear();
+			for ( const wchar_t * w = node->ObjectNameW; *w != L'\0'; w++ ) {
+				name.Append( ( *w < 128 ) ? static_cast<char>( *w ) : '?' );
+			}
+		}
+		common->Printf( "d3d12 dred: %s allocation %s (type %d)\n", what, name.c_str(), static_cast<int>( node->AllocationType ) );
 	}
 }
 
 }	// namespace
+
+void idD3D12EventLog::NewList() {
+	if ( lists.size() == LISTS ) {
+		lists.pop_front();
+	}
+	lists.emplace_back();
+}
+
+void idD3D12EventLog::Began( const char * name ) {
+	if ( lists.empty() ) {
+		NewList();
+	}
+	lists.back().emplace_back( name );
+}
+
+const std::vector<std::string> * idD3D12EventLog::Find( size_t events ) const {
+	for ( auto it = lists.rbegin(); it != lists.rend(); ++it ) {
+		if ( it->size() == events ) {
+			return &*it;
+		}
+	}
+	return nullptr;
+}
 
 bool D3D12_CheckFeature( ID3D12Device & device, D3D12_FEATURE feature, void * data, UINT size ) {
 	idComPtr<ID3D12Device16> device16;
@@ -554,11 +653,22 @@ void idD3D12Device::ReportDred() const {
 			PrintBreadcrumb( *newest );
 		}
 	}
+	idComPtr<ID3D12DeviceRemovedExtendedData1> dred1;
+	D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 breadcrumbs1 = {};
+	if ( SUCCEEDED( dred.As( &dred1 ) ) && SUCCEEDED( dred1->GetAutoBreadcrumbsOutput1( &breadcrumbs1 ) ) ) {
+		for ( const D3D12_AUTO_BREADCRUMB_NODE1 * node = breadcrumbs1.pHeadAutoBreadcrumbNode; node != nullptr; node = node->pNext ) {
+			const UINT done = ( node->pLastBreadcrumbValue != nullptr ) ? *node->pLastBreadcrumbValue : 0;
+			if ( done < node->BreadcrumbCount ) {
+				common->Printf( "d3d12 dred: list %s, %u of %u done:\n", OrUnnamed( node->pCommandListDebugNameA ), done, node->BreadcrumbCount );
+				PrintOpenGroups( *node, EventLog() );
+			}
+		}
+	}
 	if ( idComPtr<ID3D12DeviceRemovedExtendedData2> dred2; SUCCEEDED( dred.As( &dred2 ) ) ) {
 		common->Printf( "d3d12 dred: the device state is %s\n", DredDeviceState( dred2->GetDeviceState() ) );
 	}
 	D3D12_DRED_PAGE_FAULT_OUTPUT pageFault = {};
-	if ( SUCCEEDED( dred->GetPageFaultAllocationOutput( &pageFault ) ) && pageFault.PageFaultVA != 0 ) {
+	if ( SUCCEEDED( dred->GetPageFaultAllocationOutput( &pageFault ) ) ) {
 		common->Printf( "d3d12 dred: page fault at GPU address 0x%llx\n", static_cast<unsigned long long>( pageFault.PageFaultVA ) );
 		PrintAllocations( "a live", pageFault.pHeadExistingAllocationNode );
 		PrintAllocations( "a freed", pageFault.pHeadRecentFreedAllocationNode );

@@ -152,6 +152,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	graph.SetPassTimer( &passTimer );
 	rtPasses.SetNrd( &nrd );
+	groups.SetLog( device.EventLog() );
 }
 
 // Safe after a mid-frame error: the open list is closed without running. The library is written while

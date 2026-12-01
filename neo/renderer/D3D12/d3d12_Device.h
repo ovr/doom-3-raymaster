@@ -6,6 +6,9 @@
 
 #include "d3d12_Local.h"
 
+#include <string>
+#include <vector>
+
 // d3d12.dll and dxgi.dll from System32 only, dxcompiler.dll and dxil.dll (which signs the DXIL) from the exe's folder
 // only; resolved by name, loaded at Init.
 class idD3D12Library {
@@ -57,6 +60,18 @@ struct d3d12VideoMemory_t {
 	uint64							budget = 0;
 };
 
+// The names of the debug groups the recent lists began, in order. DRED names a BeginEvent from it where the driver
+// keeps no context string (AMD's): the newest list that began as many events as DRED's.
+class idD3D12EventLog {
+public:
+	void							NewList();
+	void							Began( const char * name );
+	[[nodiscard]] const std::vector<std::string> *	Find( size_t events ) const;	// nullptr: no list began that many
+private:
+	static constexpr size_t			LISTS = 32;
+	std::deque<std::vector<std::string>>	lists;
+};
+
 class idD3D12Device {
 public:
 	// adapter: "" = high performance, "warp", or an index. debugLevel: 1 layer + info queue, 2 + GBV, 3 + DRED.
@@ -77,6 +92,8 @@ public:
 	void							RemoveDevice() const;
 	[[nodiscard]] d3d12VideoMemory_t	VideoMemory() const;
 	void							PrintInfo() const;
+	// r_debugContext 3: what the debug groups write into, for ReportLoss; nullptr below
+	[[nodiscard]] idD3D12EventLog *	EventLog() const { return ( debugLevel >= 3 ) ? &eventLog : nullptr; }
 	// The messages of the teardown; Debug builds with the layer also print every object still alive.
 	void							ReportLiveObjects() const;
 
@@ -94,6 +111,7 @@ private:
 	int								debugLevel = 0;
 	mutable bool					lost = false;
 	mutable bool					lossReported = false;
+	mutable idD3D12EventLog			eventLog;
 };
 
 // Reports the live device objects in its destructor. The context declares it right after the device,

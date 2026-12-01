@@ -5001,6 +5001,7 @@ public:
 	// The trace pass into the results, the TLAS's heap index from the pass's context.
 	void							AddTrace( std::function<uint32( idD3D12GraphContext & )> scene, std::initializer_list<d3d12GraphUse_t> reads );
 	void							CheckResults( const char * label );
+	[[nodiscard]] int				Hits();		// of the last trace; -1 when the results cannot be read
 
 	idTestGpu &						gpu;
 	idTestCopies					fixture;
@@ -5125,6 +5126,20 @@ void idTestRayScene::AddTrace( std::function<uint32( idD3D12GraphContext & )> sc
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Dispatch( pipeline, &span, WIDTH, HEIGHT );
 	} );
+}
+
+int idTestRayScene::Hits() {
+	const std::vector<byte> read = gpu.Read( *results.Get(), &resultsState, 0, BYTES );
+	if ( read.size() != BYTES ) {
+		return -1;
+	}
+	int hits = 0;
+	for ( uint32 ray = 0; ray < WIDTH * HEIGHT; ray++ ) {
+		uint32 hit = 0;
+		memcpy( &hit, &read[ray * 32 + 28], sizeof( hit ) );
+		hits += ( hit != 0 ) ? 1 : 0;
+	}
+	return hits;
 }
 
 void idTestRayScene::CheckResults( const char * label ) {
@@ -6842,6 +6857,19 @@ void RtTlas( idTestGpu & gpu ) {
 	Check( withHeldKey( 7, false, true ) && stats.waiting == 1 && stats.lacking == 0, va( "back in a delta, it only waits: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	scene.rays.CheckResults( "lacking" );
+
+	// no instance (the editor's uncompiled view): a TLAS of none, which every ray misses, and the scene after it
+	for ( uint32 sequence = 8; sequence <= 9; sequence++ ) {
+		rtTestFrame_t empty( sequence, true );
+		Check( scene.Apply( empty, stats ) && scene.rt.Valid() && stats.tlasInstances == 0 && scene.rt.Instances().empty(),
+			va( "a scene without instances, build %u: %s", sequence, RtStats( stats ).c_str() ) );
+		scene.Trace();
+		const int hits = scene.rays.Hits();
+		Check( hits == 0, va( "no ray hits a scene without instances, build %u: %d hits", sequence, hits ) );
+	}
+	Check( withHeldKey( 10, true, false ) && stats.tlasInstances == 3, va( "the scene after it: %s", RtStats( stats ).c_str() ) );
+	scene.Trace();
+	scene.rays.CheckResults( "after a scene without instances" );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -7389,24 +7417,28 @@ void RtHit( idTestGpu & gpu ) {
 	uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
 	gpu.srvPool.CreateUav( resultsUav, *results.Get(), uavDesc );
 
-	scene.rays.fixture.Bind();
-	static_cast<void>( gpu.buffers.Use( scene.vertexBuffer ) );
-	static_cast<void>( gpu.buffers.Use( scene.indexBuffer ) );
-	idD3D12RenderGraph & graph = scene.rays.graph;
-	const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
-	const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
-	const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
-	const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
-	const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
-	graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV },
-		{ instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed]( idD3D12GraphContext & context ) {
-		const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
-			context.Srv( skinned ), fixed[3], DUMP_RECORD, 0, 0, 0 };
-		const d3d12UploadSpan_t span = context.Parms( parms );
-		context.Dispatch( pipeline, &span, static_cast<uint32>( rays.size() + 1 ), 1 );
-	} );
-	graph.Execute();
-	const std::vector<byte> read = gpu.Read( *results.Get(), &resultsState, 0, bytes );
+	// the rays against the last build's TLAS, executed and read back
+	const auto trace = [&]() {
+		scene.rays.fixture.Bind();
+		static_cast<void>( gpu.buffers.Use( scene.vertexBuffer ) );
+		static_cast<void>( gpu.buffers.Use( scene.indexBuffer ) );
+		idD3D12RenderGraph & graph = scene.rays.graph;
+		const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
+		const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
+		const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
+		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
+		const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
+		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV },
+			{ instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, instances, skinned]( idD3D12GraphContext & context ) {
+			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
+				context.Srv( skinned ), fixed[3], DUMP_RECORD, 0, 0, 0 };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, static_cast<uint32>( rays.size() + 1 ), 1 );
+		} );
+		graph.Execute();
+		return gpu.Read( *results.Get(), &resultsState, 0, bytes );
+	};
+	const std::vector<byte> read = trace();
 
 	if ( Check( read.size() == bytes, "the results are read" ) ) {
 		for ( size_t i = 0; i < rays.size(); i++ ) {
@@ -7473,6 +7505,23 @@ void RtHit( idTestGpu & gpu ) {
 		want.textures[5] = want.textures[6] = want.textures[7] = 0;
 		Check( memcmp( &read[rays.size() * 128], &want, sizeof( want ) ) == 0 && want.textures[DIFFUSE] == gpu.textures.SampledView( diffuse, textureKind_t::TEX_2D ).index,
 			"RtLoadGeometry reads every field of gpuSceneGeometry_t" );
+	}
+
+	// no instance, as the editor's uncompiled view after a compiled map: every ray misses. RtTrace read the committed
+	// hit of a miss, which AMD's query that met no instance reads at address 0: the device was lost
+	rtTestFrame_t empty( 2, true );
+	if ( Check( scene.Apply( empty, stats ) && stats.tlasInstances == 0, va( "a scene without instances: %s", RtStats( stats ).c_str() ) ) ) {
+		const std::vector<byte> missed = trace();
+		int hits = 0;
+		for ( size_t i = 0; i < rays.size() && missed.size() == bytes; i++ ) {
+			uint32 head[4];
+			uint32 shadow[4];
+			memcpy( head, &missed[i * 128], sizeof( head ) );
+			memcpy( shadow, &missed[i * 128 + 112], sizeof( shadow ) );
+			hits += ( head[0] != 0 ) ? 1 : 0;
+			hits += ( shadow[0] != 0 || shadow[1] != 0 ) ? 1 : 0;
+		}
+		Check( !gpu.device.IsLost() && missed.size() == bytes && hits == 0, va( "a scene without instances: %d of %d rays hit", hits, static_cast<int>( rays.size() ) ) );
 	}
 
 	gpu.WaitIdle();

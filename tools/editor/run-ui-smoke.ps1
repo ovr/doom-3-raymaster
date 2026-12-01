@@ -21,12 +21,17 @@ $game = ( Resolve-Path $Game ).Path
 $save = Join-Path $root 'build\ui-smoke-save'
 $base = Join-Path $save 'base'
 
-# a map left by the run before would make New Map ask
-foreach ( $dir in 'maps', 'generated' ) {
+# a map left by the run before would make New Map ask; its config would keep the cvars it was given (+set r_rayTracing 0)
+foreach ( $dir in 'maps', 'generated', 'D3BFGConfig.cfg' ) {
 	$path = Join-Path $base $dir
 	if ( Test-Path $path ) { Remove-Item $path -Recurse -Force }
 }
 New-Item -ItemType Directory -Force -Path $base | Out-Null
+# the build's HLSL before the install's, as the save path is searched first; the DXIL cache beside it stays
+$shaders = Join-Path $base 'shaders'
+if ( Test-Path $shaders ) { Get-ChildItem $shaders | Where-Object { $_.Name -ne 'cache' } | Remove-Item -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $shaders | Out-Null
+Get-ChildItem ( Join-Path $root 'base\shaders' ) | Copy-Item -Destination $shaders -Recurse -Force
 # the map with a patch: the game install may not have it yet, the save path is searched first
 New-Item -ItemType Directory -Force -Path ( Join-Path $base 'maps\editor' ) | Out-Null
 Copy-Item ( Join-Path $root 'base\maps\editor\patch1.map' ) ( Join-Path $base 'maps\editor\patch1.map' ) -Force

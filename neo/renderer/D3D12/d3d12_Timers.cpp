@@ -399,10 +399,15 @@ uint16 idD3D12PassTimer::NameId( const char * name ) {
 	return id;
 }
 
-void idD3D12DebugGroups::Begin( ID3D12GraphicsCommandList4 & list, int level ) const {
+void idD3D12DebugGroups::Begin( ID3D12GraphicsCommandList4 & list, int level ) {
 	const std::array<wchar_t, MAX_NAME> & name = names[static_cast<size_t>( level )];
 	const size_t length = std::char_traits<wchar_t>::length( name.data() );
 	list.BeginEvent( PIX_EVENT_UNICODE, name.data(), static_cast<UINT>( ( length + 1 ) * sizeof( wchar_t ) ) );
+	if ( log != nullptr ) {
+		std::string narrow( length, '?' );
+		std::transform( name.data(), name.data() + length, narrow.begin(), []( wchar_t c ) { return static_cast<char>( c ); } );
+		log->Began( narrow.c_str() );
+	}
 }
 
 // Engine names are ASCII: each byte widens to one UTF-16 unit.
@@ -443,6 +448,9 @@ void idD3D12DebugGroups::CloseAll( ID3D12GraphicsCommandList4 & list ) {
 }
 
 void idD3D12DebugGroups::Reopen( ID3D12GraphicsCommandList4 & list ) {
+	if ( log != nullptr ) {
+		log->NewList();
+	}
 	for ( int level = 0; level < depth; level++ ) {
 		Begin( list, level );
 	}
