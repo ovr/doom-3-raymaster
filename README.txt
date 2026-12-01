@@ -47,13 +47,13 @@ Options: -DD3BFG_WARNINGS_AS_ERRORS=ON enables /WX for the engine code.
 passes (on when third_party/NRD is checked out; see EXCLUDED CODE below);
 without it the traced shadows, indirect light and reflections are unfiltered.
 
-AMD FSR (optional) comes from AMD's FidelityFX SDK, which is not in the
-repository: tools\fsr\install-fidelityfx-sdk.ps1 downloads its FFX API headers
-and AMD's two signed DLLs into external\fidelityfx-x64 (pinned, SHA-256 and
-AMD's signature checked), then re-run the configure. The build copies
-amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll next to
-the exe: copy them into the game install with it. They need the Visual C++
-2015-2022 runtime. Without them FSR is not offered (see EXCLUDED CODE below).
+AMD FSR comes from AMD's FidelityFX SDK v2.4.0, a shallow submodule in
+third_party/FidelityFX-SDK: its FFX API headers and AMD's signed DLLs. The
+build copies amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll
+next to the exe: copy them into the game install with it. They need the
+Visual C++ 2015-2022 runtime. Without them FSR is not offered.
+-DD3BFG_FSR=OFF builds without FSR (on when the submodule is checked out; see
+EXCLUDED CODE below).
 
 
 The editor:
@@ -196,19 +196,19 @@ build tool) are Copyright (c) NVIDIA CORPORATION under the MIT license
 
 AMD FidelityFX SDK (FSR), optional
 ---------------------------------------------------------------------------
-external/fidelityfx-x64/* (downloaded by tools/fsr/install-fidelityfx-sdk.ps1,
-FidelityFX SDK v2.4.0; not in the repository)
+third_party/FidelityFX-SDK/* (a submodule, FidelityFX SDK v2.4.0)
 
 The FidelityFX SDK is Copyright (C) Advanced Micro Devices, Inc.
-(external/fidelityfx-x64/docs/license.md). The FFX API headers the engine
-compiles with (api/include/*, upscalers/include/ffx_upscale.h) are under the
-MIT license. AMD's signed amd_fidelityfx_loader_dx12.dll and
-amd_fidelityfx_upscaler_dx12.dll are under AMD's own license, not the GNU
-GPL: they may be redistributed in binary form only, with AMD's copyright
-notice, permission notice and disclaimers, and must not be reverse
-engineered, decompiled or disassembled. The exe never links them; it loads
-them at run time from its own folder when they are there, and offers no FSR
-without them. A build without the SDK has none of AMD's code.
+(third_party/FidelityFX-SDK/Kits/FidelityFX/docs/license.md). The FFX API
+headers the engine compiles with (Kits/FidelityFX/api/include/*,
+upscalers/include/ffx_upscale.h) are under the MIT license. AMD's signed
+amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll are under
+AMD's own license, not the GNU GPL: they may be redistributed in binary form
+only, with AMD's copyright notice, permission notice and disclaimers, and
+must not be reverse engineered, decompiled or disassembled. The exe never
+links them; it loads them at run time from its own folder when they are
+there, and offers no FSR without them. A build with -DD3BFG_FSR=OFF has none
+of AMD's code.
 
 Base64 implementation
 ---------------------------------------------------------------------------

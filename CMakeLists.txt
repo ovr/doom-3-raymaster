@@ -95,24 +95,25 @@ else()
 	message(STATUS "NRD: off")
 endif()
 
-# AMD FSR (tools/fsr/install-fidelityfx-sdk.ps1): the FFX API headers and AMD's signed DLLs, which the exe loads at
-# run time. The DLLs are under AMD's license, not the GPL, so FSR stays optional: without them it is not offered.
-set(D3BFG_FIDELITYFX_ROOT "${CMAKE_SOURCE_DIR}/external/fidelityfx-x64" CACHE PATH
-	"AMD FidelityFX SDK headers and signed DLLs for FSR (tools/fsr/install-fidelityfx-sdk.ps1); empty or missing disables FSR")
-set(D3BFG_FSR OFF)
-if(D3BFG_FIDELITYFX_ROOT)
-	set(D3BFG_FSR ON)
+# AMD FSR: the FFX API headers and AMD's signed DLLs of the FidelityFX SDK (third_party/FidelityFX-SDK, v2.4.0), which
+# the exe loads at run time. The DLLs are under AMD's license, not the GPL, so FSR stays an option, as NRD.
+set(D3BFG_FIDELITYFX_DIR "${CMAKE_SOURCE_DIR}/third_party/FidelityFX-SDK/Kits/FidelityFX")
+if(EXISTS "${D3BFG_FIDELITYFX_DIR}/api/include/ffx_api.h")
+	set(_fsr_default ON)
+else()
+	set(_fsr_default OFF)
+endif()
+option(D3BFG_FSR "AMD FSR 4 and FSR 3.1 (third_party/FidelityFX-SDK; AMD's DLLs under AMD's license)" ${_fsr_default})
+if(D3BFG_FSR)
 	foreach(_file api/include/ffx_api.h api/include/dx12/ffx_api_dx12.h upscalers/include/ffx_upscale.h
 			signedbin/amd_fidelityfx_loader_dx12.dll signedbin/amd_fidelityfx_upscaler_dx12.dll)
-		if(NOT EXISTS "${D3BFG_FIDELITYFX_ROOT}/${_file}")
-			set(D3BFG_FSR OFF)
+		if(NOT EXISTS "${D3BFG_FIDELITYFX_DIR}/${_file}")
+			message(FATAL_ERROR "third_party/FidelityFX-SDK/Kits/FidelityFX/${_file} is missing: run git submodule update --init (or configure with -DD3BFG_FSR=OFF)")
 		endif()
 	endforeach()
-endif()
-if(D3BFG_FSR)
-	message(STATUS "FSR: ${D3BFG_FIDELITYFX_ROOT}")
+	message(STATUS "FSR: on (third_party/FidelityFX-SDK)")
 else()
-	message(STATUS "FSR: off, the FidelityFX SDK is not in '${D3BFG_FIDELITYFX_ROOT}' (tools/fsr/install-fidelityfx-sdk.ps1)")
+	message(STATUS "FSR: off")
 endif()
 
 # Debug / Release(Retail) code generation, matching _Debug.props / _Release.props.

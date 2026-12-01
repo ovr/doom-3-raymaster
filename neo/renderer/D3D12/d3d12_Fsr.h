@@ -5,8 +5,8 @@
 #pragma once
 
 /*
-	AMD FSR (USE_FSR) through the FFX API of AMD's FidelityFX SDK (external/fidelityfx-x64, from
-	tools/fsr/install-fidelityfx-sdk.ps1). AMD's signed amd_fidelityfx_loader_dx12.dll and
+	AMD FSR (USE_FSR) through the FFX API of AMD's FidelityFX SDK (the submodule third_party/FidelityFX-SDK,
+	Kits/FidelityFX). AMD's signed amd_fidelityfx_loader_dx12.dll and
 	amd_fidelityfx_upscaler_dx12.dll are never linked: both load at Init from the exe's folder only, the
 	upscaler first, so that the loader takes the module already there. Unlike the exe they need the VC++
 	runtime DLLs (MSVCP140), from System32. The upscaler holds FSR 4 (the ML upscaler: RX 9000, and RX 7000

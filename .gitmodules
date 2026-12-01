@@ -10,3 +10,7 @@
 [submodule "third_party/ShaderMake"]
 	path = third_party/ShaderMake
 	url = https://github.com/NVIDIA-RTX/ShaderMake.git
+[submodule "third_party/FidelityFX-SDK"]
+	path = third_party/FidelityFX-SDK
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
+	shallow = true

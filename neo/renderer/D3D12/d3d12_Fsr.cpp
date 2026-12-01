@@ -24,7 +24,7 @@ struct idD3D12Fsr::library_t {};
 struct idD3D12Fsr::context_t {};
 
 idD3D12Fsr::idD3D12Fsr( const idD3D12Device & owner ) : device( owner ) {
-	status = "not in this build (tools/fsr/install-fidelityfx-sdk.ps1)";
+	status = "not in this build (D3BFG_FSR: third_party/FidelityFX-SDK)";
 }
 
 bool idD3D12Fsr::Prepare( int, uint32, uint32, const version_t *, bool, uint64 ) {

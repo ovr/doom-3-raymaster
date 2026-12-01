@@ -135,15 +135,15 @@ endif()
 # AMD FSR (root CMakeLists.txt): the FFX API headers only, the DLLs are loaded at run time (idD3D12Fsr)
 if(D3BFG_FSR)
 	target_compile_definitions(engine PRIVATE USE_FSR)
-	target_include_directories(engine SYSTEM PRIVATE "${D3BFG_FIDELITYFX_ROOT}")
+	target_include_directories(engine SYSTEM PRIVATE "${D3BFG_FIDELITYFX_DIR}")
 endif()
 
 # AMD's loader and upscaler next to the exe, the only folder idD3D12Fsr loads them from
 function(d3bfg_copy_fsr tgt)
 	if(D3BFG_FSR)
 		add_custom_command(TARGET ${tgt} POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${D3BFG_FIDELITYFX_ROOT}/signedbin/amd_fidelityfx_loader_dx12.dll"
-				"${D3BFG_FIDELITYFX_ROOT}/signedbin/amd_fidelityfx_upscaler_dx12.dll" "$<TARGET_FILE_DIR:${tgt}>"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${D3BFG_FIDELITYFX_DIR}/signedbin/amd_fidelityfx_loader_dx12.dll"
+				"${D3BFG_FIDELITYFX_DIR}/signedbin/amd_fidelityfx_upscaler_dx12.dll" "$<TARGET_FILE_DIR:${tgt}>"
 			COMMENT "Copying the FidelityFX DLLs next to ${tgt}"
 			VERBATIM
 		)
@@ -308,7 +308,7 @@ if(D3BFG_NRD)
 endif()
 if(D3BFG_FSR)
 	target_compile_definitions(d3d12Tests PRIVATE USE_FSR)
-	target_include_directories(d3d12Tests SYSTEM PRIVATE "${D3BFG_FIDELITYFX_ROOT}")
+	target_include_directories(d3d12Tests SYSTEM PRIVATE "${D3BFG_FIDELITYFX_DIR}")
 endif()
 d3bfg_copy_d3d12_runtime(d3d12Tests WITH_WARP)
 d3bfg_copy_fsr(d3d12Tests)
