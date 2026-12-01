@@ -105,6 +105,8 @@ public:
 	// Apply depth hacks to a projection matrix.
 	static ID_INLINE void	ApplyDepthHack( idRenderMatrix & src );
 	static ID_INLINE void	ApplyModelDepthHack( idRenderMatrix & src, float value );
+	// Adds x and y times row 3 to rows 0 and 1: a clip matrix that moves every point by ( x, y ) of clip space (TAA).
+	static void				Jitter( const idRenderMatrix & src, float x, float y, idRenderMatrix & out );
 
 	// Offset and scale the given matrix such that the result matrix transforms the unit-cube to exactly cover the given bounds (and the inverse).
 	static void				OffsetScaleForBounds( const idRenderMatrix & src, const idBounds & bounds, idRenderMatrix & out );

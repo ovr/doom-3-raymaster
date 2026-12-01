@@ -1,0 +1,122 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+#pragma once
+
+/*
+	TAA (R13, R18), the first pass of the HDR resolve (internal/taa.hlsl), per pixel of the output's rectangle:
+
+	  SceneColor (this frame's jittered samples; the sRGB encoding decoded per tap where it still holds it)
+	    └─ 3 x 3 about the pixel: Blackman-Harris at each sample's distance (its centre less the jitter), the
+	       moments in YCoCg, the nearest depth ──┐
+	  GBuffer motion at the nearest depth, where GB3 says something was drawn; else the camera
+	  (reprojection: this frame's clip space without the jitter to the frame before's, depth 1 a direction) ─┤
+	  History (the frame before's output): Catmull-Rom inside its rectangle, a plain Load where nothing
+	  moved, scaled by the ratio of the preExposures, clipped to the moments' box ───────────────────────────┤
+	                                         [blend, the weights by luma]─→ output: the next frame's history
+
+	idD3D12TaaHistory holds the outputs, per eye a pair of RGBA16F surfaces of the scene's size: a frame reads the
+	one the frame before of its TAA epoch wrote (rtView_t::taaEpoch, taaSequence - 1) and writes the other, which
+	remembers the rectangle, the preExposure, the epoch and the sequence it holds. A screenshot (store false) writes a
+	transient of the graph and leaves both. Drop buries everything: Resize, EndLevelLoad, Shutdown.
+*/
+
+#include <array>
+#include <optional>
+
+#include "../RayTracingSettings.h"
+#include "d3d12_Descriptors.h"
+#include "d3d12_Memory.h"
+
+class idD3D12TaaHistory {
+public:
+	struct surface_t {
+		idComPtr<ID3D12Resource>	resource;
+		d3d12ResourceState_t		state;
+		d3d12Descriptor_t			srv;
+		d3d12Descriptor_t			uav;
+		renderRect_t				rect = {};			// the output's rectangle it holds
+		float						preExposure = 1.0f;
+		uint32						epoch = 0;
+		uint32						sequence = 0;
+		bool						held = false;
+	};
+	struct use_t {
+		surface_t *					previous = nullptr;	// the frame before's; nullptr: nothing to read
+		surface_t *					next = nullptr;		// this frame's; nullptr: it could not be made (a lost device)
+	};
+
+									idD3D12TaaHistory( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool );
+									~idD3D12TaaHistory() { Drop(); }
+									idD3D12TaaHistory( const idD3D12TaaHistory & ) = delete;
+	idD3D12TaaHistory &				operator=( const idD3D12TaaHistory & ) = delete;
+
+	// The pair of view's eye, made when it is missing or of another size (then nothing to read).
+	[[nodiscard]] use_t				Use( const rtView_t & view, uint32 width, uint32 height );
+	// The next of the eye's last Use holds view's frame now: rect of the output, drawn with preExposure.
+	void							Written( const rtView_t & view, const renderRect_t & rect, float preExposure );
+	void							Drop();
+	// What the eye's last Written filled; nullptr when it holds nothing.
+	[[nodiscard]] surface_t *		Latest( int eye );
+	[[nodiscard]] uint64			Bytes() const { return bytes; }
+
+private:
+	struct pair_t {
+		std::array<surface_t, 2>	surfaces;
+		uint32						width = 0;
+		uint32						height = 0;
+		int							next = 0;
+		int							latest = -1;
+	};
+	void							Bury( pair_t & pair );
+	[[nodiscard]] bool				Create( pair_t & pair );
+
+	const idD3D12Device &			device;
+	idD3D12Graveyard &				graveyard;
+	idD3D12DescriptorPool &			srvPool;
+	std::array<pair_t, 2>			eyes;
+	uint64							bytes = 0;
+};
+
+// What a resolve's TAA reads besides the scene: the view's jitter, camera and history, and the scene's rectangle
+// that still holds the sRGB encoding of the gamma composite (the decode pass is spared).
+struct d3d12TaaInput_t {
+	idD3D12TaaHistory &				history;
+	const rtView_t &				view;
+	std::optional<renderRect_t>		encoded;
+};
+
+namespace d3d12Taa {
+constexpr uint32					HISTORY = 1u;		// TaaParms flags: the history may be read
+constexpr uint32					ENCODED = 2u;		// gammaRect holds the sRGB encoding
+constexpr uint32					GBUFFER = 4u;		// the G-buffer holds the frame: motion and what was drawn
+constexpr uint32					VISUALIZE = 8u;		// visualizeUav gets r_taaVisualize's view
+// Rows: GL's clip space of this frame, without the jitter, to the frame before's; the identity to the bit when the
+// camera did not move, so a still pixel reads its history with a Load.
+[[nodiscard]] std::array<float, 16>	Reprojection( const rtView_t & view );
+}
+
+// b0 of internal/taa.hlsl.
+struct d3d12TaaParms_t {
+	float							reprojection[16];	// rows
+	float							inputRect[4];		// x, y, width, height of this frame's samples in the scene
+	float							outputRect[4];		// of the output in its texture
+	float							historyRect[4];		// of the history's output in its texture
+	int32							gammaRect[4];		// left, top, right, bottom (exclusive): the taps there are sRGB
+	float							jitter[2];			// rtView_t's, pixels +y up
+	float							filterScale;		// 1 / taaFilterSize
+	float							currentWeight;
+	float							historyScale;		// preExposure / the history's
+	float							lumaScale;			// exposure / preExposure: the luma the tonemap sees
+	uint32							flags;				// d3d12Taa
+	uint32							sceneSrv;
+	uint32							depthSrv;
+	uint32							motionSrv;			// GB2
+	uint32							albedoSrv;			// GB3
+	uint32							historySrv;
+	uint32							outputUav;
+	uint32							visualizeUav;
+	uint32							unused[2];
+};
+static_assert( sizeof( d3d12TaaParms_t ) == 192 );

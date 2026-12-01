@@ -130,12 +130,18 @@ If you have questions concerning this license or the applicable additional terms
 		a copy meanwhile is the decoded scene, linear as any, and a ResolveHdrScene of a scene still in
 		gamma decodes it first.
 		A resolve moves the eye adaptation by its step; LastHdrExposure is what a resolve the CPU has
-		read back chose (a frame or more late).
+		read back chose (a frame or more late). With settings.Taa() it anti-aliases first: shared code
+		drew the view with the jitter of rtView_t::jitter (R14), and the resolve blends the scene into
+		its eye's TAA history (R18), found through the G-buffer's motion where rtView_t::gbuffer says
+		it holds the frame, else through the camera; the tonemap reads that blend.
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
 		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
+		Under TAA every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
+		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
+		surface under a still camera still has no motion to the bit.
 		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
 		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
 	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
@@ -178,7 +184,9 @@ If you have questions concerning this license or the applicable additional terms
 		size, a frame without the view, a time that went back or a cut (renderView_t::viewCut), and the
 		backend drops everything at ResizeOutput and EndLevelLoad.
 		With rtView_t::store false (a screenshot) the pass reads the history
-		and leaves it as it is: the frame after is the one without the screenshot. NRD finds what it reads
+		and leaves it as it is: the frame after is the one without the screenshot. TAA's history goes by
+		rtView_t::taaEpoch, by the same rule but for the size before the resolution scale (a new scale
+		keeps it and resamples it) and the same render world; its sequence picks the jitter. NRD finds what it reads
 		through the G-buffer's motion, so it needs the G-buffer of its frame. With rtView_t::held the frame
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'
 		resolve lights the pixel whole and the other passes add nothing. Without a filter
@@ -287,7 +295,7 @@ public:
 	void					EndDrawStream() { drawStream.EndFrame(); }
 	// R13, in a frame, with caps.hdrScene: the main view's settings. Each ends the pass of a pipeline backend.
 	virtual void			BeginHdrScene( const postProcessSettings_t & settings ) {}
-	virtual void			ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport,
+	virtual void			ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
 								const hdrExposureStep_t & step ) {}
 	virtual void			EndHdrScene() {}
 	virtual void			SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) {}

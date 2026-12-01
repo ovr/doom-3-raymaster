@@ -154,6 +154,11 @@ idCVar r_hdrLocalShadowContrast( "r_hdrLocalShadowContrast", "1", CVAR_RENDERER 
 idCVar r_hdrLocalDetail( "r_hdrLocalDetail", "1", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the strength of the detail around the base, 1 = as it is", 0.0f, 4.0f );
 idCVar r_hdrLocalBlurredBlend( "r_hdrLocalBlurredBlend", "0.6", CVAR_RENDERER | CVAR_FLOAT, "local exposure: 0 = the bilateral grid's base, 1 = the blurred luminance's", 0.0f, 1.0f );
 idCVar r_hdrLocalBlurredKernel( "r_hdrLocalBlurredKernel", "50", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the blurred luminance's kernel, percent of the viewport's width", 1.0f, 200.0f );
+idCVar r_antiAliasing( "r_antiAliasing", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "the anti-aliasing of the HDR main view: 0 = none, 1 = TAA (temporal: the samples jitter, the frames before are blended in)", 0, 1 );
+idCVar r_taaSamples( "r_taaSamples", "8", CVAR_RENDERER | CVAR_INTEGER, "TAA: the jitter's positions before it starts again (Halton 2, 3)", 1, 64 );
+idCVar r_taaCurrentFrameWeight( "r_taaCurrentFrameWeight", "0.04", CVAR_RENDERER | CVAR_FLOAT, "TAA: the least weight of this frame against the history, 1 = no history", 0.01f, 1.0f );
+idCVar r_taaFilterSize( "r_taaFilterSize", "1", CVAR_RENDERER | CVAR_FLOAT, "TAA: the width in pixels of the Blackman-Harris over this frame's samples", 0.1f, 4.0f );
+idCVar r_taaVisualize( "r_taaVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "TAA: 1 = the frame in grey, red where the history was rejected, blue where it was clipped", 0, 1 );
 
 postProcessSettings_t R_DefaultPostProcessSettings() {
 	postProcessSettings_t settings;
@@ -187,6 +192,11 @@ postProcessSettings_t R_DefaultPostProcessSettings() {
 	settings.localDetailStrength = r_hdrLocalDetail.GetFloat();
 	settings.localBlurredBlend = r_hdrLocalBlurredBlend.GetFloat();
 	settings.localBlurredKernel = r_hdrLocalBlurredKernel.GetFloat();
+	settings.antiAliasing = static_cast<antiAliasing_t>( idMath::ClampInt( 0, static_cast<int>( antiAliasing_t::COUNT ) - 1, r_antiAliasing.GetInteger() ) );
+	settings.taaSamples = static_cast<uint8>( r_taaSamples.GetInteger() );
+	settings.taaCurrentFrameWeight = r_taaCurrentFrameWeight.GetFloat();
+	settings.taaFilterSize = r_taaFilterSize.GetFloat();
+	settings.taaVisualize = static_cast<uint8>( r_taaVisualize.GetInteger() );
 	return settings;
 }
 
@@ -292,7 +302,9 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	indirect.reblur = reblur;
 	settings.fillLightScale = ( indirect.enabled && !indirect.alone ) ? r_rtFillLightScale.GetFloat() : 1.0f;
 
-	settings.gbuffer = available && ( settings.gbufferDebug != gbufferDebug_t::NONE || reflection.enabled || shadow.Penumbrae() || indirect.enabled );
+	// TAA reads the motion: with r_rayTracing 0 too
+	settings.gbuffer = available && ( settings.gbufferDebug != gbufferDebug_t::NONE || reflection.enabled || shadow.Penumbrae() || indirect.enabled
+		|| postProcess.Taa() );
 	settings.scene = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
 	return settings;
 }
@@ -838,8 +850,8 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 		unsigned short *shortBuffer = (unsigned short *)R_StaticAlloc(pix*2*3);
 		memset (shortBuffer, 0, pix*2*3);
 
-		// enable anti-aliasing jitter
-		r_jitter.SetBool( true );
+		// the projection's jitter; under TAA the blends read the same history and get the same frame
+		r_jitter.SetBool( !R_DefaultPostProcessSettings().Taa() );
 
 		for ( i = 0 ; i < blends ; i++ ) {
 			R_ReadTiledPixels( width, height, buffer + 18, ref );

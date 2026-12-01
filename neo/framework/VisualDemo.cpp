@@ -84,8 +84,9 @@ If you have questions concerning this license or the applicable additional terms
 
 	Every demo starts from the same setup (fixedSetup below): r_swapInterval 0, rs_enable 0,
 	g_showHud 0 (the view weapon stays), g_fov 80, g_skill 1, con_noPrint 1, com_wipeSeconds 0,
-	timescale 1. The launcher (tools/vdemo/run-vdemos.ps1) adds what needs a restart: a 1280x720
-	window, s_noSound 1, com_skipStartupVideos 1, in_mouse 0 and an isolated fs_savepath.
+	timescale 1; r_antiAliasing as the run began (runSetup: the default, or the launcher's +set). The
+	launcher (tools/vdemo/run-vdemos.ps1) adds what needs a restart: a 1280x720 window, s_noSound 1,
+	com_skipStartupVideos 1, in_mouse 0 and an isolated fs_savepath.
 
 	Virtual clock: from the vdemo command to the end of the run, every read of the frame loop's
 	game clock (frameTimeUS in idCommonLocal::Frame) is one step of 1 / vdemo_fps (240) seconds,
@@ -185,6 +186,11 @@ constexpr struct {
 	{ "g_showcamerainfo",			"0" },
 	{ "r_useStencilShadowPreload",	"1" },
 	{ "com_disableAutoSaves",		"1" },
+};
+
+// the same for every demo of a run: the value it had when the run began, so a run with TAA off stays off
+constexpr const char * runSetup[] = {
+	"r_antiAliasing",
 };
 
 struct timedCommand_t {
@@ -584,6 +590,7 @@ private:
 	bool			warnedSize = false;
 
 	std::vector<cvarSetting_t>	savedCVars;
+	std::vector<cvarSetting_t>	runCVars;			// runSetup's values at StartRun
 	std::vector<frameTag_t>		pendingFrames;
 	std::vector<result_t>		results;
 
@@ -1123,6 +1130,10 @@ void idVisualDemoLocal::StartRun( std::vector<idStr> names, bool quit ) {
 		common->Warning( "vdemo: s_noSound is 0, sound-driven materials won't repeat between runs (+set s_noSound 1 at launch)" );
 	}
 	stepsPerTic = vdemo_fps.GetInteger() / engineHz;
+	runCVars.clear();
+	for ( const char * name : runSetup ) {
+		runCVars.push_back( { name, cvarSystem->GetCVarString( name ) } );
+	}
 	encoder.Start();
 	queue = std::move( names );
 	nextDemo = 0;
@@ -1200,6 +1211,9 @@ void idVisualDemoLocal::BeginDemo() {
 
 	RestoreCVars();
 	for ( const auto & setting : fixedSetup ) {
+		SetCVar( setting.name, setting.value );
+	}
+	for ( const cvarSetting_t & setting : runCVars ) {
 		SetCVar( setting.name, setting.value );
 	}
 	for ( const cvarSetting_t & setting : demo.cvars ) {

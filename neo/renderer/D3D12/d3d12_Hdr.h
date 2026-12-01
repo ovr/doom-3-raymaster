@@ -7,7 +7,7 @@
 /*
 	The resolve of the HDR scene (R13) into the output, on the render graph:
 
-	  SceneColor (RGBA16F, radiance x preExposure) ──────────────────────────────────────────────────────────────┐
+	  SceneColor (RGBA16F, radiance x preExposure; with TAA (d3d12_Taa.h) its blend into the history) ───────────┐
 	    ├─[Exposure histogram, compute: 64 bins of EV100, a value per 2 x 2]                                     │
 	    │   └─[Eye adaptation, one thread]─→ EyeAdaptation ─[copy]─→ readback: the next frame's preExposure      │
 	    ├─[Bloom downsample: 13 taps, Karis on the first]─→ chain (RGBA16F, mips 1/2 .. 1/64 of the viewport)    │
@@ -34,6 +34,7 @@
 
 #include "../PostProcessSettings.h"
 #include "d3d12_RenderGraph.h"
+#include "d3d12_Taa.h"
 
 class idD3D12InternalPasses;
 class idD3D12SamplerHeap;
@@ -114,9 +115,11 @@ public:
 	// After the internal passes: the compute pipelines, the LUT and its sampler, the eye adaptation's buffers.
 	void							CreateDefaults();
 	// The HDR scene inside viewport, drawn with preExposure, into the output, which must both exist; the eye
-	// adaptation moves by step. Executes the graph.
+	// adaptation moves by step. taa: its pass first, which needs TaaReady; nullptr none. Executes the graph.
 	void							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, idD3D12DebugGroups * groups );
+										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taa,
+										idD3D12DebugGroups * groups );
+	[[nodiscard]] bool				TaaReady() const { return static_cast<bool>( taa ); }
 	// The next resolve's adaptation jumps to its target (a level load, a new output size). The readbacks are
 	// dropped: the gamma-phase blends depend on preExposure, so the frames until the next one are drawn with
 	// the manual exposure, as after Init, and give the same target whatever ran before.
@@ -141,6 +144,10 @@ private:
 	// The local exposure's passes from input's viewport rect: the blurred grid and the blurred luminance.
 	[[nodiscard]] std::pair<d3d12GraphResource_t, d3d12GraphResource_t>	AddLocalExposure( idD3D12RenderGraph & graph,
 										const postProcessSettings_t & settings, d3d12GraphResource_t input, const renderRect_t & rect, float invPreExposure );
+	// TAA's pass from sceneColor's rect into the history (a transient for a screenshot); returns what the rest reads.
+	[[nodiscard]] d3d12GraphResource_t	AddTaa( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
+										const d3d12TaaInput_t & input, d3d12GraphResource_t sceneColor, const renderRect_t & rect, float preExposure,
+										float lumaScale );
 
 	const idD3D12Device &			device;
 	idD3D12Submitter &				submitter;
@@ -155,6 +162,7 @@ private:
 	d3d12ComputePipeline_t			bloomBlur;
 	d3d12ComputePipeline_t			localExposureGrid;
 	d3d12ComputePipeline_t			localExposureBlur;
+	d3d12ComputePipeline_t			taa;
 	idComPtr<ID3D12PipelineState>	tonemap;
 	idComPtr<ID3D12PipelineState>	encode;
 	idComPtr<ID3D12Resource>		lut;

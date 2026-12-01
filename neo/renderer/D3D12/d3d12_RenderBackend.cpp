@@ -173,8 +173,9 @@ void idRenderBackendD3D12::BeginHdrScene( const postProcessSettings_t & settings
 	context->BeginHdrScene( settings );
 }
 
-void idRenderBackendD3D12::ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step ) {
-	context->ResolveHdrScene( settings, viewport, step );
+void idRenderBackendD3D12::ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+	const hdrExposureStep_t & step ) {
+	context->ResolveHdrScene( settings, view, viewport, step );
 }
 
 void idRenderBackendD3D12::EndHdrScene() {

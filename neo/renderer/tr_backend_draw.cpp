@@ -112,13 +112,24 @@ static ID_INLINE void SetFragmentParm( renderParm_t rp, const float * value ) {
 	renderProgManager.SetUniformValue( rp, value );
 }
 
+// R14: a clip matrix of the HDR main view with TAA's jitter, through one function, so every pass that tests EQUAL
+// against the depth gets its bits; without TAA the matrix as it is (adding 0 would turn -0 into +0).
+static const idRenderMatrix & RB_Jittered( const idRenderMatrix & mvp, idRenderMatrix & storage ) {
+	if ( !backEnd.viewJitter ) {
+		return mvp;
+	}
+	idRenderMatrix::Jitter( mvp, backEnd.jitterClip[0], backEnd.jitterClip[1], storage );
+	return storage;
+}
+
 /*
 ================
 RB_SetMVP
 ================
 */
-void RB_SetMVP( const idRenderMatrix & mvp ) { 
-	SetVertexParms( RENDERPARM_MVPMATRIX_X, mvp[0], 4 );
+void RB_SetMVP( const idRenderMatrix & mvp ) {
+	idRenderMatrix storage;
+	SetVertexParms( RENDERPARM_MVPMATRIX_X, RB_Jittered( mvp, storage )[0], 4 );
 }
 
 /*
@@ -932,7 +943,8 @@ static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const fl
 	return material;
 }
 
-// The previous MVP in the order of R_AddSingleModel's, so a still entity under a still camera has no motion to the bit.
+// The previous MVP in the order of R_AddSingleModel's, so a still entity under a still camera has no motion to the bit;
+// with this frame's jitter, as the MVP has it, so the motion has none.
 static void RB_SetGBufferSpace( const viewEntity_t & space, const idRenderMatrix & prevProjection, const float prevWorldModelView[16] ) {
 	RB_SetMVP( space.mvp );
 	float modelMatrixTranspose[16];
@@ -946,7 +958,8 @@ static void RB_SetGBufferSpace( const viewEntity_t & space, const idRenderMatrix
 	idRenderMatrix::Transpose( *reinterpret_cast<const idRenderMatrix *>( prevModelView ), prevView );
 	idRenderMatrix prevMvp;
 	idRenderMatrix::Multiply( prevProjection, prevView, prevMvp );
-	SetVertexParms( RENDERPARM_PREVMVPMATRIX_X, prevMvp[0], 4 );
+	idRenderMatrix storage;
+	SetVertexParms( RENDERPARM_PREVMVPMATRIX_X, RB_Jittered( prevMvp, storage )[0], 4 );
 }
 
 // A polygon offset the depth pass writes a surface's depth at.
@@ -1011,11 +1024,13 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		renderLog.CloseMainBlock();
 		return;
 	}
+	backEnd.gbufferWritten = true;
 	renderLog.OpenBlock( "RB_FillGBuffer" );
 
-	// the camera of the eye's main view of the frame before when this one follows it, else this one: no camera motion
+	// the camera of the eye's main view of the frame before when this one follows it by TAA's rule, which a new
+	// resolution scale keeps, else this one: no camera motion
 	const gbufferLastView_t & last = backEnd.gbufferLast[( viewDef->renderView.viewEyeBuffer == 1 ) ? 1 : 0];
-	const bool moving = backEnd.viewFollows;
+	const bool moving = backEnd.taaFollows;
 	const idRenderMatrix & prevProjection = moving ? last.projection : viewDef->projectionRenderMatrix;
 	const float * prevWorldModelView = moving ? last.worldModelView : viewDef->worldSpace.modelViewMatrix;
 
@@ -2946,16 +2961,19 @@ void RB_MotionBlur() {
 	// in stereo rendering, each eye needs to get a separate previous frame mvp
 	int mvpIndex = ( backEnd.viewDef->renderView.viewEyeBuffer == 1 ) ? 1 : 0;
 
-	// derive the matrix to go from current pixels to previous frame pixels
+	// derive the matrix to go from current pixels to previous frame pixels: J prev ( J cur )^-1 with this frame's
+	// jitter J, which the depth has, so a still view does not blur; set as it is, RB_SetMVP would add J again
+	idRenderMatrix	jitteredCurrent;
+	idRenderMatrix	jitteredPrevious;
 	idRenderMatrix	inverseMVP;
-	idRenderMatrix::Inverse( backEnd.viewDef->worldSpace.mvp, inverseMVP );
+	idRenderMatrix::Inverse( RB_Jittered( backEnd.viewDef->worldSpace.mvp, jitteredCurrent ), inverseMVP );
 
 	idRenderMatrix	motionMatrix;
-	idRenderMatrix::Multiply( backEnd.prevMVP[mvpIndex], inverseMVP, motionMatrix );
+	idRenderMatrix::Multiply( RB_Jittered( backEnd.prevMVP[mvpIndex], jitteredPrevious ), inverseMVP, motionMatrix );
 
 	backEnd.prevMVP[mvpIndex] = backEnd.viewDef->worldSpace.mvp;
 
-	RB_SetMVP( motionMatrix );
+	SetVertexParms( RENDERPARM_MVPMATRIX_X, motionMatrix[0], 4 );
 
 	renderBackend->State( GLS_DEPTHFUNC_ALWAYS );
 	renderBackend->Cull( CT_TWO_SIDED );
@@ -2992,7 +3010,8 @@ bool RB_ViewDraws( const viewDef_t * viewDef ) {
 }
 
 // The eye adaptation's step at the main view's resolve: its time since the last resolve; at once to the target
-// for a new view, viewport size or a time that went back; none while a screenshot is taken or for the second eye.
+// for a new view or world, size before the resolution scale (as TAA's history) or a time that went back; none
+// while a screenshot is taken or for the second eye. A cut or a gap keeps the adaptation: the eye goes on.
 static hdrExposureStep_t RB_HdrExposureStep( const viewDef_t & viewDef, int stereoEye ) {
 	hdrExposureStep_t step;
 	if ( tr.takingScreenshot || stereoEye == -1 ) {
@@ -3001,11 +3020,12 @@ static hdrExposureStep_t RB_HdrExposureStep( const viewDef_t & viewDef, int ster
 	}
 	hdrLastResolve_t & last = backEnd.hdrLastResolve;
 	const int time = viewDef.renderView.time[0];
-	const int width = viewDef.viewport.GetWidth();
-	const int height = viewDef.viewport.GetHeight();
-	step.reset = !last.valid || viewDef.renderView.viewID != last.viewID || width != last.width || height != last.height || time < last.time;
+	const int width = viewDef.windowWidth;
+	const int height = viewDef.windowHeight;
+	step.reset = !last.valid || viewDef.renderWorld != last.renderWorld || viewDef.renderView.viewID != last.viewID || width != last.width
+		|| height != last.height || time < last.time;
 	step.seconds = step.reset ? 0.0f : static_cast<float>( time - last.time ) * 0.001f;
-	last = { time, viewDef.renderView.viewID, width, height, true };
+	last = { viewDef.renderWorld, time, viewDef.renderView.viewID, width, height, true };
 	return step;
 }
 
@@ -3015,21 +3035,38 @@ static gbufferLastView_t & RB_LastMainView( const viewDef_t & viewDef ) {
 
 // The HDR main view's place in its eye's history (R14, R18): it follows the frame before when that drew the same
 // view at the same size and no later time, with no cut between; else a new epoch starts, and nothing of before is read.
+// TAA's history follows by the size before the resolution scale, of the same world; its sequence picks the jitter,
+// which the view's clip matrices have until RB_EndMainViewHistory.
 static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	const gbufferLastView_t & last = RB_LastMainView( viewDef );
 	const idScreenRect & v = viewDef.viewport;
-	backEnd.viewFollows = last.valid && last.viewID == viewDef.renderView.viewID && last.frame == viewDef.rayTracing.frameCount - 1
-		&& last.width == v.GetWidth() && last.height == v.GetHeight() && viewDef.renderView.time[0] >= last.time
-		&& last.viewCut == viewDef.renderView.viewCut;
+	const bool next = last.valid && last.viewID == viewDef.renderView.viewID && last.frame == viewDef.rayTracing.frameCount - 1
+		&& viewDef.renderView.time[0] >= last.time && last.viewCut == viewDef.renderView.viewCut;
+	backEnd.viewFollows = next && last.width == v.GetWidth() && last.height == v.GetHeight();
 	backEnd.viewEpoch = backEnd.viewFollows ? last.epoch : ++backEnd.historyEpochs;
 	backEnd.viewSequence = backEnd.viewFollows ? last.sequence + 1 : 0;
+	backEnd.taaFollows = next && last.renderWorld == viewDef.renderWorld && last.windowWidth == viewDef.windowWidth
+		&& last.windowHeight == viewDef.windowHeight;
+	backEnd.taaEpoch = backEnd.taaFollows ? last.taaEpoch : ++backEnd.taaEpochs;
+	backEnd.taaSequence = backEnd.taaFollows ? last.taaSequence + 1 : 0;
+
+	backEnd.viewJitter = viewDef.postProcess.Taa();
+	const std::array<float, 2> jitter = backEnd.viewJitter ? R_TaaJitter( backEnd.taaSequence, viewDef.postProcess.taaSamples ) : std::array<float, 2>{};
+	const std::array<float, 2> clip = R_TaaJitterClip( jitter, v.GetWidth(), v.GetHeight() );
+	for ( int i = 0; i < 2; i++ ) {
+		backEnd.jitter[i] = jitter[i];
+		backEnd.jitterClip[i] = clip[i];
+	}
+	backEnd.currentSpace = nullptr;
 }
 
 // A screenshot draws between two frames of the history: it reads it as the next frame will, and leaves the camera
-// and the sequence of the frame before for that one.
+// and the sequences of the frame before for that one.
 static void RB_EndMainViewHistory( const viewDef_t & viewDef ) {
+	backEnd.viewJitter = false;
+	backEnd.currentSpace = nullptr;
 	gbufferLastView_t & last = RB_LastMainView( viewDef );
-	if ( tr.takingScreenshot && backEnd.viewFollows ) {
+	if ( tr.takingScreenshot && ( backEnd.viewFollows || backEnd.taaFollows ) ) {
 		last.frame = viewDef.rayTracing.frameCount;
 		return;
 	}
@@ -3044,19 +3081,34 @@ static void RB_EndMainViewHistory( const viewDef_t & viewDef ) {
 	last.viewCut = viewDef.renderView.viewCut;
 	last.epoch = backEnd.viewEpoch;
 	last.sequence = backEnd.viewSequence;
+	last.renderWorld = viewDef.renderWorld;
+	last.windowWidth = viewDef.windowWidth;
+	last.windowHeight = viewDef.windowHeight;
+	last.taaEpoch = backEnd.taaEpoch;
+	last.taaSequence = backEnd.taaSequence;
+	last.jitter[0] = backEnd.jitter[0];
+	last.jitter[1] = backEnd.jitter[1];
 	last.valid = true;
 }
 
-// The eye is where clip x, y and w are 0: column 2 of the inverse, whatever the projection (an eye of a stereo pair too).
-// The history's part is the HDR main view's, between RB_BeginMainViewHistory and RB_EndMainViewHistory.
+// The eye is where clip x, y and w are 0: column 2 of the inverse, whatever the projection (an eye of a stereo pair too);
+// of the inverse without the jitter, which moves the eye by nothing but the bits. The history's part is the HDR main
+// view's, between RB_BeginMainViewHistory and RB_EndMainViewHistory; the camera before is TAA's, as the motion's.
 rtView_t RB_RayTracingView( const viewDef_t & viewDef ) {
 	rtView_t view;
 	idRenderMatrix clipToWorld;
 	idRenderMatrix::Inverse( viewDef.worldSpace.mvp, clipToWorld );
-	const idRenderMatrix & prevMvp = backEnd.viewFollows ? RB_LastMainView( viewDef ).mvp : viewDef.worldSpace.mvp;
+	idRenderMatrix jittered;
+	idRenderMatrix jitteredClipToWorld = clipToWorld;
+	if ( backEnd.viewJitter ) {
+		idRenderMatrix::Inverse( RB_Jittered( viewDef.worldSpace.mvp, jittered ), jitteredClipToWorld );
+	}
+	const bool follows = backEnd.taaFollows;
+	const gbufferLastView_t & last = RB_LastMainView( viewDef );
+	const idRenderMatrix & prevMvp = follows ? last.mvp : viewDef.worldSpace.mvp;
 	for ( int row = 0; row < 4; row++ ) {
 		for ( int column = 0; column < 4; column++ ) {
-			view.clipToWorld[row][column] = clipToWorld[row][column];
+			view.clipToWorld[row][column] = jitteredClipToWorld[row][column];
 			view.worldToClip[row][column] = viewDef.worldSpace.mvp[row][column];
 			view.prevWorldToClip[row][column] = prevMvp[row][column];
 		}
@@ -3065,21 +3117,29 @@ rtView_t RB_RayTracingView( const viewDef_t & viewDef ) {
 	memcpy( view.viewToClip, viewDef.projectionMatrix, sizeof( view.viewToClip ) );
 	memcpy( view.prevWorldToView, view.worldToView, sizeof( view.prevWorldToView ) );
 	memcpy( view.prevViewToClip, view.viewToClip, sizeof( view.prevViewToClip ) );
-	if ( backEnd.viewFollows ) {
-		const gbufferLastView_t & last = RB_LastMainView( viewDef );
+	if ( follows ) {
 		memcpy( view.prevWorldToView, last.worldModelView, sizeof( view.prevWorldToView ) );
 		for ( int row = 0; row < 4; row++ ) {
 			for ( int column = 0; column < 4; column++ ) {
 				view.prevViewToClip[column * 4 + row] = last.projection[row][column];
 			}
 		}
+	}
+	if ( backEnd.viewFollows ) {
 		view.frameMs = static_cast<float>( viewDef.renderView.time[0] - last.time );
 	}
 	view.epoch = backEnd.viewEpoch;
 	view.sequence = backEnd.viewSequence;
+	view.taaEpoch = backEnd.taaEpoch;
+	view.taaSequence = backEnd.taaSequence;
+	for ( int i = 0; i < 2; i++ ) {
+		view.jitter[i] = backEnd.jitter[i];
+		view.prevJitter[i] = follows ? last.jitter[i] : backEnd.jitter[i];
+	}
 	view.eye = ( viewDef.renderView.viewEyeBuffer == 1 ) ? 1 : 0;
 	view.store = !tr.takingScreenshot;
 	view.held = backEnd.tracedHeld;
+	view.gbuffer = backEnd.gbufferWritten;
 	const float w = ( clipToWorld[3][2] != 0.0f ) ? clipToWorld[3][2] : 1.0f;
 	for ( int i = 0; i < 3; i++ ) {
 		view.origin[i] = clipToWorld[i][2] / w;
@@ -3135,6 +3195,8 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	backEnd.tracedHeld = backEnd.tracedShadows && !traceable;
 	const bool history = hdrMainView && backEnd.hdrPhase;
 	backEnd.viewFollows = false;
+	backEnd.taaFollows = false;
+	backEnd.gbufferWritten = false;
 	if ( history ) {
 		RB_BeginMainViewHistory( *backEnd.viewDef );
 	}
@@ -3146,7 +3208,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	if ( hdrMainView ) {
 		const idScreenRect & v = backEnd.viewDef->viewport;
 		renderLog.OpenMainBlock( MRB_HDR );
-		renderBackend->ResolveHdrScene( backEnd.viewDef->postProcess, { v.x1, v.y1, v.GetWidth(), v.GetHeight() },
+		renderBackend->ResolveHdrScene( backEnd.viewDef->postProcess, RB_RayTracingView( *backEnd.viewDef ), { v.x1, v.y1, v.GetWidth(), v.GetHeight() },
 			RB_HdrExposureStep( *backEnd.viewDef, stereoEye ) );
 		renderLog.CloseMainBlock();
 		backEnd.hdrPhase = false;
@@ -3185,9 +3247,11 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 		}
 	}
 	backEnd.gbufferView = false;
+	backEnd.gbufferWritten = false;
 	backEnd.tracedShadows = false;
 	backEnd.tracedHeld = false;
 	backEnd.viewFollows = false;
+	backEnd.taaFollows = false;
 
 	// optionally draw a box colored based on the eye number
 	if ( r_drawEyeColor.GetBool() ) {

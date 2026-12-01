@@ -196,6 +196,11 @@ if ( $PSBoundParameters.ContainsKey( 'TimeoutScale' ) ) {
 	$gameArgs += @( '+set', 'vdemo_timeoutScale', $TimeoutScale.ToString( $invariant ) )
 }
 $gameArgs += $ExtraArgs + @( '+vdemo' ) + $Demos + @( 'quit' )
+# the game keeps 64 words of its command line (idCmdArgs::MAX_COMMAND_ARGS): past them it drops demos and quit, and
+# the run never ends; put cvars into a cfg (+exec) or split the demos
+if ( $gameArgs.Count -gt 64 ) {
+	throw "the command line has $( $gameArgs.Count ) words, the game keeps 64: split the demos or +exec a cfg"
+}
 
 Write-Host "starting $exe $($gameArgs -join ' ')"
 $started = Get-Date

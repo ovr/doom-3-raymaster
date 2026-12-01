@@ -860,6 +860,8 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 	}
 	// the indirect light's stride by the height before the resolution scale: a scale that moves keeps the grid
 	parms->rayTracing.indirect.stride = R_IndirectStride( windowHeight );
+	parms->windowWidth = windowWidth;
+	parms->windowHeight = windowHeight;
 	if ( !cropped ) {
 		tr.PerformResolutionScaling( windowWidth, windowHeight );
 	}

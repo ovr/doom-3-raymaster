@@ -28,9 +28,15 @@
 	                  viewport's width; the base is scaled around mid grey by localHighlightContrast above it and
 	                  localShadowContrast below, the pixel's detail around the base by localDetailStrength; all 1
 	                  is the identity and costs nothing
+	  anti-aliasing   TAA (the main view of an HDR scene only): its samples move by R_TaaJitter every frame, and the
+	                  resolve's first pass blends them into the history of the frames before, this frame's weight at
+	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
+
+// r_antiAliasing.
+enum class antiAliasing_t : uint8 { NONE, TAA, COUNT };
 
 // x, y, z per channel and w over all three.
 struct colorGrade_t {
@@ -79,6 +85,13 @@ struct postProcessSettings_t {
 	float							localDetailStrength = 1.0f;
 	float							localBlurredBlend = 0.6f;		// 0 the grid alone, 1 the Gaussian alone
 	float							localBlurredKernel = 50.0f;		// percent of the viewport's width, 6 sigma
+	antiAliasing_t					antiAliasing = antiAliasing_t::NONE;
+	uint8							taaSamples = 8;				// the jitter's cycle, Halton(2,3)
+	float							taaCurrentFrameWeight = 0.04f;
+	float							taaFilterSize = 1.0f;		// pixels: 1 the Blackman-Harris of a pixel's width
+	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue)
+
+	[[nodiscard]] bool				Taa() const { return hdr && antiAliasing == antiAliasing_t::TAA; }
 };
 
 // How the eye adaptation moves at a resolve: by seconds of the main view's time, or at once to the target.
@@ -109,4 +122,27 @@ struct hdrExposure_t {
 // sRGB → linear, the exact curve; above 1 the same formula goes on, so an overbright colour keeps its ratio.
 [[nodiscard]] inline float R_SRGBToLinear( float c ) {
 	return ( c <= 0.04045f ) ? c * ( 1.0f / 12.92f ) : idMath::Pow( ( c + 0.055f ) * ( 1.0f / 1.055f ), 2.4f );
+}
+
+// Halton's radical inverse of index in base, in [0, 1).
+[[nodiscard]] inline float R_Halton( uint32 index, uint32 base ) {
+	float result = 0.0f;
+	float fraction = 1.0f;
+	for ( ; index > 0; index /= base ) {
+		fraction /= static_cast<float>( base );
+		result += fraction * static_cast<float>( index % base );
+	}
+	return result;
+}
+
+// TAA's jitter of the frame at sequence: pixels of GL's window, +y up, each in (-0.5, 0.5). The clip matrices move
+// every point by it, so a pixel's sample lies at its centre minus the jitter. Index 0 of Halton would be a corner.
+[[nodiscard]] inline std::array<float, 2> R_TaaJitter( uint32 sequence, uint32 samples ) {
+	const uint32 index = sequence % Max( samples, 1u ) + 1;
+	return { R_Halton( index, 2 ) - 0.5f, R_Halton( index, 3 ) - 0.5f };
+}
+
+// The jitter in GL's clip space of a viewport of width x height: what a clip matrix's rows 0 and 1 add of row 3.
+[[nodiscard]] inline std::array<float, 2> R_TaaJitterClip( const std::array<float, 2> & pixels, int width, int height ) {
+	return { 2.0f * pixels[0] / static_cast<float>( Max( width, 1 ) ), 2.0f * pixels[1] / static_cast<float>( Max( height, 1 ) ) };
 }

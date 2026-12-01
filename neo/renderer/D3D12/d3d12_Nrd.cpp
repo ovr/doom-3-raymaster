@@ -14,6 +14,12 @@
 #include <NRD.h>
 #endif
 
+std::array<float, 2> D3D12_NrdCameraJitter( const float jitter[2], uint32 stride ) {
+	const float s = static_cast<float>( Max( stride, 1u ) );
+	// 0 - x: no jitter stays +0, as NRD had it before
+	return { 0.0f - jitter[0] / s, jitter[1] / s };
+}
+
 #if !defined( USE_NRD )
 
 struct idD3D12Nrd::denoiser_t {};
@@ -782,6 +788,13 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 	settings.timeDeltaBetweenFrames = frameMs;
 	settings.denoisingRange = DENOISING_RANGE;
 	settings.frameIndex = view.sequence;
+	// TAA's: the guides and the signals are drawn with it
+	const std::array<float, 2> jitter = D3D12_NrdCameraJitter( view.jitter, denoiser.stride );
+	const std::array<float, 2> prevJitter = D3D12_NrdCameraJitter( view.prevJitter, denoiser.stride );
+	settings.cameraJitter[0] = jitter[0];
+	settings.cameraJitter[1] = jitter[1];
+	settings.cameraJitterPrev[0] = prevJitter[0];
+	settings.cameraJitterPrev[1] = prevJitter[1];
 	// RESTART leaves NRD's textures as they were, and a first frame read them: after a cut it showed the light of the
 	// view before (4.3 times the room's after the sky in Warp_RtIndirect)
 	settings.accumulationMode = ( denoiser.fresh || restart ) ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;

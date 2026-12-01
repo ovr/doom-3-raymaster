@@ -1232,6 +1232,7 @@ public:
 		int originalTonemap;
 		int originalColorLook;
 		bool originalRayTracing;
+		int originalAntiAliasing;
 		float originalVolume;
 
 		idList<vidMode_t>			modeList;

@@ -40,10 +40,13 @@ extern idCVar r_windowHeight;
 extern idCVar r_hdrTonemap;
 extern idCVar r_hdrAgxLook;
 extern idCVar r_rayTracing;
+extern idCVar r_antiAliasing;
 
-// r_hdrTonemap's values in its order, then r_hdrAgxLook's
+// r_antiAliasing's values in its order, r_hdrTonemap's, then r_hdrAgxLook's
+constexpr const char * ANTI_ALIASING_LABELS[] = { "Off", "TAA" };
 constexpr const char * TONEMAP_LABELS[] = { "Off", "AgX", "Film" };
 constexpr const char * COLOR_LOOK_LABELS[] = { "Base", "Punchy" };
+constexpr int NUM_ANTI_ALIASING = static_cast<int>( std::size( ANTI_ALIASING_LABELS ) );
 constexpr int NUM_TONEMAPS = static_cast<int>( std::size( TONEMAP_LABELS ) );
 constexpr int NUM_COLOR_LOOKS = static_cast<int>( std::size( COLOR_LOOK_LABELS ) );
 constexpr int TONEMAP_AGX = 1;
@@ -93,8 +96,8 @@ static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, b
 UpdateDisabledControls
 
 Controls that cannot apply are shown dimmed, without arrows: the resolution of a borderless window
-(always the desktop's), anti-aliasing (no mode yet), the tonemap without an HDR scene, the look of a
-curve other than AgX, ray tracing without an HDR scene or on a GPU that cannot trace.
+(always the desktop's), anti-aliasing and the tonemap without an HDR scene, the look of a curve other
+than AgX, ray tracing without an HDR scene or on a GPU that cannot trace.
 ========================
 */
 static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
@@ -104,7 +107,7 @@ static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
 	using fields_t = idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings;
 	const bool hdr = renderSystem->HasHdrScene();
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RESOLUTION, GetWindowMode() == WINDOW_MODE_BORDERLESS );
-	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, true );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, !hdr );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_TONEMAP, !hdr );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_COLORLOOK, !hdr || r_hdrTonemap.GetInteger() != TONEMAP_AGX );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RAYTRACING, !renderSystem->HasRayTracing() );
@@ -179,7 +182,7 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler * data ) {
 	control->SetOptionType( OPTION_SLIDER_TEXT );
 	control->SetLabel( "#str_04128" );
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
-	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->SetupEvents( CHOICE_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
 	options->AddChild( control );
 
@@ -484,6 +487,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalTonemap = r_hdrTonemap.GetInteger();
 	originalColorLook = r_hdrAgxLook.GetInteger();
 	originalRayTracing = r_rayTracing.GetBool();
+	originalAntiAliasing = r_antiAliasing.GetInteger();
 	originalVolume = s_volume_dB.GetFloat();
 	originalFullscreen = r_fullscreen.GetInteger();
 	originalBorderless = r_borderless.GetBool();
@@ -600,6 +604,13 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			r_swapInterval.SetInteger( AdjustOption( r_swapInterval.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
+		case SYSTEM_FIELD_ANTIALIASING: {
+			// takes effect at the next frame: the history starts with it
+			if ( renderSystem->HasHdrScene() ) {
+				r_antiAliasing.SetInteger( NextChoice( r_antiAliasing.GetInteger(), NUM_ANTI_ALIASING, adjustAmount ) );
+			}
+			break;
+		}
 		case SYSTEM_FIELD_MOTIONBLUR: {
 			static const int numValues = 5;
 			static const int values[numValues] = { 0, 2, 3, 4, 5 };
@@ -700,7 +711,8 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 				return "#str_swf_disabled";
 			}
 		case SYSTEM_FIELD_ANTIALIASING:
-			return "#str_swf_disabled";
+			// what the frames get: without an HDR scene none
+			return renderSystem->HasHdrScene() ? ANTI_ALIASING_LABELS[idMath::ClampInt( 0, NUM_ANTI_ALIASING - 1, r_antiAliasing.GetInteger() )] : "Off";
 		case SYSTEM_FIELD_MOTIONBLUR:
 			if ( r_motionBlur.GetInteger() == 0 ) {
 				return "#str_swf_disabled";
@@ -752,6 +764,9 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 	if ( originalRayTracing != r_rayTracing.GetBool() ) {
+		return true;
+	}
+	if ( originalAntiAliasing != r_antiAliasing.GetInteger() ) {
 		return true;
 	}
 	if ( originalVolume != s_volume_dB.GetFloat() ) {

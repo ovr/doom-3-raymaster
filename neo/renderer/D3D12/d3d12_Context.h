@@ -50,7 +50,8 @@
 	      ├── idD3D12RayTracing               R15: the BLAS cache, the skinned BLAS and the TLAS, built on the graph
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
-	      └── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
+	      ├── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
+	      └── idD3D12TaaHistory               R13, R18: TAA's outputs per eye, the next frame's history
 
 	Sync points: every wait is explicit, and everything that frees or reuses memory reads
 	idD3D12Queue::Waited(), never the fence, so two runs record the same commands.
@@ -119,7 +120,9 @@ public:
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
 	void							BeginHdrScene( const postProcessSettings_t & settings );
-	void							ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step );
+	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps.
+	void							ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										const hdrExposureStep_t & step );
 	void							EndHdrScene();
 	// The gamma composite of the view inside viewport: to the scene's sRGB encoding or back.
 	void							SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );
@@ -193,6 +196,7 @@ public:
 	idD3D12RtPasses					rtPasses;
 	idD3D12RtHistory				rtHistory;
 	idD3D12Nrd						nrd;
+	idD3D12TaaHistory				taaHistory;
 
 private:
 									idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );

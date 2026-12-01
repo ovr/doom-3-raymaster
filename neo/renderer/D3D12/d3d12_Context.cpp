@@ -147,7 +147,8 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 	rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 	rtHistory( device, graveyard, srvPool ),
-	nrd( device, library, graveyard, srvPool, passes, computeRootSignature ) {
+	nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
+	taaHistory( device, graveyard, srvPool ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	graph.SetPassTimer( &passTimer );
@@ -166,6 +167,7 @@ idD3D12Context::~idD3D12Context() {
 	SavePipelines( !device.IsLost() );
 	rtHistory.Drop();
 	nrd.Drop();
+	taaHistory.Drop();
 	rtPasses.DestroyDefaults();
 	buffers.DestroyAll();
 	textures.DestroyAll();
@@ -400,16 +402,24 @@ void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport
 	recorder.Invalidate();
 }
 
-void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step ) {
+void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+	const hdrExposureStep_t & step ) {
 	if ( !hdrScene ) {
 		return;
 	}
-	SetHdrSceneGamma( false, viewport );
+	const bool taa = settings.Taa() && hdr.TaaReady();
+	std::optional<renderRect_t> encoded;
+	if ( taa && recorder.HdrGamma() ) {
+		encoded = gammaViewport;
+	} else {
+		SetHdrSceneGamma( false, viewport );
+	}
 	EndHdrScene();
 	if ( device.IsLost() ) {
 		return;
 	}
-	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded };
+	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }
@@ -599,6 +609,7 @@ void idD3D12Context::Resize( int width, int height ) {
 	hdr.ResetExposure();
 	rtHistory.Drop();
 	nrd.Drop();
+	taaHistory.Drop();
 	// the old scene target dies after the next wait: a leak shows as memory that grows from resize to resize
 	const d3d12VideoMemory_t memory = device.VideoMemory();
 	common->DPrintf( "d3d12: output resized to %d x %d; %d graves, %.1f MB of video memory in use\n", width, height, graveyard.Pending(),
@@ -634,6 +645,7 @@ void idD3D12Context::EndLevelLoad() {
 	hdr.ResetExposure();
 	rtHistory.Drop();
 	nrd.Restart();
+	taaHistory.Drop();
 }
 
 // The file system outlives the renderer (common's Shutdown), but not a failed Init.
@@ -675,7 +687,8 @@ void idD3D12Context::PrintInfo() const {
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),
 		Megabytes( buffers.MirrorBytes() ) );
 	common->Printf( "D3D12 render graph: %d pooled resources, %.1f MB\n", resourcePool.Num(), Megabytes( resourcePool.Bytes() ) );
-	common->Printf( "D3D12 ray tracing filters: NRD %.1f MB, r_rtReference means %.1f MB\n", Megabytes( nrd.Bytes() ), Megabytes( rtHistory.Bytes() ) );
+	common->Printf( "D3D12 ray tracing filters: NRD %.1f MB, r_rtReference means %.1f MB; TAA history %.1f MB\n", Megabytes( nrd.Bytes() ),
+		Megabytes( rtHistory.Bytes() ), Megabytes( taaHistory.Bytes() ) );
 	common->Printf( "D3D12 textures: %d, %.1f MB; shader-visible SRVs %d of %u, samplers %d of %u; unaligned BC %s, anisotropic point mips %s\n",
 		textures.Num(), textures.Bytes() / ( 1024.0 * 1024.0 ), srvPool.Used(), SHADER_VISIBLE_SRVS, samplers.Used(), idD3D12SamplerHeap::SIZE,
 		device.Features().unalignedBlocks ? "yes" : "decoded",

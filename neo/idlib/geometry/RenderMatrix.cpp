@@ -928,6 +928,21 @@ void idRenderMatrix::Transpose( const idRenderMatrix & src, idRenderMatrix & out
 
 /*
 ========================
+idRenderMatrix::Jitter
+
+Out of line, so every pass of a jittered view gets the same bits of it.
+========================
+*/
+void idRenderMatrix::Jitter( const idRenderMatrix & src, float x, float y, idRenderMatrix & out ) {
+	out = src;
+	for ( int column = 0; column < 4; column++ ) {
+		out[0][column] = src[0][column] + x * src[3][column];
+		out[1][column] = src[1][column] + y * src[3][column];
+	}
+}
+
+/*
+========================
 idRenderMatrix::Multiply
 ========================
 */

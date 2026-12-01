@@ -5857,7 +5857,8 @@ void GBuffer( idTestGpu & gpu ) {
 	One block of the most joints a skinned program takes, laid out as the front end does (R_JointMotionLayout): the
 	current ones (the identity), then the previous ones, the last of them a quarter of clip space to the left, in
 	the last rows gbuffer_skinned declares. Stripe 0 is skinned by that joint and names the previous joints' row:
-	8 pixels of motion to the right; stripe 1 is skinned by joint 0 and names row 0: none.
+	8 pixels of motion to the right; stripe 1 is skinned by joint 0 and names row 0: none. Again with TAA's jitter
+	in both MVPs, as RB_SetGBufferSpace gives them: the same motion, none to the bit.
 */
 void MotionVectors( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -5901,10 +5902,6 @@ void MotionVectors( idTestGpu & gpu ) {
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
 	parms.fill( vec4_zero );
-	for ( int row = 0; row < 4; row++ ) {
-		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
-		parms[RENDERPARM_PREVMVPMATRIX_X + row][row] = 1.0f;
-	}
 	for ( int row = 0; row < 3; row++ ) {
 		parms[RENDERPARM_MODELMATRIX_X + row][row] = 1.0f;
 	}
@@ -5931,46 +5928,57 @@ void MotionVectors( idTestGpu & gpu ) {
 		fixture.recorder.Draw( latch, key, dc );
 	};
 
-	fixture.recorder.SetHdr( true, 1.0f );
-	clearDesc_t clear = {};
-	clear.rect = latch.viewport;
-	clear.color = clear.depth = clear.stencil = true;
-	clear.colorWriteMask = 0xF;
-	renderLatch_t clearLatch = latch;
-	clearLatch.stateBits = 0;
-	fixture.recorder.Clear( clearLatch, clear );
-	draw( 0, depth, GLS_DEFAULT );
-	draw( 1, depth, GLS_DEFAULT );
-	if ( !BeginTestGBuffer( gpu, fixture ) ) {
-		return;
-	}
-	parms[RENDERPARM_JOINTMOTION].Set( static_cast<float>( PREVIOUS_ROW ), 0.0f, 0.0f, 0.0f );
-	draw( 0, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
-	parms[RENDERPARM_JOINTMOTION] = vec4_zero;
-	draw( 1, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
-	fixture.recorder.SetGBuffer( false );
-
-	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
-	if ( Check( texels.motion.size() == static_cast<size_t>( SIZE ) * SIZE && texels.normal.size() == texels.motion.size(), "the G-buffer is read" ) ) {
-		const std::array<idVec2, 2> expected = { idVec2( 8.0f, 0.0f ), idVec2( 0.0f, 0.0f ) };
-		for ( int stripe = 0; stripe < 2; stripe++ ) {
-			int uncovered = 0;
-			int wrong = 0;
-			for ( int row = 0; row < SIZE; row++ ) {
-				for ( int column = stripe * STRIPE; column < ( stripe + 1 ) * STRIPE; column++ ) {
-					const size_t at = static_cast<size_t>( row ) * SIZE + column;
-					uncovered += ( texels.normal[at] == 0 ) ? 1 : 0;
-					wrong += ( stripe == 1 ? texels.motion[at] == 0 : HalfPair( texels.motion[at] ).Compare( expected[stripe], 1e-2f ) ) ? 0 : 1;
-				}
-			}
-			const size_t first = static_cast<size_t>( stripe ) * STRIPE;
-			Check( uncovered == 0, va( "stripe %d: %d texels failed depth-equal against depth_skinned", stripe, uncovered ) );
-			Check( wrong == 0, va( "stripe %d: %d motions wrong (%s, not %s)", stripe, wrong, HalfPair( texels.motion[first] ).ToString( 3 ),
-				expected[stripe].ToString( 3 ) ) );
+	for ( const std::array<float, 2> & jitter : { std::array<float, 2>{ 0.0f, 0.0f }, R_TaaJitter( 2, 8 ) } ) {
+		const std::array<float, 2> clip = R_TaaJitterClip( jitter, SIZE, SIZE );
+		idRenderMatrix jittered;
+		idRenderMatrix::Jitter( renderMatrix_identity, clip[0], clip[1], jittered );
+		for ( int row = 0; row < 4; row++ ) {
+			parms[RENDERPARM_MVPMATRIX_X + row].Set( jittered[row][0], jittered[row][1], jittered[row][2], jittered[row][3] );
+			parms[RENDERPARM_PREVMVPMATRIX_X + row] = parms[RENDERPARM_MVPMATRIX_X + row];
 		}
+		parms[RENDERPARM_JOINTMOTION] = vec4_zero;
+		fixture.recorder.SetHdr( true, 1.0f );
+		clearDesc_t clear = {};
+		clear.rect = latch.viewport;
+		clear.color = clear.depth = clear.stencil = true;
+		clear.colorWriteMask = 0xF;
+		renderLatch_t clearLatch = latch;
+		clearLatch.stateBits = 0;
+		fixture.recorder.Clear( clearLatch, clear );
+		draw( 0, depth, GLS_DEFAULT );
+		draw( 1, depth, GLS_DEFAULT );
+		if ( !BeginTestGBuffer( gpu, fixture ) ) {
+			return;
+		}
+		parms[RENDERPARM_JOINTMOTION].Set( static_cast<float>( PREVIOUS_ROW ), 0.0f, 0.0f, 0.0f );
+		draw( 0, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
+		parms[RENDERPARM_JOINTMOTION] = vec4_zero;
+		draw( 1, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
+		fixture.recorder.SetGBuffer( false );
+
+		const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
+		if ( Check( texels.motion.size() == static_cast<size_t>( SIZE ) * SIZE && texels.normal.size() == texels.motion.size(), "the G-buffer is read" ) ) {
+			const std::array<idVec2, 2> expected = { idVec2( 8.0f, 0.0f ), idVec2( 0.0f, 0.0f ) };
+			for ( int stripe = 0; stripe < 2; stripe++ ) {
+				int uncovered = 0;
+				int wrong = 0;
+				for ( int row = 0; row < SIZE; row++ ) {
+					for ( int column = stripe * STRIPE; column < ( stripe + 1 ) * STRIPE; column++ ) {
+						const size_t at = static_cast<size_t>( row ) * SIZE + column;
+						uncovered += ( texels.normal[at] == 0 ) ? 1 : 0;
+						wrong += ( stripe == 1 ? texels.motion[at] == 0 : HalfPair( texels.motion[at] ).Compare( expected[stripe], 1e-2f ) ) ? 0 : 1;
+					}
+				}
+				const size_t first = static_cast<size_t>( stripe ) * STRIPE;
+				Check( uncovered == 0, va( "jitter %g %g, stripe %d: %d texels failed depth-equal against depth_skinned", jitter[0], jitter[1], stripe,
+					uncovered ) );
+				Check( wrong == 0, va( "jitter %g %g, stripe %d: %d motions wrong (%s, not %s)", jitter[0], jitter[1], stripe, wrong,
+					HalfPair( texels.motion[first] ).ToString( 3 ), expected[stripe].ToString( 3 ) ) );
+			}
+		}
+		fixture.recorder.SetHdr( false, 1.0f );
+		fixture.recorder.EndPass();
 	}
-	fixture.recorder.SetHdr( false, 1.0f );
-	fixture.recorder.EndPass();
 	gpu.WaitIdle();
 	fixture.buffers.Destroy( vertexBuffer );
 	fixture.buffers.Destroy( indexBuffer );
@@ -10522,7 +10530,7 @@ void CombineLut( idTestGpu & gpu ) {
 	};
 	const auto run = [&]( const postProcessSettings_t & settings, const renderRect_t & viewport ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
@@ -10787,7 +10795,7 @@ void Exposure( idTestGpu & gpu ) {
 	};
 	const auto run = [&]( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, viewport, PRE_EXPOSURE, step, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, PRE_EXPOSURE, step, nullptr, nullptr );
 		gpu.WaitIdle();
 		hdr.Poll();
 		return hdr.LastExposure().value_or( d3d12ExposureReadback_t() );
@@ -10844,7 +10852,7 @@ void Exposure( idTestGpu & gpu ) {
 	// frames in flight: Poll reads the newest resolve waited for, tagged with its preExposure, never an older one after it
 	const auto resolveFrame = [&]( float framePreExposure ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, whole, framePreExposure, reset, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, whole, framePreExposure, reset, nullptr, nullptr );
 		return gpu.SubmitChunk();
 	};
 	const auto polled = [&]() {
@@ -10997,7 +11005,7 @@ void Bloom( idTestGpu & gpu ) {
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
 		gpu.WaitIdle();
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
@@ -11161,7 +11169,7 @@ void LocalExposure( idTestGpu & gpu ) {
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
 		gpu.WaitIdle();
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
@@ -11243,6 +11251,499 @@ void LocalExposure( idTestGpu & gpu ) {
 	Check( !visualized.empty() && visualized != plain && visualized != stepped, "visualize 4 draws the local exposure" );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
+}
+
+/*
+	TAA (R13) on the 64 x 64 scene, read from the history its pass wrote; taaSamples 1 fixes the jitter, else
+	Halton's cycle of 8. r_taaVisualize tells by the output where the history was rejected (red) or clipped (blue):
+
+	  still        a flat colour holds to the bit every frame, an edge stays between its sides and moves little; at
+	               a fixed jitter the whole frame holds to the bit
+	  epoch        a new epoch reads nothing: a fresh history's frame to the bit; a continued one is not that
+	  screenshot   store false leaves the history and shows the frame the next one gets
+	  preExposure  twice the preExposure and twice the scene: twice the history, the same output
+	  size         a smaller viewport resamples the history by its rectangle: a ramp is neither rejected nor clipped
+	  encoded      the gamma composite decoded by the taps gives the bits of the decode pass
+	  sky          depth 1 reprojects a turn and a move as a direction: the sky's ramp is kept, unturned it is clipped
+	  motion       the G-buffer's 3 pixels right read the history 3 pixels left; none, or nothing drawn (GB3), clip
+	  eyes         the second eye's frames leave the first's history
+*/
+void Taa( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr int HALF = SIZE / 2;
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12HdrPipeline hdr( gpu.device, gpu, computeRoot, fixture.passes, gpu.samplers, gpu.srvPool );
+	hdr.CreateDefaults();
+	fixture.Bind();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && hdr.TaaReady(), "the compute root signature, the HDR scene and TAA" )
+			|| !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
+		return;
+	}
+	using color_t = std::function<idVec3( int column, int row )>;
+	// blocks of blockWidth x blockHeight, each the colour of its first pixel, and the depth everywhere
+	const auto fill = [&]( int blockWidth, int blockHeight, const color_t & color, float depth ) {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & scene = fixture.scene.Color( true );
+		gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		idD3D12SceneTarget::surface_t & depthSurface = fixture.scene.Depth();
+		gpu.barriers.Transition( *depthSurface.resource.Get(), depthSurface.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Flush();
+		for ( int row = 0; row < SIZE; row += blockHeight ) {
+			for ( int column = 0; column < SIZE; column += blockWidth ) {
+				const D3D12_RECT rect = { column, row, column + blockWidth, row + blockHeight };
+				const idVec3 c = color( column, row );
+				const float rgba[4] = { c.x, c.y, c.z, 1.0f };
+				gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false, true ), rgba, 1, &rect );
+			}
+		}
+		gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, depth, 0, 0, nullptr );
+	};
+	const auto columns = [&]( const color_t & color, float depth = 0.5f ) { fill( 1, SIZE, color, depth ); };
+	// GB2's motion and GB3's alpha over the whole scene
+	const auto gbuffer = [&]( float motionX, float drawn ) {
+		const auto rtvs = fixture.scene.GBufferRtvs();
+		for ( const size_t target : { size_t( 2 ), size_t( 3 ) } ) {
+			idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( target );
+			gpu.barriers.Transition( *surface.resource.Get(), surface.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		}
+		gpu.barriers.Flush();
+		const float motion[4] = { motionX, 0.0f, 0.0f, 0.0f };
+		const float albedo[4] = { 0.5f, 0.5f, 0.5f, drawn };
+		gpu.List().ClearRenderTargetView( rtvs[2], motion, 0, nullptr );
+		gpu.List().ClearRenderTargetView( rtvs[3], albedo, 0, nullptr );
+	};
+	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
+	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, const rtView_t & view,
+			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt ) {
+		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Flush();
+		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
+		const d3d12TaaInput_t input = { history, view, encoded };
+		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr );
+	};
+	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
+		idD3D12TaaHistory::surface_t * surface = history.Latest( eye );
+		std::vector<uint64> texels;
+		if ( surface != nullptr ) {
+			texels = ReadTexels<uint64>( gpu, *surface->resource.Get(), surface->state );
+		}
+		fixture.Bind();
+		return texels;
+	};
+	const auto shown = [&]() {
+		std::vector<uint32> texels = fixture.Read( *output.resource.Get(), output.state );
+		fixture.Bind();
+		return texels;
+	};
+	// r_taaVisualize's tints inside rect: kept, rejected (red), clipped (blue)
+	const auto tints = []( const std::vector<uint32> & texels, const renderRect_t & rect ) {
+		std::array<int, 3> counts = {};
+		for ( int row = rect.y; row < rect.y + rect.height && !texels.empty(); row++ ) {
+			for ( int column = rect.x; column < rect.x + rect.width; column++ ) {
+				const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+				const int r = static_cast<int>( texel & 0xFF );
+				const int g = static_cast<int>( ( texel >> 8 ) & 0xFF );
+				const int b = static_cast<int>( ( texel >> 16 ) & 0xFF );
+				counts[( r > g + 8 ) ? 1 : ( ( b > r + 8 ) ? 2 : 0 )]++;
+			}
+		}
+		return counts;
+	};
+	const auto identity = []( float rows[4][4] ) {
+		for ( int row = 0; row < 4; row++ ) {
+			for ( int column = 0; column < 4; column++ ) {
+				rows[row][column] = ( row == column ) ? 1.0f : 0.0f;
+			}
+		}
+	};
+	const auto view = [&]( uint32 epoch, uint32 sequence, uint32 samples, int eye = 0 ) {
+		rtView_t v;
+		identity( v.worldToClip );
+		identity( v.prevWorldToClip );
+		v.taaEpoch = epoch;
+		v.taaSequence = sequence;
+		const std::array<float, 2> jitter = R_TaaJitter( sequence, samples );
+		v.jitter[0] = jitter[0];
+		v.jitter[1] = jitter[1];
+		v.eye = eye;
+		return v;
+	};
+	const auto newHistory = [&]() { return std::make_unique<idD3D12TaaHistory>( gpu.device, gpu.graveyard, gpu.srvPool ); };
+	const auto at = []( const std::vector<uint64> & texels, int column, int row ) {
+		return HalfTexel( texels[static_cast<size_t>( row ) * SIZE + column] );
+	};
+
+	postProcessSettings_t settings;
+	settings.hdr = true;
+	settings.antiAliasing = antiAliasing_t::TAA;
+	settings.autoExposure = false;
+	settings.tonemapper = hdrTonemapper_t::CLAMP;
+	settings.dither = false;
+	settings.bloomQuality = 0;
+	settings.localExposure = false;
+	postProcessSettings_t visualize = settings;
+	visualize.taaVisualize = 1;
+	const renderRect_t whole = { 0, 0, SIZE, SIZE };
+	const renderRect_t interior = { 5, 5, SIZE - 10, SIZE - 10 };
+	const int interiorPixels = interior.width * interior.height;
+	const idVec3 a( 0.25f, 0.5f, 1.0f );
+	const idVec3 b( 2.0f, 1.0f, 0.125f );
+	const color_t edge = [&]( int column, int ) { return ( column < HALF ) ? a : b; };
+	// a grey ramp over width columns, shifted right by shift
+	const auto ramp = []( int width, int shift = 0 ) {
+		return color_t( [width, shift]( int column, int ) {
+			const float v = 0.2f + 0.6f * ( static_cast<float>( column - shift ) + 0.5f ) / static_cast<float>( width );
+			return idVec3( v, v, v );
+		} );
+	};
+
+	// still, then epoch
+	{
+		const auto history = newHistory();
+		int flatWrong = 0;
+		int outside = 0;
+		float moved = 0.0f;
+		std::vector<uint64> before;
+		for ( uint32 sequence = 0; sequence < 24; sequence++ ) {
+			columns( edge );
+			resolve( *history, settings, view( 1, sequence, 8 ), whole );
+			const std::vector<uint64> texels = read( *history );
+			if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the history is read" ) ) {
+				return;
+			}
+			for ( int row = 0; row < SIZE; row++ ) {
+				for ( int column = 0; column < SIZE; column++ ) {
+					const idVec4 c = at( texels, column, row );
+					if ( column < HALF - 1 || column > HALF ) {
+						flatWrong += ( c.ToVec3() != edge( column, row ) || c.w != 1.0f ) ? 1 : 0;
+						continue;
+					}
+					for ( int i = 0; i < 3; i++ ) {
+						outside += ( c[i] < Min( a[i], b[i] ) || c[i] > Max( a[i], b[i] ) ) ? 1 : 0;
+						if ( sequence >= 16 ) {
+							moved = Max( moved, idMath::Fabs( c[i] - at( before, column, row )[i] ) / idMath::Fabs( a[i] - b[i] ) );
+						}
+					}
+				}
+			}
+			before = texels;
+		}
+		Check( flatWrong == 0, va( "still: %d texels of a flat colour are not it to the bit", flatWrong ) );
+		Check( outside == 0, va( "still: %d channels of the edge lie outside its sides", outside ) );
+		Check( moved < 0.05f, va( "still: the edge moves by %g of its step a frame after 16", moved ) );
+
+		const auto fixed = newHistory();
+		std::vector<uint64> first;
+		int changed = 0;
+		for ( uint32 sequence = 0; sequence < 6; sequence++ ) {
+			columns( edge );
+			resolve( *fixed, settings, view( 1, sequence, 1 ), whole );
+			const std::vector<uint64> texels = read( *fixed );
+			if ( sequence == 0 ) {
+				first = texels;
+			} else {
+				changed += ( texels != first ) ? 1 : 0;
+			}
+		}
+		Check( !first.empty() && changed == 0, va( "still: at a fixed jitter %d of 5 frames changed", changed ) );
+
+		columns( edge );
+		resolve( *history, settings, view( 1, 24, 8 ), whole );
+		const std::vector<uint64> continued = read( *history );
+		const auto alone = newHistory();
+		columns( edge );
+		resolve( *alone, settings, view( 1, 24, 8 ), whole );
+		const std::vector<uint64> fresh = read( *alone );
+		columns( edge );
+		resolve( *history, settings, view( 2, 0, 8 ), whole );
+		const std::vector<uint64> restarted = read( *history );
+		const auto other = newHistory();
+		columns( edge );
+		resolve( *other, settings, view( 7, 0, 8 ), whole );
+		const std::vector<uint64> first0 = read( *other );
+		Check( !continued.empty() && continued != fresh, "epoch: a continued epoch blends the frames before" );
+		Check( !restarted.empty() && restarted == first0, "epoch: a new epoch reads nothing, a fresh history's frame to the bit" );
+	}
+
+	// screenshot
+	{
+		const auto shot = newHistory();
+		const auto plain = newHistory();
+		for ( uint32 sequence = 0; sequence < 10; sequence++ ) {
+			for ( idD3D12TaaHistory * history : { shot.get(), plain.get() } ) {
+				columns( edge );
+				resolve( *history, settings, view( 1, sequence, 8 ), whole );
+			}
+		}
+		rtView_t screenshot = view( 1, 10, 8 );
+		screenshot.store = false;
+		columns( edge );
+		resolve( *shot, settings, screenshot, whole );
+		const std::vector<uint32> taken = shown();
+		const idD3D12TaaHistory::surface_t * kept = shot->Latest( 0 );
+		Check( kept != nullptr && kept->sequence == 9, "screenshot: store false writes nothing to the history" );
+		columns( edge );
+		resolve( *plain, settings, view( 1, 10, 8 ), whole );
+		const std::vector<uint32> next = shown();
+		columns( edge );
+		resolve( *shot, settings, view( 1, 10, 8 ), whole );
+		const std::vector<uint64> after = read( *shot );
+		Check( !taken.empty() && taken == next, "screenshot: it shows the frame the next one gets" );
+		Check( !after.empty() && after == read( *plain ), "screenshot: the frame after it is the one without it, to the bit" );
+	}
+
+	// preExposure
+	{
+		const auto one = newHistory();
+		const auto two = newHistory();
+		for ( uint32 sequence = 0; sequence < 8; sequence++ ) {
+			for ( idD3D12TaaHistory * history : { one.get(), two.get() } ) {
+				columns( edge );
+				resolve( *history, settings, view( 1, sequence, 8 ), whole );
+			}
+		}
+		columns( edge );
+		resolve( *one, settings, view( 1, 8, 8 ), whole, 1.0f );
+		const std::vector<uint64> once = read( *one );
+		const std::vector<uint32> onceShown = shown();
+		columns( [&]( int column, int row ) { return edge( column, row ) * 2.0f; } );
+		resolve( *two, settings, view( 1, 8, 8 ), whole, 2.0f );
+		const std::vector<uint64> twice = read( *two );
+		const std::vector<uint32> twiceShown = shown();
+		float worst = ( once.empty() || twice.size() != once.size() ) ? 1.0f : 0.0f;
+		for ( size_t i = 0; i < once.size() && i < twice.size(); i++ ) {
+			const idVec4 o = HalfTexel( once[i] );
+			const idVec4 t = HalfTexel( twice[i] );
+			for ( int c = 0; c < 3; c++ ) {
+				worst = Max( worst, idMath::Fabs( t[c] - 2.0f * o[c] ) / Max( 2.0f * o[c], 1e-3f ) );
+			}
+		}
+		int bytes = ( onceShown.empty() || onceShown.size() != twiceShown.size() ) ? 255 : 0;
+		for ( size_t i = 0; i < onceShown.size() && i < twiceShown.size(); i++ ) {
+			for ( int c = 0; c < 3; c++ ) {
+				bytes = Max( bytes, std::abs( static_cast<int>( ( onceShown[i] >> ( c * 8 ) ) & 0xFF ) - static_cast<int>( ( twiceShown[i] >> ( c * 8 ) ) & 0xFF ) ) );
+			}
+		}
+		Check( worst < 2e-3f, va( "preExposure: twice the preExposure gives twice the history, off by %g", worst ) );
+		Check( bytes <= 1, va( "preExposure: the same output, off by %d", bytes ) );
+	}
+
+	// size
+	{
+		const auto history = newHistory();
+		for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+			columns( ramp( SIZE ) );
+			resolve( *history, settings, view( 1, sequence, 1 ), whole );
+		}
+		constexpr int SMALLER = 48;
+		columns( ramp( SMALLER ) );
+		resolve( *history, visualize, view( 1, 4, 1 ), { 0, 0, SMALLER, SMALLER } );
+		const std::array<int, 3> counts = tints( shown(), { 3, 3, SMALLER - 6, SMALLER - 6 } );
+		Check( counts[1] == 0 && counts[2] == 0, va( "size: a smaller viewport resamples the history, %d rejected and %d clipped", counts[1],
+			counts[2] ) );
+	}
+
+	// encoded
+	{
+		const color_t blocks = []( int column, int row ) {
+			const float bx = static_cast<float>( column / 8 );
+			const float by = static_cast<float>( row / 8 );
+			return idVec3( bx * 0.3f, by * 0.25f + 0.01f, 0.25f + bx * by * 0.1f );
+		};
+		const renderRect_t inner = { 16, 8, 32, 40 };
+		const auto encode = [&]( bool toGamma ) {
+			if ( Check( hdr.Encode( graph, fixture.scene, toGamma, inner, nullptr ), "encoded: Encode drew" ) ) {
+				gpu.barriers.Flush();
+				fixture.scene.SwapHdr();
+			}
+		};
+		const auto taps = newHistory();
+		const auto pass = newHistory();
+		int same = 0;
+		for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+			fill( 8, 8, blocks, 0.5f );
+			encode( true );
+			resolve( *taps, settings, view( 1, sequence, 8 ), whole, 1.0f, inner );
+			const std::vector<uint64> byTaps = read( *taps );
+			const std::vector<uint32> byTapsShown = shown();
+			fill( 8, 8, blocks, 0.5f );
+			encode( true );
+			encode( false );
+			resolve( *pass, settings, view( 1, sequence, 8 ), whole );
+			const std::vector<uint64> byPass = read( *pass );
+			same += ( !byTaps.empty() && byTaps == byPass && byTapsShown == shown() ) ? 1 : 0;
+		}
+		Check( same == 4, va( "encoded: %d of 4 frames decoded by the taps are the decode pass's to the bit", same ) );
+	}
+
+	// sky: GL's infinite projection of 90 degrees, a view turned by yaw about y and moved to origin
+	{
+		const auto camera = []( float yaw, const idVec3 & origin, float rows[4][4] ) {
+			const float c = idMath::Cos( yaw );
+			const float s = idMath::Sin( yaw );
+			idRenderMatrix world( c, 0.0f, -s, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, s, 0.0f, c, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f );
+			for ( int row = 0; row < 3; row++ ) {
+				world[row][3] = -( world[row][0] * origin.x + world[row][1] * origin.y + world[row][2] * origin.z );
+			}
+			const idRenderMatrix projection( 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -2.0f, 0.0f, 0.0f, -1.0f, 0.0f );
+			idRenderMatrix product;
+			idRenderMatrix::Multiply( projection, world, product );
+			for ( int row = 0; row < 4; row++ ) {
+				for ( int column = 0; column < 4; column++ ) {
+					rows[row][column] = product[row][column];
+				}
+			}
+		};
+		// a column's grey by the world's angle of its centre: a turn moves it across the view
+		const auto sky = []( float yaw ) {
+			return color_t( [yaw]( int column, int ) {
+				const float ndc = ( static_cast<float>( column ) + 0.5f ) / static_cast<float>( HALF ) - 1.0f;
+				const float v = 0.5f + 0.3f * ( idMath::ATan( ndc ) - yaw ) / ( idMath::PI * 0.25f );
+				return idVec3( v, v, v );
+			} );
+		};
+		constexpr float TURN = 0.06f;	// about 2 pixels at the centre
+		const idVec3 moved( 50.0f, 0.0f, 30.0f );
+		std::array<std::array<int, 3>, 2> counts = {};
+		for ( int reproject = 0; reproject < 2; reproject++ ) {
+			const auto history = newHistory();
+			for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+				rtView_t v = view( 1, sequence, 1 );
+				camera( 0.0f, vec3_origin, v.worldToClip );
+				camera( 0.0f, vec3_origin, v.prevWorldToClip );
+				columns( sky( 0.0f ), 1.0f );
+				resolve( *history, settings, v, whole );
+			}
+			rtView_t v = view( 1, 4, 1 );
+			camera( TURN, moved, v.worldToClip );
+			camera( reproject ? 0.0f : TURN, reproject ? vec3_origin : moved, v.prevWorldToClip );
+			columns( sky( TURN ), 1.0f );
+			resolve( *history, visualize, v, whole );
+			counts[reproject] = tints( shown(), interior );
+		}
+		Check( counts[1][1] == 0 && counts[1][2] == 0, va( "sky: the turned history is kept (%d rejected, %d clipped)", counts[1][1], counts[1][2] ) );
+		Check( counts[0][2] > interiorPixels / 2, va( "sky: unturned it is clipped (%d of %d)", counts[0][2], interiorPixels ) );
+	}
+
+	// motion
+	{
+		struct motionCase_t {
+			float					motion;
+			float					drawn;
+			bool					kept;
+			const char *			what;
+		};
+		constexpr motionCase_t CASES[] = {
+			{ 3.0f, 1.0f, true, "3 pixels right read the history 3 pixels left" },
+			{ 0.0f, 1.0f, false, "no motion reads it where it was" },
+			{ 3.0f, 0.0f, false, "where nothing was drawn the camera, which stood, reads it" },
+		};
+		for ( const motionCase_t & test : CASES ) {
+			const auto history = newHistory();
+			for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+				columns( ramp( SIZE ) );
+				gbuffer( 0.0f, test.drawn );
+				rtView_t v = view( 1, sequence, 1 );
+				v.gbuffer = true;
+				resolve( *history, settings, v, whole );
+			}
+			columns( ramp( SIZE, 3 ) );
+			gbuffer( test.motion, test.drawn );
+			rtView_t v = view( 1, 4, 1 );
+			v.gbuffer = true;
+			resolve( *history, visualize, v, whole );
+			const std::array<int, 3> counts = tints( shown(), interior );
+			Check( test.kept ? ( counts[1] == 0 && counts[2] == 0 ) : counts[2] > interiorPixels / 2, va( "motion: %s (%d rejected, %d clipped of %d)",
+				test.what, counts[1], counts[2], interiorPixels ) );
+		}
+	}
+
+	// eyes
+	{
+		const auto both = newHistory();
+		const auto alone = newHistory();
+		for ( uint32 sequence = 0; sequence < 6; sequence++ ) {
+			for ( idD3D12TaaHistory * history : { both.get(), alone.get() } ) {
+				columns( edge );
+				resolve( *history, settings, view( 1, sequence, 8, 0 ), whole );
+			}
+		}
+		for ( uint32 sequence = 0; sequence < 6; sequence++ ) {
+			columns( [&]( int column, int row ) { return edge( SIZE - 1 - column, row ) * 3.0f; } );
+			resolve( *both, settings, view( 1, sequence, 8, 1 ), whole );
+		}
+		for ( idD3D12TaaHistory * history : { both.get(), alone.get() } ) {
+			columns( edge );
+			resolve( *history, settings, view( 1, 6, 8, 0 ), whole );
+		}
+		const std::vector<uint64> first = read( *both, 0 );
+		const std::vector<uint64> second = read( *both, 1 );
+		Check( !first.empty() && first == read( *alone, 0 ), "eyes: the second eye's frames leave the first's history" );
+		Check( !second.empty() && second != first, "eyes: the second eye has a history of its own" );
+	}
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	TAA's jitter on the CPU: Halton(2,3) from index 1, its cycle, the shift of a projected point by the jittered
+	matrix, the sample a pixel's centre shows, and NRD's cameraJitter of it (its uv counts down; a grid's texels).
+*/
+void Test_TaaJitter() {
+	Check( R_Halton( 1, 2 ) == 0.5f && R_Halton( 2, 2 ) == 0.25f && R_Halton( 3, 2 ) == 0.75f && idMath::Fabs( R_Halton( 1, 3 ) - 1.0f / 3.0f ) < 1e-7f
+		&& idMath::Fabs( R_Halton( 5, 3 ) - 7.0f / 9.0f ) < 1e-6f, "Halton(2,3)" );
+	const std::array<float, 2> first = R_TaaJitter( 0, 8 );
+	Check( first[0] == 0.0f && idMath::Fabs( first[1] + 1.0f / 6.0f ) < 1e-6f, "the first sample is Halton's index 1" );
+	Check( R_TaaJitter( 8, 8 ) == first && R_TaaJitter( 5, 1 ) == first, "8 samples repeat, 1 is fixed" );
+	float mean[2] = {};
+	bool inside = true;
+	for ( uint32 i = 0; i < 8; i++ ) {
+		const std::array<float, 2> jitter = R_TaaJitter( i, 8 );
+		for ( int axis = 0; axis < 2; axis++ ) {
+			mean[axis] += jitter[axis] / 8.0f;
+			inside = inside && jitter[axis] >= -0.5f && jitter[axis] < 0.5f;
+		}
+	}
+	Check( inside && idMath::Fabs( mean[0] ) < 0.1f && idMath::Fabs( mean[1] ) < 0.1f, va( "a cycle lies in the pixel about its centre (mean %g %g)",
+		mean[0], mean[1] ) );
+
+	constexpr int WIDTH = 1280;
+	constexpr int HEIGHT = 720;
+	const idRenderMatrix projection( 0.75f, 0.0f, 0.1f, 0.0f, 0.0f, 1.3f, -0.05f, 0.0f, 0.0f, 0.0f, -1.0f, -6.0f, 0.0f, 0.0f, -1.0f, 0.0f );
+	const std::array<float, 2> jitter = R_TaaJitter( 3, 8 );
+	const std::array<float, 2> clip = R_TaaJitterClip( jitter, WIDTH, HEIGHT );
+	idRenderMatrix jittered;
+	idRenderMatrix::Jitter( projection, clip[0], clip[1], jittered );
+	const idVec4 point( 12.0f, -7.0f, -40.0f, 1.0f );
+	idVec4 plain;
+	idVec4 moved;
+	projection.TransformPoint( point, plain );
+	jittered.TransformPoint( point, moved );
+	// window pixels, GL's: +y up
+	const idVec2 at( ( plain.x / plain.w * 0.5f + 0.5f ) * WIDTH, ( plain.y / plain.w * 0.5f + 0.5f ) * HEIGHT );
+	const idVec2 jitteredAt( ( moved.x / moved.w * 0.5f + 0.5f ) * WIDTH, ( moved.y / moved.w * 0.5f + 0.5f ) * HEIGHT );
+	const idVec2 shift = jitteredAt - at;
+	Check( idMath::Fabs( shift.x - jitter[0] ) < 2e-3f && idMath::Fabs( shift.y - jitter[1] ) < 2e-3f && moved.w == plain.w,
+		va( "the jittered matrix moves a point by the jitter in pixels (%s, not %g %g)", shift.ToString( 4 ), jitter[0], jitter[1] ) );
+	// a pixel's centre shows the point that lies there less the jitter; NRD's uv counts down
+	const idVec2 seen = at - jitteredAt;
+	for ( const uint32 stride : { 1u, 2u } ) {
+		const std::array<float, 2> nrd = D3D12_NrdCameraJitter( jitter.data(), stride );
+		Check( idMath::Fabs( nrd[0] - seen.x / stride ) < 2e-3f && idMath::Fabs( nrd[1] + seen.y / stride ) < 2e-3f,
+			va( "NRD's cameraJitter of stride %u (%g %g) is the sample's offset in its uv (%g %g)", stride, nrd[0], nrd[1], seen.x / stride,
+			-seen.y / stride ) );
+	}
+	constexpr float NONE[2] = { 0.0f, 0.0f };
+	const std::array<float, 2> none = D3D12_NrdCameraJitter( NONE, 2 );
+	Check( none[0] == 0.0f && !std::signbit( none[0] ) && none[1] == 0.0f && !std::signbit( none[1] ), "no jitter is +0 for NRD, as before TAA" );
 }
 
 // White balance and grading are skipped at their neutral values; a warm white is made neutral by cooling.
@@ -11438,6 +11939,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RenderGraphDepth", OnWarp<RenderGraphDepth> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
+	{ "Taa_Jitter", Test_TaaJitter },
 #if defined( USE_NRD )
 	{ "Nrd_Library", Test_NrdLibrary },
 #endif
@@ -11486,6 +11988,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Bloom", OnGpu<Bloom> },
 	{ "Warp_LocalExposure", OnWarp<LocalExposure> },
 	{ "Gpu_LocalExposure", OnGpu<LocalExposure> },
+	{ "Warp_Taa", OnWarp<Taa> },
+	{ "Gpu_Taa", OnGpu<Taa> },
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
 };
 

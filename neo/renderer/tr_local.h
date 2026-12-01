@@ -456,6 +456,8 @@ struct viewDef_t {
 	idPlane				clipPlanes[MAX_CLIP_PLANES];		// in world space, the positive side
 												// of the plane is the visible side
 	idScreenRect		viewport;				// in real pixels and proper Y flip
+	int					windowWidth;			// the viewport's size before the resolution scale: TAA's history follows it (R18)
+	int					windowHeight;
 	postProcessSettings_t	postProcess;		// R_DefaultPostProcessSettings; the back end reads the main view's
 	rayTracingSettings_t	rayTracing;			// R_DefaultRayTracingSettings; the same
 	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame
@@ -688,9 +690,10 @@ const int MAX_DEBUG_BATCHES	= 64;
 // from the front end state
 // The main view at its last HDR resolve, for the eye adaptation's step (R13).
 struct hdrLastResolve_t {
+	const idRenderWorldLocal *	renderWorld;	// compared, never read
 	int					time;					// renderView.time[0], ms
 	int					viewID;
-	int					width;
+	int					width;					// viewDef_t::windowWidth: a new resolution scale keeps the adaptation
 	int					height;
 	bool				valid;
 };
@@ -709,6 +712,12 @@ struct gbufferLastView_t {
 	int					viewCut;				// renderView.viewCut
 	uint32				epoch;					// rtView_t's
 	uint32				sequence;
+	const idRenderWorldLocal *	renderWorld;	// TAA's rule (R18), compared, never read
+	int					windowWidth;			// viewDef_t's
+	int					windowHeight;
+	uint32				taaEpoch;				// rtView_t's
+	uint32				taaSequence;
+	float				jitter[2];				// rtView_t's, 0 without TAA
 	bool				valid;
 };
 
@@ -723,6 +732,7 @@ struct backEndState_t {
 	bool				hdrPhase;				// BeginHdrScene .. ResolveHdrScene: the colour parms decode from sRGB (R13)
 	bool				hdrGamma;				// in hdrPhase, the gamma composite: they do not
 	bool				gbufferView;			// the view being drawn is the HDR main view and writes the G-buffer (R14)
+	bool				gbufferWritten;			// and its BeginGBuffer took it: rtView_t::gbuffer
 	bool				tracedShadows;			// it is the HDR main view and its lights trace their shadows (R16, R17)
 	bool				tracedHeld;				// they have no volumes and the frame cannot trace: the history's shadows stand (R18)
 	rtShadowLatch_t		shadowLatch;			// of the frame being drawn
@@ -731,6 +741,13 @@ struct backEndState_t {
 	uint32				viewEpoch;				// rtView_t's epoch and sequence of the HDR main view being drawn
 	uint32				viewSequence;
 	uint32				historyEpochs;			// epochs started so far
+	bool				taaFollows;				// by TAA's rule: the same as viewFollows but for the size before the scale, the world
+	uint32				taaEpoch;				// rtView_t's
+	uint32				taaSequence;
+	uint32				taaEpochs;
+	bool				viewJitter;				// RB_SetMVP adds TAA's jitter: the HDR main view, between its history's begin and end
+	float				jitter[2];				// rtView_t's, 0 without TAA
+	float				jitterClip[2];			// in clip space (R_TaaJitterClip)
 	hdrLastResolve_t	hdrLastResolve;
 	gbufferLastView_t	gbufferLast[2];
 
