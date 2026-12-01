@@ -1190,6 +1190,8 @@ public:
 			SYSTEM_FIELD_RESOLUTION,
 			SYSTEM_FIELD_FRAMERATE,
 			SYSTEM_FIELD_VSYNC,
+			SYSTEM_FIELD_FSR,
+			SYSTEM_FIELD_FSR_VERSION,
 			SYSTEM_FIELD_ANTIALIASING,
 			SYSTEM_FIELD_MOTIONBLUR,
 			SYSTEM_FIELD_LODBIAS,
@@ -1233,6 +1235,8 @@ public:
 		int originalColorLook;
 		bool originalRayTracing;
 		int originalAntiAliasing;
+		int originalFsr;
+		int originalFsrVersion;
 		float originalVolume;
 
 		idList<vidMode_t>			modeList;

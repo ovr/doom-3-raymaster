@@ -95,6 +95,27 @@ else()
 	message(STATUS "NRD: off")
 endif()
 
+# AMD FSR: the FFX API headers and AMD's signed DLLs of the FidelityFX SDK (third_party/FidelityFX-SDK, v2.4.0), which
+# the exe loads at run time. The DLLs are under AMD's license, not the GPL, so FSR stays an option, as NRD.
+set(D3BFG_FIDELITYFX_DIR "${CMAKE_SOURCE_DIR}/third_party/FidelityFX-SDK/Kits/FidelityFX")
+if(EXISTS "${D3BFG_FIDELITYFX_DIR}/api/include/ffx_api.h")
+	set(_fsr_default ON)
+else()
+	set(_fsr_default OFF)
+endif()
+option(D3BFG_FSR "AMD FSR 4 and FSR 3.1 (third_party/FidelityFX-SDK; AMD's DLLs under AMD's license)" ${_fsr_default})
+if(D3BFG_FSR)
+	foreach(_file api/include/ffx_api.h api/include/dx12/ffx_api_dx12.h upscalers/include/ffx_upscale.h
+			signedbin/amd_fidelityfx_loader_dx12.dll signedbin/amd_fidelityfx_upscaler_dx12.dll)
+		if(NOT EXISTS "${D3BFG_FIDELITYFX_DIR}/${_file}")
+			message(FATAL_ERROR "third_party/FidelityFX-SDK/Kits/FidelityFX/${_file} is missing: run git submodule update --init (or configure with -DD3BFG_FSR=OFF)")
+		endif()
+	endforeach()
+	message(STATUS "FSR: on (third_party/FidelityFX-SDK)")
+else()
+	message(STATUS "FSR: off")
+endif()
+
 # Debug / Release(Retail) code generation, matching _Debug.props / _Release.props.
 #   WITH_INLINES  - _WithInlines.props (Debug only: /Ob1 + _INLINEDEBUG)
 #   WARNING_LEVEL - 3 or 4

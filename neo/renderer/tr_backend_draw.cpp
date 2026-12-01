@@ -2827,7 +2827,9 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	RB_SetHdrGamma( r_hdrGammaBlend.GetBool() );
 
 	// R13: the stencil is free once the lights are drawn; the translucents that move on their own mark it from here
-	backEnd.taaResponsive = backEnd.viewJitter && viewDef->viewEntitys != nullptr && viewDef->postProcess.taaResponsive > 0.0f;
+	const postProcessSettings_t & postProcess = viewDef->postProcess;
+	backEnd.taaResponsive = backEnd.viewJitter && viewDef->viewEntitys != nullptr
+		&& ( postProcess.Fsr() ? postProcess.fsrReactive : postProcess.taaResponsive ) > 0.0f;
 	backEnd.taaResponsiveBegun = false;
 
 	//-------------------------------------------------
@@ -3065,8 +3067,8 @@ static gbufferLastView_t & RB_LastMainView( const viewDef_t & viewDef ) {
 }
 
 // R13: what the HDR main view resolves into. Drawn smaller than the rectangle RB_PostProcess would stretch it to, TAA
-// brings it there (TAAU); a debug view draws over the resolved frame at the size the view was drawn, so it keeps the
-// viewport and the stretch.
+// (TAAU) or FSR brings it there; a debug view draws over the resolved frame at the size the view was drawn, so it
+// keeps the viewport and the stretch.
 static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 	const idScreenRect & v = viewDef.viewport;
 	const idScreenRect & o = viewDef.outputViewport;
@@ -3076,7 +3078,7 @@ static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 		|| rayTracing.indirect.validation || RB_DebugToolsDraw();
 	const bool larger = o.GetWidth() >= viewport.width && o.GetHeight() >= viewport.height
 		&& ( o.GetWidth() > viewport.width || o.GetHeight() > viewport.height );
-	if ( !viewDef.postProcess.Taa() || debug || !larger ) {
+	if ( !viewDef.postProcess.TemporalAa() || debug || !larger ) {
 		return viewport;
 	}
 	return { o.x1, o.y1, o.GetWidth(), o.GetHeight() };
@@ -3084,8 +3086,9 @@ static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 
 // The HDR main view's place in its eye's history (R14, R18): it follows the frame before when that drew the same
 // view at the same size and no later time, with no cut between; else a new epoch starts, and nothing of before is read.
-// TAA's history follows by the size before the resolution scale, of the same world; its sequence picks the jitter,
-// which the view's clip matrices have until RB_EndMainViewHistory; so long its textures have TAAU's LOD bias.
+// TAA's history follows by the size before the resolution scale, of the same world; its sequence picks the jitter
+// (FSR's own under FSR), which the view's clip matrices have until RB_EndMainViewHistory; so long its textures have
+// TAAU's or FSR's LOD bias.
 static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	const gbufferLastView_t & last = RB_LastMainView( viewDef );
 	const idScreenRect & v = viewDef.viewport;
@@ -3099,20 +3102,29 @@ static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	backEnd.taaEpoch = backEnd.taaFollows ? last.taaEpoch : ++backEnd.taaEpochs;
 	backEnd.taaSequence = backEnd.taaFollows ? last.taaSequence + 1 : 0;
 
-	backEnd.viewJitter = viewDef.postProcess.Taa();
+	const postProcessSettings_t & settings = viewDef.postProcess;
+	backEnd.viewJitter = settings.TemporalAa();
 	backEnd.taaOutput = RB_TaaOutput( viewDef );
 	const renderRect_t & output = backEnd.taaOutput;
 	const bool upscale = output.width != v.GetWidth() || output.height != v.GetHeight();
-	const uint32 samples = upscale ? R_TaaUpscaleSamples( viewDef.postProcess.taaSamples, v.GetWidth(), v.GetHeight(), output.width, output.height )
-		: viewDef.postProcess.taaSamples;
-	const std::array<float, 2> jitter = backEnd.viewJitter ? R_TaaJitter( backEnd.taaSequence, samples ) : std::array<float, 2>{};
+	std::array<float, 2> jitter = {};
+	float lodBias = 0.0f;
+	if ( settings.Fsr() ) {
+		jitter = R_FsrJitter( backEnd.taaSequence, R_FsrJitterPhases( v.GetWidth(), output.width ) );
+		lodBias = R_FsrLodBias( v.GetWidth(), output.width );
+	} else if ( backEnd.viewJitter ) {
+		const uint32 samples = upscale ? R_TaaUpscaleSamples( settings.taaSamples, v.GetWidth(), v.GetHeight(), output.width, output.height )
+			: settings.taaSamples;
+		jitter = R_TaaJitter( backEnd.taaSequence, samples );
+		lodBias = upscale ? R_TaaLodBias( v.GetWidth(), v.GetHeight(), output.width, output.height ) : 0.0f;
+	}
 	const std::array<float, 2> clip = R_TaaJitterClip( jitter, v.GetWidth(), v.GetHeight() );
 	for ( int i = 0; i < 2; i++ ) {
 		backEnd.jitter[i] = jitter[i];
 		backEnd.jitterClip[i] = clip[i];
 	}
 	backEnd.currentSpace = nullptr;
-	renderBackend->TextureLodBias( upscale ? R_TaaLodBias( v.GetWidth(), v.GetHeight(), output.width, output.height ) : 0.0f );
+	renderBackend->TextureLodBias( lodBias );
 }
 
 // A screenshot draws between two frames of the history: it reads it as the next frame will, and leaves the camera
@@ -3370,11 +3382,11 @@ RB_PostProcess
 extern idCVar rs_enable;
 void RB_PostProcess( const void * data ) {
 
-	// only do the post process step if resolution scaling is enabled. Prevents the unnecessary copying of the framebuffer and
-	// corresponding full screen quad pass.
-	// TAAU resolved the view at the size this would stretch it to (R13)
+	// a view the resolution scale or FSR's preset drew smaller is stretched over the window, but for one TAAU or FSR
+	// already resolved at that size (R13); a debug view, or one FFX refused, under FSR is drawn small with rs_enable 0
 	const postProcessCommand_t * cmd = (const postProcessCommand_t *)data;
-	if ( rs_enable.GetInteger() == 0 || cmd->viewDef == backEnd.upscaledView ) {
+	const bool scaled = rs_enable.GetInteger() != 0 || cmd->viewDef->postProcess.Fsr();
+	if ( !scaled || cmd->viewDef == backEnd.upscaledView ) {
 		return;
 	}
 

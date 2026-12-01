@@ -51,7 +51,8 @@
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
 	      ├── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
-	      └── idD3D12TaaHistory               R13, R18: TAA's outputs per eye, the next frame's history
+	      ├── idD3D12TaaHistory               R13, R18: TAA's outputs per eye, the next frame's history
+	      └── idD3D12Fsr                      R13: AMD's FidelityFX DLLs, the FSR versions, an upscaler per eye
 
 	Sync points: every wait is explicit, and everything that frees or reuses memory reads
 	idD3D12Queue::Waited(), never the fence, so two runs record the same commands.
@@ -76,6 +77,7 @@
 #include "d3d12_Buffers.h"
 #include "d3d12_Copies.h"
 #include "d3d12_Draw.h"
+#include "d3d12_Fsr.h"
 #include "d3d12_GpuScene.h"
 #include "d3d12_Hdr.h"
 #include "d3d12_Nrd.h"
@@ -120,8 +122,8 @@ public:
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
 	void							BeginHdrScene( const postProcessSettings_t & settings );
-	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps. True when TAA
-	// brought the view to output, larger than viewport (TAAU).
+	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps; with
+	// settings.Fsr() FSR. True when either brought the view to output, larger than viewport (TAAU, FSR's upscale).
 	[[nodiscard]] bool				ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
 										const renderRect_t & output, const hdrExposureStep_t & step );
 	void							EndHdrScene();
@@ -201,6 +203,7 @@ public:
 	idD3D12RtHistory				rtHistory;
 	idD3D12Nrd						nrd;
 	idD3D12TaaHistory				taaHistory;
+	idD3D12Fsr						fsr;
 
 private:
 									idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
@@ -213,6 +216,7 @@ private:
 	[[nodiscard]] std::optional<D3D12_RECT>	SceneRect( const renderRect_t & rect ) const;
 	void							EndFrameStats();	// at Present: the counters of the frame into lastFrame
 	void							SavePipelines( bool withLibrary );	// the journal when it changed; the library too
+	void							BindList( ID3D12GraphicsCommandList4 & list );	// the heaps, then the graphics root signature
 
 	d3d12FrameStats_t				frame;
 	d3d12FrameStats_t				lastFrame;

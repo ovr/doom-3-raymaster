@@ -381,18 +381,22 @@ std::array<idVec3, d3d12Bloom::MAX_LEVELS> d3d12Bloom::Tints( const postProcessS
 }
 
 bool d3d12Sharpen::Active( const postProcessSettings_t & settings ) {
-	return settings.Taa() && settings.taaSharpness > 0.0f && settings.taaVisualize == 0;
+	return ( settings.Taa() && settings.taaSharpness > 0.0f && settings.taaVisualize == 0 ) || ( settings.Fsr() && settings.fsrSharpness > 0.0f );
+}
+
+float d3d12Sharpen::Sharpness( const postProcessSettings_t & settings ) {
+	return settings.Fsr() ? settings.fsrSharpness : settings.taaSharpness;
 }
 
 void d3d12Sharpen::AddPass( idD3D12RenderGraph & graph, const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t input,
-	d3d12GraphResource_t output, const renderRect_t & rect, float sharpness ) {
+	d3d12GraphResource_t output, const renderRect_t & rect, float sharpness, const char * name ) {
 	d3d12SharpenParms_t base = {};
 	base.rect[0] = rect.x;
 	base.rect[1] = rect.y;
 	base.rect[2] = rect.width;
 	base.rect[3] = rect.height;
 	base.strength = idMath::ClampFloat( 0.0f, 1.0f, sharpness );
-	graph.AddPass( "TAA sharpen", d3d12GraphPass_t::COMPUTE, { { input, d3d12GraphAccess_t::SRV }, { output, d3d12GraphAccess_t::UAV, 0 } },
+	graph.AddPass( name, d3d12GraphPass_t::COMPUTE, { { input, d3d12GraphAccess_t::SRV }, { output, d3d12GraphAccess_t::UAV, 0 } },
 		[&pipeline, base, input, output]( idD3D12GraphContext & context ) {
 			d3d12SharpenParms_t parms = base;
 			parms.inputSrv = context.Srv( input );
@@ -440,6 +444,12 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	taaUpscale = D3D12_CreateComputePipeline( device, computeRoot, taaUpscaleStage.code, taaUpscaleStage.reflection, L"doom3 taau" );
 	const d3d12HlslStage_t & sharpenStage = passes.Stage( "internal_sharpen" );
 	sharpen = D3D12_CreateComputePipeline( device, computeRoot, sharpenStage.code, sharpenStage.reflection, L"doom3 TAA sharpen" );
+#if defined( USE_FSR )
+	const d3d12HlslStage_t & fsrInputsStage = passes.Stage( "internal_fsrInputs" );
+	fsrInputs = D3D12_CreateComputePipeline( device, computeRoot, fsrInputsStage.code, fsrInputsStage.reflection, L"doom3 FSR inputs" );
+	const d3d12HlslStage_t & fsrOutputStage = passes.Stage( "internal_fsrOutput" );
+	fsrOutput = D3D12_CreateComputePipeline( device, computeRoot, fsrOutputStage.code, fsrOutputStage.reflection, L"doom3 FSR output" );
+#endif
 
 	// committed buffers start zeroed: the histogram empty; EyeAdaptation is set by the first resolve's reset
 	histogram = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_DEFAULT, d3d12Exposure::BINS * 4, D3D12_RESOURCE_STATE_COMMON, L"doom3 exposure histogram",
@@ -554,16 +564,17 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 
 bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taaInput,
-	idD3D12DebugGroups * groups ) {
+	const d3d12FsrInput_t * fsrInput, idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
 	ID3D12PipelineState * tonemapPso = Tonemap();
 	const renderRect_t inputRect = SceneRect( scene, viewport );
-	// where TAA leaves the view and the rest works: under TAAU the output's rectangle
-	const renderRect_t rect = ( taaInput != nullptr && taaInput->output ) ? SceneRect( scene, *taaInput->output ) : inputRect;
+	// where TAA or FSR leaves the view and the rest works: under TAAU or FSR's upscale the output's rectangle
+	const renderRect_t rect = ( taaInput != nullptr && taaInput->output ) ? SceneRect( scene, *taaInput->output )
+		: ( fsrInput != nullptr ) ? SceneRect( scene, fsrInput->output ) : inputRect;
 	if ( !hdrColor.resource || !output.resource || !lut || !combineLut || !exposureHistogram || !exposureAdapt || !eyeReadback
 		|| tonemapPso == nullptr || inputRect.width == 0 || inputRect.height == 0 || rect.width == 0 || rect.height == 0
-		|| ( taaInput != nullptr && !TaaReady() ) ) {
+		|| ( taaInput != nullptr && !TaaReady() ) || ( fsrInput != nullptr && !FsrReady() ) ) {
 		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
@@ -578,18 +589,21 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const d3d12GraphResource_t histogramBuffer = graph.Import( "Exposure histogram", { histogram.Get(), &histogramState, {}, histogramUav, {},
 		d3d12Exposure::BINS * 4, 1 } );
 	const d3d12GraphResource_t eye = graph.Import( "EyeAdaptation", { eyeAdaptation.Get(), &eyeState, eyeSrv, eyeUav, {}, d3d12Exposure::EYE_BYTES, 1 } );
-	// what the rest reads: the scene, or TAA's blend of it in rect, sharpened
+	// what the rest reads: the scene, or TAA's blend of it or FSR's upscale in rect, sharpened
 	d3d12GraphResource_t sceneColor = sceneInput;
-	if ( taaInput != nullptr ) {
-		sceneColor = AddTaa( graph, scene, settings, *taaInput, sceneInput, inputRect, rect, preExposure, lumaScale );
+	if ( taaInput != nullptr || fsrInput != nullptr ) {
+		sceneColor = ( fsrInput != nullptr ) ? AddFsr( graph, scene, settings, *fsrInput, sceneInput, eye, inputRect, rect, preExposure, lumaScale )
+			: AddTaa( graph, scene, settings, *taaInput, sceneInput, inputRect, rect, preExposure, lumaScale );
 		if ( sharpen && d3d12Sharpen::Active( settings ) ) {
 			d3d12PoolDesc_t desc;
 			desc.format = d3d12TargetId_t::HDR_FORMAT;
 			desc.width = width;
 			desc.height = height;
 			desc.unorderedAccess = true;
-			const d3d12GraphResource_t sharpened = graph.Create( "TAA sharpened", desc );
-			d3d12Sharpen::AddPass( graph, sharpen, sceneColor, sharpened, rect, settings.taaSharpness );
+			const bool fsrSharpen = fsrInput != nullptr;
+			const d3d12GraphResource_t sharpened = graph.Create( fsrSharpen ? "FSR sharpened" : "TAA sharpened", desc );
+			d3d12Sharpen::AddPass( graph, sharpen, sceneColor, sharpened, rect, d3d12Sharpen::Sharpness( settings ),
+				fsrSharpen ? "FSR sharpen" : "TAA sharpen" );
 			sceneColor = sharpened;
 		}
 	}
@@ -801,6 +815,145 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 		input.history.Written( view, outputRect, preExposure, weightOutput.IsValid() );
 	}
 	return shown;
+}
+
+d3d12GraphResource_t idD3D12HdrPipeline::AddFsr( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
+	const d3d12FsrInput_t & input, d3d12GraphResource_t sceneColor, d3d12GraphResource_t eye, const renderRect_t & inputRect,
+	const renderRect_t & outputRect, float preExposure, float lumaScale ) {
+	const rtView_t & view = input.view;
+	const uint32 width = static_cast<uint32>( scene.Width() );
+	const uint32 height = static_cast<uint32>( scene.Height() );
+	const uint32 renderWidth = static_cast<uint32>( inputRect.width );
+	const uint32 renderHeight = static_cast<uint32>( inputRect.height );
+	const auto transient = [&graph]( const char * name, DXGI_FORMAT format, uint32 w, uint32 h ) {
+		d3d12PoolDesc_t desc;
+		desc.format = format;
+		desc.width = w;
+		desc.height = h;
+		desc.unorderedAccess = true;
+		return graph.Create( name, desc );
+	};
+	const bool responsive = input.responsive && settings.fsrReactive > 0.0f && scene.StencilSrv().IsValid();
+	const d3d12GraphResource_t color = transient( "FSR colour", d3d12TargetId_t::HDR_FORMAT, renderWidth, renderHeight );
+	const d3d12GraphResource_t depth = transient( "FSR depth", DXGI_FORMAT_R32_FLOAT, renderWidth, renderHeight );
+	const d3d12GraphResource_t motion = transient( "FSR motion", DXGI_FORMAT_R16G16_FLOAT, renderWidth, renderHeight );
+	const d3d12GraphResource_t reactive = responsive ? transient( "FSR reactive", DXGI_FORMAT_R8_UNORM, renderWidth, renderHeight ) : d3d12GraphResource_t();
+	const d3d12GraphResource_t exposure = transient( "FSR exposure", DXGI_FORMAT_R32_FLOAT, 1, 1 );
+	const d3d12GraphResource_t upscaled = transient( "FSR upscaled", d3d12TargetId_t::HDR_FORMAT, static_cast<uint32>( outputRect.width ),
+		static_cast<uint32>( outputRect.height ) );
+	const d3d12GraphResource_t result = transient( "FSR output", d3d12TargetId_t::HDR_FORMAT, width, height );
+
+	idD3D12SceneTarget::surface_t & sceneDepth = scene.Depth();
+	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { sceneDepth.resource.Get(), &sceneDepth.state, sceneDepth.srv, {}, {}, width, height } );
+	idD3D12SceneTarget::surface_t * before = ( responsive && input.responsiveBase ) ? scene.OtherHdr() : nullptr;
+	const d3d12GraphResource_t baseUse = ( before != nullptr ) ? graph.Import( "SceneColor before translucents", { before->resource.Get(),
+		&before->state, before->srv, {}, {}, width, height } ) : d3d12GraphResource_t();
+	idD3D12SceneTarget::surface_t & gbufferMotion = scene.GBuffer( 2 );
+	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	const bool gbuffer = view.gbuffer && gbufferMotion.resource && albedo.resource;
+	const d3d12GraphResource_t motionUse = gbuffer ? graph.Import( "GBuffer motion", { gbufferMotion.resource.Get(), &gbufferMotion.state,
+		gbufferMotion.srv, {}, {}, width, height } ) : d3d12GraphResource_t();
+	const d3d12GraphResource_t albedoUse = gbuffer ? graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
+		width, height } ) : d3d12GraphResource_t();
+
+	d3d12FsrInputsParms_t inputsBase = {};
+	const std::array<float, 16> reprojection = d3d12Taa::Reprojection( view );
+	memcpy( inputsBase.reprojection, reprojection.data(), sizeof( inputsBase.reprojection ) );
+	inputsBase.inputRect[0] = inputRect.x;
+	inputsBase.inputRect[1] = inputRect.y;
+	inputsBase.inputRect[2] = inputRect.width;
+	inputsBase.inputRect[3] = inputRect.height;
+	if ( input.encoded ) {
+		const renderRect_t gamma = SceneRect( scene, *input.encoded );
+		inputsBase.gammaRect[0] = gamma.x;
+		inputsBase.gammaRect[1] = gamma.y;
+		inputsBase.gammaRect[2] = gamma.x + gamma.width;
+		inputsBase.gammaRect[3] = gamma.y + gamma.height;
+	}
+	inputsBase.flags = ( input.encoded ? d3d12Fsr::ENCODED : 0u ) | ( gbuffer ? d3d12Fsr::GBUFFER : 0u ) | ( responsive ? d3d12Fsr::RESPONSIVE : 0u )
+		| ( baseUse.IsValid() ? d3d12Fsr::RESPONSIVE_BASE : 0u );
+	inputsBase.stencilSrv = responsive ? scene.StencilSrv().index : 0;
+	inputsBase.reactive = responsive ? idMath::ClampFloat( 0.0f, 1.0f, settings.fsrReactive ) : 0.0f;
+	inputsBase.lumaScale = lumaScale;
+	std::vector<d3d12GraphUse_t> inputsUses = { { sceneColor, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ },
+		{ eye, d3d12GraphAccess_t::SRV }, { color, d3d12GraphAccess_t::UAV, 0 }, { depth, d3d12GraphAccess_t::UAV, 0 },
+		{ motion, d3d12GraphAccess_t::UAV, 0 }, { exposure, d3d12GraphAccess_t::UAV, 0 } };
+	if ( gbuffer ) {
+		inputsUses.push_back( { motionUse, d3d12GraphAccess_t::SRV } );
+		inputsUses.push_back( { albedoUse, d3d12GraphAccess_t::SRV } );
+	}
+	if ( baseUse.IsValid() ) {
+		inputsUses.push_back( { baseUse, d3d12GraphAccess_t::SRV } );
+	}
+	if ( responsive ) {
+		inputsUses.push_back( { reactive, d3d12GraphAccess_t::UAV, 0 } );
+	}
+	graph.AddPass( "FSR inputs", d3d12GraphPass_t::COMPUTE, inputsUses, [this, inputsBase, sceneColor, depthUse, eye, color, depth, motion, exposure,
+		motionUse, albedoUse, baseUse, reactive, renderWidth, renderHeight]( idD3D12GraphContext & context ) {
+		d3d12FsrInputsParms_t parms = inputsBase;
+		parms.sceneSrv = context.Srv( sceneColor );
+		parms.depthSrv = context.Srv( depthUse );
+		parms.motionSrv = motionUse.IsValid() ? context.Srv( motionUse ) : 0;
+		parms.albedoSrv = albedoUse.IsValid() ? context.Srv( albedoUse ) : 0;
+		parms.baseSrv = baseUse.IsValid() ? context.Srv( baseUse ) : 0;
+		parms.eyeSrv = context.Srv( eye );
+		parms.colorUav = context.Uav( color );
+		parms.depthUav = context.Uav( depth );
+		parms.motionUav = context.Uav( motion );
+		parms.reactiveUav = reactive.IsValid() ? context.Uav( reactive ) : 0;
+		parms.exposureUav = context.Uav( exposure );
+		const d3d12UploadSpan_t span = context.Parms( parms );
+		context.Dispatch( fsrInputs, &span, renderWidth, renderHeight );
+	} );
+
+	// GL's projection: column 3's z is -2 near, and row 1 holds 1 / tan( fovY / 2 )
+	idD3D12Fsr::dispatch_t dispatchBase;
+	dispatchBase.renderSize = { renderWidth, renderHeight };
+	dispatchBase.outputSize = { static_cast<uint32>( outputRect.width ), static_cast<uint32>( outputRect.height ) };
+	dispatchBase.jitter = { view.jitter[0], -view.jitter[1] };
+	dispatchBase.preExposure = preExposure;
+	dispatchBase.frameMs = view.frameMs;
+	dispatchBase.cameraNear = Max( -0.5f * view.viewToClip[14], 1e-3f );
+	dispatchBase.fovY = 2.0f * idMath::ATan( 1.0f, Max( view.viewToClip[5], 1e-6f ) );
+	dispatchBase.epoch = view.taaEpoch;
+	dispatchBase.sequence = view.taaSequence;
+	std::vector<d3d12GraphUse_t> ffxUses = { { color, d3d12GraphAccess_t::SRV }, { depth, d3d12GraphAccess_t::SRV }, { motion, d3d12GraphAccess_t::SRV },
+		{ exposure, d3d12GraphAccess_t::SRV }, { upscaled, d3d12GraphAccess_t::UAV, 0 } };
+	if ( responsive ) {
+		ffxUses.push_back( { reactive, d3d12GraphAccess_t::SRV } );
+	}
+	idD3D12Fsr & fsr = input.fsr;
+	const int eyeIndex = view.eye;
+	// a failed dispatch leaves upscaled as the pool had it: the output then takes the colour FSR was given
+	const auto failed = std::make_shared<bool>( false );
+	graph.AddPass( "FSR", d3d12GraphPass_t::COMPUTE, ffxUses, [&fsr, eyeIndex, dispatchBase, color, depth, motion, exposure, reactive, upscaled, failed](
+		idD3D12GraphContext & context ) {
+		idD3D12Fsr::dispatch_t dispatch = dispatchBase;
+		dispatch.color = &context.Resource( color );
+		dispatch.depth = &context.Resource( depth );
+		dispatch.motion = &context.Resource( motion );
+		dispatch.exposure = &context.Resource( exposure );
+		dispatch.reactive = reactive.IsValid() ? &context.Resource( reactive ) : nullptr;
+		dispatch.output = &context.Resource( upscaled );
+		context.External( [&fsr, eyeIndex, &dispatch, &failed]( ID3D12GraphicsCommandList4 & list ) {
+			*failed = !fsr.Dispatch( list, eyeIndex, dispatch );
+		} );
+	} );
+
+	const d3d12FsrOutputParms_t outputBase = { { outputRect.x, outputRect.y, outputRect.width, outputRect.height },
+		{ inputRect.x, inputRect.y, inputRect.width, inputRect.height }, 0, 0, 0, 0 };
+	graph.AddPass( "FSR output", d3d12GraphPass_t::COMPUTE, { { upscaled, d3d12GraphAccess_t::SRV }, { color, d3d12GraphAccess_t::SRV },
+		{ sceneColor, d3d12GraphAccess_t::SRV }, { result, d3d12GraphAccess_t::UAV, 0 } },
+		[this, outputBase, upscaled, color, sceneColor, result, failed]( idD3D12GraphContext & context ) {
+			d3d12FsrOutputParms_t parms = outputBase;
+			parms.inputSrv = context.Srv( *failed ? color : upscaled );
+			parms.drawn = *failed ? 1u : 0u;
+			parms.outputUav = context.Uav( result );
+			parms.sceneSrv = context.Srv( sceneColor );
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( fsrOutput, &span, static_cast<uint32>( parms.outputRect[2] ), static_cast<uint32>( parms.outputRect[3] ) );
+		} );
+	return result;
 }
 
 d3d12GraphResource_t idD3D12HdrPipeline::AddBloom( idD3D12RenderGraph & graph, const postProcessSettings_t & settings, d3d12GraphResource_t input,

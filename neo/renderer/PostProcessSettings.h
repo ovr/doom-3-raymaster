@@ -36,12 +36,22 @@
 	                  (the resolution scale) is brought to the output's size by the same pass (TAAU, R13). Then a
 	                  contrast-adaptive sharpen of taaSharpness (0 none, 1 its strongest lobe) held inside each
 	                  pixel's cross of neighbours; the history stays unsharpened
+	  FSR             AMD FSR 3.1 or 4 in TAA's place (r_fsr, where the backend has it): the view is drawn at
+	                  R_FsrRenderSize of its output by fsrQuality, its samples move by R_FsrJitter, and FSR brings
+	                  it to the output; fsrReactive where the responsive mask is set, then the sharpen of
+	                  fsrSharpness. Native AA draws at the output's size
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
 
-// r_antiAliasing.
-enum class antiAliasing_t : uint8 { NONE, TAA, COUNT };
+// r_antiAliasing's NONE and TAA; FSR is r_fsr's.
+enum class antiAliasing_t : uint8 { NONE, TAA, FSR, COUNT };
+
+// r_fsr - 1: FSR's presets, the output's size per axis over the drawn one 1, 1.5, 1.7, 2, 3.
+enum class fsrQuality_t : uint8 { NATIVE_AA, QUALITY, BALANCED, PERFORMANCE, ULTRA_PERFORMANCE, COUNT };
+
+// r_fsrVersion: AUTO the newest the device has, FSR4 the ML upscaler, FSR3 the analytic one (3.1).
+enum class fsrVersion_t : uint8 { AUTO, FSR4, FSR3, COUNT };
 
 // x, y, z per channel and w over all three.
 struct colorGrade_t {
@@ -97,8 +107,15 @@ struct postProcessSettings_t {
 	float							taaResponsive = 0.3f;		// this frame's weight inside the responsive mask
 	float							taaSharpness = 0.5f;		// the sharpen after TAA: 0 none, 1 its strongest lobe
 	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue), 2 the mask (green)
+	fsrQuality_t					fsrQuality = fsrQuality_t::NATIVE_AA;
+	fsrVersion_t					fsrVersion = fsrVersion_t::AUTO;	// FSR4 only where the backend has it
+	float							fsrSharpness = 0.5f;		// the sharpen after FSR, as taaSharpness
+	float							fsrReactive = 0.9f;			// FSR's reactive mask where the responsive mask is set
 
 	[[nodiscard]] bool				Taa() const { return hdr && antiAliasing == antiAliasing_t::TAA; }
+	[[nodiscard]] bool				Fsr() const { return hdr && antiAliasing == antiAliasing_t::FSR; }
+	// the samples jitter and the resolve's first pass blends the frames: TAA or FSR
+	[[nodiscard]] bool				TemporalAa() const { return Taa() || Fsr(); }
 };
 
 // How the eye adaptation moves at a resolve: by seconds of the main view's time, or at once to the target.
@@ -171,4 +188,39 @@ struct hdrExposure_t {
 	// other rounding changes frames
 	const double quarters = ::round( 2.0 * ::log2( input / output ) );
 	return static_cast<float>( Min( Max( quarters, -8.0 ), 0.0 ) ) * 0.25f;
+}
+
+// FSR's output size per axis over the drawn one (FFX's ratio of the quality mode).
+[[nodiscard]] inline float R_FsrRatio( fsrQuality_t quality ) {
+	static constexpr std::array<float, static_cast<size_t>( fsrQuality_t::COUNT )> RATIOS = { 1.0f, 1.5f, 1.7f, 2.0f, 3.0f };
+	const size_t index = static_cast<size_t>( quality );
+	return ( index < RATIOS.size() ) ? RATIOS[index] : 1.0f;
+}
+
+// The size FSR draws a view of the output's size at: the output over the ratio, truncated as FFX's query does.
+[[nodiscard]] inline std::array<int, 2> R_FsrRenderSize( fsrQuality_t quality, int outputWidth, int outputHeight ) {
+	const float ratio = R_FsrRatio( quality );
+	return { Max( static_cast<int>( static_cast<float>( outputWidth ) / ratio ), 1 ), Max( static_cast<int>( static_cast<float>( outputHeight ) / ratio ), 1 ) };
+}
+
+// FSR's jitter cycle for a view drawn inputWidth and shown outputWidth wide: 8 times the ratio squared, as FFX's.
+[[nodiscard]] inline uint32 R_FsrJitterPhases( int inputWidth, int outputWidth ) {
+	const float ratio = static_cast<float>( Max( outputWidth, 1 ) ) / static_cast<float>( Max( inputWidth, 1 ) );
+	return Max( static_cast<uint32>( 8.0f * ( ratio * ratio ) ), 1u );
+}
+
+// FSR's jitter of the frame at sequence as R_TaaJitter's (+y up): FFX's own Halton sequence, whose y points down.
+[[nodiscard]] inline std::array<float, 2> R_FsrJitter( uint32 sequence, uint32 phases ) {
+	const uint32 index = sequence % Max( phases, 1u ) + 1;
+	return { R_Halton( index, 2 ) - 0.5f, 0.5f - R_Halton( index, 3 ) };
+}
+
+// Mips more than the scale's that FSR's textures are biased by: AMD advises 1 (Native AA -1, Quality -1.58).
+constexpr float FSR_EXTRA_LOD_BIAS = 1.0f;
+
+// FSR's texture LOD bias: log2 of the scale per axis less FSR_EXTRA_LOD_BIAS, in quarter mips from 0 down to -3.
+[[nodiscard]] inline float R_FsrLodBias( int inputWidth, int outputWidth ) {
+	const double ratio = static_cast<double>( Max( inputWidth, 1 ) ) / static_cast<double>( Max( outputWidth, 1 ) );
+	const double quarters = ::round( 4.0 * ( ::log2( ratio ) - FSR_EXTRA_LOD_BIAS ) );
+	return static_cast<float>( Min( Max( quarters, -12.0 ), 0.0 ) ) * 0.25f;
 }

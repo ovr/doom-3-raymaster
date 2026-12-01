@@ -167,6 +167,9 @@ struct renderCaps_t {
 	bool			hdrScene;				// BeginHdrScene .. ResolveHdrScene draw into a linear float scene
 	bool			rayTracing;				// inline ray queries against the GPU scene (DXR 1.1)
 	bool			nrd;					// with rayTracing: the ray traced passes may denoise with NVIDIA NRD
+	bool			fsr;					// with hdrScene: AMD FSR may resolve the main view instead of TAA
+	bool			fsr4;					// with fsr: FSR 4, the ML upscaler, runs on this device
+	const char *	fsrAuto;				// with fsr: the version FSR takes without one asked for, "FSR 4.1.2"
 };
 
 struct renderBackendInit_t {

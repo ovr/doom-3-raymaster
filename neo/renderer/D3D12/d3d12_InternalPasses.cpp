@@ -102,6 +102,10 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "rtShadowApply", shaderStageType_t::FRAGMENT, "internal_rtShadowApply_nrd", "NRD=1" },
 	{ "nrdValidation", shaderStageType_t::FRAGMENT, "internal_nrdValidation", nullptr },
 #endif
+#if defined( USE_FSR )
+	{ "fsrInputs", shaderStageType_t::COMPUTE, "internal_fsrInputs", nullptr },
+	{ "fsrOutput", shaderStageType_t::COMPUTE, "internal_fsrOutput", nullptr },
+#endif
 };
 
 }	// namespace

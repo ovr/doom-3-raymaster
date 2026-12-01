@@ -862,12 +862,18 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 	parms->rayTracing.indirect.stride = R_IndirectStride( windowHeight );
 	parms->windowWidth = windowWidth;
 	parms->windowHeight = windowHeight;
-	if ( !cropped ) {
+	// under FSR its preset alone sets the size: the dynamic scale and r_screenFraction stay out
+	const bool fsr = parms->postProcess.Fsr();
+	if ( fsr && !cropped ) {
+		const std::array<int, 2> size = R_FsrRenderSize( parms->postProcess.fsrQuality, windowWidth, windowHeight );
+		windowWidth = size[0];
+		windowHeight = size[1];
+	} else if ( !cropped ) {
 		tr.PerformResolutionScaling( windowWidth, windowHeight );
 	}
 
 	// screenFraction is just for quickly testing fill rate limitations
-	if ( r_screenFraction.GetInteger() != 100 ) {
+	if ( !fsr && r_screenFraction.GetInteger() != 100 ) {
 		windowWidth = ( windowWidth * r_screenFraction.GetInteger() ) / 100;
 		windowHeight = ( windowHeight * r_screenFraction.GetInteger() ) / 100;
 	}

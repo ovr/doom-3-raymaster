@@ -387,6 +387,17 @@ void idD3D12GraphContext::DispatchTable( ID3D12RootSignature & root, ID3D12Pipel
 	list.Dispatch( groupsX, groupsY, 1 );
 }
 
+void idD3D12GraphContext::External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record ) {
+	assert( graph.listBindings );
+	ID3D12GraphicsCommandList4 & list = List();
+	graph.barriers.Flush();
+	record( list );
+	if ( graph.listBindings ) {
+		graph.listBindings( list );
+	}
+	computeRootList = 0;
+}
+
 void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 	CheckUse( resource, { d3d12GraphAccess_t::UAV } );
 	graph.barriers.Uav( Resource( resource ) );

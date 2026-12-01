@@ -148,10 +148,12 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 	rtHistory( device, graveyard, srvPool ),
 	nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
-	taaHistory( device, graveyard, srvPool ) {
+	taaHistory( device, graveyard, srvPool ),
+	fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	graph.SetPassTimer( &passTimer );
+	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
 	rtPasses.SetNrd( &nrd );
 	groups.SetLog( device.EventLog() );
 }
@@ -168,6 +170,8 @@ idD3D12Context::~idD3D12Context() {
 	rtHistory.Drop();
 	nrd.Drop();
 	taaHistory.Drop();
+	fsr.Drop( 0 );
+	fsr.Retire( UINT64_MAX );
 	rtPasses.DestroyDefaults();
 	buffers.DestroyAll();
 	textures.DestroyAll();
@@ -202,13 +206,17 @@ ID3D12GraphicsCommandList4 & idD3D12Context::List() {
 		return commands.List();
 	}
 	ID3D12GraphicsCommandList4 & list = commands.Open();
+	BindList( list );
+	recorder.NewList();
+	groups.Reopen( list );
+	return list;
+}
+
+void idD3D12Context::BindList( ID3D12GraphicsCommandList4 & list ) {
 	// the directly indexed heaps come before the root signature
 	ID3D12DescriptorHeap * heaps[] = { srvPool.ShaderVisibleHeap(), samplers.Heap() };
 	list.SetDescriptorHeaps( 2, heaps );
 	list.SetGraphicsRootSignature( rootSignature.Get() );
-	recorder.NewList();
-	groups.Reopen( list );
-	return list;
 }
 
 uint64 idD3D12Context::SubmitChunk() {
@@ -242,6 +250,7 @@ void idD3D12Context::Retire( uint64 waitedFence ) {
 	constants.Retire( waitedFence );
 	staging.Retire( waitedFence );
 	graveyard.Collect();
+	fsr.Retire( waitedFence );
 }
 
 // Dragging the border resizes the window without ResizeOutput; nothing of the frame is recorded yet,
@@ -441,10 +450,14 @@ bool idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 		return false;
 	}
 	const bool taa = settings.Taa() && hdr.TaaReady();
+	// FSR's context for the scene's size, before anything of the resolve is recorded: without one the view stays as drawn
+	const bool fsrRuns = settings.Fsr() && hdr.FsrReady() && !device.IsLost()
+		&& fsr.Prepare( view.eye, static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ), fsr.Pick( settings.fsrVersion ),
+			device.DebugLevel() > 0, PendingFence() );
 	const bool responsive = recorder.TaaResponsive();
 	const bool responsiveBase = responsive && taaBase;
 	std::optional<renderRect_t> encoded;
-	if ( taa && recorder.HdrGamma() ) {
+	if ( ( taa || fsrRuns ) && recorder.HdrGamma() ) {
 		encoded = gammaViewport;
 	} else {
 		SetHdrSceneGamma( false, viewport );
@@ -453,9 +466,10 @@ bool idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 	if ( device.IsLost() ) {
 		return false;
 	}
-	const bool upscale = taa && ( output.width != viewport.width || output.height != viewport.height );
+	const bool upscale = ( taa || fsrRuns ) && ( output.width != viewport.width || output.height != viewport.height );
 	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded, responsive, responsiveBase, upscale ? std::optional( output ) : std::nullopt };
-	const bool resolved = hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr,
+	const d3d12FsrInput_t fsrInput = { fsr, view, encoded, responsive, responsiveBase, output };
+	const bool resolved = hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr, fsrRuns ? &fsrInput : nullptr,
 		( groups.Depth() > 0 ) ? &groups : nullptr );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
@@ -648,6 +662,7 @@ void idD3D12Context::Resize( int width, int height ) {
 	rtHistory.Drop();
 	nrd.Drop();
 	taaHistory.Drop();
+	fsr.Drop( PendingFence() );
 	// the old scene target dies after the next wait: a leak shows as memory that grows from resize to resize
 	const d3d12VideoMemory_t memory = device.VideoMemory();
 	common->DPrintf( "d3d12: output resized to %d x %d; %d graves, %.1f MB of video memory in use\n", width, height, graveyard.Pending(),
@@ -684,6 +699,7 @@ void idD3D12Context::EndLevelLoad() {
 	rtHistory.Drop();
 	nrd.Restart();
 	taaHistory.Drop();
+	fsr.Drop( PendingFence() );
 }
 
 // The file system outlives the renderer (common's Shutdown), but not a failed Init.
