@@ -75,6 +75,7 @@ public:
 										const hdrExposureStep_t & step ) override;
 	void							EndHdrScene() override;
 	void							SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) override;
+	void							BeginTaaResponsive( const renderRect_t & viewport ) override;
 	[[nodiscard]] std::optional<hdrExposure_t>	LastHdrExposure() const override;
 	[[nodiscard]] bool				BeginGBuffer( const renderRect_t & viewport ) override;
 	void							EndGBuffer() override;

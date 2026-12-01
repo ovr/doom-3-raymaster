@@ -53,6 +53,8 @@ public:
 	// The other surface becomes the HDR scene and Rtv( false, true ) its view; no transition of either may be pending.
 	void							SwapHdr();
 	[[nodiscard]] surface_t &		Depth() { return depth; }
+	// The depth's stencil plane, X24_TYPELESS_G8_UINT (.g): R13's TAA reads its responsive mask there.
+	[[nodiscard]] d3d12Descriptor_t	StencilSrv() const { return stencilSrv; }
 	[[nodiscard]] int				Width() const { return width; }
 	[[nodiscard]] int				Height() const { return height; }
 
@@ -68,6 +70,7 @@ private:
 	idD3D12DescriptorPool &			rtvPool;
 	idD3D12DescriptorPool &			dsvPool;
 	surface_t						color, depth;
+	d3d12Descriptor_t				stencilSrv;				// of depth, made and buried with it
 	surface_t						hdrColor;				// R13: none until EnsureHdr
 	surface_t						hdrOther;				// none until OtherHdr
 	std::array<surface_t, GBUFFER_TARGETS>	gbuffer;		// R14: none until EnsureGBuffer

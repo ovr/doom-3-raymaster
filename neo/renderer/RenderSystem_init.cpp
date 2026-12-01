@@ -158,7 +158,8 @@ idCVar r_antiAliasing( "r_antiAliasing", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVA
 idCVar r_taaSamples( "r_taaSamples", "8", CVAR_RENDERER | CVAR_INTEGER, "TAA: the jitter's positions before it starts again (Halton 2, 3)", 1, 64 );
 idCVar r_taaCurrentFrameWeight( "r_taaCurrentFrameWeight", "0.04", CVAR_RENDERER | CVAR_FLOAT, "TAA: the least weight of this frame against the history, 1 = no history", 0.01f, 1.0f );
 idCVar r_taaFilterSize( "r_taaFilterSize", "1", CVAR_RENDERER | CVAR_FLOAT, "TAA: the width in pixels of the Blackman-Harris over this frame's samples", 0.1f, 4.0f );
-idCVar r_taaVisualize( "r_taaVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "TAA: 1 = the frame in grey, red where the history was rejected, blue where it was clipped", 0, 1 );
+idCVar r_taaResponsive( "r_taaResponsive", "0.3", CVAR_RENDERER | CVAR_FLOAT, "TAA: up to this weight of the frame where translucents that move or animate drew (particles, fire, heat haze), as much as they changed the pixel; 0 = no such mask", 0.0f, 1.0f );
+idCVar r_taaVisualize( "r_taaVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "TAA: 1 = the frame in grey, red where the history was rejected, blue where it was clipped; 2 = green as much as r_taaResponsive's mask holds", 0, 2 );
 
 postProcessSettings_t R_DefaultPostProcessSettings() {
 	postProcessSettings_t settings;
@@ -196,6 +197,7 @@ postProcessSettings_t R_DefaultPostProcessSettings() {
 	settings.taaSamples = static_cast<uint8>( r_taaSamples.GetInteger() );
 	settings.taaCurrentFrameWeight = r_taaCurrentFrameWeight.GetFloat();
 	settings.taaFilterSize = r_taaFilterSize.GetFloat();
+	settings.taaResponsive = r_taaResponsive.GetFloat();
 	settings.taaVisualize = static_cast<uint8>( r_taaVisualize.GetInteger() );
 	return settings;
 }

@@ -2383,6 +2383,7 @@ bool idMaterial::Parse( const char *text, const int textLength, bool allowBinary
 	// see if the registers are completely constant, and don't need to be evaluated
 	// per-surface
 	CheckForConstantRegisters();
+	CheckForTimeVaryingStages();
 
 	// See if the material is trivial for the fast path
 	SetFastPathImages();
@@ -2672,6 +2673,42 @@ int idMaterial::GetCinematicStartTime() const {
 		}
 	}
 	return -1;
+}
+
+/*
+==================
+idMaterial::CheckForTimeVaryingStages
+
+The time follows through the ops in their order; the entity's and the global parms count as constant, as they
+change only when the game sets them.
+==================
+*/
+void idMaterial::CheckForTimeVaryingStages() {
+	std::array<bool, MAX_EXPRESSION_REGISTERS> varying = {};
+	varying[EXP_REG_TIME] = true;
+	for ( int i = 0; i < numOps; i++ ) {
+		const expOp_t & op = ops[i];
+		if ( op.opType == OP_TYPE_SOUND ) {
+			varying[op.c] = true;
+		} else if ( op.opType == OP_TYPE_TABLE ) {
+			varying[op.c] = varying[op.b];		// a is the table
+		} else {
+			varying[op.c] = varying[op.a] || varying[op.b];
+		}
+	}
+	const auto any = [&varying]( const int * registers, int count ) {
+		return std::any_of( registers, registers + count, [&varying]( int r ) { return varying[r]; } );
+	};
+	for ( int i = 0; i < numStages; i++ ) {
+		shaderStage_t & stage = stages[i];
+		const textureStage_t & texture = stage.texture;
+		stage.timeVarying = varying[stage.conditionRegister] || any( stage.color.registers, 4 )
+			|| ( stage.hasAlphaTest && varying[stage.alphaTestRegister] ) || ( texture.hasMatrix && any( &texture.matrix[0][0], 6 ) )
+			|| texture.cinematic != nullptr;
+		if ( stage.newStage != nullptr ) {
+			stage.timeVarying |= any( &stage.newStage->vertexParms[0][0], stage.newStage->numVertexParms * 4 );
+		}
+	}
 }
 
 /*

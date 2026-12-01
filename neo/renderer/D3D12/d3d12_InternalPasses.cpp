@@ -228,6 +228,14 @@ void idD3D12InternalPasses::Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU
 	const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources ) {
 	barriers.Flush();
 	list.OMSetRenderTargets( 1, &target, FALSE, nullptr );
+	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), parms.gpu );
+	if ( resources != nullptr ) {
+		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, resources->indices.data(), 0 );
+	}
+	DrawTriangle( list, pso, viewport );
+}
+
+void idD3D12InternalPasses::DrawTriangle( ID3D12GraphicsCommandList4 & list, ID3D12PipelineState & pso, const renderRect_t & viewport ) {
 	const D3D12_VIEWPORT view = { static_cast<float>( viewport.x ), static_cast<float>( viewport.y ),
 		static_cast<float>( viewport.width ), static_cast<float>( viewport.height ), 0.0f, 1.0f };
 	const D3D12_RECT scissor = { viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height };
@@ -235,10 +243,6 @@ void idD3D12InternalPasses::Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU
 	list.RSSetScissorRects( 1, &scissor );
 	list.SetPipelineState( &pso );
 	list.IASetPrimitiveTopology( D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), parms.gpu );
-	if ( resources != nullptr ) {
-		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, resources->indices.data(), 0 );
-	}
 	list.DrawInstanced( 3, 1, 0, 0 );
 }
 
@@ -323,6 +327,42 @@ void idD3D12InternalPasses::MaskedClear( D3D12_CPU_DESCRIPTOR_HANDLE target, d3d
 	const d3d12UploadSpan_t parms = Parms();
 	memcpy( parms.cpu, rgba, 4 * sizeof( float ) );
 	Record( submitter.List(), target, *pso.Get(), rect, parms, nullptr );
+}
+
+// The triangle without a pixel stage or a target: only its stencil op writes, ZERO under the write mask.
+void idD3D12InternalPasses::ClearStencilBits( D3D12_CPU_DESCRIPTOR_HANDLE depth, const renderRect_t & rect, uint8 mask ) {
+	idComPtr<ID3D12PipelineState> & pso = stencilClear[mask];
+	if ( !pso ) {
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+		desc.pRootSignature = root.Get();
+		desc.VS = { triangleVs.data(), triangleVs.size() };
+		desc.SampleMask = UINT_MAX;
+		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+		desc.RasterizerState.DepthClipEnable = TRUE;
+		D3D12_DEPTH_STENCIL_DESC & depthStencil = desc.DepthStencilState;
+		depthStencil.DepthEnable = FALSE;
+		depthStencil.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+		depthStencil.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+		depthStencil.StencilEnable = TRUE;
+		depthStencil.StencilReadMask = 0xFF;
+		depthStencil.StencilWriteMask = mask;
+		depthStencil.FrontFace = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_ZERO, D3D12_COMPARISON_FUNC_ALWAYS };
+		depthStencil.BackFace = depthStencil.FrontFace;
+		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.DSVFormat = d3d12TargetId_t::DEPTH;
+		desc.SampleDesc.Count = 1;
+		if ( device.Check( device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &pso ) ), "CreateGraphicsPipelineState (stencil clear)" ) ) {
+			pso->SetName( L"doom3 stencil bits clear" );
+		}
+	}
+	if ( !pso ) {
+		return;
+	}
+	ID3D12GraphicsCommandList4 & list = submitter.List();
+	barriers.Flush();
+	list.OMSetRenderTargets( 0, nullptr, FALSE, &depth );
+	DrawTriangle( list, *pso.Get(), rect );
 }
 
 void idD3D12InternalPasses::ShowImage( d3d12Descriptor_t imageSrv, textureKind_t kind, int imageWidth, int imageHeight,

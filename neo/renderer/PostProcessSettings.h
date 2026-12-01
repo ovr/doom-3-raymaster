@@ -30,7 +30,9 @@
 	                  is the identity and costs nothing
 	  anti-aliasing   TAA (the main view of an HDR scene only): its samples move by R_TaaJitter every frame, and the
 	                  resolve's first pass blends them into the history of the frames before, this frame's weight at
-	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples
+	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples;
+	                  up to taaResponsive where the stencil's responsive mask is set (translucents that move or
+	                  animate), as much as they changed the pixel; 0 = no mask
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
@@ -89,7 +91,8 @@ struct postProcessSettings_t {
 	uint8							taaSamples = 8;				// the jitter's cycle, Halton(2,3)
 	float							taaCurrentFrameWeight = 0.04f;
 	float							taaFilterSize = 1.0f;		// pixels: 1 the Blackman-Harris of a pixel's width
-	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue)
+	float							taaResponsive = 0.3f;		// this frame's weight inside the responsive mask
+	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue), 2 the mask (green)
 
 	[[nodiscard]] bool				Taa() const { return hdr && antiAliasing == antiAliasing_t::TAA; }
 };

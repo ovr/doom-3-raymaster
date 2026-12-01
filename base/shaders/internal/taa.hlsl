@@ -31,13 +31,28 @@ cbuffer TaaParms : register( b0 ) {
 	uint historySrv;
 	uint outputUav;
 	uint visualizeUav;
-	uint2 unused;
+	uint stencilSrv;		// the depth's stencil plane, with TAA_RESPONSIVE
+	float responsiveWeight;	// of this frame where the stencil has the mask bit
+	uint baseSrv;			// with TAA_RESPONSIVE_BASE: the scene before the marked draws, encoded as the scene
+	uint3 unused;
 };
 
 static const uint TAA_HISTORY = 1u;
 static const uint TAA_ENCODED = 2u;
 static const uint TAA_GBUFFER = 4u;
 static const uint TAA_VISUALIZE = 8u;
+static const uint TAA_RESPONSIVE = 16u;				// the stencil holds the responsive mask (d3d12_StateMap.h)
+static const uint TAA_VISUALIZE_RESPONSIVE = 32u;	// the visualization shows that mask
+static const uint TAA_RESPONSIVE_BASE = 64u;
+static const uint RESPONSIVE_BIT = 0x01u;			// D3D12_TAA_RESPONSIVE_STENCIL
+// The box's half width in deviations where the mask is set: what a translucent drew moves on its own, unlike the
+// motion found for its pixel, so less of the history passes.
+static const float RESPONSIVE_SIGMA = 0.5;
+// The mask holds as much as the marked draws changed the pixel, by the brighter of before and after: a particle's
+// clear texels and a faint haze over the view keep the anti-aliasing.
+static const float RESPONSIVE_THRESHOLD = 0.02;
+static const float RESPONSIVE_GAIN = 4.0;
+static const float RESPONSIVE_DIMMEST = 0.1;		// of what the tonemap sees: a change in the dark counts less
 
 float Luma( float3 c ) {
 	return dot( c, float3( 0.2126, 0.7152, 0.0722 ) );
@@ -62,14 +77,17 @@ float4 Finite( float4 c ) {
 	return select( isfinite( c ), c, float4( 0.0, 0.0, 0.0, 0.0 ) );
 }
 
-// The scene as the decode pass would store it: under TAA that pass is spared.
-float4 SceneAt( int2 pixel ) {
-	Texture2D<float4> scene = ResourceDescriptorHeap[sceneSrv];
-	float4 c = scene.Load( int3( pixel, 0 ) );
+// A texel of the scene as the decode pass would store it: under TAA that pass is spared.
+float4 Decoded( float4 c, int2 pixel ) {
 	if ( ( flags & TAA_ENCODED ) != 0 && all( pixel >= gammaRect.xy ) && all( pixel < gammaRect.zw ) ) {
 		c = HalfStored( float4( SRGBToLinear( c.rgb ), c.a ) );
 	}
 	return Finite( c );
+}
+
+float4 SceneAt( int2 pixel ) {
+	Texture2D<float4> scene = ResourceDescriptorHeap[sceneSrv];
+	return Decoded( scene.Load( int3( pixel, 0 ) ), pixel );
 }
 
 // Catmull-Rom of the history at position (texels), its taps clamped to the history's rectangle.
@@ -130,6 +148,7 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	float3 low = HALF_MAX;
 	float3 high = -HALF_MAX;
 	float alpha = 0.0;
+	float3 centerColor = 0.0;
 	float nearest = 2.0;
 	int2 nearestPixel = center;
 	[unroll]
@@ -139,6 +158,7 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 			const int2 tap = clamp( center + int2( x, y ), first, last );
 			const float4 c = SceneAt( tap );
 			alpha = ( x == 0 && y == 0 ) ? c.a : alpha;
+			centerColor = ( x == 0 && y == 0 ) ? c.rgb : centerColor;
 			// Blackman-Harris, its Gaussian fit, at the sample's distance from the output pixel's centre
 			const float2 d = ( float2( tap ) + 0.5 - jitter - position ) * filterScale;
 			const float w = exp( -2.29 * dot( d, d ) ) * HdrWeight( c.rgb );
@@ -158,8 +178,24 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	}
 	const float3 current = filtered / max( weights, 1e-20 );
 	const float3 currentYCoCg = RgbToYCoCg( current );
+	float responsive = 0.0;		// how much of the mask holds
+	if ( ( flags & TAA_RESPONSIVE ) != 0 ) {
+		Texture2D<uint2> stencilMap = ResourceDescriptorHeap[stencilSrv];
+		if ( ( stencilMap.Load( int3( center, 0 ) ).g & RESPONSIVE_BIT ) != 0 ) {
+			responsive = 1.0;
+			if ( ( flags & TAA_RESPONSIVE_BASE ) != 0 ) {
+				Texture2D<float4> baseMap = ResourceDescriptorHeap[baseSrv];
+				const float3 before = Decoded( baseMap.Load( int3( center, 0 ) ), center ).rgb;
+				const float3 change = abs( centerColor - before );
+				const float3 peak = max( centerColor, before );
+				const float relative = max( change.r, max( change.g, change.b ) )
+					/ max( max( peak.r, max( peak.g, peak.b ) ), RESPONSIVE_DIMMEST / max( lumaScale, 1e-6 ) );
+				responsive = saturate( ( relative - RESPONSIVE_THRESHOLD ) * RESPONSIVE_GAIN );
+			}
+		}
+	}
 	const float3 mean = m1 / 9.0;
-	const float3 sigma = sqrt( max( m2 / 9.0 - mean * mean, 0.0 ) );
+	const float3 sigma = sqrt( max( m2 / 9.0 - mean * mean, 0.0 ) ) * ( responsive > 0.0 ? lerp( 1.0, RESPONSIVE_SIGMA, responsive ) : 1.0 );
 	// the box holds this frame's own value: a thin line is not clipped toward its dark neighbours
 	const float3 boxLow = min( max( low, mean - sigma ), currentYCoCg );
 	const float3 boxHigh = max( min( high, mean + sigma ), currentYCoCg );
@@ -208,8 +244,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 
 	float3 result = current;
 	if ( valid ) {
-		const float wc = currentWeight * HdrWeight( current );
-		const float wh = ( 1.0 - currentWeight ) * HdrWeight( history );
+		const float weight = responsive > 0.0 ? lerp( currentWeight, max( currentWeight, responsiveWeight ), responsive ) : currentWeight;
+		const float wc = weight * HdrWeight( current );
+		const float wh = ( 1.0 - weight ) * HdrWeight( history );
 		result = ( current * wc + history * wh ) / ( wc + wh );
 	}
 	result = HalfNearest( result );
@@ -217,7 +254,10 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	output[pixel] = float4( result, alpha );
 	if ( ( flags & TAA_VISUALIZE ) != 0 ) {
 		RWTexture2D<float4> visualize = ResourceDescriptorHeap[visualizeUav];
-		const float3 tint = !valid ? float3( 1.0, 0.15, 0.15 ) : ( clipped ? float3( 0.25, 0.45, 1.0 ) : float3( 1.0, 1.0, 1.0 ) );
+		float3 tint = !valid ? float3( 1.0, 0.15, 0.15 ) : ( clipped ? float3( 0.25, 0.45, 1.0 ) : float3( 1.0, 1.0, 1.0 ) );
+		if ( ( flags & TAA_VISUALIZE_RESPONSIVE ) != 0 ) {
+			tint = lerp( float3( 1.0, 1.0, 1.0 ), float3( 0.2, 1.0, 0.2 ), responsive );
+		}
 		visualize[pixel] = float4( Luma( result ) * tint, alpha );
 	}
 }

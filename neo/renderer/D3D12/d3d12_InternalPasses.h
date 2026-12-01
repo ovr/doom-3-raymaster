@@ -58,6 +58,9 @@ public:
 	// A colour clear with a partial write mask: the target (in RENDER_TARGET) inside rect, which lies inside it.
 	void							MaskedClear( D3D12_CPU_DESCRIPTOR_HANDLE target, d3d12TargetId_t id, const renderRect_t & rect,
 										const float rgba[4], uint8 mask );
+	// The bits of mask of the stencil to zero inside rect, which lies inside the depth (in DEPTH_WRITE); the depth and
+	// the other bits are kept, as ClearDepthStencilView cannot.
+	void							ClearStencilBits( D3D12_CPU_DESCRIPTOR_HANDLE depth, const renderRect_t & rect, uint8 mask );
 	// r_d3d12ShowImage over the target (in RENDER_TARGET): a 2D image as RGB and alpha panels, a cube as a
 	// cross of its faces (+Y above, -X +Z +X -Z, -Y below), each upright as GL samples it. The image is readable.
 	void							ShowImage( d3d12Descriptor_t imageSrv, textureKind_t kind, int imageWidth, int imageHeight,
@@ -84,6 +87,7 @@ private:
 	[[nodiscard]] d3d12UploadSpan_t	Parms();
 	void							Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE target, ID3D12PipelineState & pso,
 										const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources );
+	void							DrawTriangle( ID3D12GraphicsCommandList4 & list, ID3D12PipelineState & pso, const renderRect_t & viewport );
 	void							ShowPanel( ID3D12PipelineState & pso, const d3d12DrawResources_t & resources, D3D12_CPU_DESCRIPTOR_HANDLE target,
 										const renderRect_t & panel, bool alpha, float level );
 	[[nodiscard]] bool				CreateGammaLut();	// the texture, its view and the gamma blit PSO; false on a lost device
@@ -109,6 +113,7 @@ private:
 	idComPtr<ID3D12PipelineState>	depthCopy;		// on first use
 	idComPtr<ID3D12PipelineState>	sceneCopy;		// on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 16>	maskedClear;	// [target id * 16 + mask], on first use
+	std::array<idComPtr<ID3D12PipelineState>, 256>	stencilClear;	// [mask], on first use: a list may still hold another
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT * 2>	showImage;		// [target id * 2 + kind], on first use
 	std::array<idComPtr<ID3D12PipelineState>, d3d12TargetId_t::COUNT>	gbufferDebug;	// [target id], on first use
 };

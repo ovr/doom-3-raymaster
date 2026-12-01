@@ -70,6 +70,10 @@ static const uint64 GLS_DEPTHFUNC_GREATER				= 2 << 13;
 static const uint64 GLS_DEPTHFUNC_EQUAL					= 3 << 13;
 static const uint64 GLS_DEPTHFUNC_BITS					= 3 << 13;
 
+// R13: the draw marks TAA's responsive bit of the stencil where it passes the depth test, between BeginTaaResponsive
+// and the resolve; elsewhere, or with a stencil test of the draw's own, the bit means nothing
+static const uint64 GLS_TAA_RESPONSIVE					= 1 << 15;
+
 // stencil bits
 static const uint64 GLS_STENCIL_FUNC_REF_SHIFT			= 20;
 static const uint64 GLS_STENCIL_FUNC_REF_BITS			= 0xFFll << GLS_STENCIL_FUNC_REF_SHIFT;

@@ -2033,6 +2033,30 @@ NON-INTERACTION SHADER PASSES
 =============================================================================================
 */
 
+// R13: the mask begins at the first stage that marks it, so the scene the backend keeps there holds everything
+// drawn before it (opaque emissive stages, GUIs), and a view without such a stage costs nothing.
+static void RB_BeginTaaResponsive() {
+	if ( !backEnd.taaResponsiveBegun ) {
+		const idScreenRect & v = backEnd.viewDef->viewport;
+		renderBackend->BeginTaaResponsive( { v.x1, v.y1, v.GetWidth(), v.GetHeight() } );
+		backEnd.taaResponsiveBegun = true;
+	}
+}
+
+// R13: the blended stages of a translucent surface that moves on its own (the front end's GLS_TAA_RESPONSIVE) or
+// changes by the time, where the G-buffer's motion is that of what lies behind. GUIs stay out: their text would
+// lose its anti-aliasing.
+static bool RB_TaaResponsive( const drawSurf_t & surf, const idMaterial & material, const shaderStage_t & stage, uint64 stageGLState ) {
+	if ( !backEnd.taaResponsive || surf.space->isGuiSurface || material.Coverage() != MC_TRANSLUCENT ) {
+		return false;
+	}
+	const bool blended = ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) != ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
+	if ( !blended && stage.newStage == nullptr ) {
+		return false;
+	}
+	return ( surf.extraGLState & GLS_TAA_RESPONSIVE ) != 0 || stage.timeVarying;
+}
+
 /*
 =====================
 RB_DrawShaderPasses
@@ -2181,6 +2205,11 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 			// skip if the stage is ( GL_ZERO, GL_ONE ), which is used for some alpha masks
 			if ( ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE ) ) {
 				continue;
+			}
+			stageGLState &= ~GLS_TAA_RESPONSIVE;
+			if ( RB_TaaResponsive( *surf, *shader, *pStage, stageGLState ) ) {
+				RB_BeginTaaResponsive();
+				stageGLState |= GLS_TAA_RESPONSIVE;
 			}
 
 			// see if we are a new-style stage
@@ -2797,6 +2826,10 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// in HDR the lights add in linear, what follows blends in gamma as in the retail frame
 	RB_SetHdrGamma( r_hdrGammaBlend.GetBool() );
 
+	// R13: the stencil is free once the lights are drawn; the translucents that move on their own mark it from here
+	backEnd.taaResponsive = backEnd.viewJitter && viewDef->viewEntitys != nullptr && viewDef->postProcess.taaResponsive > 0.0f;
+	backEnd.taaResponsiveBegun = false;
+
 	//-------------------------------------------------
 	// now draw any non-light dependent shading passes
 	//-------------------------------------------------
@@ -2877,6 +2910,8 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		RB_DrawShaderPasses( drawSurfs + processed, numDrawSurfs - processed, 0.0f /* definitely not a gui */, stereoEye );
 		renderLog.CloseMainBlock();
 	}
+
+	backEnd.taaResponsive = false;
 
 	//-------------------------------------------------
 	// render debug tools; the HDR main view draws them after its resolve, over the tonemapped frame

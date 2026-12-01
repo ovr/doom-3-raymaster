@@ -126,6 +126,9 @@ public:
 	void							EndHdrScene();
 	// The gamma composite of the view inside viewport: to the scene's sRGB encoding or back.
 	void							SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );
+	// R13, in the HDR scene after the lights: the responsive bit of the stencil cleared inside viewport, then the
+	// draws with GLS_TAA_RESPONSIVE set it until the resolve, whose TAA reads it.
+	void							BeginTaaResponsive( const renderRect_t & viewport );
 	[[nodiscard]] std::optional<hdrExposure_t>	LastHdrExposure() const;
 	// R14, in the HDR scene's linear phase: the viewport of the G-buffer cleared, then the draws go there.
 	[[nodiscard]] bool				BeginGBuffer( const renderRect_t & viewport );
@@ -216,4 +219,7 @@ private:
 	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float							preExposure = 1.0f;
 	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
+	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the
+	// marked draws by; a gamma switch writes it
+	bool							taaBase = false;
 };

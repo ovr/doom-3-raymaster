@@ -14,6 +14,7 @@ constexpr DXGI_FORMAT COLOR_RESOURCE = DXGI_FORMAT_R8G8B8A8_TYPELESS;
 constexpr DXGI_FORMAT COLOR_UNORM = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT DEPTH_RESOURCE = DXGI_FORMAT_R24G8_TYPELESS;
 constexpr DXGI_FORMAT DEPTH_SHADER_VIEW = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
 
 // the values the clears of a frame use most, so the driver can clear them fast
 constexpr float CLEAR_COLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -81,6 +82,10 @@ void idD3D12SceneTarget::Bury( surface_t & surface ) {
 void idD3D12SceneTarget::Create( int newWidth, int newHeight ) {
 	for ( surface_t * surface : { &color, &depth, &hdrColor, &hdrOther, &lights } ) {
 		Bury( *surface );
+	}
+	if ( stencilSrv.IsValid() ) {
+		graveyard.Bury( srvPool, stencilSrv );
+		stencilSrv = {};
 	}
 	for ( surface_t & target : gbuffer ) {
 		Bury( target );
@@ -234,6 +239,10 @@ void idD3D12SceneTarget::CreateDepth() {
 	device.Get().CreateDepthStencilView( depth.resource.Get(), &view, Dsv() );
 	depth.srv = srvPool.Allocate();
 	srvPool.CreateSrv( depth.srv, *depth.resource.Get(), ShaderView( DEPTH_SHADER_VIEW ) );
+	D3D12_SHADER_RESOURCE_VIEW_DESC stencil = ShaderView( STENCIL_SHADER_VIEW );
+	stencil.Texture2D.PlaneSlice = 1;
+	stencilSrv = srvPool.Allocate();
+	srvPool.CreateSrv( stencilSrv, *depth.resource.Get(), stencil );
 }
 
 // The engine owns full screen (a borderless window, win_window.cpp) and Alt+Enter (the wndproc), so

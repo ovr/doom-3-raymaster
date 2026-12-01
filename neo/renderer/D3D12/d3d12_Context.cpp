@@ -387,6 +387,7 @@ void idD3D12Context::BeginHdrScene( const postProcessSettings_t & settings ) {
 	}
 	recorder.SetHdr( true, preExposure );
 	hdrScene = true;
+	taaBase = false;
 }
 
 void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport ) {
@@ -395,10 +396,42 @@ void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport
 	}
 	recorder.SetHdrGamma( gamma );
 	gammaViewport = viewport;
+	taaBase = false;
 	if ( hdr.Encode( graph, scene, gamma, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr ) ) {
 		barriers.Flush();
 		scene.SwapHdr();
 	}
+	recorder.Invalidate();
+}
+
+// The stencil is free after the lights: the shadows' counts are spent and nothing in the scene tests it again. The
+// other HDR surface is free once the gamma encode read it: it keeps the scene as it is, before the marked draws.
+void idD3D12Context::BeginTaaResponsive( const renderRect_t & viewport ) {
+	const std::optional<D3D12_RECT> rect = SceneRect( viewport );
+	if ( !hdrScene || recorder.GBuffer() || recorder.Lights() || device.IsLost() || !rect || !scene.Depth().resource ) {
+		return;
+	}
+	recorder.EndPass();
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+	passes.ClearStencilBits( scene.Dsv(), { rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top }, D3D12_TAA_RESPONSIVE_STENCIL );
+	idD3D12SceneTarget::surface_t & color = scene.Color( true );
+	idD3D12SceneTarget::surface_t * other = scene.OtherHdr();
+	if ( other != nullptr ) {
+		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
+		barriers.Transition( *other->resource.Get(), other->state, D3D12_RESOURCE_STATE_COPY_DEST );
+		barriers.Flush();
+		D3D12_TEXTURE_COPY_LOCATION to = {};
+		to.pResource = other->resource.Get();
+		to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		D3D12_TEXTURE_COPY_LOCATION from = to;
+		from.pResource = color.resource.Get();
+		const D3D12_BOX box = { static_cast<UINT>( rect->left ), static_cast<UINT>( rect->top ), 0, static_cast<UINT>( rect->right ),
+			static_cast<UINT>( rect->bottom ), 1 };
+		List().CopyTextureRegion( &to, box.left, box.top, 0, &from, &box );
+		taaBase = true;
+	}
+	recorder.SetTaaResponsive( true );
 	recorder.Invalidate();
 }
 
@@ -408,6 +441,8 @@ void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 		return;
 	}
 	const bool taa = settings.Taa() && hdr.TaaReady();
+	const bool responsive = recorder.TaaResponsive();
+	const bool responsiveBase = responsive && taaBase;
 	std::optional<renderRect_t> encoded;
 	if ( taa && recorder.HdrGamma() ) {
 		encoded = gammaViewport;
@@ -418,7 +453,7 @@ void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 	if ( device.IsLost() ) {
 		return;
 	}
-	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded };
+	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded, responsive, responsiveBase };
 	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();

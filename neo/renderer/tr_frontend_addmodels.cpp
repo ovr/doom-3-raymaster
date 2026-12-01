@@ -810,7 +810,10 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			baseDrawSurf->frontEndGeo = tri;
 			baseDrawSurf->space = vEntity;
 			baseDrawSurf->scissorRect = vEntity->scissorRect;
-			baseDrawSurf->extraGLState = 0;
+			// R13: geometry made anew for every view (particles, beams, sprites, deforms) moves on its own, unlike the
+			// G-buffer's motion behind it; RB_DrawShaderPasses keeps the bit for the stages that mark TAA's mask
+			const bool ownMotion = ( renderEntity->hModel != nullptr && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS ) || shader->Deform() != DFRM_NONE;
+			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
 			baseDrawSurf->renderZFail = 0;
 
 			R_SetupDrawSurfShader( baseDrawSurf, shader, renderEntity );

@@ -988,7 +988,7 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 		drawSurf->jointCache = 0;
 		drawSurf->space = surf->space;
 		drawSurf->scissorRect = surf->scissorRect;
-		drawSurf->extraGLState = 0;
+		drawSurf->extraGLState = GLS_TAA_RESPONSIVE;	// R13: particles move on their own
 		drawSurf->renderZFail = 0;
 
 		R_SetupDrawSurfShader( drawSurf, stage->material, renderEntity );

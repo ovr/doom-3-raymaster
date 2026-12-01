@@ -77,6 +77,8 @@ struct d3d12TargetId_t {
 	  FUNC | front ops != 0            StencilEnable (GL's rule); read mask bits 28-35, write mask 0xFF, dynamic reference
 	  INCR DECR, INCR_WRAP DECR_WRAP   INCR_SAT DECR_SAT, INCR DECR
 	  SEPARATE_STENCIL                 BackFace from bits 48-56, else both faces the front ops
+	  TAA_RESPONSIVE, no stencil test  StencilEnable, ALWAYS, pass REPLACE, write mask D3D12_TAA_RESPONSIVE_STENCIL;
+	                                   the recorder makes that bit the reference
 	  raster cull 1, 2                 CULL_MODE_FRONT, BACK with FrontCounterClockwise FALSE: the vertex shader flips
 	                                   y, so GL's counter-clockwise front faces are clockwise in D3D12
 	  raster bit 2 (lines)             LINE topology, and no culling, wireframe or depth bias, as GL_LINES has none
@@ -93,6 +95,8 @@ constexpr uint8						D3D12_KEY_CULL_BITS = 0x03;
 constexpr uint8						D3D12_KEY_LINES = 0x04;
 constexpr uint8						D3D12_KEY_STRICT_DEPTH = 0x40;
 constexpr uint8						D3D12_KEY_RASTER_BITS = D3D12_KEY_CULL_BITS | D3D12_KEY_LINES | D3D12_KEY_STRICT_DEPTH;
+// R13: the stencil bit of TAA's responsive mask; the shadows' counts around 128 are spent once the lights are drawn
+constexpr uint8						D3D12_TAA_RESPONSIVE_STENCIL = 0x01;
 
 [[nodiscard]] constexpr d3d12TargetId_t	D3D12_KeyTarget( const pipelineKey_t & key ) {
 	return d3d12TargetId_t{ key.target }.Normalized();
@@ -106,7 +110,8 @@ struct d3d12DepthBias_t {
 [[nodiscard]] d3d12DepthBias_t		D3D12_DepthBiasFor( float factor, float units );
 
 // Without the bits a PSO does not depend on: the back stencil ops without SEPARATE_STENCIL (or equal to the
-// front ones), the stencil state with the test off, the depth function under the strict bit, what lines lack.
+// front ones), the stencil state with the test off, TAA_RESPONSIVE with it on, the depth function under the
+// strict bit, what lines lack.
 [[nodiscard]] pipelineKey_t			D3D12_NormalizeKey( const pipelineKey_t & key );
 
 // Everything of a PSO but the root signature and the shaders.

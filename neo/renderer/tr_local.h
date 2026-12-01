@@ -746,6 +746,8 @@ struct backEndState_t {
 	uint32				taaSequence;
 	uint32				taaEpochs;
 	bool				viewJitter;				// RB_SetMVP adds TAA's jitter: the HDR main view, between its history's begin and end
+	bool				taaResponsive;			// its shader passes mark TAA's responsive mask (BeginTaaResponsive)
+	bool				taaResponsiveBegun;		// at the first stage that marks it
 	float				jitter[2];				// rtView_t's, 0 without TAA
 	float				jitterClip[2];			// in clip space (R_TaaJitterClip)
 	hdrLastResolve_t	hdrLastResolve;

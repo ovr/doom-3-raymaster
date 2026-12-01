@@ -186,6 +186,10 @@ void idRenderBackendD3D12::SetHdrSceneGamma( bool encoded, const renderRect_t & 
 	context->SetHdrSceneGamma( encoded, viewport );
 }
 
+void idRenderBackendD3D12::BeginTaaResponsive( const renderRect_t & viewport ) {
+	context->BeginTaaResponsive( viewport );
+}
+
 bool idRenderBackendD3D12::BeginGBuffer( const renderRect_t & viewport ) {
 	return context->BeginGBuffer( viewport );
 }

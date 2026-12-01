@@ -2286,6 +2286,20 @@ void Test_PipelineStencil() {
 		"separate ops equal to the front ones are no separate ops" );
 	Check( D3D12_NormalizeKey( Key( GLS_STENCIL_FUNC_LESS | GLS_STENCIL_MAKE_REF( 1 ) ) ) == D3D12_NormalizeKey( Key( GLS_STENCIL_FUNC_LESS | GLS_STENCIL_MAKE_REF( 200 ) ) ),
 		"the reference is dynamic" );
+
+	// R13: TAA's responsive mask changes no depth state; a stencil test of the draw's own wins
+	const D3D12_DEPTH_STENCIL_DESC1 marked = Desc( Key( GLS_TAA_RESPONSIVE | GLS_DEPTHFUNC_LESS | GLS_DEPTHMASK ) ).depthStencil;
+	const D3D12_DEPTH_STENCIL_DESC1 unmarked = Desc( Key( GLS_DEPTHFUNC_LESS | GLS_DEPTHMASK ) ).depthStencil;
+	const auto marks = []( const D3D12_DEPTH_STENCILOP_DESC & face ) {
+		return face.StencilFunc == D3D12_COMPARISON_FUNC_ALWAYS && face.StencilFailOp == D3D12_STENCIL_OP_KEEP
+			&& face.StencilDepthFailOp == D3D12_STENCIL_OP_KEEP && face.StencilPassOp == D3D12_STENCIL_OP_REPLACE;
+	};
+	Check( marked.StencilEnable && marked.StencilWriteMask == D3D12_TAA_RESPONSIVE_STENCIL && marks( marked.FrontFace ) && marks( marked.BackFace ),
+		"TAA_RESPONSIVE replaces its bit alone where the depth test passes" );
+	Check( marked.DepthEnable == unmarked.DepthEnable && marked.DepthFunc == unmarked.DepthFunc && marked.DepthWriteMask == unmarked.DepthWriteMask
+		&& !unmarked.StencilEnable, "TAA_RESPONSIVE keeps the depth state" );
+	const uint64 own = GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( 128 ) | GLS_STENCIL_MAKE_MASK( 255 );
+	Check( D3D12_NormalizeKey( Key( own | GLS_TAA_RESPONSIVE ) ) == D3D12_NormalizeKey( Key( own ) ), "under a stencil test of its own TAA_RESPONSIVE is nothing" );
 }
 
 void Test_PipelineRaster() {
@@ -2389,7 +2403,7 @@ private:
 // Mostly the values shared code sends, sometimes anything: the stencil test on and off, separate ops equal to the front ones.
 [[nodiscard]] pipelineKey_t RandomKey( idTestRandom & random ) {
 	uint64 bits = random.Bits( 15 );		// blend, masks, polygon mode and offset, depth function
-	bits |= random.OneIn( 4 ) ? random.Bits( 5 ) << 15 : 0;
+	bits |= random.OneIn( 4 ) ? random.Bits( 5 ) << 15 : 0;		// TAA_RESPONSIVE and undefined bits
 	bits |= random.Bits( 8 ) << GLS_STENCIL_FUNC_REF_SHIFT;
 	bits |= ( random.OneIn( 2 ) ? 0xFFull : random.Bits( 8 ) ) << GLS_STENCIL_FUNC_MASK_SHIFT;
 	if ( !random.OneIn( 3 ) ) {
@@ -3385,6 +3399,36 @@ void RasterDepthOrder( idTestGpu & gpu ) {
 				strict != 0 ? 1 : 0, nearFirst ? "first" : "second", pixels.color[centre], pixels.stencil[centre] ) );
 		}
 	}
+	CheckNoLayerErrors( gpu );
+}
+
+// R13's mask: TAA_RESPONSIVE sets the mask bit where the depth test passes and keeps the stencil's other bits, even
+// with a reference of all ones; where the depth test fails it writes nothing.
+void RasterTaaResponsive( idTestGpu & gpu ) {
+	idTestRaster raster( gpu );
+	d3d12Program_t * program = raster.Ready() ? raster.Program( "color.vertex", "color.pixel" ) : nullptr;
+	if ( program == nullptr ) {
+		return;
+	}
+	constexpr int SIZE = idTestRaster::SIZE;
+	raster.Clear( idVec4( 0.0f, 0.0f, 0.0f, 0.0f ), 1.0f, 0x80 );
+	raster.ClearDepth( 0.0f, { SIZE / 2, 0, SIZE, SIZE } );
+	raster.parms[RENDERPARM_COLOR] = idVec4( 0.0f, 1.0f, 0.0f, 1.0f );
+	raster.Draw( *program, { .stateBits = GLS_TAA_RESPONSIVE | GLS_DEPTHFUNC_LESS | GLS_DEPTHMASK, .stencilRef = 0xFF }, Quad( -1.0f, -1.0f, 1.0f, 1.0f ),
+		QUAD_CCW );
+	const idTestRaster::pixels_t pixels = raster.Read();
+	if ( !Check( !pixels.stencil.empty(), "the read back" ) ) {
+		return;
+	}
+	int wrong = 0;
+	for ( int row = 0; row < SIZE; row++ ) {
+		for ( int column = 0; column < SIZE; column++ ) {
+			const bool passes = ( column < SIZE / 2 );
+			const int i = idTestRaster::pixels_t::At( column, row );
+			wrong += ( pixels.stencil[i] != ( passes ? 0x81 : 0x80 ) || pixels.color[i] != ( passes ? RGBA_GREEN : 0u ) ) ? 1 : 0;
+		}
+	}
+	Check( wrong == 0, va( "%d pixels unlike 0x81 and green where the depth test passes, 0x80 and nothing elsewhere", wrong ) );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -11267,6 +11311,10 @@ void LocalExposure( idTestGpu & gpu ) {
 	  sky          depth 1 reprojects a turn and a move as a direction: the sky's ramp is kept, unturned it is clipped
 	  motion       the G-buffer's 3 pixels right read the history 3 pixels left; none, or nothing drawn (GB3), clip
 	  eyes         the second eye's frames leave the first's history
+	  responsive   the stencil's mask bit: a column's step takes taaResponsive of the frame there, the current
+	               weight elsewhere, to the bit as without the mask; ClearStencilBits keeps the other bits; with
+	               taaResponsive 0 nothing changes; a scene before the marked draws that they made whole holds
+	               the mask whole, one they left as it was holds none of it; r_taaVisualize 2 shows the mask green
 */
 void Taa( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
@@ -11321,12 +11369,13 @@ void Taa( idTestGpu & gpu ) {
 	};
 	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
 	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, const rtView_t & view,
-			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt ) {
+			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt, bool responsive = false,
+			bool responsiveBase = false ) {
 		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		const d3d12TaaInput_t input = { history, view, encoded };
+		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase };
 		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr );
 	};
 	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
@@ -11689,6 +11738,150 @@ void Taa( idTestGpu & gpu ) {
 		Check( !first.empty() && first == read( *alone, 0 ), "eyes: the second eye's frames leave the first's history" );
 		Check( !second.empty() && second != first, "eyes: the second eye has a history of its own" );
 	}
+
+	// responsive: columns of 0.1, 0.5 and 0.9 at a fixed jitter, then the middle ones 0.65; their histories stay
+	// inside both boxes, so the step they take is the blend's weight
+	{
+		const auto cycle = []( float middle ) {
+			return color_t( [middle]( int column, int ) {
+				const float v = ( column % 3 == 0 ) ? 0.1f : ( ( column % 3 == 1 ) ? middle : 0.9f );
+				return idVec3( v, v, v );
+			} );
+		};
+		const color_t stripes = cycle( 0.5f );
+		const color_t brighter = cycle( 0.65f );
+		const renderRect_t left = { 0, 0, HALF, SIZE };
+		const renderRect_t right = { HALF, 0, HALF, SIZE };
+		const auto stencil = [&]( const renderRect_t & rect, uint8 value ) {
+			const D3D12_RECT r = { rect.x, rect.y, rect.x + rect.width, rect.y + rect.height };
+			gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_STENCIL, 1.0f, value, 1, &r );
+		};
+		// mask 0: every bit but the mask's; 1: the left half has it too, by clears; 2: the same by ClearStencilBits.
+		// base 1: the scene before the marked draws is black, they made all of it; 2: it is the scene, they changed nothing
+		const auto frame = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & s, const color_t & color, uint32 sequence, int mask,
+				int base = 0 ) {
+			columns( color );
+			idD3D12SceneTarget::surface_t * other = ( base != 0 ) ? fixture.scene.OtherHdr() : nullptr;
+			if ( other != nullptr && base == 1 ) {
+				gpu.barriers.Transition( *other->resource.Get(), other->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+				gpu.barriers.Flush();
+				const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+				gpu.List().ClearRenderTargetView( fixture.scene.OtherHdrRtv(), black, 0, nullptr );
+			} else if ( other != nullptr ) {
+				idD3D12SceneTarget::surface_t & sceneColor = fixture.scene.Color( true );
+				gpu.barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
+				gpu.barriers.Transition( *other->resource.Get(), other->state, D3D12_RESOURCE_STATE_COPY_DEST );
+				gpu.barriers.Flush();
+				gpu.List().CopyResource( other->resource.Get(), sceneColor.resource.Get() );
+			}
+			if ( mask == 2 ) {
+				stencil( whole, 0xFF );
+				fixture.passes.ClearStencilBits( fixture.scene.Dsv(), right, D3D12_TAA_RESPONSIVE_STENCIL );
+				fixture.passes.ClearStencilBits( fixture.scene.Dsv(), left, 0x02 );
+			} else {
+				stencil( whole, 0xFE );
+				if ( mask == 1 ) {
+					stencil( left, 0xFF );
+				}
+			}
+			resolve( history, s, view( 1, sequence, 1 ), whole, 1.0f, std::nullopt, mask != 0, other != nullptr );
+		};
+		postProcessSettings_t off = settings;
+		off.taaResponsive = 0.0f;
+		const auto plain = newHistory();
+		const auto masked = newHistory();
+		const auto cleared = newHistory();
+		const auto zero = newHistory();
+		const auto made = newHistory();
+		const auto unchanged = newHistory();
+		for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+			frame( *plain, settings, stripes, sequence, 0 );
+			frame( *masked, settings, stripes, sequence, 1 );
+			frame( *cleared, settings, stripes, sequence, 2 );
+			frame( *zero, off, stripes, sequence, 1 );
+			frame( *made, settings, stripes, sequence, 1, 1 );
+			frame( *unchanged, settings, stripes, sequence, 1, 2 );
+		}
+		const std::vector<uint64> before = read( *plain );
+		const std::vector<uint64> maskedBefore = read( *masked );
+		const auto fresh = newHistory();
+		frame( *fresh, settings, brighter, 4, 0 );
+		const std::vector<uint64> current = read( *fresh );
+		frame( *plain, settings, brighter, 4, 0 );
+		const std::vector<uint64> plainStep = read( *plain );
+		frame( *masked, settings, brighter, 4, 1 );
+		const std::vector<uint64> maskedStep = read( *masked );
+		frame( *cleared, settings, brighter, 4, 2 );
+		const std::vector<uint64> clearedStep = read( *cleared );
+		frame( *zero, off, brighter, 4, 1 );
+		const std::vector<uint64> zeroStep = read( *zero );
+		frame( *made, settings, brighter, 4, 1, 1 );
+		const std::vector<uint64> madeStep = read( *made );
+		frame( *unchanged, settings, brighter, 4, 1, 2 );
+		const std::vector<uint64> unchangedStep = read( *unchanged );
+		if ( !Check( !before.empty() && !maskedBefore.empty() && !current.empty() && !plainStep.empty() && !maskedStep.empty(),
+				"responsive: the histories are read" ) ) {
+			return;
+		}
+		int rightDiffers = 0;
+		float plainMost = 0.0f;
+		float maskedLeast = 1.0f;
+		float maskedMost = 0.0f;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const size_t i = static_cast<size_t>( row ) * SIZE + column;
+				if ( column >= HALF ) {
+					rightDiffers += ( maskedStep[i] != plainStep[i] ) ? 1 : 0;
+					continue;
+				}
+				if ( column % 3 != 1 || column < 2 || column > HALF - 3 || row < 2 || row > SIZE - 3 ) {
+					continue;
+				}
+				const float from = at( before, column, row ).x;
+				const float step = at( current, column, row ).x - from;
+				if ( !Check( step > 0.05f, va( "responsive: the step at %d, %d is %g", column, row, step ) ) ) {
+					return;
+				}
+				plainMost = Max( plainMost, ( at( plainStep, column, row ).x - from ) / step );
+				const float maskedFrom = at( maskedBefore, column, row ).x;
+				const float taken = ( at( maskedStep, column, row ).x - maskedFrom ) / ( at( current, column, row ).x - maskedFrom );
+				maskedLeast = Min( maskedLeast, taken );
+				maskedMost = Max( maskedMost, taken );
+			}
+		}
+		Check( rightDiffers == 0, va( "responsive: %d texels without the mask bit are not those without a mask", rightDiffers ) );
+		Check( plainMost < 0.1f, va( "responsive: without the mask a middle column takes %g of its step", plainMost ) );
+		Check( maskedLeast > 0.2f && maskedMost < 0.6f, va( "responsive: with it %g to %g", maskedLeast, maskedMost ) );
+		Check( clearedStep == maskedStep, "responsive: ClearStencilBits clears the mask bit alone, as the clears set it" );
+		Check( zeroStep == plainStep, "responsive: taaResponsive 0 reads no mask" );
+		Check( !madeStep.empty() && madeStep == maskedStep, "responsive: where the marked draws made the pixel the mask holds whole" );
+		Check( !unchangedStep.empty() && unchangedStep == plainStep, "responsive: where they changed nothing it holds none" );
+
+		// green where the mask is, with mask 2 of r_taaVisualize; nothing without the mask
+		const auto greens = [&]( const std::vector<uint32> & texels, const renderRect_t & rect ) {
+			int count = 0;
+			for ( int row = rect.y; row < rect.y + rect.height && !texels.empty(); row++ ) {
+				for ( int column = rect.x; column < rect.x + rect.width; column++ ) {
+					const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+					const int r = static_cast<int>( texel & 0xFF );
+					const int g = static_cast<int>( ( texel >> 8 ) & 0xFF );
+					const int b = static_cast<int>( ( texel >> 16 ) & 0xFF );
+					count += ( g > r + 8 && g > b + 8 ) ? 1 : 0;
+				}
+			}
+			return count;
+		};
+		postProcessSettings_t shownMask = settings;
+		shownMask.taaVisualize = 2;
+		frame( *masked, shownMask, brighter, 5, 1 );
+		const std::vector<uint32> maskShown = shown();
+		frame( *plain, shownMask, brighter, 5, 0 );
+		const int unmasked = greens( shown(), whole );
+		const int halfPixels = HALF * SIZE;
+		Check( greens( maskShown, left ) == halfPixels && greens( maskShown, right ) == 0 && unmasked == 0,
+			va( "responsive: visualize 2 tints %d of %d masked pixels, %d unmasked, %d without the mask", greens( maskShown, left ), halfPixels,
+			greens( maskShown, right ), unmasked ) );
+	}
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
@@ -11913,6 +12106,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RasterDepthOrder", OnGpu<RasterDepthOrder> },
 	{ "Warp_RasterStencilOps", OnWarp<RasterStencilOps> },
 	{ "Gpu_RasterStencilOps", OnGpu<RasterStencilOps> },
+	{ "Warp_RasterTaaResponsive", OnWarp<RasterTaaResponsive> },
+	{ "Gpu_RasterTaaResponsive", OnGpu<RasterTaaResponsive> },
 	{ "Warp_RasterDepthBounds", OnWarp<RasterDepthBounds> },
 	{ "Gpu_RasterDepthBounds", OnGpu<RasterDepthBounds> },
 	{ "Warp_RasterDepthBias", OnWarp<RasterDepthBias> },

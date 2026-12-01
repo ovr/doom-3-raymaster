@@ -134,6 +134,12 @@ If you have questions concerning this license or the applicable additional terms
 		drew the view with the jitter of rtView_t::jitter (R14), and the resolve blends the scene into
 		its eye's TAA history (R18), found through the G-buffer's motion where rtView_t::gbuffer says
 		it holds the frame, else through the camera; the tonemap reads that blend.
+		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
+		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
+		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the
+		mask is set, a resolve with settings.taaResponsive above 0 takes up to that much of the frame, within a
+		box up to half as wide, as much as the pixel changed from the kept scene (all of it when a gamma switch
+		after BeginTaaResponsive overwrote what was kept).
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
 		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
@@ -299,6 +305,8 @@ public:
 								const hdrExposureStep_t & step ) {}
 	virtual void			EndHdrScene() {}
 	virtual void			SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) {}
+	// R13, in the HDR scene after its lights: what GLS_TAA_RESPONSIVE marks from here to the resolve. Ends the pass.
+	virtual void			BeginTaaResponsive( const renderRect_t & viewport ) {}
 	[[nodiscard]] virtual std::optional<hdrExposure_t>	LastHdrExposure() const { return std::nullopt; }
 	// R14, in the linear phase. Each ends the pass of a pipeline backend. False: no G-buffer
 	// (a lost device), draw nothing until EndGBuffer.

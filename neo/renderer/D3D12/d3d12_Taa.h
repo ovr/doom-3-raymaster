@@ -14,6 +14,9 @@
 	  (reprojection: this frame's clip space without the jitter to the frame before's, depth 1 a direction) ─┤
 	  History (the frame before's output): Catmull-Rom inside its rectangle, a plain Load where nothing
 	  moved, scaled by the ratio of the preExposures, clipped to the moments' box ───────────────────────────┤
+	  Stencil, the responsive mask (BeginTaaResponsive, the draws with GLS_TAA_RESPONSIVE), held as much as
+	  they changed the pixel against the scene before them (BeginTaaResponsive's copy in the other HDR
+	  surface): up to a box half as wide and postProcessSettings_t::taaResponsive of this frame ───────────┤
 	                                         [blend, the weights by luma]─→ output: the next frame's history
 
 	idD3D12TaaHistory holds the outputs, per eye a pair of RGBA16F surfaces of the scene's size: a frame reads the
@@ -79,12 +82,15 @@ private:
 	uint64							bytes = 0;
 };
 
-// What a resolve's TAA reads besides the scene: the view's jitter, camera and history, and the scene's rectangle
-// that still holds the sRGB encoding of the gamma composite (the decode pass is spared).
+// What a resolve's TAA reads besides the scene: the view's jitter, camera and history, the scene's rectangle
+// that still holds the sRGB encoding of the gamma composite (the decode pass is spared), whether the stencil
+// holds the scene's responsive mask, and whether the other HDR surface holds the scene before its marked draws.
 struct d3d12TaaInput_t {
 	idD3D12TaaHistory &				history;
 	const rtView_t &				view;
 	std::optional<renderRect_t>		encoded;
+	bool							responsive = false;
+	bool							responsiveBase = false;
 };
 
 namespace d3d12Taa {
@@ -92,6 +98,9 @@ constexpr uint32					HISTORY = 1u;		// TaaParms flags: the history may be read
 constexpr uint32					ENCODED = 2u;		// gammaRect holds the sRGB encoding
 constexpr uint32					GBUFFER = 4u;		// the G-buffer holds the frame: motion and what was drawn
 constexpr uint32					VISUALIZE = 8u;		// visualizeUav gets r_taaVisualize's view
+constexpr uint32					RESPONSIVE = 16u;	// the stencil's D3D12_TAA_RESPONSIVE_STENCIL bit is the mask
+constexpr uint32					VISUALIZE_RESPONSIVE = 32u;	// the view shows the mask (r_taaVisualize 2)
+constexpr uint32					RESPONSIVE_BASE = 64u;	// baseSrv: the scene before the marked draws
 // Rows: GL's clip space of this frame, without the jitter, to the frame before's; the identity to the bit when the
 // camera did not move, so a still pixel reads its history with a Load.
 [[nodiscard]] std::array<float, 16>	Reprojection( const rtView_t & view );
@@ -117,6 +126,9 @@ struct d3d12TaaParms_t {
 	uint32							historySrv;
 	uint32							outputUav;
 	uint32							visualizeUav;
-	uint32							unused[2];
+	uint32							stencilSrv;			// the depth's stencil plane
+	float							responsiveWeight;	// of this frame inside the mask
+	uint32							baseSrv;			// with RESPONSIVE_BASE
+	uint32							unused[3];
 };
-static_assert( sizeof( d3d12TaaParms_t ) == 192 );
+static_assert( sizeof( d3d12TaaParms_t ) == 208 );

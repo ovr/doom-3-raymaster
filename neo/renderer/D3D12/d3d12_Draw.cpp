@@ -104,6 +104,7 @@ void idD3D12DrawRecorder::SetHdr( bool enable, float scenePreExposure ) {
 	hdr = enable;
 	hdrGamma = false;
 	lights = false;
+	taaResponsive = false;
 	preExposure = scenePreExposure;
 }
 
@@ -212,7 +213,12 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	if ( ( latch.stateBits & GLS_POLYGON_OFFSET ) != 0 && dc.topology == primitive_t::TRIANGLES ) {
 		key.depthBias = pipelines.Bias().Slot( latch.polyOfsScale, latch.polyOfsBias );
 	}
+	if ( !taaResponsive ) {
+		key.stateBits &= ~GLS_TAA_RESPONSIVE;
+	}
 	prepared.key = D3D12_NormalizeKey( key );
+	prepared.stencilRef = ( prepared.key.stateBits & GLS_TAA_RESPONSIVE ) != 0 ? D3D12_TAA_RESPONSIVE_STENCIL
+		: static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
 	prepared.pso = pipelines.Get( program, prepared.key );
 	if ( prepared.pso == nullptr ) {
 		return std::nullopt;
@@ -310,7 +316,7 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 		bound.key = prepared.key;
 		stats.psoBinds++;
 	}
-	BindDynamicState( list, latch, dc.topology );
+	BindDynamicState( list, latch, dc.topology, prepared.stencilRef );
 	BindParms( list, reserved, latch, dc, program );
 	BindJoints( list, used.joints );
 	BindResources( list, prepared, program );
@@ -328,7 +334,7 @@ std::array<int, 4> idD3D12DrawRecorder::SceneScissor( const renderLatch_t & latc
 }
 
 // GL's rectangles in GL row order are the scene's; the scissor is cut to the scene, as D3D12 asks.
-void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology ) {
+void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology, uint8 stencilRef ) {
 	if ( bound.topology != topology ) {
 		list.IASetPrimitiveTopology( ( topology == primitive_t::LINES ) ? D3D_PRIMITIVE_TOPOLOGY_LINELIST : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 		bound.topology = topology;
@@ -347,7 +353,6 @@ void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, c
 		list.RSSetScissorRects( 1, &rect );
 		bound.scissor = scissor;
 	}
-	const uint8 stencilRef = static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
 	if ( bound.stencilRef != stencilRef ) {
 		list.OMSetStencilRef( stencilRef );
 		bound.stencilRef = stencilRef;
