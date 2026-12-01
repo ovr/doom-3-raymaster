@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include <memory>
 
+#include "../framework/EngineHost.h"
 #include "tr_local.h"
 
 // DeviceContext bypasses RenderSystem to work directly with this
@@ -161,6 +162,11 @@ idCVar r_taaFilterSize( "r_taaFilterSize", "1", CVAR_RENDERER | CVAR_FLOAT, "TAA
 idCVar r_taaResponsive( "r_taaResponsive", "0.3", CVAR_RENDERER | CVAR_FLOAT, "TAA: up to this weight of the frame where translucents that move or animate drew (particles, fire, heat haze), as much as they changed the pixel; 0 = no such mask", 0.0f, 1.0f );
 idCVar r_taaSharpness( "r_taaSharpness", "0.5", CVAR_RENDERER | CVAR_FLOAT, "TAA: the sharpen after it, 0 = none, 1 = the strongest; a pixel stays inside the range of its four neighbours and itself", 0.0f, 1.0f );
 idCVar r_taaVisualize( "r_taaVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "TAA: 1 = the frame in grey, red where the history was rejected, blue where it was clipped, cyan where TAAU held a thin feature against the clip; 2 = green as much as r_taaResponsive's mask holds; either without the sharpen", 0, 2 );
+idCVar r_fsr( "r_fsr", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "AMD FSR in TAA's place (the HDR main view, where the GPU and the build have it): 0 = off, 1 = Native AA (anti-aliasing at the output's size), "
+	"2 = Quality (drawn at 1 / 1.5 of the output per axis), 3 = Balanced (1 / 1.7), 4 = Performance (1 / 2), 5 = Ultra Performance (1 / 3)", 0, 5 );
+idCVar r_fsrVersion( "r_fsrVersion", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "r_fsr's version: 0 = auto (the newest the GPU has), 1 = FSR 4 (the ML upscaler; auto where the GPU has none), 2 = FSR 3.1", 0, 2 );
+idCVar r_fsrSharpness( "r_fsrSharpness", "0.5", CVAR_RENDERER | CVAR_FLOAT, "FSR: the sharpen after it, as r_taaSharpness", 0.0f, 1.0f );
+idCVar r_fsrReactive( "r_fsrReactive", "0.9", CVAR_RENDERER | CVAR_FLOAT, "FSR: its reactive mask where translucents that move or animate drew, as much as they changed the pixel (r_taaResponsive's); 0 = no mask", 0.0f, 1.0f );
 
 postProcessSettings_t R_DefaultPostProcessSettings() {
 	postProcessSettings_t settings;
@@ -194,13 +200,30 @@ postProcessSettings_t R_DefaultPostProcessSettings() {
 	settings.localDetailStrength = r_hdrLocalDetail.GetFloat();
 	settings.localBlurredBlend = r_hdrLocalBlurredBlend.GetFloat();
 	settings.localBlurredKernel = r_hdrLocalBlurredKernel.GetFloat();
-	settings.antiAliasing = static_cast<antiAliasing_t>( idMath::ClampInt( 0, static_cast<int>( antiAliasing_t::COUNT ) - 1, r_antiAliasing.GetInteger() ) );
+	settings.antiAliasing = ( r_antiAliasing.GetInteger() > 0 ) ? antiAliasing_t::TAA : antiAliasing_t::NONE;
 	settings.taaSamples = static_cast<uint8>( r_taaSamples.GetInteger() );
 	settings.taaCurrentFrameWeight = r_taaCurrentFrameWeight.GetFloat();
 	settings.taaFilterSize = r_taaFilterSize.GetFloat();
 	settings.taaResponsive = r_taaResponsive.GetFloat();
 	settings.taaSharpness = r_taaSharpness.GetFloat();
 	settings.taaVisualize = static_cast<uint8>( r_taaVisualize.GetInteger() );
+	// the editor's viewports keep TAA: it sizes them as it likes
+	const renderCaps_t * const caps = ( renderBackend != nullptr ) ? &renderBackend->Caps() : nullptr;
+	if ( r_fsr.GetInteger() > 0 && settings.hdr && caps != nullptr && caps->fsr && engineHost == nullptr ) {
+		settings.antiAliasing = antiAliasing_t::FSR;
+		settings.fsrQuality = static_cast<fsrQuality_t>( idMath::ClampInt( 0, static_cast<int>( fsrQuality_t::COUNT ) - 1, r_fsr.GetInteger() - 1 ) );
+		settings.fsrVersion = static_cast<fsrVersion_t>( idMath::ClampInt( 0, static_cast<int>( fsrVersion_t::COUNT ) - 1, r_fsrVersion.GetInteger() ) );
+		if ( settings.fsrVersion == fsrVersion_t::FSR4 && !caps->fsr4 ) {
+			static bool warned = false;
+			if ( !warned ) {
+				common->Printf( "r_fsrVersion 1: this GPU has no FSR 4, auto picks %s\n", caps->fsrAuto );
+				warned = true;
+			}
+			settings.fsrVersion = fsrVersion_t::AUTO;
+		}
+	}
+	settings.fsrSharpness = r_fsrSharpness.GetFloat();
+	settings.fsrReactive = r_fsrReactive.GetFloat();
 	return settings;
 }
 
@@ -306,9 +329,9 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	indirect.reblur = reblur;
 	settings.fillLightScale = ( indirect.enabled && !indirect.alone ) ? r_rtFillLightScale.GetFloat() : 1.0f;
 
-	// TAA reads the motion: with r_rayTracing 0 too
+	// TAA and FSR read the motion: with r_rayTracing 0 too
 	settings.gbuffer = available && ( settings.gbufferDebug != gbufferDebug_t::NONE || reflection.enabled || shadow.Penumbrae() || indirect.enabled
-		|| postProcess.Taa() );
+		|| postProcess.TemporalAa() );
 	settings.scene = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
 	return settings;
 }
@@ -854,8 +877,8 @@ void idRenderSystemLocal::TakeScreenshot( int width, int height, const char *fil
 		unsigned short *shortBuffer = (unsigned short *)R_StaticAlloc(pix*2*3);
 		memset (shortBuffer, 0, pix*2*3);
 
-		// the projection's jitter; under TAA the blends read the same history and get the same frame
-		r_jitter.SetBool( !R_DefaultPostProcessSettings().Taa() );
+		// the projection's jitter; under TAA or FSR the blends read the same history and get the same frame
+		r_jitter.SetBool( !R_DefaultPostProcessSettings().TemporalAa() );
 
 		for ( i = 0 ; i < blends ; i++ ) {
 			R_ReadTiledPixels( width, height, buffer + 18, ref );

@@ -52,7 +52,7 @@
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
 	      ├── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
 	      ├── idD3D12TaaHistory               R13, R18: TAA's outputs per eye, the next frame's history
-	      └── idD3D12Fsr                      R13: AMD's FidelityFX DLLs from the exe's folder, the FSR versions
+	      └── idD3D12Fsr                      R13: AMD's FidelityFX DLLs, the FSR versions, an upscaler per eye
 
 	Sync points: every wait is explicit, and everything that frees or reuses memory reads
 	idD3D12Queue::Waited(), never the fence, so two runs record the same commands.
@@ -122,8 +122,8 @@ public:
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
 	void							BeginHdrScene( const postProcessSettings_t & settings );
-	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps. True when TAA
-	// brought the view to output, larger than viewport (TAAU).
+	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps; with
+	// settings.Fsr() FSR. True when either brought the view to output, larger than viewport (TAAU, FSR's upscale).
 	[[nodiscard]] bool				ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
 										const renderRect_t & output, const hdrExposureStep_t & step );
 	void							EndHdrScene();

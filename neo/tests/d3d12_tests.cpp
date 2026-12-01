@@ -5140,6 +5140,67 @@ void FsrVersions( idTestGpu & gpu ) {
 	}
 	CheckNoLayerErrors( gpu );
 }
+
+// FFX's own answers against ours (Test_FsrPresets), from a context of FSR 3 and of FSR 4 where the device has it: the
+// render sizes of the 5 presets at 720p, 1080p, 1440p and 4K, the jitter's phases and each phase's offset (FFX's y
+// points down). A device FFX makes no context for has nothing to ask (WARP may be one).
+void FsrQueries( idTestGpu & gpu ) {
+	idD3D12Fsr fsr( gpu.device );
+	if ( !Check( fsr.Available(), fsr.Status().c_str() ) ) {
+		return;
+	}
+	const uint32 messagesBefore = idD3D12Fsr::Messages();
+	constexpr std::array<std::array<int, 2>, 4> OUTPUTS = { { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } } };
+	for ( const fsrVersion_t pick : { fsrVersion_t::FSR3, fsrVersion_t::FSR4 } ) {
+		const idD3D12Fsr::version_t * version = fsr.Pick( pick );
+		if ( version == nullptr ) {
+			Check( pick == fsrVersion_t::FSR4, "FSR 3 in the list" );
+			continue;
+		}
+		if ( !fsr.Prepare( 0, 64, 64, version, true, gpu.PendingFence() ) ) {
+			Check( gpu.device.Features().warp, va( "%s: a context", version->name.c_str() ) );
+			printf( "  %s: FFX makes this device no context, nothing asked\n", version->name.c_str() );
+			continue;
+		}
+		int sizes = 0;
+		int phaseCounts = 0;
+		int offsets = 0;
+		idStr first;
+		for ( const std::array<int, 2> & output : OUTPUTS ) {
+			for ( int q = 0; q < static_cast<int>( fsrQuality_t::COUNT ); q++ ) {
+				const fsrQuality_t quality = static_cast<fsrQuality_t>( q );
+				const std::array<int, 2> ours = R_FsrRenderSize( quality, output[0], output[1] );
+				const auto theirs = fsr.QueryRenderSize( 0, static_cast<uint32>( output[0] ), static_cast<uint32>( output[1] ), quality );
+				if ( !theirs || static_cast<int>( ( *theirs )[0] ) != ours[0] || static_cast<int>( ( *theirs )[1] ) != ours[1] ) {
+					first = first.IsEmpty() ? idStr( va( "preset %d at %d x %d: ours %d x %d, FFX's %d x %d", q, output[0], output[1], ours[0], ours[1],
+						theirs ? static_cast<int>( ( *theirs )[0] ) : -1, theirs ? static_cast<int>( ( *theirs )[1] ) : -1 ) ) : first;
+					sizes++;
+				}
+				const uint32 phases = R_FsrJitterPhases( ours[0], output[0] );
+				const std::optional<uint32> theirPhases = fsr.QueryJitterPhases( 0, static_cast<uint32>( ours[0] ), static_cast<uint32>( output[0] ) );
+				if ( theirPhases != phases ) {
+					first = first.IsEmpty() ? idStr( va( "%d wide to %d: %u phases, FFX's %d", ours[0], output[0], phases,
+						theirPhases ? static_cast<int>( *theirPhases ) : -1 ) ) : first;
+					phaseCounts++;
+				}
+				for ( uint32 index = 0; index < phases; index++ ) {
+					const std::array<float, 2> jitter = R_FsrJitter( index, phases );
+					const std::optional<std::array<float, 2>> their = fsr.QueryJitter( 0, index, phases );
+					if ( !their || idMath::Fabs( jitter[0] - ( *their )[0] ) > 1e-6f || idMath::Fabs( jitter[1] + ( *their )[1] ) > 1e-6f ) {
+						first = first.IsEmpty() ? idStr( va( "phase %u of %u: ours %g %g, FFX's %g %g", index, phases, jitter[0], jitter[1],
+							their ? ( *their )[0] : 0.0f, their ? ( *their )[1] : 0.0f ) ) : first;
+						offsets++;
+					}
+				}
+			}
+		}
+		Check( sizes == 0 && phaseCounts == 0 && offsets == 0, va( "%s: %d render sizes, %d phase counts and %d offsets are not FFX's (%s)",
+			fsr.Running( 0 ).c_str(), sizes, phaseCounts, offsets, first.c_str() ) );
+		printf( "  %s: render sizes, phases and offsets of 5 presets at 4 sizes\n", fsr.Running( 0 ).c_str() );
+	}
+	Check( idD3D12Fsr::Messages() == messagesBefore, "FFX's checks say nothing" );
+	CheckNoLayerErrors( gpu );
+}
 #endif
 
 // ---- WARP: the HDR scene (R13) -----------------------------------------------------------------------------
@@ -10882,7 +10943,7 @@ void CombineLut( idTestGpu & gpu ) {
 	};
 	const auto run = [&]( const postProcessSettings_t & settings, const renderRect_t & viewport ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr, nullptr );
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
 	};
@@ -11147,7 +11208,7 @@ void Exposure( idTestGpu & gpu ) {
 	};
 	const auto run = [&]( const postProcessSettings_t & settings, const renderRect_t & viewport, const hdrExposureStep_t & step ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, viewport, PRE_EXPOSURE, step, nullptr, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, PRE_EXPOSURE, step, nullptr, nullptr, nullptr );
 		gpu.WaitIdle();
 		hdr.Poll();
 		return hdr.LastExposure().value_or( d3d12ExposureReadback_t() );
@@ -11204,7 +11265,7 @@ void Exposure( idTestGpu & gpu ) {
 	// frames in flight: Poll reads the newest resolve waited for, tagged with its preExposure, never an older one after it
 	const auto resolveFrame = [&]( float framePreExposure ) {
 		fill();
-		hdr.Resolve( graph, fixture.scene, settings, whole, framePreExposure, reset, nullptr, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, whole, framePreExposure, reset, nullptr, nullptr, nullptr );
 		return gpu.SubmitChunk();
 	};
 	const auto polled = [&]() {
@@ -11357,7 +11418,7 @@ void Bloom( idTestGpu & gpu ) {
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr, nullptr );
 		gpu.WaitIdle();
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
@@ -11521,7 +11582,7 @@ void LocalExposure( idTestGpu & gpu ) {
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, nullptr, nullptr );
 		gpu.WaitIdle();
 		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
 		return fixture.Read( *resolved.resource.Get(), resolved.state );
@@ -11699,7 +11760,7 @@ void Taa( idTestGpu & gpu ) {
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
 		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase, upscaled, nativeWeight };
-		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr, nullptr );
 	};
 	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
 		idD3D12TaaHistory::surface_t * surface = history.Latest( eye );
@@ -12616,7 +12677,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 		fixture.Bind();
 		const d3d12GraphResource_t in = graph.Import( "test sharpen input", { source.Get(), &sourceState, srv, {}, {}, SIZE, SIZE } );
 		const d3d12GraphResource_t out = graph.Import( "test sharpen output", { target.Get(), &targetState, {}, uav, {}, SIZE, SIZE } );
-		d3d12Sharpen::AddPass( graph, pipeline, in, out, rect, sharpness );
+		d3d12Sharpen::AddPass( graph, pipeline, in, out, rect, sharpness, "TAA sharpen" );
 		graph.Execute();
 		result = ReadTexels<idVec4>( gpu, *target.Get(), targetState );
 		fixture.Bind();
@@ -12856,7 +12917,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 		view.jitter[0] = jitter[0];
 		view.jitter[1] = jitter[1];
 		const d3d12TaaInput_t input = { history, view, std::nullopt, false, false, upscaled };
-		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), &input, nullptr );
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), &input, nullptr, nullptr );
 		return graph.LastStats();
 	};
 	const auto shown = [&]() {
@@ -12937,6 +12998,383 @@ void TaaSharpen( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+#if defined( USE_FSR )
+/*
+	FSR (R13) in the resolve on the 64 x 64 scene, read from the tonemapped output (CLAMP at exposure 1: the sRGB bytes
+	of the radiance), with FSR 3 and with Auto where that is another version:
+
+	  upscale    Performance: 32 x 32 drawn at the scene's top left, as CropRenderSize puts it, the rest green; no
+	             green reaches the output
+	  jitter     an edge through the middle of a drawn pixel, in x and in y, drawn at each frame's jitter: FSR puts
+	             the samples on their sides, nearer the analytic step than when the scene is drawn at the jitter turned
+	  alpha      the output's is the scene's at the nearest sample (the left half 0.25), not FFX's
+	  reset      a new epoch gives the first epoch's frames to the bit; a continued one does not
+	  motion     columns (rows) of random greys moved 3 pixels right (up) with GB2 saying so: nearer the moved
+	             frame than with GB2 saying the other way
+	  reactive   the responsive mask on the left half at fsrReactive 1: a change there takes more of the new frame
+	             than on the right
+	  quiet      FFX's checks and the debug layer say nothing
+*/
+void Fsr( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr int HALF = SIZE / 2;
+	constexpr float LO = 0.2f;
+	constexpr float HI = 0.8f;
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	// what the context's List() gives a list, after FFX's own heaps and root signature
+	graph.SetListBindings( [&fixture]( ID3D12GraphicsCommandList4 & ) { fixture.Bind(); } );
+	idD3D12HdrPipeline hdr( gpu.device, gpu, computeRoot, fixture.passes, gpu.samplers, gpu.srvPool );
+	hdr.CreateDefaults();
+	fixture.Bind();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && hdr.FsrReady(), "the compute root signature, the HDR scene and FSR's "
+			"passes" ) || !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
+		return;
+	}
+	idD3D12Fsr fsr( gpu.device );
+	if ( !Check( fsr.Available(), fsr.Status().c_str() ) ) {
+		return;
+	}
+	const uint32 messagesBefore = idD3D12Fsr::Messages();
+
+	using grey_t = std::function<float( int column, int row )>;
+	// a grey (and alpha, else 1) per pixel of rect, of the pixel's place in it, green elsewhere: a clear per rectangle of one value
+	const auto fill = [&]( const renderRect_t & rect, const grey_t & grey, const grey_t & alpha = {} ) {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & scene = fixture.scene.Color( true );
+		gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		idD3D12SceneTarget::surface_t & depthSurface = fixture.scene.Depth();
+		gpu.barriers.Transition( *depthSurface.resource.Get(), depthSurface.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Flush();
+		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = fixture.scene.Rtv( false, true );
+		const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+		gpu.List().ClearRenderTargetView( rtv, green, 0, nullptr );
+		std::vector<std::array<float, 2>> values( static_cast<size_t>( rect.width ) * rect.height );
+		for ( int row = 0; row < rect.height; row++ ) {
+			for ( int column = 0; column < rect.width; column++ ) {
+				values[static_cast<size_t>( row ) * rect.width + column] = { grey( column, row ), alpha ? alpha( column, row ) : 1.0f };
+			}
+		}
+		std::vector<bool> done( values.size() );
+		const auto at = [&]( int column, int row ) { return static_cast<size_t>( row ) * rect.width + column; };
+		for ( int row = 0; row < rect.height; row++ ) {
+			for ( int column = 0; column < rect.width; column++ ) {
+				if ( done[at( column, row )] ) {
+					continue;
+				}
+				const std::array<float, 2> v = values[at( column, row )];
+				int right = column + 1;
+				while ( right < rect.width && !done[at( right, row )] && values[at( right, row )] == v ) {
+					right++;
+				}
+				int top = row + 1;
+				for ( bool same = true; same && top < rect.height; ) {
+					for ( int c = column; c < right && same; c++ ) {
+						same = !done[at( c, top )] && values[at( c, top )] == v;
+					}
+					top += same ? 1 : 0;
+				}
+				for ( int r = row; r < top; r++ ) {
+					for ( int c = column; c < right; c++ ) {
+						done[at( c, r )] = true;
+					}
+				}
+				const D3D12_RECT box = { rect.x + column, rect.y + row, rect.x + right, rect.y + top };
+				const float rgba[4] = { v[0], v[0], v[0], v[1] };
+				gpu.List().ClearRenderTargetView( rtv, rgba, 1, &box );
+			}
+		}
+		gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, 0.5f, 0, 0, nullptr );
+	};
+	// GB2's motion and GB3's alpha (drawn) over the whole scene
+	const auto gbuffer = [&]( float motionX, float motionY ) {
+		const auto rtvs = fixture.scene.GBufferRtvs();
+		for ( const size_t target : { size_t( 2 ), size_t( 3 ) } ) {
+			idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( target );
+			gpu.barriers.Transition( *surface.resource.Get(), surface.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		}
+		gpu.barriers.Flush();
+		const float motion[4] = { motionX, motionY, 0.0f, 0.0f };
+		const float albedo[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+		gpu.List().ClearRenderTargetView( rtvs[2], motion, 0, nullptr );
+		gpu.List().ClearRenderTargetView( rtvs[3], albedo, 0, nullptr );
+	};
+	const renderRect_t whole = { 0, 0, SIZE, SIZE };
+	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
+	const idD3D12Fsr::version_t * version = nullptr;
+	const auto resolve = [&]( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport, bool responsive = false ) {
+		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Flush();
+		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
+		const d3d12FsrInput_t input = { fsr, view, std::nullopt, responsive, false, whole };
+		return fsr.Prepare( view.eye, SIZE, SIZE, version, true, gpu.PendingFence() )
+			&& hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), nullptr, &input, nullptr );
+	};
+	// the output's linear greys (red), GL's rows
+	const auto shown = [&]() {
+		const std::vector<uint32> texels = fixture.Read( *output.resource.Get(), output.state );
+		fixture.Bind();
+		std::vector<float> greys;
+		for ( const uint32 texel : texels ) {
+			greys.push_back( static_cast<float>( SrgbDecodeRef( static_cast<double>( texel & 0xFF ) / 255.0 ) ) );
+		}
+		return std::make_pair( texels, greys );
+	};
+	const auto view = []( uint32 epoch, uint32 sequence, uint32 phases ) {
+		rtView_t v;
+		for ( int i = 0; i < 4; i++ ) {
+			v.worldToClip[i][i] = 1.0f;
+			v.prevWorldToClip[i][i] = 1.0f;
+		}
+		// GL's infinite projection of 90 degrees, near 3
+		v.viewToClip[0] = 1.0f;
+		v.viewToClip[5] = 1.0f;
+		v.viewToClip[10] = -0.999f;
+		v.viewToClip[11] = -1.0f;
+		v.viewToClip[14] = -6.0f;
+		v.frameMs = 1000.0f / 60.0f;
+		v.taaEpoch = epoch;
+		v.taaSequence = sequence;
+		const std::array<float, 2> jitter = R_FsrJitter( sequence, phases );
+		v.jitter[0] = jitter[0];
+		v.jitter[1] = jitter[1];
+		return v;
+	};
+	// a grey per column (row) from a hash, 0.1 to 0.8
+	const auto random = []( int i ) { return 0.1f + 0.7f * static_cast<float>( ( static_cast<uint32>( i + 64 ) * 2654435761u ) >> 24 ) / 255.0f; };
+
+	postProcessSettings_t settings;
+	settings.hdr = true;
+	settings.antiAliasing = antiAliasing_t::FSR;
+	settings.autoExposure = false;
+	settings.exposureCompensation = 0.0f;
+	settings.tonemapper = hdrTonemapper_t::CLAMP;
+	settings.dither = false;
+	settings.bloomQuality = 0;
+	settings.localExposure = false;
+	settings.fsrSharpness = 0.0f;
+	settings.fsrReactive = 1.0f;
+	std::vector<const idD3D12Fsr::version_t *> versions = { fsr.Pick( fsrVersion_t::FSR3 ) };
+	if ( fsr.Newest() != fsr.Pick( fsrVersion_t::FSR3 ) ) {
+		versions.push_back( nullptr );
+	}
+	uint32 epoch = 1;
+	for ( const idD3D12Fsr::version_t * pick : versions ) {
+		version = pick;
+		if ( !fsr.Prepare( 0, SIZE, SIZE, version, true, gpu.PendingFence() ) ) {
+			Check( gpu.device.Features().warp, va( "%s: a context", ( version != nullptr ) ? version->name.c_str() : "Auto" ) );
+			printf( "  FFX makes this device no context: nothing run\n" );
+			break;
+		}
+		const idStr running = fsr.Running( 0 );
+		Check( version == nullptr || running.Icmpn( va( "FSR %d.", version->number[0] ), 6 ) == 0, va( "%s runs %s", ( version != nullptr )
+			? version->name.c_str() : "Auto", running.c_str() ) );
+
+		// upscale and jitter: Performance, the edges at 16.5 drawn pixels, 33 output pixels
+		{
+			const renderRect_t input = { 0, HALF, HALF, HALF };
+			const uint32 phases = R_FsrJitterPhases( HALF, SIZE );
+			const auto checker = []( float x, float y ) { return ( ( x < 16.5f ) == ( y < 16.5f ) ) ? LO : HI; };
+			std::array<float, 2> errors = {};
+			int greens = 0;
+			for ( int turned = 0; turned < 2; turned++ ) {
+				const float sign = turned ? -1.0f : 1.0f;
+				float error = 0.0f;
+				int measured = 0;
+				epoch++;
+				for ( uint32 sequence = 0; sequence < 3 * phases + 4; sequence++ ) {
+					const rtView_t v = view( epoch, sequence, phases );
+					fill( input, [&]( int column, int row ) {
+						return checker( static_cast<float>( column ) + 0.5f - sign * v.jitter[0], static_cast<float>( row ) + 0.5f - sign * v.jitter[1] );
+					} );
+					if ( !Check( resolve( settings, v, input ), "upscale: the resolve ran" ) ) {
+						break;
+					}
+					if ( sequence < 3 * phases ) {
+						continue;
+					}
+					const auto [texels, greys] = shown();
+					for ( int row = 4; row < SIZE - 4 && !greys.empty(); row++ ) {
+						for ( int column = 4; column < SIZE - 4; column++ ) {
+							const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+							const int r = static_cast<int>( texel & 0xFF );
+							const int g = static_cast<int>( ( texel >> 8 ) & 0xFF );
+							greens += ( g > r + 8 ) ? 1 : 0;
+							const bool nearX = column >= HALF - 5 && column < HALF + 5;
+							const bool nearY = row >= HALF - 5 && row < HALF + 5;
+							if ( nearX != nearY ) {
+								const float expected = checker( ( static_cast<float>( column ) + 0.5f ) * 0.5f, ( static_cast<float>( row ) + 0.5f ) * 0.5f );
+								error += idMath::Fabs( greys[static_cast<size_t>( row ) * SIZE + column] - expected );
+								measured++;
+							}
+						}
+					}
+				}
+				errors[turned] = error / static_cast<float>( Max( measured, 1 ) );
+			}
+			Check( greens == 0, va( "upscale: %d green texels: the drawn rectangle alone is read", greens ) );
+			Check( errors[0] < 0.5f * errors[1], va( "jitter: the edges are %g off, drawn at the jitter turned %g", errors[0], errors[1] ) );
+			printf( "  %s jitter: the edges %g off, at the jitter turned %g\n", running.c_str(), errors[0], errors[1] );
+		}
+
+		// alpha: the scene's at the nearest sample, the drawn left half 0.25 (64 in the output's byte)
+		{
+			const renderRect_t input = { 0, HALF, HALF, HALF };
+			const uint32 phases = R_FsrJitterPhases( HALF, SIZE );
+			epoch++;
+			bool ran = true;
+			for ( uint32 sequence = 0; sequence < 4 && ran; sequence++ ) {
+				fill( input, []( int, int ) { return 0.5f; }, []( int column, int ) { return ( column < HALF / 2 ) ? 0.25f : 1.0f; } );
+				ran = Check( resolve( settings, view( epoch, sequence, phases ), input ), "alpha: the resolve ran" );
+			}
+			int wrong = 0;
+			const std::vector<uint32> texels = ran ? shown().first : std::vector<uint32>();
+			for ( size_t i = 0; i < texels.size(); i++ ) {
+				const int expected = ( static_cast<int>( i % SIZE ) < HALF ) ? 64 : 255;
+				wrong += ( std::abs( static_cast<int>( texels[i] >> 24 ) - expected ) > 1 ) ? 1 : 0;
+			}
+			Check( ran && wrong == 0, va( "alpha: %d texels of the output not the scene's", wrong ) );
+		}
+
+		// reset: two epochs of a still checker at Native AA
+		{
+			const uint32 phases = R_FsrJitterPhases( SIZE, SIZE );
+			const auto run = [&]( uint32 runEpoch, uint32 first, uint32 count ) {
+				std::vector<std::vector<uint32>> frames;
+				for ( uint32 sequence = first; sequence < first + count; sequence++ ) {
+					const rtView_t v = view( runEpoch, sequence, phases );
+					fill( whole, [&]( int column, int row ) {
+						const float x = static_cast<float>( column ) + 0.5f - v.jitter[0];
+						const float y = static_cast<float>( row ) + 0.5f - v.jitter[1];
+						return ( ( x < 30.3f ) == ( y < 40.6f ) ) ? LO : HI;
+					} );
+					frames.push_back( resolve( settings, v, whole ) ? shown().first : std::vector<uint32>() );
+				}
+				return frames;
+			};
+			const std::vector<std::vector<uint32>> once = run( ++epoch, 0, 16 );
+			const std::vector<std::vector<uint32>> twice = run( ++epoch, 0, 16 );
+			const std::vector<std::vector<uint32>> continued = run( epoch, 16, 1 );
+			int differ = 0;
+			for ( size_t i = 0; i < once.size(); i++ ) {
+				differ += ( once[i].empty() || once[i] != twice[i] ) ? 1 : 0;
+			}
+			Check( differ == 0, va( "reset: %d of 16 frames of a new epoch are not the first epoch's to the bit", differ ) );
+			Check( !continued[0].empty() && continued[0] != once[0], "reset: a continued epoch is not a fresh one" );
+		}
+
+		// motion: bands of 4 random greys moved 3 pixels a frame for 4 frames, GB2 saying so or the other way
+		{
+			const uint32 phases = R_FsrJitterPhases( SIZE, SIZE );
+			constexpr int MOVES = 4;
+			std::array<std::array<float, 2>, 2> errors = {};	// [axis][wrong]
+			std::array<float, 2> still = {};
+			for ( int axis = 0; axis < 2; axis++ ) {
+				for ( int wrong = 0; wrong < 2; wrong++ ) {
+					epoch++;
+					const auto pattern = [&]( int shift ) {
+						return grey_t( [=]( int column, int row ) {
+							const int at = ( axis == 0 ? column : row ) - shift + 64;
+							return random( at / 4 );
+						} );
+					};
+					// the output's mean distance from pattern( shift ) inside a margin
+					const auto error = [&]( const std::vector<float> & greys, int shift ) {
+						float sum = greys.empty() ? 1.0f : 0.0f;
+						for ( int row = 6; row < SIZE - 6 && !greys.empty(); row++ ) {
+							for ( int column = 6; column < SIZE - 6; column++ ) {
+								sum += idMath::Fabs( greys[static_cast<size_t>( row ) * SIZE + column] - pattern( shift )( column, row ) )
+									/ static_cast<float>( ( SIZE - 12 ) * ( SIZE - 12 ) );
+							}
+						}
+						return sum;
+					};
+					for ( uint32 sequence = 0; sequence < 2 * phases; sequence++ ) {
+						rtView_t v = view( epoch, sequence, phases );
+						v.gbuffer = true;
+						fill( whole, pattern( 0 ) );
+						gbuffer( 0.0f, 0.0f );
+						resolve( settings, v, whole );
+					}
+					still[axis] = wrong ? still[axis] : error( shown().second, 0 );
+					const float motion = wrong ? -3.0f : 3.0f;
+					std::vector<float> greys;
+					for ( int move = 1; move <= MOVES; move++ ) {
+						rtView_t v = view( epoch, 2 * phases + move - 1, phases );
+						v.gbuffer = true;
+						fill( whole, pattern( 3 * move ) );
+						gbuffer( axis == 0 ? motion : 0.0f, axis == 1 ? motion : 0.0f );
+						const bool ran = resolve( settings, v, whole );
+						greys = ( ran && move == MOVES ) ? shown().second : std::vector<float>();
+					}
+					errors[axis][wrong] = error( greys, 3 * MOVES );
+				}
+				Check( errors[axis][0] < 0.5f * errors[axis][1], va( "motion: moved %s, %g off; GB2 the other way %g", axis ? "up" : "right",
+					errors[axis][0], errors[axis][1] ) );
+			}
+			printf( "  %s motion: right %g off (GB2 the other way %g, still %g), up %g (%g, %g)\n", running.c_str(), errors[0][0], errors[0][1],
+				still[0], errors[1][0], errors[1][1], still[1] );
+		}
+
+		// reactive: columns of 0.1, 0.5 and 0.9, then the middle ones 0.65, the mask on the left half
+		{
+			const uint32 phases = R_FsrJitterPhases( SIZE, SIZE );
+			const auto cycle = []( float middle ) {
+				return grey_t( [middle]( int column, int ) { return ( column % 3 == 0 ) ? 0.1f : ( ( column % 3 == 1 ) ? middle : 0.9f ); } );
+			};
+			const auto frame = [&]( float middle, uint32 sequence ) {
+				fill( whole, cycle( middle ) );
+				const D3D12_RECT all = { 0, 0, SIZE, SIZE };
+				const D3D12_RECT left = { 0, 0, HALF, SIZE };
+				gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 1, &all );
+				gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_STENCIL, 1.0f, D3D12_TAA_RESPONSIVE_STENCIL, 1, &left );
+				return resolve( settings, view( epoch, sequence, phases ), whole, true );
+			};
+			epoch++;
+			for ( uint32 sequence = 0; sequence < 2 * phases; sequence++ ) {
+				frame( 0.5f, sequence );
+			}
+			const std::vector<float> before = shown().second;
+			frame( 0.65f, 2 * phases );
+			const std::vector<float> after = shown().second;
+			std::array<float, 2> taken = {};		// left, right: the mean of the step the middle columns took
+			std::array<int, 2> counts = {};
+			for ( int row = 4; row < SIZE - 4 && !before.empty() && !after.empty(); row++ ) {
+				for ( int column = 4; column < SIZE - 4; column++ ) {
+					if ( column % 3 != 1 || ( column >= HALF - 3 && column < HALF + 3 ) ) {
+						continue;
+					}
+					const size_t i = static_cast<size_t>( row ) * SIZE + column;
+					const int side = ( column < HALF ) ? 0 : 1;
+					taken[side] += ( after[i] - before[i] ) / Max( 0.65f - before[i], 0.01f );
+					counts[side]++;
+				}
+			}
+			for ( int side = 0; side < 2; side++ ) {
+				taken[side] /= static_cast<float>( Max( counts[side], 1 ) );
+			}
+			// FSR 4 needs no reactive mask (AMD): 4.1.2 takes the same step with it
+			Check( counts[0] > 0 && ( running.Icmpn( "FSR 4", 5 ) == 0 || taken[0] > taken[1] + 0.1f ), va( "reactive: the masked middle columns "
+				"take %g of their step, the others %g", taken[0], taken[1] ) );
+			printf( "  %s reactive: masked %g of the step, unmasked %g\n", running.c_str(), taken[0], taken[1] );
+		}
+		gpu.WaitIdle();
+		fixture.Bind();
+	}
+	gpu.WaitIdle();
+	fsr.Retire( gpu.WaitedFence() );
+	Check( idD3D12Fsr::Messages() == messagesBefore, va( "FFX's checks said %u things", idD3D12Fsr::Messages() - messagesBefore ) );
+	CheckNoLayerErrors( gpu );
+}
+#endif
+
 /*
 	TAA's jitter on the CPU: Halton(2,3) from index 1, its cycle, the shift of a projected point by the jittered
 	matrix, the sample a pixel's centre shows, and NRD's cameraJitter of it (its uv counts down; a grid's texels).
@@ -12994,6 +13432,52 @@ void Test_TaaJitter() {
 	constexpr float NONE[2] = { 0.0f, 0.0f };
 	const std::array<float, 2> none = D3D12_NrdCameraJitter( NONE, 2 );
 	Check( none[0] == 0.0f && !std::signbit( none[0] ) && none[1] == 0.0f && !std::signbit( none[1] ), "no jitter is +0 for NRD, as before TAA" );
+}
+
+// FSR's presets on the CPU (FsrQueries holds them to FFX's own answers): the render sizes at 720p and 4K, the jitter's
+// phases, 8 times the ratio squared, its cycle about the pixel's centre with y up, and the LOD bias.
+void Test_FsrPresets() {
+	struct preset_t {
+		fsrQuality_t			quality;
+		float					ratio;
+		std::array<int, 2>		at720;
+		std::array<int, 2>		at2160;
+		uint32					phases;		// at 720p
+		float					lodBias;	// at 720p
+	};
+	constexpr preset_t PRESETS[] = {
+		{ fsrQuality_t::NATIVE_AA, 1.0f, { 1280, 720 }, { 3840, 2160 }, 8, -1.0f },
+		{ fsrQuality_t::QUALITY, 1.5f, { 853, 480 }, { 2560, 1440 }, 18, -1.5f },
+		{ fsrQuality_t::BALANCED, 1.7f, { 752, 423 }, { 2258, 1270 }, 23, -1.75f },
+		{ fsrQuality_t::PERFORMANCE, 2.0f, { 640, 360 }, { 1920, 1080 }, 32, -2.0f },
+		{ fsrQuality_t::ULTRA_PERFORMANCE, 3.0f, { 426, 240 }, { 1280, 720 }, 72, -2.5f },
+	};
+	for ( const preset_t & preset : PRESETS ) {
+		const std::array<int, 2> at720 = R_FsrRenderSize( preset.quality, 1280, 720 );
+		const std::array<int, 2> at2160 = R_FsrRenderSize( preset.quality, 3840, 2160 );
+		const uint32 phases = R_FsrJitterPhases( at720[0], 1280 );
+		const float lodBias = R_FsrLodBias( at720[0], 1280 );
+		Check( R_FsrRatio( preset.quality ) == preset.ratio && at720 == preset.at720 && at2160 == preset.at2160 && phases == preset.phases
+			&& lodBias == preset.lodBias, va( "preset %d: ratio %g, %d x %d and %d x %d, %u phases, LOD bias %g", static_cast<int>( preset.quality ),
+			R_FsrRatio( preset.quality ), at720[0], at720[1], at2160[0], at2160[1], phases, lodBias ) );
+	}
+	Check( R_FsrLodBias( 100, 3840 ) == -3.0f, "the LOD bias stops at -3" );
+	const std::array<float, 2> first = R_FsrJitter( 0, 8 );
+	Check( first[0] == 0.0f && idMath::Fabs( first[1] - ( 0.5f - 1.0f / 3.0f ) ) < 1e-6f, "the first sample is Halton's index 1, its y turned up" );
+	Check( R_FsrJitter( 18, 18 ) == R_FsrJitter( 0, 18 ) && R_FsrJitter( 5, 1 ) == first, "the phases repeat, 1 is fixed" );
+	for ( const uint32 phases : { 8u, 18u, 23u, 32u, 72u } ) {
+		float mean[2] = {};
+		bool inside = true;
+		for ( uint32 i = 0; i < phases; i++ ) {
+			const std::array<float, 2> jitter = R_FsrJitter( i, phases );
+			for ( int axis = 0; axis < 2; axis++ ) {
+				mean[axis] += jitter[axis] / static_cast<float>( phases );
+				inside = inside && jitter[axis] > -0.5f && jitter[axis] < 0.5f;
+			}
+		}
+		Check( inside && idMath::Fabs( mean[0] ) < 0.1f && idMath::Fabs( mean[1] ) < 0.1f, va( "a cycle of %u lies in the pixel about its centre "
+			"(mean %g %g)", phases, mean[0], mean[1] ) );
+	}
 }
 
 // White balance and grading are skipped at their neutral values; a warm white is made neutral by cooling.
@@ -13191,6 +13675,8 @@ constexpr testCase_t TESTS[] = {
 #if defined( USE_FSR )
 	{ "Warp_FsrVersions", OnWarp<FsrVersions> },
 	{ "Gpu_FsrVersions", OnGpu<FsrVersions> },
+	{ "Warp_FsrQueries", OnWarp<FsrQueries> },
+	{ "Gpu_FsrQueries", OnGpu<FsrQueries> },
 #endif
 	{ "Warp_RayQuery", OnWarp<RayQuery> },
 	{ "Gpu_RayQuery", OnGpu<RayQuery> },
@@ -13200,6 +13686,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },
+	{ "Fsr_Presets", Test_FsrPresets },
 #if defined( USE_NRD )
 	{ "Nrd_Library", Test_NrdLibrary },
 #endif
@@ -13252,6 +13739,10 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Taa", OnGpu<Taa> },
 	{ "Warp_TaaSharpen", OnWarp<TaaSharpen> },
 	{ "Gpu_TaaSharpen", OnGpu<TaaSharpen> },
+#if defined( USE_FSR )
+	{ "Warp_Fsr", OnWarp<Fsr> },
+	{ "Gpu_Fsr", OnGpu<Fsr> },
+#endif
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
 };
 

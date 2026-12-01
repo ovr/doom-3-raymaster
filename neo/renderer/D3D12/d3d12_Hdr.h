@@ -7,8 +7,9 @@
 /*
 	The resolve of the HDR scene (R13) into the output, on the render graph:
 
-	  SceneColor (RGBA16F, radiance x preExposure; with TAA (d3d12_Taa.h) its blend into the history; with
-	  taaSharpness above 0 [TAA sharpen, compute: a cross of 5 taps] of that into a transient) ──────────────────┐
+	  SceneColor (RGBA16F, radiance x preExposure; with TAA (d3d12_Taa.h) its blend into the history, with FSR
+	  (d3d12_Fsr.h) FFX's upscale; with taaSharpness or fsrSharpness above 0 [TAA or FSR sharpen, compute: a cross
+	  of 5 taps] of that into a transient) ──────────────────┐
 	    ├─[Exposure histogram, compute: 64 bins of EV100, a value per 2 x 2]                                     │
 	    │   └─[Eye adaptation, one thread]─→ EyeAdaptation ─[copy]─→ readback: the next frame's preExposure      │
 	    ├─[Bloom downsample: 13 taps, Karis on the first]─→ chain (RGBA16F, mips 1/2 .. 1/64 of the viewport)    │
@@ -34,6 +35,7 @@
 */
 
 #include "../PostProcessSettings.h"
+#include "d3d12_Fsr.h"
 #include "d3d12_RenderGraph.h"
 #include "d3d12_Taa.h"
 
@@ -77,15 +79,16 @@ constexpr DXGI_FORMAT				FORMAT = DXGI_FORMAT_R32G32_FLOAT;	// ( sum of log2 lum
 [[nodiscard]] bool					Active( const postProcessSettings_t & settings );
 }
 
-// The sharpen after TAA (internal/sharpen.hlsl): per pixel of TAA's output rectangle a lobe of its four neighbours,
-// held inside their and its own min and max, times taaSharpness: 1 the strongest lobe, -0.1875 (out = 4 c - 0.75 of
-// their sum), 0.5 half of it. The history stays unsharpened: the pass writes a transient the rest reads.
+// The sharpen after TAA or FSR (internal/sharpen.hlsl): per pixel of their output rectangle a lobe of its four
+// neighbours, held inside their and its own min and max, times taaSharpness (fsrSharpness): 1 the strongest lobe,
+// -0.1875 (out = 4 c - 0.75 of their sum), 0.5 half of it. The history stays unsharpened: the pass writes a transient.
 namespace d3d12Sharpen {
-// Under TAA with taaSharpness above 0, and not while r_taaVisualize shows TAA's own view.
+// Under TAA with taaSharpness above 0, and not while r_taaVisualize shows TAA's own view; under FSR with fsrSharpness.
 [[nodiscard]] bool					Active( const postProcessSettings_t & settings );
-// The pass from input into output inside rect, both of the same size.
+[[nodiscard]] float					Sharpness( const postProcessSettings_t & settings );
+// The pass from input into output inside rect, both of the same size; name a literal.
 void								AddPass( idD3D12RenderGraph & graph, const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t input,
-										d3d12GraphResource_t output, const renderRect_t & rect, float sharpness );
+										d3d12GraphResource_t output, const renderRect_t & rect, float sharpness, const char * name );
 }
 
 // b0 of internal/sharpen.hlsl.
@@ -138,11 +141,13 @@ public:
 	void							CreateDefaults();
 	// The HDR scene inside viewport, drawn with preExposure, into the output, which must both exist; the eye
 	// adaptation moves by step. taa: its pass first, which needs TaaReady, then the sharpen; nullptr none. With taa's
-	// output (TAAU) the rest works in that rectangle. Executes the graph; false when nothing was resolved.
+	// output (TAAU) the rest works in that rectangle. fsr likewise in taa's place (FsrReady; its context prepared),
+	// in its output's rectangle. Executes the graph; false when nothing was resolved.
 	bool							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taa,
-										idD3D12DebugGroups * groups );
+										const d3d12FsrInput_t * fsr, idD3D12DebugGroups * groups );
 	[[nodiscard]] bool				TaaReady() const { return static_cast<bool>( taa ) && static_cast<bool>( taaUpscale ); }
+	[[nodiscard]] bool				FsrReady() const { return static_cast<bool>( fsrInputs ) && static_cast<bool>( fsrOutput ); }
 	// The next resolve's adaptation jumps to its target (a level load, a new output size). The readbacks are
 	// dropped: the gamma-phase blends depend on preExposure, so the frames until the next one are drawn with
 	// the manual exposure, as after Init, and give the same target whatever ran before.
@@ -172,6 +177,11 @@ private:
 	[[nodiscard]] d3d12GraphResource_t	AddTaa( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 										const d3d12TaaInput_t & input, d3d12GraphResource_t sceneColor, const renderRect_t & inputRect,
 										const renderRect_t & outputRect, float preExposure, float lumaScale );
+	// FSR's passes from sceneColor's inputRect into outputRect of a transient of the scene's size; eye is
+	// EyeAdaptation. Returns what the rest reads.
+	[[nodiscard]] d3d12GraphResource_t	AddFsr( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
+										const d3d12FsrInput_t & input, d3d12GraphResource_t sceneColor, d3d12GraphResource_t eye,
+										const renderRect_t & inputRect, const renderRect_t & outputRect, float preExposure, float lumaScale );
 
 	const idD3D12Device &			device;
 	idD3D12Submitter &				submitter;
@@ -189,6 +199,8 @@ private:
 	d3d12ComputePipeline_t			taa;
 	d3d12ComputePipeline_t			taaUpscale;		// TAAU, its own variant: its code slowed the native pass
 	d3d12ComputePipeline_t			sharpen;
+	d3d12ComputePipeline_t			fsrInputs;		// with USE_FSR only
+	d3d12ComputePipeline_t			fsrOutput;
 	idComPtr<ID3D12PipelineState>	tonemap;
 	idComPtr<ID3D12PipelineState>	encode;
 	idComPtr<ID3D12Resource>		lut;

@@ -84,7 +84,8 @@ If you have questions concerning this license or the applicable additional terms
 
 	Every demo starts from the same setup (fixedSetup below): r_swapInterval 0, rs_enable 0,
 	g_showHud 0 (the view weapon stays), g_fov 80, g_skill 1, con_noPrint 1, com_wipeSeconds 0,
-	timescale 1; r_antiAliasing as the run began (runSetup: the default, or the launcher's +set). The
+	timescale 1; r_antiAliasing, r_fsr and r_fsrVersion as the run began (runSetup: the default, or the
+	launcher's +set). The
 	launcher (tools/vdemo/run-vdemos.ps1) adds what needs a restart: a 1280x720 window, s_noSound 1,
 	com_skipStartupVideos 1, in_mouse 0 and an isolated fs_savepath.
 
@@ -191,6 +192,8 @@ constexpr struct {
 // the same for every demo of a run: the value it had when the run began, so a run with TAA off stays off
 constexpr const char * runSetup[] = {
 	"r_antiAliasing",
+	"r_fsr",
+	"r_fsrVersion",
 };
 
 struct timedCommand_t {

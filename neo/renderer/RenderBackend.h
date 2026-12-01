@@ -147,18 +147,23 @@ If you have questions concerning this license or the applicable additional terms
 		whole blends at that weight and a sample that rarely lands on a thin feature counts in full; a still
 		thin feature that a frame's samples missed keeps its history for a few frames. A native view blends
 		as before.
+		FSR (settings.Fsr(), caps.fsr): AMD FSR in TAA's place under the same contract (jitter, LOD bias,
+		output rectangle, no stretch), with a history of its own per eye; shared code draws the view at the
+		preset's R_FsrRenderSize with the jitter R_FsrJitter, and the sharpen is settings.fsrSharpness. A
+		resolve that cannot run FSR (its context fails) leaves the view unfiltered in the viewport.
 		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
 		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
 		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the
 		mask is set, a resolve with settings.taaResponsive above 0 takes up to that much of the frame, within a
 		box up to half as wide, as much as the pixel changed from the kept scene (all of it when a gamma switch
-		after BeginTaaResponsive overwrote what was kept).
+		after BeginTaaResponsive overwrote what was kept); under FSR its reactive mask is that change times
+		settings.fsrReactive.
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
 		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
 		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
-		Under TAA every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
+		Under TAA or FSR every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
 		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
 		surface under a still camera still has no motion to the bit.
 		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
@@ -206,7 +211,8 @@ If you have questions concerning this license or the applicable additional terms
 		and leaves it as it is: the frame after is the one without the screenshot. TAA's history goes by
 		rtView_t::taaEpoch, by the same rule but for the size before the resolution scale (a new scale
 		keeps it and resamples it; under TAAU it holds the output's size, which the scale does not move)
-		and the same render world; its sequence picks the jitter. NRD finds what it reads
+		and the same render world; its sequence picks the jitter. FSR's history starts again at a new
+		taaEpoch, viewport or output size. NRD finds what it reads
 		through the G-buffer's motion, so it needs the G-buffer of its frame. With rtView_t::held the frame
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'
 		resolve lights the pixel whole and the other passes add nothing. Without a filter
