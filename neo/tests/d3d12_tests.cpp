@@ -13273,6 +13273,9 @@ void Fsr( idTestGpu & gpu ) {
 			}
 			Check( differ == 0, va( "reset: %d of 16 frames of a new epoch are not the first epoch's to the bit", differ ) );
 			Check( !continued[0].empty() && continued[0] != once[0], "reset: a continued epoch is not a fresh one" );
+			// frames FSR did not see (TAA ran, or nothing): the epoch is the same, the sequence skips
+			const std::vector<std::vector<uint32>> skipped = run( epoch, 40, 1 );
+			Check( !skipped[0].empty() && skipped[0] == run( ++epoch, 40, 1 )[0], "reset: a sequence that skips starts the history again" );
 		}
 
 		// motion: bands of 4 random greys moved 3 pixels a frame for 4 frames, GB2 saying so or the other way

@@ -155,7 +155,9 @@ struct idD3D12Fsr::context_t {
 	bool							debugChecking = false;
 	idStr							running;
 	bool							dispatched = false;	// the last dispatch's, which a new history must differ from
+	bool							failing = false;	// the last dispatch failed: said once per run of failures
 	uint32							epoch = 0;
+	uint32							sequence = 0;
 	std::array<uint32, 2>			renderSize = {};
 	std::array<uint32, 2>			outputSize = {};
 
@@ -232,6 +234,11 @@ bool idD3D12Fsr::Prepare( int eye, uint32 width, uint32 height, const version_t 
 	if ( current && current->width == width && current->height == height && current->version == id && current->debugChecking == debugChecking ) {
 		return true;
 	}
+	// a refused context is not asked for again: every try costs FFX's resources and pipelines
+	const refusal_t wanted = { width, height, id, debugChecking };
+	if ( refusals[eye] == wanted ) {
+		return false;
+	}
 	if ( current ) {
 		retired.emplace_back( std::move( current ), fence );
 	}
@@ -268,13 +275,12 @@ bool idD3D12Fsr::Prepare( int eye, uint32 width, uint32 height, const version_t 
 	device.EndForeignCalls();
 	if ( result != FFX_API_RETURN_OK || made->handle == nullptr ) {
 		made->handle = nullptr;
-		if ( !refused ) {
-			common->Warning( "d3d12: FSR: ffxCreateContext failed (%u) for %u x %u%s", result, width, height,
-				( version != nullptr ) ? va( ", %s", version->name.c_str() ) : "" );
-			refused = true;
-		}
+		common->Warning( "d3d12: FSR: ffxCreateContext failed (%u) for %u x %u%s", result, width, height,
+			( version != nullptr ) ? va( ", %s", version->name.c_str() ) : "" );
+		refusals[eye] = wanted;
 		return false;
 	}
+	refusals[eye].reset();
 	made->width = width;
 	made->height = height;
 	made->version = id;
@@ -306,8 +312,10 @@ bool idD3D12Fsr::Dispatch( ID3D12GraphicsCommandList4 & list, int eye, const dis
 	desc.enableSharpening = false;
 	desc.frameTimeDelta = ( dispatch.frameMs > 0.0f ) ? dispatch.frameMs : FIRST_FRAME_MS;
 	desc.preExposure = Max( dispatch.preExposure, 1e-20f );
-	desc.reset = !context->dispatched || dispatch.epoch != context->epoch || dispatch.renderSize != context->renderSize
-		|| dispatch.outputSize != context->outputSize;
+	// the frame after the last one, or that one again (a screenshot): FFX's history is of no older frame
+	const bool follows = context->dispatched && dispatch.epoch == context->epoch
+		&& ( dispatch.sequence == context->sequence || dispatch.sequence == context->sequence + 1 );
+	desc.reset = !follows || dispatch.renderSize != context->renderSize || dispatch.outputSize != context->outputSize;
 	desc.cameraNear = dispatch.cameraNear;
 	desc.cameraFar = std::numeric_limits<float>::max();
 	desc.cameraFovAngleVertical = dispatch.fovY;
@@ -315,9 +323,14 @@ bool idD3D12Fsr::Dispatch( ID3D12GraphicsCommandList4 & list, int eye, const dis
 	device.BeginForeignCalls();
 	const bool dispatched = library->dispatch( &context->handle, &desc.header ) == FFX_API_RETURN_OK;
 	device.EndForeignCalls();
+	if ( !dispatched && !context->failing ) {
+		common->Warning( "d3d12: FSR: ffxDispatch failed for eye %d", eye );
+	}
+	context->failing = !dispatched;
+	context->dispatched = dispatched;
 	if ( dispatched ) {
-		context->dispatched = true;
 		context->epoch = dispatch.epoch;
+		context->sequence = dispatch.sequence;
 		context->renderSize = dispatch.renderSize;
 		context->outputSize = dispatch.outputSize;
 	}
@@ -389,6 +402,7 @@ void idD3D12Fsr::Drop( uint64 fence ) {
 			retired.emplace_back( std::move( eye ), fence );
 		}
 	}
+	refusals = {};
 }
 
 uint32 idD3D12Fsr::Messages() {

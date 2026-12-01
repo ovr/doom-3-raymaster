@@ -916,6 +916,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddFsr( idD3D12RenderGraph & graph, idD
 	dispatchBase.cameraNear = Max( -0.5f * view.viewToClip[14], 1e-3f );
 	dispatchBase.fovY = 2.0f * idMath::ATan( 1.0f, Max( view.viewToClip[5], 1e-6f ) );
 	dispatchBase.epoch = view.taaEpoch;
+	dispatchBase.sequence = view.taaSequence;
 	std::vector<d3d12GraphUse_t> ffxUses = { { color, d3d12GraphAccess_t::SRV }, { depth, d3d12GraphAccess_t::SRV }, { motion, d3d12GraphAccess_t::SRV },
 		{ exposure, d3d12GraphAccess_t::SRV }, { upscaled, d3d12GraphAccess_t::UAV, 0 } };
 	if ( responsive ) {
@@ -923,7 +924,9 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddFsr( idD3D12RenderGraph & graph, idD
 	}
 	idD3D12Fsr & fsr = input.fsr;
 	const int eyeIndex = view.eye;
-	graph.AddPass( "FSR", d3d12GraphPass_t::COMPUTE, ffxUses, [&fsr, eyeIndex, dispatchBase, color, depth, motion, exposure, reactive, upscaled](
+	// a failed dispatch leaves upscaled as the pool had it: the output then takes the colour FSR was given
+	const auto failed = std::make_shared<bool>( false );
+	graph.AddPass( "FSR", d3d12GraphPass_t::COMPUTE, ffxUses, [&fsr, eyeIndex, dispatchBase, color, depth, motion, exposure, reactive, upscaled, failed](
 		idD3D12GraphContext & context ) {
 		idD3D12Fsr::dispatch_t dispatch = dispatchBase;
 		dispatch.color = &context.Resource( color );
@@ -932,23 +935,19 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddFsr( idD3D12RenderGraph & graph, idD
 		dispatch.exposure = &context.Resource( exposure );
 		dispatch.reactive = reactive.IsValid() ? &context.Resource( reactive ) : nullptr;
 		dispatch.output = &context.Resource( upscaled );
-		context.External( [&fsr, eyeIndex, &dispatch]( ID3D12GraphicsCommandList4 & list ) {
-			if ( !fsr.Dispatch( list, eyeIndex, dispatch ) ) {
-				static bool warned = false;
-				if ( !warned ) {
-					common->Warning( "d3d12: FSR: ffxDispatch failed" );
-					warned = true;
-				}
-			}
+		context.External( [&fsr, eyeIndex, &dispatch, &failed]( ID3D12GraphicsCommandList4 & list ) {
+			*failed = !fsr.Dispatch( list, eyeIndex, dispatch );
 		} );
 	} );
 
 	const d3d12FsrOutputParms_t outputBase = { { outputRect.x, outputRect.y, outputRect.width, outputRect.height },
 		{ inputRect.x, inputRect.y, inputRect.width, inputRect.height }, 0, 0, 0, 0 };
-	graph.AddPass( "FSR output", d3d12GraphPass_t::COMPUTE, { { upscaled, d3d12GraphAccess_t::SRV }, { sceneColor, d3d12GraphAccess_t::SRV },
-		{ result, d3d12GraphAccess_t::UAV, 0 } }, [this, outputBase, upscaled, sceneColor, result]( idD3D12GraphContext & context ) {
+	graph.AddPass( "FSR output", d3d12GraphPass_t::COMPUTE, { { upscaled, d3d12GraphAccess_t::SRV }, { color, d3d12GraphAccess_t::SRV },
+		{ sceneColor, d3d12GraphAccess_t::SRV }, { result, d3d12GraphAccess_t::UAV, 0 } },
+		[this, outputBase, upscaled, color, sceneColor, result, failed]( idD3D12GraphContext & context ) {
 			d3d12FsrOutputParms_t parms = outputBase;
-			parms.inputSrv = context.Srv( upscaled );
+			parms.inputSrv = context.Srv( *failed ? color : upscaled );
+			parms.drawn = *failed ? 1u : 0u;
 			parms.outputUav = context.Uav( result );
 			parms.sceneSrv = context.Srv( sceneColor );
 			const d3d12UploadSpan_t span = context.Parms( parms );

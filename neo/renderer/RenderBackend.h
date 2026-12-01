@@ -150,7 +150,8 @@ If you have questions concerning this license or the applicable additional terms
 		FSR (settings.Fsr(), caps.fsr): AMD FSR in TAA's place under the same contract (jitter, LOD bias,
 		output rectangle, no stretch), with a history of its own per eye; shared code draws the view at the
 		preset's R_FsrRenderSize with the jitter R_FsrJitter, and the sharpen is settings.fsrSharpness. A
-		resolve that cannot run FSR (its context fails) leaves the view unfiltered in the viewport.
+		resolve that cannot run FSR (its context fails) leaves the view unfiltered in the viewport, and
+		caps.fsr is false from the next Present until a resize or a level load lets FSR be asked again.
 		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
 		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
 		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the

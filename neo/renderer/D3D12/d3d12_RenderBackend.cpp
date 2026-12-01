@@ -32,6 +32,7 @@ std::expected<void, idStr> idRenderBackendD3D12::Init( const renderBackendInit_t
 	const idD3D12Fsr::version_t * fsrAuto = context->fsr.Newest();
 	caps.fsr4 = context->fsr.Newest( 4 ) != nullptr;
 	caps.fsr = caps.fsr4 || context->fsr.Newest( 3 ) != nullptr;
+	fsrOffered = caps.fsr;
 	caps.fsrAuto = caps.fsr ? fsrAuto->name.c_str() : "";
 	context->textures.RecordUploads( r_d3d12CheckImages.GetBool() );
 	context->SetSrgb( srgbOutput );
@@ -126,6 +127,9 @@ void idRenderBackendD3D12::EndFrame() {
 presentResult_t idRenderBackendD3D12::Present( presentMode_t mode ) {
 	const presentResult_t result = context->Present( mode );
 	report.Frame( *context );
+	// between two frames of the front end: a view under FSR is drawn with its jitter and LOD bias, which nothing
+	// would resolve where FFX refused the context. TAA holds until a resize or a level load asks FFX again.
+	caps.fsr = fsrOffered && !context->fsr.Refused();
 	return result;
 }
 

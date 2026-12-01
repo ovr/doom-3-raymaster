@@ -14,7 +14,7 @@
 	            drawn, else the camera's reprojection of the depth (1 a direction)
 	  reactive  where the stencil has the responsive mask: as much as the marked draws changed the pixel (TAA's
 	            measure, taa.hlsl), times reactive
-	  exposure  EyeAdaptation's exposure: radiance times it is what the tonemap sees
+	  exposure  EyeAdaptation's exposure: radiance times it is what the tonemap sees; 1 before the first one is written
 */
 
 #include "../include/gbuffer.hlsli"
@@ -126,6 +126,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	if ( all( id.xy == 0 ) ) {
 		ByteAddressBuffer eye = ResourceDescriptorHeap[eyeSrv];
 		RWTexture2D<float> exposureOut = ResourceDescriptorHeap[exposureUav];
-		exposureOut[uint2( 0, 0 )] = asfloat( eye.Load( 0 ) );
+		// EyeAdaptation starts zeroed, and this frame's adaptation writes it after this pass
+		const float exposure = asfloat( eye.Load( 0 ) );
+		exposureOut[uint2( 0, 0 )] = ( exposure > 0.0 && isfinite( exposure ) ) ? exposure : 1.0;
 	}
 }

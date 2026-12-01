@@ -112,10 +112,7 @@ static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, b
 ========================
 UpdateDisabledControls
 
-Controls that cannot apply are shown dimmed, without arrows: the resolution of a borderless window
-(always the desktop's), AMD FSR without it, its version with FSR off, anti-aliasing without an HDR
-scene or under FSR, the tonemap without an HDR scene, the look of a curve other than AgX, ray tracing
-without an HDR scene or on a GPU that cannot trace.
+Controls that cannot apply are shown dimmed, without arrows.
 ========================
 */
 static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
