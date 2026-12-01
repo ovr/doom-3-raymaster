@@ -3729,7 +3729,8 @@ float idTestCopies::DepthAt( int column, int row ) {
 	return static_cast<float>( ( row / 4 ) * ( SIZE / 4 ) + column / 4 + 1 ) / 257.0f;
 }
 
-void idTestCopies::FillColor() {
+// ScenePattern into the RGBA8 scene colour, rows in GL order.
+void FillScenePattern( idTestGpu & gpu, idD3D12SceneTarget & scene ) {
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	const D3D12_RESOURCE_DESC desc = color.resource->GetDesc();
 	D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed = {};
@@ -3740,13 +3741,17 @@ void idTestCopies::FillColor() {
 	if ( !Check( span.has_value(), "staging for the scene pattern" ) ) {
 		return;
 	}
-	for ( int row = 0; row < SIZE; row++ ) {
-		for ( int column = 0; column < SIZE; column++ ) {
+	for ( int row = 0; row < static_cast<int>( rows ); row++ ) {
+		for ( int column = 0; column < static_cast<int>( desc.Width ); column++ ) {
 			const uint32 texel = ScenePattern( column, row );
 			memcpy( span->cpu + static_cast<size_t>( row ) * placed.Footprint.RowPitch + column * 4, &texel, 4 );
 		}
 	}
 	gpu.uploader.TextureRegion( *color.resource.Get(), color.state, 0, *span, placed.Footprint, rows );
+}
+
+void idTestCopies::FillColor() {
+	FillScenePattern( gpu, scene );
 }
 
 void idTestCopies::FillDepth() {
@@ -4384,6 +4389,130 @@ void DrawBindless( idTestGpu & gpu ) {
 	fixture.buffers.Destroy( indexBuffer );
 	gpu.textures.Destroy( red );
 	gpu.textures.Destroy( green );
+	CheckNoLayerErrors( gpu );
+}
+
+// The heat haze programs read the view's box of the scene, copied into _currentRender as RB_DrawViewInternal copies
+// it, where their pixel lies (RB_WindowCoordParm): in the whole window, in the resolution scale's crop, which keeps
+// the window's top (GL's y up), and in a crop off both edges. Without a deform each pixel takes its own back.
+void HeatHazeViewports( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr uint32 CLEARED = 0xFF00FF00u;	// green: no texel of ScenePattern
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr std::array<const char *, 3> NAMES = { "heatHaze", "heatHazeWithMask", "heatHazeWithMaskAndVertex" };
+	std::array<programHandle_t, NAMES.size()> programs;
+	for ( size_t i = 0; i < NAMES.size(); i++ ) {
+		programs[i] = fixture.Program( NAMES[i] );
+		if ( programs[i] == programHandle_t::NONE ) {
+			return;
+		}
+	}
+	const auto rect = []( int x1, int y1, int x2, int y2 ) {
+		idScreenRect r;
+		r.x1 = static_cast<short>( x1 );
+		r.y1 = static_cast<short>( y1 );
+		r.x2 = static_cast<short>( x2 );
+		r.y2 = static_cast<short>( y2 );
+		return r;
+	};
+	// CropRenderSize( 32, 40 ) of the window: x1 kept, y1 = y2 - 40 + 1
+	const std::array<std::pair<idScreenRect, const char *>, 3> views = { {
+		{ rect( 0, 0, SIZE - 1, SIZE - 1 ), "the window" },
+		{ rect( 0, SIZE - 40, 31, SIZE - 1 ), "the resolution scale's crop" },
+		{ rect( 8, 4, 47, 39 ), "a crop off both edges" } } };
+
+	const textureHandle_t copy = gpu.textures.Create( Opts( FMT_RGBA8, 16, 16, 1 ), textureRole_t::COLOR_COPY, POINT_CLAMP, "_currentRender" );
+	const textureHandle_t flat = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test flat bump and mask" );
+	const byte flatTexel[4] = { 255, 128, 255, 128 };	// mask xy 1, bump wy 0
+	gpu.textures.Upload( flat, 0, 0, 1, 1, flatTexel, 0 );
+	std::array<idDrawVert, 4> verts;
+	const float corners[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+	for ( int i = 0; i < 4; i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( corners[i][0], corners[i][1], 0.0f );
+		verts[i].SetTexCoord( 0.5f, 0.5f );
+		verts[i].color[0] = verts[i].color[1] = verts[i].color[2] = verts[i].color[3] = 255;	// the vertex mask
+	}
+	constexpr std::array<triIndex_t, 6> QUAD = { 0, 1, 2, 0, 2, 3 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( QUAD ) ), QUAD.data() );
+	if ( !Check( copy != textureHandle_t::NONE && flat != textureHandle_t::NONE && vertexBuffer != bufferHandle_t::NONE
+			&& indexBuffer != bufferHandle_t::NONE, "the textures and the buffers" ) ) {
+		return;
+	}
+	idD3D12ScreenCopies copies( gpu, gpu.barriers, fixture.scene, gpu.textures, fixture.passes, gpu.rtvPool );
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );	// no scroll, no deform
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	for ( size_t p = 0; p < programs.size(); p++ ) {
+		for ( const auto & [viewport, what] : views ) {
+			const renderRect_t box = { viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() };
+			fixture.recorder.EndPass();
+			FillScenePattern( gpu, fixture.scene );
+			copies.Color( copy, box.x, box.y, box.width, box.height );
+			renderLatch_t latch;
+			latch.viewport = { 0, 0, SIZE, SIZE };
+			latch.scissor = latch.viewport;
+			clearDesc_t clear = {};
+			clear.rect = latch.viewport;
+			clear.color = true;
+			clear.colorWriteMask = 0xF;
+			clear.rgba[1] = clear.rgba[3] = 1.0f;
+			fixture.recorder.Clear( latch, clear );
+
+			latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+			latch.viewport = box;
+			latch.scissor = box;
+			latch.program = programs[p];
+			for ( int slot = 0; slot < 3; slot++ ) {
+				latch.textures[slot][static_cast<size_t>( textureKind_t::TEX_2D )] = ( slot == 0 ) ? copy : flat;
+			}
+			parms[RENDERPARM_WINDOWCOORD] = RB_WindowCoordParm( viewport );
+			pipelineKey_t key = {};
+			key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+			key.layout = LAYOUT_DRAW_VERT;
+			fixture.recorder.Draw( latch, key, dc );
+
+			const std::vector<uint32> texels = fixture.ReadColor();
+			fixture.NewList();
+			if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+				continue;
+			}
+			int wrong = 0;
+			idStr first;
+			for ( int row = 0; row < SIZE; row++ ) {
+				for ( int column = 0; column < SIZE; column++ ) {
+					const bool inside = column >= viewport.x1 && column <= viewport.x2 && row >= viewport.y1 && row <= viewport.y2;
+					const uint32 expected = inside ? ScenePattern( column, row ) : CLEARED;
+					const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+					if ( texel != expected && wrong++ == 0 ) {
+						first = va( "(%d, %d) %08X, not %08X", column, row, texel, expected );
+					}
+				}
+			}
+			Check( wrong == 0, va( "%s, %s: %d pixels unlike their own scene pixel inside the viewport, cleared outside; first %s",
+				NAMES[p], what, wrong, first.c_str() ) );
+		}
+	}
+	fixture.recorder.EndPass();
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	gpu.textures.Destroy( copy );
+	gpu.textures.Destroy( flat );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -12673,6 +12802,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_DrawFrameBuffers", OnWarp<DrawFrameBufferPlacements> },
 	{ "Warp_DrawBindless", OnWarp<DrawBindless> },
 	{ "Gpu_DrawBindless", OnGpu<DrawBindless> },
+	{ "Warp_HeatHazeViewports", OnWarp<HeatHazeViewports> },
+	{ "Gpu_HeatHazeViewports", OnGpu<HeatHazeViewports> },
 	{ "Gpu_DrawFrameBuffers", OnGpu<DrawFrameBufferPlacements> },
 	{ "Warp_RenderGraph", OnWarp<RenderGraph> },
 	{ "Warp_RayQuery", OnWarp<RayQuery> },

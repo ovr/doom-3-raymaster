@@ -2898,12 +2898,8 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		SetFragmentParm( RENDERPARM_SCREENCORRECTIONFACTOR, screenCorrectionParm ); // rpScreenCorrectionFactor
 
 		// window coord to 0.0 to 1.0 conversion
-		float windowCoordParm[4];
-		windowCoordParm[0] = 1.0f / w;
-		windowCoordParm[1] = 1.0f / h;
-		windowCoordParm[2] = 0.0f;
-		windowCoordParm[3] = 1.0f;
-		SetFragmentParm( RENDERPARM_WINDOWCOORD, windowCoordParm ); // rpWindowCoord
+		const idVec4 windowCoordParm = RB_WindowCoordParm( backEnd.viewDef->viewport );
+		SetFragmentParm( RENDERPARM_WINDOWCOORD, windowCoordParm.ToFloatPtr() ); // rpWindowCoord
 
 		// render the remaining surfaces
 		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES_POST );

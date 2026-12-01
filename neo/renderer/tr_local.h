@@ -1413,6 +1413,11 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView = fals
 bool RB_ViewDraws( const viewDef_t * viewDef );
 void RB_CopyRender( const void *data );
 void RB_PostProcess( const void *data );
+// rpWindowCoord of the surfaces that read the view's copy in _currentRender: xy scale a window pixel to 0..1 over the
+// viewport, zw are its origin, away from 0 in a scaled or cropped view (the heat haze programs subtract it).
+[[nodiscard]] inline idVec4 RB_WindowCoordParm( const idScreenRect & viewport ) {
+	return idVec4( 1.0f / viewport.GetWidth(), 1.0f / viewport.GetHeight(), viewport.x1, viewport.y1 );
+}
 
 /*
 =============================================================
