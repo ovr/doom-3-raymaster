@@ -12,6 +12,7 @@ CMakeUserPresets.json
 /external/ffmpeg-*/
 /external/qt-*/
 /external/d3d12-*/
+/external/fidelityfx-*/
 /external/doom3-gpl/
 __pycache__/
 # NRD.hlsli and NRDConfig.hlsli, copied there by the configure (third_party/CMakeLists.txt)

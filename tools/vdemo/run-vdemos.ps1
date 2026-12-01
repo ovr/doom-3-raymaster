@@ -104,7 +104,7 @@ if ( -not ( Test-Path ( Join-Path $GameDir 'base\_common.resources' ) ) ) {
 if ( -not $NoDeploy ) {
 	# never d3d10warp.dll: the WARP package may be used for testing only, not shipped with the game
 	foreach ( $file in 'Doom3BFG.exe', 'Doom3BFG.pdb', 'avformat-61.dll', 'avcodec-61.dll', 'avutil-59.dll', 'dxcompiler.dll', 'dxil.dll',
-		'D3D12\D3D12Core.dll', 'D3D12\d3d12SDKLayers.dll' ) {
+		'D3D12\D3D12Core.dll', 'D3D12\d3d12SDKLayers.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll' ) {
 		$source = Join-Path $BuildDir $file
 		if ( Test-Path $source ) {
 			$destination = Split-Path ( Join-Path $GameDir $file ) -Parent

@@ -166,6 +166,10 @@ public:
 	// CBV of parameter 0, table that of parameter 1. The next Dispatch sets the compute root signature again.
 	void							DispatchTable( ID3D12RootSignature & root, ID3D12PipelineState & pso, const d3d12UploadSpan_t * parms,
 										D3D12_GPU_DESCRIPTOR_HANDLE table, uint32 groupsX, uint32 groupsY );
+	// A library that records into the list itself, with heaps and root signatures of its own (FidelityFX): the
+	// barriers are flushed before it; after it the list has the graph's bindings again (SetListBindings), and the
+	// next Dispatch sets the compute root signature.
+	void							External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record );
 
 private:
 	friend class idD3D12RenderGraph;
@@ -213,6 +217,8 @@ public:
 	[[nodiscard]] const stats_t &	LastStats() const { return lastStats; }
 	// r_pix 4: every kept pass is timed, with the barriers before it; nullptr for none.
 	void							SetPassTimer( idD3D12PassTimer * timer ) { passTimer = timer; }
+	// What every list of the submitter starts with (the heaps, the graphics root signature), set again after External.
+	void							SetListBindings( std::function<void( ID3D12GraphicsCommandList4 & )> bind ) { listBindings = std::move( bind ); }
 
 private:
 	friend class idD3D12GraphContext;
@@ -252,6 +258,7 @@ private:
 	const idD3D12ComputeRootSignature &	computeRoot;
 	idD3D12GraphContext				context;
 	idD3D12PassTimer *				passTimer = nullptr;
+	std::function<void( ID3D12GraphicsCommandList4 & )>	listBindings;
 	std::vector<resource_t>			resources;
 	std::vector<pass_t>				passes;
 	std::vector<d3d12GraphUse_t>	uses;

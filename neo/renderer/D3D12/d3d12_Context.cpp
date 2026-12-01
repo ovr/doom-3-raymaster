@@ -148,10 +148,12 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 	rtHistory( device, graveyard, srvPool ),
 	nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
-	taaHistory( device, graveyard, srvPool ) {
+	taaHistory( device, graveyard, srvPool ),
+	fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	graph.SetPassTimer( &passTimer );
+	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
 	rtPasses.SetNrd( &nrd );
 	groups.SetLog( device.EventLog() );
 }
@@ -202,13 +204,17 @@ ID3D12GraphicsCommandList4 & idD3D12Context::List() {
 		return commands.List();
 	}
 	ID3D12GraphicsCommandList4 & list = commands.Open();
+	BindList( list );
+	recorder.NewList();
+	groups.Reopen( list );
+	return list;
+}
+
+void idD3D12Context::BindList( ID3D12GraphicsCommandList4 & list ) {
 	// the directly indexed heaps come before the root signature
 	ID3D12DescriptorHeap * heaps[] = { srvPool.ShaderVisibleHeap(), samplers.Heap() };
 	list.SetDescriptorHeaps( 2, heaps );
 	list.SetGraphicsRootSignature( rootSignature.Get() );
-	recorder.NewList();
-	groups.Reopen( list );
-	return list;
 }
 
 uint64 idD3D12Context::SubmitChunk() {

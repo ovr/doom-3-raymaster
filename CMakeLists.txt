@@ -95,6 +95,26 @@ else()
 	message(STATUS "NRD: off")
 endif()
 
+# AMD FSR (tools/fsr/install-fidelityfx-sdk.ps1): the FFX API headers and AMD's signed DLLs, which the exe loads at
+# run time. The DLLs are under AMD's license, not the GPL, so FSR stays optional: without them it is not offered.
+set(D3BFG_FIDELITYFX_ROOT "${CMAKE_SOURCE_DIR}/external/fidelityfx-x64" CACHE PATH
+	"AMD FidelityFX SDK headers and signed DLLs for FSR (tools/fsr/install-fidelityfx-sdk.ps1); empty or missing disables FSR")
+set(D3BFG_FSR OFF)
+if(D3BFG_FIDELITYFX_ROOT)
+	set(D3BFG_FSR ON)
+	foreach(_file api/include/ffx_api.h api/include/dx12/ffx_api_dx12.h upscalers/include/ffx_upscale.h
+			signedbin/amd_fidelityfx_loader_dx12.dll signedbin/amd_fidelityfx_upscaler_dx12.dll)
+		if(NOT EXISTS "${D3BFG_FIDELITYFX_ROOT}/${_file}")
+			set(D3BFG_FSR OFF)
+		endif()
+	endforeach()
+endif()
+if(D3BFG_FSR)
+	message(STATUS "FSR: ${D3BFG_FIDELITYFX_ROOT}")
+else()
+	message(STATUS "FSR: off, the FidelityFX SDK is not in '${D3BFG_FIDELITYFX_ROOT}' (tools/fsr/install-fidelityfx-sdk.ps1)")
+endif()
+
 # Debug / Release(Retail) code generation, matching _Debug.props / _Release.props.
 #   WITH_INLINES  - _WithInlines.props (Debug only: /Ob1 + _INLINEDEBUG)
 #   WARNING_LEVEL - 3 or 4

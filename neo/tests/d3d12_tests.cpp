@@ -14,6 +14,7 @@
 #include "../renderer/D3D12/d3d12_RayTracing.h"
 #include "../renderer/D3D12/d3d12_Hdr.h"
 #include "../renderer/D3D12/d3d12_Dxc.h"
+#include "../renderer/D3D12/d3d12_Fsr.h"
 #include "../renderer/D3D12/d3d12_HlslCompiler.h"
 #include "../renderer/D3D12/d3d12_Nrd.h"
 #include "../renderer/D3D12/d3d12_Pipelines.h"
@@ -4976,6 +4977,170 @@ void RenderGraph( idTestGpu & gpu ) {
 	gpu.rtvPool.Free( outputRtv );
 	CheckNoLayerErrors( gpu );
 }
+
+/*
+	A library that records into the list with a descriptor heap and root signatures of its own (FidelityFX): after
+	External the passes of the same list index our heap and bind our root signatures again.
+
+	  fill      a = ( x, y, 1.5, 1 )            16 x 16, a transient
+	  foreign   a as SRV; another heap, root signature and table for compute and graphics
+	  add       added = a + 1                   ResourceDescriptorHeap: our heap again; the compute root signature
+	  factor    output = ( 0.5, 2, 1, 0.25 )    the graphics root signature's FRAGMENT_PARMS
+*/
+void RenderGraphExternal( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	ID3D12Device5 & device = gpu.device.Get();
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	graph.SetListBindings( [&fixture]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { fixture.gpu.srvPool.ShaderVisibleHeap(), fixture.gpu.samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+		list.SetGraphicsRootSignature( fixture.root.Get() );
+	} );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	const auto factor = fixture.hlslCompiler.Build( GraphSource( GRAPH_PIXEL, "FACTOR" ), shaderStageType_t::FRAGMENT, hlslParms_t::ANY );
+	if ( !Check( factor.has_value(), factor ? "" : factor.error().c_str() ) || !computeRoot.Get() || !fill || !add ) {
+		return;
+	}
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	const idComPtr<ID3D12PipelineState> factorPso = fixture.passes.CreatePipeline( factor->code, FLOAT4,
+		static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"test graph factor" );
+
+	// the foreign side: a heap of one null UAV and a root signature of one table
+	const D3D12_DESCRIPTOR_HEAP_DESC heapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+	idComPtr<ID3D12DescriptorHeap> foreignHeap;
+	gpu.device.Check( device.CreateDescriptorHeap( &heapDesc, IID_PPV_ARGS( &foreignHeap ) ), "CreateDescriptorHeap (foreign)" );
+	D3D12_DESCRIPTOR_RANGE1 range = { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, 0 };
+	D3D12_ROOT_PARAMETER1 parameter = {};
+	parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+	parameter.DescriptorTable = { 1, &range };
+	D3D12_VERSIONED_ROOT_SIGNATURE_DESC rootDesc = {};
+	rootDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+	rootDesc.Desc_1_1.NumParameters = 1;
+	rootDesc.Desc_1_1.pParameters = &parameter;
+	idComPtr<ID3DBlob> blob;
+	idComPtr<ID3DBlob> error;
+	idComPtr<ID3D12RootSignature> foreignRoot;
+	if ( !Check( foreignHeap && SUCCEEDED( gpu.library.serializeRootSignature( &rootDesc, &blob, &error ) ), "the foreign heap and root signature" )
+		|| !gpu.device.Check( device.CreateRootSignature( 0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS( &foreignRoot ) ),
+			"CreateRootSignature (foreign)" ) || !Check( factorPso != nullptr, "the factor PSO" ) ) {
+		return;
+	}
+	D3D12_UNORDERED_ACCESS_VIEW_DESC nullUav = {};
+	nullUav.Format = FLOAT4;
+	nullUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	device.CreateUnorderedAccessView( nullptr, nullptr, &nullUav, foreignHeap->GetCPUDescriptorHandleForHeapStart() );
+
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = 16;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const idComPtr<ID3D12Resource> added = GraphTarget( gpu, textureDesc );
+	textureDesc.Width = textureDesc.Height = 8;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const idComPtr<ID3D12Resource> output = GraphTarget( gpu, textureDesc );
+	if ( !Check( added && output, "the imported textures" ) ) {
+		return;
+	}
+	d3d12ResourceState_t addedState, outputState;
+	const d3d12Descriptor_t addedUav = gpu.srvPool.Allocate();
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = FLOAT4;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	gpu.srvPool.CreateUav( addedUav, *added.Get(), uavDesc );
+	const d3d12Descriptor_t outputRtv = gpu.rtvPool.Allocate();
+	D3D12_RENDER_TARGET_VIEW_DESC rtvDesc = {};
+	rtvDesc.Format = FLOAT4;
+	rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+	device.CreateRenderTargetView( output.Get(), &rtvDesc, gpu.rtvPool.Cpu( outputRtv ) );
+
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+	bool foreignRecorded = false;
+	fixture.Bind();
+	const d3d12GraphResource_t a = graph.Create( "test external a", { .format = FLOAT4, .width = 16, .height = 16, .unorderedAccess = true } );
+	const d3d12GraphResource_t adds = graph.Import( "test added", { added.Get(), &addedState, {}, addedUav, {}, 16, 16 } );
+	const d3d12GraphResource_t outputs = graph.Import( "test output", { output.Get(), &outputState, {}, {}, gpu.rtvPool.Cpu( outputRtv ), 8, 8 } );
+	graph.AddPass( "fill", pass::COMPUTE, { { a, access::UAV, 0 } }, [&fill, a]( idD3D12GraphContext & context ) {
+		const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 4>{ context.Uav( a ), 0, 16, 16 } );
+		context.Dispatch( fill, &span, 16, 16 );
+	} );
+	graph.AddPass( "foreign", pass::COMPUTE, { { a, access::SRV } }, [&]( idD3D12GraphContext & context ) {
+		context.External( [&]( ID3D12GraphicsCommandList4 & list ) {
+			ID3D12DescriptorHeap * heaps[] = { foreignHeap.Get() };
+			list.SetDescriptorHeaps( 1, heaps );
+			list.SetComputeRootSignature( foreignRoot.Get() );
+			list.SetComputeRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
+			list.SetGraphicsRootSignature( foreignRoot.Get() );
+			list.SetGraphicsRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
+			foreignRecorded = true;
+		} );
+	}, true );
+	graph.AddPass( "add", pass::COMPUTE, { { a, access::SRV }, { adds, access::UAV } }, [&add, a, adds]( idD3D12GraphContext & context ) {
+		const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 4>{ context.Uav( adds ), context.Srv( a ), 16, 16 } );
+		context.Dispatch( add, &span, 16, 16 );
+	} );
+	graph.AddPass( "factor", pass::RASTER, { { outputs, access::RTV } }, [&factorPso, outputs]( idD3D12GraphContext & context ) {
+		const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 2>{} );
+		context.Draw( *factorPso.Get(), outputs, 0, { 0, 0, 8, 8 }, span );
+	} );
+	graph.Execute();
+
+	Check( foreignRecorded, "the foreign pass was recorded" );
+	const std::vector<idVec4> sums = ReadTexels<idVec4>( gpu, *added.Get(), addedState );
+	const std::vector<idVec4> drawn = ReadTexels<idVec4>( gpu, *output.Get(), outputState );
+	if ( Check( sums.size() == 256 && drawn.size() == 64, "the readbacks" ) ) {
+		int wrongSums = 0;
+		for ( int y = 0; y < 16; y++ ) {
+			for ( int x = 0; x < 16; x++ ) {
+				wrongSums += ( sums[y * 16 + x] != idVec4( x + 1.0f, y + 1.0f, 2.5f, 2.0f ) ) ? 1 : 0;
+			}
+		}
+		const int wrongDrawn = static_cast<int>( std::ranges::count_if( drawn, []( const idVec4 & texel ) {
+			return texel != idVec4( 0.5f, 2.0f, 1.0f, 0.25f );
+		} ) );
+		Check( wrongSums == 0, va( "after External: %d of 256 sums wrong, ( 1, 1 ) is %s", wrongSums, sums[17].ToString() ) );
+		Check( wrongDrawn == 0, va( "after External: %d of 64 drawn texels wrong, ( 0, 0 ) is %s", wrongDrawn, drawn[0].ToString() ) );
+	}
+	pool.EndFrame();
+	gpu.WaitIdle();
+	gpu.srvPool.Free( addedUav );
+	gpu.rtvPool.Free( outputRtv );
+	CheckNoLayerErrors( gpu );
+}
+
+#if defined( USE_FSR )
+// AMD's FidelityFX DLLs from the exe's folder: FSR 3.1 for every device, FSR 4 never on WARP (the ML upscaler needs an
+// AMD GPU), and Newest() the highest version number.
+void FsrVersions( idTestGpu & gpu ) {
+	const idD3D12Fsr fsr( gpu.device );
+	printf( "  %s\n", fsr.Status().c_str() );
+	if ( !Check( fsr.Available(), fsr.Status().c_str() ) ) {
+		return;
+	}
+	const idD3D12Fsr::version_t * fsr3 = fsr.Newest( 3 );
+	Check( fsr3 != nullptr && fsr3->number[1] >= 1 && fsr3->id != 0, "FSR 3.1 in the list" );
+	if ( gpu.device.Features().warp ) {
+		Check( fsr.Newest( 4 ) == nullptr, "no FSR 4 on WARP" );
+	}
+	const idD3D12Fsr::version_t * newest = fsr.Newest();
+	for ( const idD3D12Fsr::version_t & version : fsr.Versions() ) {
+		Check( version.number[0] > 0 && !version.name.IsEmpty(), va( "a version with a name and a number: '%s'", version.name.c_str() ) );
+		Check( newest != nullptr && version.number <= newest->number, va( "%s is newer than Newest() %s", version.name.c_str(),
+			newest != nullptr ? newest->name.c_str() : "nullptr" ) );
+	}
+	CheckNoLayerErrors( gpu );
+}
+#endif
 
 // ---- WARP: the HDR scene (R13) -----------------------------------------------------------------------------
 
@@ -13021,6 +13186,12 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_HeatHazeViewports", OnGpu<HeatHazeViewports> },
 	{ "Gpu_DrawFrameBuffers", OnGpu<DrawFrameBufferPlacements> },
 	{ "Warp_RenderGraph", OnWarp<RenderGraph> },
+	{ "Warp_GraphExternal", OnWarp<RenderGraphExternal> },
+	{ "Gpu_GraphExternal", OnGpu<RenderGraphExternal> },
+#if defined( USE_FSR )
+	{ "Warp_FsrVersions", OnWarp<FsrVersions> },
+	{ "Gpu_FsrVersions", OnGpu<FsrVersions> },
+#endif
 	{ "Warp_RayQuery", OnWarp<RayQuery> },
 	{ "Gpu_RayQuery", OnGpu<RayQuery> },
 	{ "Warp_RenderGraphAs", OnWarp<RenderGraphAs> },

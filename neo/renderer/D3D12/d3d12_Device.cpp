@@ -491,6 +491,23 @@ std::expected<idD3D12Device, idStr> idD3D12Device::Create( const idD3D12Library 
 	return created;
 }
 
+void idD3D12Device::BeginForeignCalls() const {
+	if ( infoQueue ) {
+		D3D12_MESSAGE_ID deprecated = D3D12_MESSAGE_ID_DEPRECATED_API;
+		D3D12_INFO_QUEUE_FILTER filter = {};
+		filter.DenyList.NumIDs = 1;
+		filter.DenyList.pIDList = &deprecated;
+		infoQueue->PushCopyOfStorageFilter();
+		infoQueue->AddStorageFilterEntries( &filter );
+	}
+}
+
+void idD3D12Device::EndForeignCalls() const {
+	if ( infoQueue ) {
+		infoQueue->PopStorageFilter();
+	}
+}
+
 void idD3D12Device::ReadFeatures() {
 	DXGI_ADAPTER_DESC1 desc = {};
 	adapter->GetDesc1( &desc );

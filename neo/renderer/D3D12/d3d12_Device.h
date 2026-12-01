@@ -96,6 +96,10 @@ public:
 	[[nodiscard]] idD3D12EventLog *	EventLog() const { return ( debugLevel >= 3 ) ? &eventLog : nullptr; }
 	// The messages of the teardown; Debug builds with the layer also print every object still alive.
 	void							ReportLiveObjects() const;
+	// Around calls into AMD's FidelityFX DLLs, which ask the device with the plain CheckFeatureSupport: the layer
+	// keeps quiet about deprecated calls (#989) in between. Ours go through D3D12_CheckFeature.
+	void							BeginForeignCalls() const;
+	void							EndForeignCalls() const;
 
 private:
 									idD3D12Device() = default;
