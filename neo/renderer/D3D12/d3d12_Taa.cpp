@@ -11,6 +11,7 @@
 namespace {
 
 constexpr uint32 BYTES_PER_TEXEL = 8;
+constexpr uint32 WEIGHT_BYTES_PER_TEXEL = 4;
 
 [[nodiscard]] idRenderMatrix FromRows( const float rows[4][4] ) {
 	idRenderMatrix m;
@@ -55,7 +56,7 @@ idD3D12TaaHistory::idD3D12TaaHistory( const idD3D12Device & owner, idD3D12Gravey
 	srvPool( srvs ) {
 }
 
-idD3D12TaaHistory::use_t idD3D12TaaHistory::Use( const rtView_t & view, uint32 width, uint32 height ) {
+idD3D12TaaHistory::use_t idD3D12TaaHistory::Use( const rtView_t & view, uint32 width, uint32 height, bool weighted ) {
 	pair_t & pair = eyes[view.eye & 1];
 	if ( !pair.surfaces[0].resource || !pair.surfaces[1].resource || pair.width != width || pair.height != height ) {
 		Bury( pair );
@@ -64,6 +65,12 @@ idD3D12TaaHistory::use_t idD3D12TaaHistory::Use( const rtView_t & view, uint32 w
 		if ( width == 0 || height == 0 || device.IsLost() || !Create( pair ) ) {
 			Bury( pair );
 			return {};
+		}
+	}
+	// without its weights a frame blends as before, and the next reads its history as converged
+	if ( weighted && ( !pair.surfaces[0].weight.resource || !pair.surfaces[1].weight.resource ) && !device.IsLost() && !CreateWeights( pair ) ) {
+		for ( surface_t & surface : pair.surfaces ) {
+			surface.weightHeld = false;
 		}
 	}
 	int current = -1;
@@ -87,11 +94,12 @@ idD3D12TaaHistory::use_t idD3D12TaaHistory::Use( const rtView_t & view, uint32 w
 	return use;
 }
 
-void idD3D12TaaHistory::Written( const rtView_t & view, const renderRect_t & rect, float preExposure ) {
+void idD3D12TaaHistory::Written( const rtView_t & view, const renderRect_t & rect, float preExposure, bool weighted ) {
 	pair_t & pair = eyes[view.eye & 1];
 	surface_t & surface = pair.surfaces[pair.next];
 	if ( surface.resource ) {
 		surface.held = true;
+		surface.weightHeld = weighted && surface.weight.resource;
 		surface.epoch = view.taaEpoch;
 		surface.sequence = view.taaSequence;
 		surface.rect = rect;
@@ -118,49 +126,82 @@ void idD3D12TaaHistory::Bury( pair_t & pair ) {
 			bytes -= static_cast<uint64>( pair.width ) * pair.height * BYTES_PER_TEXEL;
 			graveyard.Bury( std::move( surface.resource ) );
 		}
-		for ( d3d12Descriptor_t * view : { &surface.srv, &surface.uav } ) {
+		if ( surface.weight.resource ) {
+			bytes -= static_cast<uint64>( pair.width ) * pair.height * WEIGHT_BYTES_PER_TEXEL;
+			graveyard.Bury( std::move( surface.weight.resource ) );
+		}
+		for ( d3d12Descriptor_t * view : { &surface.srv, &surface.uav, &surface.weight.srv, &surface.weight.uav } ) {
 			if ( view->IsValid() ) {
 				graveyard.Bury( srvPool, *view );
 				*view = {};
 			}
 		}
 		surface.state = {};
+		surface.weight.state = {};
 		surface.held = false;
+		surface.weightHeld = false;
 	}
 	pair.latest = -1;
 }
 
 bool idD3D12TaaHistory::Create( pair_t & pair ) {
+	for ( surface_t & surface : pair.surfaces ) {
+		texture_t color;
+		if ( !CreateTexture( color, d3d12TargetId_t::HDR_FORMAT, pair.width, pair.height, L"doom3 taa history" ) ) {
+			return false;
+		}
+		surface.resource = std::move( color.resource );
+		surface.state = color.state;
+		surface.srv = color.srv;
+		surface.uav = color.uav;
+		bytes += static_cast<uint64>( pair.width ) * pair.height * BYTES_PER_TEXEL;
+	}
+	return true;
+}
+
+// A pair that fails keeps the weights it made; Use asks again, and Bury takes them.
+bool idD3D12TaaHistory::CreateWeights( pair_t & pair ) {
+	for ( surface_t & surface : pair.surfaces ) {
+		if ( surface.weight.resource ) {
+			continue;
+		}
+		if ( !CreateTexture( surface.weight, d3d12Taa::WEIGHT_FORMAT, pair.width, pair.height, L"doom3 taa weight" ) ) {
+			return false;
+		}
+		surface.weightHeld = false;
+		bytes += static_cast<uint64>( pair.width ) * pair.height * WEIGHT_BYTES_PER_TEXEL;
+	}
+	return true;
+}
+
+bool idD3D12TaaHistory::CreateTexture( texture_t & texture, DXGI_FORMAT format, uint32 width, uint32 height, const wchar_t * name ) {
 	D3D12_RESOURCE_DESC desc = {};
 	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-	desc.Width = pair.width;
-	desc.Height = pair.height;
+	desc.Width = width;
+	desc.Height = height;
 	desc.DepthOrArraySize = 1;
 	desc.MipLevels = 1;
-	desc.Format = d3d12TargetId_t::HDR_FORMAT;
+	desc.Format = format;
 	desc.SampleDesc.Count = 1;
 	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
-	srv.Format = desc.Format;
+	srv.Format = format;
 	srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 	srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 	srv.Texture2D.MipLevels = 1;
 	D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
-	uav.Format = desc.Format;
+	uav.Format = format;
 	uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-	for ( surface_t & surface : pair.surfaces ) {
-		surface.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-		if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, surface.state.current, nullptr,
-				IID_PPV_ARGS( &surface.resource ) ), "CreateCommittedResource (taa history)" ) ) {
-			return false;
-		}
-		surface.resource->SetName( L"doom3 taa history" );
-		surface.srv = srvPool.Allocate();
-		srvPool.CreateSrv( surface.srv, *surface.resource.Get(), srv );
-		surface.uav = srvPool.Allocate();
-		srvPool.CreateUav( surface.uav, *surface.resource.Get(), uav );
-		bytes += static_cast<uint64>( pair.width ) * pair.height * BYTES_PER_TEXEL;
+	texture.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, texture.state.current, nullptr,
+			IID_PPV_ARGS( &texture.resource ) ), "CreateCommittedResource (taa history)" ) ) {
+		return false;
 	}
+	texture.resource->SetName( name );
+	texture.srv = srvPool.Allocate();
+	srvPool.CreateSrv( texture.srv, *texture.resource.Get(), srv );
+	texture.uav = srvPool.Allocate();
+	srvPool.CreateUav( texture.uav, *texture.resource.Get(), uav );
 	return true;
 }

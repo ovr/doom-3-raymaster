@@ -35,7 +35,9 @@ cbuffer TaaParms : register( b0 ) {
 	uint stencilSrv;		// the depth's stencil plane, with TAA_RESPONSIVE
 	float responsiveWeight;	// of this frame where the stencil has the mask bit
 	uint baseSrv;			// with TAA_RESPONSIVE_BASE: the scene before the marked draws, encoded as the scene
-	uint3 unused;
+	uint weightSrv;			// with TAA_WEIGHT_HISTORY: the history's accumulated weight and its lock's age (RG16F)
+	uint weightUav;			// with TAA_WEIGHT_STORE: this frame's
+	float lockFrames;		// TAAU: frames a thin feature's history holds after its box last held it
 };
 
 static const uint TAA_HISTORY = 1u;
@@ -46,7 +48,20 @@ static const uint TAA_RESPONSIVE = 16u;				// the stencil holds the responsive m
 static const uint TAA_VISUALIZE_RESPONSIVE = 32u;	// the visualization shows that mask
 static const uint TAA_RESPONSIVE_BASE = 64u;
 static const uint TAA_UPSCALE = 128u;				// the output is larger than the input (TAAU)
+static const uint TAA_WEIGHT = 256u;				// blend by the history's accumulated weight (d3d12_Taa.h)
+static const uint TAA_WEIGHT_HISTORY = 512u;		// weightSrv holds the history's weight
+static const uint TAA_WEIGHT_STORE = 1024u;
 static const uint RESPONSIVE_BIT = 0x01u;			// D3D12_TAA_RESPONSIVE_STENCIL
+// How far the clamp moved the history, against the box's size and at least half its brightest luma: a box of samples
+// that agree is no measure, and the mixed pixel next to an edge would lose its weight every frame.
+static const float WEIGHT_BOX_FLOOR = 0.5;
+// A lock: a still thin feature's history keeps whole while frames miss it, lockFrames after its box last held it
+// (moved at most LOCK_HELD_BY_BOX); LOCK_EXPIRED is no lock. A run of up to LOCK_RUN pixels outside the box is thin,
+// its ends inside within LOCK_ENDS of its own distance outside.
+static const float LOCK_HELD_BY_BOX = 0.25;
+static const float LOCK_EXPIRED = 255.0;
+static const int LOCK_RUN = 3;
+static const float LOCK_ENDS = 0.25;
 // The box's half width in deviations where the mask is set: what a translucent drew moves on its own, unlike the
 // motion found for its pixel, so less of the history passes.
 static const float RESPONSIVE_SIGMA = 0.5;
@@ -123,6 +138,90 @@ float3 ClipToBox( float3 h, float3 low, float3 high ) {
 	return clamp( h, low, high );
 }
 
+float Max3( float3 v ) {
+	return max( v.x, max( v.y, v.z ) );
+}
+
+// How much the still history at pixel + offset agrees with this frame's box, against LOCK_ENDS of the centre's distance
+// outside it (1 inside); the view's edge agrees, so a strip along it is thin too.
+float InsideBox( int2 pixel, int2 offset, float3 low, float3 high, float distance ) {
+	const int2 tap = pixel + offset;
+	if ( any( tap < int2( outputRect.xy ) ) || any( tap >= int2( outputRect.xy + outputRect.zw ) ) ) {
+		return 1.0;
+	}
+	Texture2D<float4> historyMap = ResourceDescriptorHeap[historySrv];
+	const float3 c = RgbToYCoCg( Finite( float4( historyMap.Load( int3( tap, 0 ) ).rgb * historyScale, 0.0 ) ).rgb );
+	return 1.0 - saturate( Max3( max( max( low - c, c - high ), 0.0 ) ) / max( LOCK_ENDS * distance, 1e-20 ) );
+}
+
+// How thin the still history about pixel is outside the box: along some axis a run of at most LOCK_RUN pixels outside,
+// two pixels inside at both ends. Samples a drawn pixel apart may miss such a strip, speck or rod; a lit region that
+// changed (a dying flash) is wider or has its ends outside too, and ridges every other pixel have no two inside.
+float ThinFeature( int2 pixel, float3 low, float3 high, float distance ) {
+	static const int2 AXES[4] = { int2( 1, 0 ), int2( 0, 1 ), int2( 1, 1 ), int2( 1, -1 ) };
+	float thin = 0.0;
+	[unroll]
+	for ( int a = 0; a < 4; a++ ) {
+		float back[LOCK_RUN + 1];
+		float ahead[LOCK_RUN + 1];
+		[unroll]
+		for ( int j = 0; j <= LOCK_RUN; j++ ) {
+			back[j] = InsideBox( pixel, -( j + 1 ) * AXES[a], low, high, distance );
+			ahead[j] = InsideBox( pixel, ( j + 1 ) * AXES[a], low, high, distance );
+		}
+		float before[LOCK_RUN];		// the most inside, two pixels in a row, within 1..k pixels back
+		float after[LOCK_RUN];
+		float b = 0.0;
+		float f = 0.0;
+		[unroll]
+		for ( int k = 1; k <= LOCK_RUN; k++ ) {
+			b = max( b, min( back[k - 1], back[k] ) );
+			f = max( f, min( ahead[k - 1], ahead[k] ) );
+			before[k - 1] = b;
+			after[k - 1] = f;
+		}
+		[unroll]
+		for ( int k = 1; k <= LOCK_RUN; k++ ) {
+			thin = max( thin, min( before[k - 1], after[LOCK_RUN - k] ) );
+		}
+	}
+	return thin;
+}
+
+// The history's weight at position (texels), bilinear inside its rectangle.
+float HistoryWeight( float2 position ) {
+	Texture2D<float2> weightMap = ResourceDescriptorHeap[weightSrv];
+	const float2 base = floor( position - 0.5 );
+	const float2 t = position - 0.5 - base;
+	const int2 first = int2( historyRect.xy );
+	const int2 last = first + int2( historyRect.zw ) - 1;
+	const float w00 = weightMap.Load( int3( clamp( int2( base ), first, last ), 0 ) ).x;
+	const float w10 = weightMap.Load( int3( clamp( int2( base ) + int2( 1, 0 ), first, last ), 0 ) ).x;
+	const float w01 = weightMap.Load( int3( clamp( int2( base ) + int2( 0, 1 ), first, last ), 0 ) ).x;
+	const float w11 = weightMap.Load( int3( clamp( int2( base ) + int2( 1, 1 ), first, last ), 0 ) ).x;
+	return lerp( lerp( w00, w10, t.x ), lerp( w01, w11, t.x ), t.y );
+}
+
+// Whether the responsive mask is set in the 3x3 of drawn pixels about center: a translucent that moves on its own drew
+// there, and what it leaves is no feature to hold.
+bool MarkedNear( int2 center ) {
+	if ( ( flags & TAA_RESPONSIVE ) == 0 ) {
+		return false;
+	}
+	Texture2D<uint2> stencilMap = ResourceDescriptorHeap[stencilSrv];
+	const int2 first = int2( inputRect.xy );
+	const int2 last = first + int2( inputRect.zw ) - 1;
+	uint bits = 0u;
+	[unroll]
+	for ( int y = -1; y <= 1; y++ ) {
+		[unroll]
+		for ( int x = -1; x <= 1; x++ ) {
+			bits |= stencilMap.Load( int3( clamp( center + int2( x, y ), first, last ), 0 ) ).g;
+		}
+	}
+	return ( bits & RESPONSIVE_BIT ) != 0;
+}
+
 [numthreads( 8, 8, 1 )]
 void CSMain( uint3 id : SV_DispatchThreadID ) {
 	if ( any( float2( id.xy ) >= outputRect.zw ) ) {
@@ -160,7 +259,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 			// Blackman-Harris, its Gaussian fit, at the sample's distance from the output pixel's centre in output pixels
 			const float2 offset = float2( tap ) + 0.5 - jitter - position;
 			const float2 d = ( upscale ? offset * outputPerInput : offset ) * filterScale;
-			const float bh = exp( -2.29 * dot( d, d ) );
+			// under TAAU a tap clamped into the rectangle repeats a sample: it would count twice in the coverage, and
+			// the last drawn row would weigh double
+			const float bh = ( upscale && any( tap != center + int2( x, y ) ) ) ? 0.0 : exp( -2.29 * dot( d, d ) );
 			const float w = bh * HdrWeight( c.rgb );
 			coverage += bh;
 			filtered += c.rgb * w;
@@ -225,15 +326,21 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	}
 
 	bool valid = ( flags & TAA_HISTORY ) != 0 && inFront && all( abs( prevNdc ) <= 1.0 );
+	const bool weighted = ( flags & TAA_WEIGHT ) != 0;
 	bool clipped = false;
 	float3 history = 0.0;
+	float accumulated = 0.0;	// the history's weight, in frames whose samples cover the pixel whole
+	float age = LOCK_EXPIRED;	// frames since the box last held the history
+	float authority = 1.0;		// how much of the clamp the history takes: less where a lock holds a thin feature
+	float shrink = 0.0;			// how much of its weight the history loses
 	if ( valid ) {
 		const bool still = all( prevNdc == ndc ) && all( historyRect == outputRect );
+		const float2 historyPosition = historyRect.xy + ( prevNdc * 0.5 + 0.5 ) * historyRect.zw;
 		if ( still ) {
 			Texture2D<float4> historyMap = ResourceDescriptorHeap[historySrv];
 			history = historyMap.Load( int3( pixel, 0 ) ).rgb;
 		} else {
-			history = HistoryCatmullRom( historyRect.xy + ( prevNdc * 0.5 + 0.5 ) * historyRect.zw );
+			history = HistoryCatmullRom( historyPosition );
 		}
 		history = Finite( float4( history * historyScale, 0.0 ) ).rgb;
 		const float3 historyYCoCg = RgbToYCoCg( history );
@@ -245,18 +352,57 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		const float3 boxHigh = max( wide ? lerp( high, sigmaHigh, responsive ) : sigmaHigh, currentYCoCg );
 		const float3 inside = ClipToBox( historyYCoCg, boxLow, boxHigh );
 		clipped = any( inside != historyYCoCg );
-		history = clipped ? YCoCgToRgb( inside ) : history;
+		if ( weighted ) {
+			if ( ( flags & TAA_WEIGHT_HISTORY ) == 0 ) {
+				accumulated = HALF_MAX;		// a history written without its weight blends as converged
+			} else if ( still ) {
+				Texture2D<float2> weightMap = ResourceDescriptorHeap[weightSrv];
+				const float2 stored = weightMap.Load( int3( pixel, 0 ) );
+				accumulated = stored.x;
+				age = stored.y;
+			} else {
+				accumulated = HistoryWeight( historyPosition );
+			}
+			const float distance = Max3( abs( inside - historyYCoCg ) );
+			const float moved = saturate( distance / max( Max3( boxHigh - boxLow ), WEIGHT_BOX_FLOOR * max( boxHigh.x, 0.0 ) + 1e-6 ) );
+			if ( upscale && still ) {
+				age = MarkedNear( center ) ? LOCK_EXPIRED : ( ( moved <= LOCK_HELD_BY_BOX ) ? 0.0 : min( age + 1.0, LOCK_EXPIRED ) );
+				if ( moved > LOCK_HELD_BY_BOX && age <= lockFrames ) {
+					authority = 1.0 - ThinFeature( pixel, boxLow, boxHigh, distance ) * ( 1.0 - responsive );
+				}
+			} else {
+				age = LOCK_EXPIRED;
+			}
+			// where the history moved, a clamp says the scene changed under it: the weight goes as far as the clamp moved
+			// it. A still pixel keeps its weight: its clamp clips aliasing that later samples cover (its shrink flickered
+			// edges and mirror ridges), and the box itself takes a change of the light
+			shrink = still ? 0.0 : moved;
+		}
+		history = clipped ? YCoCgToRgb( ( authority < 1.0 ) ? lerp( historyYCoCg, inside, authority ) : inside ) : history;
 	}
 
 	float3 result = current;
+	// without a history this frame stands alone and starts the weight
+	float frameWeight = 1.0;
+	if ( upscale ) {
+		// by the coverage over its mean for samples of random place, so the history converges to the filtered image;
+		// where that mean is below a sample's at the centre (1), by the coverage alone: no frame counts more than
+		// without the upscale, so an edge flickers no more
+		const float meanCoverage = 3.14159265 / ( 2.29 * filterScale * filterScale * outputPerInput.x * outputPerInput.y );
+		frameWeight = coverage / max( meanCoverage, 1.0 );
+	}
+	float nextAccumulated = frameWeight;
 	if ( valid ) {
 		float weight = responsive > 0.0 ? lerp( currentWeight, max( currentWeight, responsiveWeight ), responsive ) : currentWeight;
-		if ( upscale ) {
-			// by the coverage over its mean for samples of random place, so the history converges to the filtered image;
-			// where that mean is below a sample's at the centre (1), by the coverage alone: no frame counts more than
-			// without the upscale, so an edge flickers no more
-			const float meanCoverage = 3.14159265 / ( 2.29 * filterScale * filterScale * outputPerInput.x * outputPerInput.y );
-			weight *= coverage / max( meanCoverage, 1.0 );
+		if ( weighted ) {
+			// this frame's share of the weights so far, the history's held to (1 - weight) / weight: a pixel every frame
+			// covers whole blends at weight once converged
+			const float limit = ( 1.0 - weight ) / weight;
+			const float held = min( accumulated, limit ) * ( 1.0 - shrink );
+			nextAccumulated = min( held + frameWeight, limit );
+			weight = frameWeight / max( held + frameWeight, 1e-20 );
+		} else if ( upscale ) {
+			weight *= frameWeight;
 		}
 		const float wc = weight * HdrWeight( current );
 		const float wh = ( 1.0 - weight ) * HdrWeight( history );
@@ -265,9 +411,15 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	result = HalfNearest( result );
 	RWTexture2D<float4> output = ResourceDescriptorHeap[outputUav];
 	output[pixel] = float4( result, alpha );
+	if ( ( flags & TAA_WEIGHT_STORE ) != 0 ) {
+		RWTexture2D<float2> weightOutput = ResourceDescriptorHeap[weightUav];
+		weightOutput[pixel] = HalfNearest( float3( nextAccumulated, age, 0.0 ) ).xy;
+	}
 	if ( ( flags & TAA_VISUALIZE ) != 0 ) {
 		RWTexture2D<float4> visualize = ResourceDescriptorHeap[visualizeUav];
-		float3 tint = !valid ? float3( 1.0, 0.15, 0.15 ) : ( clipped ? float3( 0.25, 0.45, 1.0 ) : float3( 1.0, 1.0, 1.0 ) );
+		// cyan where a lock held a thin feature against the clip
+		float3 tint = !valid ? float3( 1.0, 0.15, 0.15 ) : ( ( authority < 1.0 ) ? float3( 0.2, 1.0, 1.0 )
+			: ( clipped ? float3( 0.25, 0.45, 1.0 ) : float3( 1.0, 1.0, 1.0 ) ) );
 		if ( ( flags & TAA_VISUALIZE_RESPONSIVE ) != 0 ) {
 			tint = lerp( float3( 1.0, 1.0, 1.0 ), float3( 0.2, 1.0, 0.2 ), responsive );
 		}

@@ -11440,6 +11440,16 @@ void LocalExposure( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// TAAU's thin strips against their native energy: WARP gives 0.93 and 0.85, the rows one drawn row apart differ by 0.16
+// and 0.04 of it, the dimmest has 0.92; before the weight 0.009 and 0.013 (they vanished), 0.70 and 0.27. The bounds
+// leave room for strips at other offsets (0.72 .. 1.05 of the energy) and the GPU's last bits.
+constexpr float TAAU_STRIP_ENERGY = 0.6f;
+constexpr float TAAU_STRIP_DOTS = 0.25f;
+constexpr float TAAU_STRIP_WEAKEST_ROW = 0.75f;
+// The native frames of the weight's block as taa.hlsl gave them before the weight, on WARP: a change of the native
+// path that is meant renews it from the printed hash.
+constexpr uint64 NATIVE_FRAMES_HASH = 0x6CCC3B6D7F304C25ull;
+
 /*
 	TAA (R13) on the 64 x 64 scene, read from the history its pass wrote; taaSamples 1 fixes the jitter, else
 	Halton's cycle of 8. r_taaVisualize tells by the output where the history was rejected (red) or clipped (blue):
@@ -11458,6 +11468,11 @@ void LocalExposure( idTestGpu & gpu ) {
 	               weight elsewhere, to the bit as without the mask; ClearStencilBits keeps the other bits; with
 	               taaResponsive 0 nothing changes; a scene before the marked draws that they made whole holds
 	               the mask whole, one they left as it was holds none of it; r_taaVisualize 2 shows the mask green
+	  weight       TAAU's strips of 1 and 1.5 output pixels, which most frames' samples miss, keep their native
+	               energy as even lines; a flat region's weight holds the cap (1 - a) / a, a new epoch starts it at
+	               the frame's coverage, a fresh history's frame and weight to the bit; natively with the weight a
+	               converged history blends at a, the frames without it, to the bit; without it the native frames
+	               are those of before the weight (a hash, on WARP)
 */
 void Taa( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
@@ -11513,12 +11528,12 @@ void Taa( idTestGpu & gpu ) {
 	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
 	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, const rtView_t & view,
 			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt, bool responsive = false,
-			bool responsiveBase = false, std::optional<renderRect_t> upscaled = std::nullopt ) {
+			bool responsiveBase = false, std::optional<renderRect_t> upscaled = std::nullopt, bool nativeWeight = false ) {
 		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase, upscaled };
+		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase, upscaled, nativeWeight };
 		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr );
 	};
 	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
@@ -11868,6 +11883,206 @@ void Taa( idTestGpu & gpu ) {
 		Check( wholeRect && toWhole[1] == 0 && toHalf[1] == 0, va( "TAAU: across a scale change the history is read, %d and %d rejected",
 			toWhole[1], toHalf[1] ) );
 		printf( "  TAAU scale change: %d and %d of %d clipped\n", toWhole[2], toHalf[2], ( SIZE - 6 ) * ( SIZE - 6 ) );
+	}
+
+	// TAAU's weight: thin strips this frame's samples miss, the weight's cap and reset; natively the weight is off
+	{
+		const renderRect_t input = { 0, 0, HALF, HALF };
+		const uint32 samples = R_TaaUpscaleSamples( 8, HALF, HALF, SIZE, SIZE );
+		constexpr float DARK = 0.01f;
+		constexpr float BRIGHT = 4.0f;
+		constexpr int FIRST_ROW = 4;
+		constexpr int ROWS = SIZE - 2 * FIRST_ROW;
+		struct strip_t {
+			float	left;		// output pixels
+			float	width;
+		};
+		// a strip of 1 output pixel and one of 1.5, so far apart that no 3 x 3 sees both
+		static constexpr std::array<strip_t, 2> STRIPS = { { { 16.25f, 1.0f }, { 40.5f, 1.5f } } };
+		// a drawn column takes the scene at its sample, its centre less the jitter, as a rasterized strip would
+		const auto strips = []( float outputPerInput, float jitterX ) {
+			return color_t( [=]( int column, int ) {
+				const float x = ( static_cast<float>( column ) + 0.5f - jitterX ) * outputPerInput;
+				for ( const strip_t & s : STRIPS ) {
+					if ( x >= s.left && x < s.left + s.width ) {
+						return idVec3( BRIGHT, BRIGHT, BRIGHT );
+					}
+				}
+				return idVec3( DARK, DARK, DARK );
+			} );
+		};
+		// a strip's energy per row (above the dark, over its columns and 2 each side), appended for rows FIRST_ROW..
+		const auto energy = [&]( const std::vector<uint64> & texels, const strip_t & s, std::vector<float> & rows ) {
+			const int first = static_cast<int>( idMath::Floor( s.left ) ) - 2;
+			const int last = static_cast<int>( idMath::Ceil( s.left + s.width ) ) + 2;
+			for ( int row = FIRST_ROW; row < FIRST_ROW + ROWS; row++ ) {
+				float e = 0.0f;
+				for ( int column = first; column < last; column++ ) {
+					e += at( texels, column, row ).x - DARK;
+				}
+				rows.push_back( e );
+			}
+		};
+		struct stripStats_t {
+			float	energy = 0.0f;		// per row and frame
+			float	dots = 0.0f;		// the rows of one drawn row apart, against the energy
+			float	weakestRow = 0.0f;	// the dimmest row over the frames, against the energy
+		};
+		const auto stats = []( const std::vector<float> & rows ) {
+			stripStats_t s;
+			const size_t frames = rows.size() / ROWS;
+			if ( frames == 0 ) {
+				return s;
+			}
+			double sum = 0.0;
+			double dots = 0.0;
+			std::array<double, ROWS> perRow = {};
+			for ( size_t frame = 0; frame < frames; frame++ ) {
+				const float * e = &rows[frame * ROWS];
+				for ( int row = 0; row < ROWS; row++ ) {
+					sum += e[row];
+					perRow[row] += e[row];
+				}
+				for ( int row = 0; row < ROWS; row += 2 ) {
+					dots += idMath::Fabs( e[row] - e[row + 1] );
+				}
+			}
+			const double mean = sum / static_cast<double>( frames * ROWS );
+			s.energy = static_cast<float>( mean );
+			s.dots = static_cast<float>( dots / static_cast<double>( frames * ROWS / 2 ) / Max( mean, 1e-20 ) );
+			s.weakestRow = static_cast<float>( *std::min_element( perRow.begin(), perRow.end() ) / static_cast<double>( frames ) / Max( mean, 1e-20 ) );
+			return s;
+		};
+		const auto weights = [&]( idD3D12TaaHistory & history ) {
+			std::vector<uint32> texels;
+			idD3D12TaaHistory::surface_t * surface = history.Latest( 0 );
+			if ( surface != nullptr && surface->weightHeld ) {
+				texels = ReadTexels<uint32>( gpu, *surface->weight.resource.Get(), surface->weight.state );
+			}
+			fixture.Bind();
+			return texels;
+		};
+		const auto weightAt = []( const std::vector<uint32> & texels, int column, int row ) {
+			return HalfToFloat( static_cast<uint16>( texels[static_cast<size_t>( row ) * SIZE + column] ) );
+		};
+
+		// the strips through TAAU, three cycles to converge and one measured, and natively
+		const auto upscaled = newHistory();
+		std::array<std::vector<float>, 2> taauRows;
+		for ( uint32 sequence = 0; sequence < 4 * samples; sequence++ ) {
+			columns( strips( 2.0f, R_TaaJitter( sequence, samples )[0] ) );
+			resolve( *upscaled, settings, view( 1, sequence, samples ), input, 1.0f, std::nullopt, false, false, whole );
+			if ( sequence >= 3 * samples ) {
+				const std::vector<uint64> texels = read( *upscaled );
+				if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "TAAU weight: the history is read" ) ) {
+					return;
+				}
+				for ( size_t i = 0; i < STRIPS.size(); i++ ) {
+					energy( texels, STRIPS[i], taauRows[i] );
+				}
+			}
+		}
+		const auto native = newHistory();
+		std::array<std::vector<float>, 2> nativeRows;
+		for ( uint32 sequence = 0; sequence < 64; sequence++ ) {
+			columns( strips( 1.0f, R_TaaJitter( sequence, 8 )[0] ) );
+			resolve( *native, settings, view( 1, sequence, 8 ), whole );
+			if ( sequence >= 32 ) {
+				const std::vector<uint64> texels = read( *native );
+				for ( size_t i = 0; i < STRIPS.size() && !texels.empty(); i++ ) {
+					energy( texels, STRIPS[i], nativeRows[i] );
+				}
+			}
+		}
+		for ( size_t i = 0; i < STRIPS.size(); i++ ) {
+			const stripStats_t t = stats( taauRows[i] );
+			const stripStats_t n = stats( nativeRows[i] );
+			const float brightness = t.energy / Max( n.energy, 1e-20f );
+			Check( brightness > TAAU_STRIP_ENERGY && brightness < 1.0f / TAAU_STRIP_ENERGY, va( "TAAU weight: a %g pixel strip keeps %g of its native "
+				"energy", STRIPS[i].width, brightness ) );
+			Check( t.dots < TAAU_STRIP_DOTS && t.weakestRow > TAAU_STRIP_WEAKEST_ROW, va( "TAAU weight: a %g pixel strip is an even line: its rows "
+				"one drawn row apart differ by %g of its energy, its dimmest row has %g", STRIPS[i].width, t.dots, t.weakestRow ) );
+			printf( "  TAAU strip %g px: %g of the native energy, dots %g (native %g), dimmest row %g\n", STRIPS[i].width, brightness, t.dots, n.dots,
+				t.weakestRow );
+		}
+
+		// the weight: a flat region's at its cap; a new epoch starts it at the frame's coverage, the fresh history's frame
+		const std::vector<uint32> converged = weights( *upscaled );
+		// (1 - a) / a in fp16
+		const float limit = ( 1.0f - settings.taaCurrentFrameWeight ) / settings.taaCurrentFrameWeight;
+		const auto capped = [&]( float w ) { return idMath::Fabs( w - limit ) <= limit / 2048.0f; };
+		int belowCap = converged.empty() ? 1 : 0;
+		for ( int row = FIRST_ROW; row < FIRST_ROW + ROWS && !converged.empty(); row++ ) {
+			for ( int column = 2; column < 10; column++ ) {
+				belowCap += capped( weightAt( converged, column, row ) ) ? 0 : 1;
+			}
+		}
+		Check( belowCap == 0, va( "TAAU weight: %d texels of a flat region do not hold the cap %g", belowCap, limit ) );
+		columns( strips( 2.0f, R_TaaJitter( 0, samples )[0] ) );
+		resolve( *upscaled, settings, view( 2, 0, samples ), input, 1.0f, std::nullopt, false, false, whole );
+		const std::vector<uint64> restarted = read( *upscaled );
+		const std::vector<uint32> restartedWeights = weights( *upscaled );
+		const auto fresh = newHistory();
+		columns( strips( 2.0f, R_TaaJitter( 0, samples )[0] ) );
+		resolve( *fresh, settings, view( 9, 0, samples ), input, 1.0f, std::nullopt, false, false, whole );
+		Check( !restarted.empty() && restarted == read( *fresh ) && restartedWeights == weights( *fresh ), "TAAU weight: a new epoch reads "
+			"nothing, the frame and the weight of a fresh history to the bit" );
+		float most = 0.0f;
+		float least = 65504.0f;
+		for ( int row = 0; row < SIZE && !restartedWeights.empty(); row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				most = Max( most, weightAt( restartedWeights, column, row ) );
+				least = Min( least, weightAt( restartedWeights, column, row ) );
+			}
+		}
+		Check( !restartedWeights.empty() && least > 0.0f && most < 2.0f, va( "TAAU weight: a new epoch's weight is the frame's coverage, %g .. %g",
+			least, most ) );
+
+		// natively with the weight: once converged a still pixel blends at the current frame's weight, as without
+		const auto plain = newHistory();
+		const auto weighted = newHistory();
+		int differ = 0;
+		for ( uint32 sequence = 0; sequence < 40; sequence++ ) {
+			for ( idD3D12TaaHistory * history : { plain.get(), weighted.get() } ) {
+				columns( ramp( SIZE ) );
+				resolve( *history, settings, view( 1, sequence, 8 ), whole, 1.0f, std::nullopt, false, false, std::nullopt,
+					history == weighted.get() && sequence >= 24 );
+			}
+			if ( sequence >= 24 ) {
+				const std::vector<uint64> texels = read( *weighted );
+				differ += ( texels.empty() || texels != read( *plain ) ) ? 1 : 0;
+			}
+		}
+		const std::vector<uint32> nativeWeights = weights( *weighted );
+		int notCapped = nativeWeights.empty() ? 1 : 0;
+		for ( int row = 0; row < SIZE && !nativeWeights.empty(); row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				notCapped += capped( weightAt( nativeWeights, column, row ) ) ? 0 : 1;
+			}
+		}
+		Check( differ == 0 && notCapped == 0, va( "TAAU weight: native, a converged history blends at the frame's weight: %d of 16 frames differ, %d "
+			"texels below the cap", differ, notCapped ) );
+
+		// natively without it (d3d12Taa::NATIVE_WEIGHT off): the frames of before the weight, to the bit on WARP
+		const auto before = newHistory();
+		uint64 hash = 0xCBF29CE484222325ull;
+		for ( uint32 sequence = 0; sequence < 24; sequence++ ) {
+			rtView_t v = view( 1, sequence, 8 );
+			if ( sequence >= 16 ) {
+				v.prevWorldToClip[0][3] = 6.0f / SIZE;		// the camera moved: the history 3 pixels right, Catmull-Rom
+			}
+			columns( ( sequence < 16 ) ? edge : ramp( SIZE ) );
+			resolve( *before, settings, v, whole );
+			for ( const uint64 texel : read( *before ) ) {
+				for ( int i = 0; i < 8; i++ ) {
+					hash = ( hash ^ ( ( texel >> ( i * 8 ) ) & 0xFF ) ) * 0x100000001B3ull;
+				}
+			}
+		}
+		if ( gpu.device.Features().warp ) {
+			Check( hash == NATIVE_FRAMES_HASH, va( "TAAU weight: native frames hash to %016llx, before the weight %016llx", hash, NATIVE_FRAMES_HASH ) );
+		}
+		printf( "  native frames' hash %016llx\n", hash );
 	}
 
 	// encoded

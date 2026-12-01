@@ -141,7 +141,12 @@ If you have questions concerning this license or the applicable additional terms
 		size, and the rest of the resolve works there: the tonemapped frame fills the output's rectangle, and
 		ResolveHdrScene says so, so shared code does not stretch it. Shared code asks for it where a main view
 		under TAA is drawn smaller than the rectangle it would be stretched to (the resolution scale), with
-		no debug view drawn over it, and draws the view with TextureLodBias of the scale.
+		no debug view drawn over it, and draws the view with TextureLodBias of the scale. The history then
+		keeps its accumulated sample weight: a frame counts as much as its samples cover the pixel, against
+		the weight so far (held to what the current frame's weight implies), so a pixel every frame covers
+		whole blends at that weight and a sample that rarely lands on a thin feature counts in full; a still
+		thin feature that a frame's samples missed keeps its history for a few frames. A native view blends
+		as before.
 		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
 		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
 		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the
