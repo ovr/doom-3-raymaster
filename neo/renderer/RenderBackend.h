@@ -134,6 +134,12 @@ If you have questions concerning this license or the applicable additional terms
 		drew the view with the jitter of rtView_t::jitter (R14), and the resolve blends the scene into
 		its eye's TAA history (R18), found through the G-buffer's motion where rtView_t::gbuffer says
 		it holds the frame, else through the camera; the tonemap reads that blend.
+		TAAU: given an output rectangle larger than the viewport, TAA reconstructs the view at the output's
+		size from its jittered samples (the jitter stays in the viewport's pixels), keeps the history at that
+		size, and the rest of the resolve works there: the tonemapped frame fills the output's rectangle, and
+		ResolveHdrScene says so, so shared code does not stretch it. Shared code asks for it where a main view
+		under TAA is drawn smaller than the rectangle it would be stretched to (the resolution scale), with
+		no debug view drawn over it, and draws the view with TextureLodBias of the scale.
 		BeginTaaResponsive, in the scene after its lights, clears the responsive mask inside the viewport and
 		keeps the scene as it is; until the resolve the draws whose state has GLS_TAA_RESPONSIVE and no stencil
 		test of their own set it where they pass the depth test; elsewhere the bit changes nothing. Where the
@@ -192,7 +198,8 @@ If you have questions concerning this license or the applicable additional terms
 		With rtView_t::store false (a screenshot) the pass reads the history
 		and leaves it as it is: the frame after is the one without the screenshot. TAA's history goes by
 		rtView_t::taaEpoch, by the same rule but for the size before the resolution scale (a new scale
-		keeps it and resamples it) and the same render world; its sequence picks the jitter. NRD finds what it reads
+		keeps it and resamples it; under TAAU it holds the output's size, which the scale does not move)
+		and the same render world; its sequence picks the jitter. NRD finds what it reads
 		through the G-buffer's motion, so it needs the G-buffer of its frame. With rtView_t::held the frame
 		traced nothing: a pass takes what its history holds and counts no frame; without one the shadows'
 		resolve lights the pixel whole and the other passes add nothing. Without a filter
@@ -301,8 +308,9 @@ public:
 	void					EndDrawStream() { drawStream.EndFrame(); }
 	// R13, in a frame, with caps.hdrScene: the main view's settings. Each ends the pass of a pipeline backend.
 	virtual void			BeginHdrScene( const postProcessSettings_t & settings ) {}
-	virtual void			ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-								const hdrExposureStep_t & step ) {}
+	// True when TAA brought the view to output, a larger rectangle than viewport (TAAU); else the frame lies in viewport.
+	virtual bool			ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+								const renderRect_t & output, const hdrExposureStep_t & step ) { return false; }
 	virtual void			EndHdrScene() {}
 	virtual void			SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) {}
 	// R13, in the HDR scene after its lights: what GLS_TAA_RESPONSIVE marks from here to the resolve. Ends the pass.
@@ -358,6 +366,8 @@ public:
 	void					Viewport( int x, int y, int width, int height );
 	// Scissor for the draws and clears that follow.
 	void					Scissor( int x, int y, int width, int height );
+	// Added to the LOD bias of every sampler with mips for the draws that follow (R13, TAAU); 0 after SetDefaultState.
+	void					TextureLodBias( float bias ) { latch.lodBias = bias; }
 	// Clears inside the latched scissor, obeying the latched write masks. A depth clear needs depth writes on.
 	void					Clear( bool color, bool depth, bool stencil, byte stencilValue, float r, float g, float b, float a );
 

@@ -168,6 +168,8 @@ static void RB_PrintHdrExposure( const viewDef_t & viewDef ) {
 }
 
 static void RB_BeginHdrScene( const drawSurfsCommand_t * mainView ) {
+	// the frame's (or eye's) memory may hold a view of an earlier frame at the same address
+	backEnd.upscaledView = nullptr;
 	if ( mainView != nullptr && ( r_hdrDebug.GetInteger() == 1 || r_hdrDebug.GetInteger() == 3 ) ) {
 		RB_PrintHdrExposure( *mainView->viewDef );
 	}

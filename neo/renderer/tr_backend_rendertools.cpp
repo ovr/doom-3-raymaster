@@ -1374,6 +1374,13 @@ void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 	renderLog.CloseMainBlock();
 }
 
+// The tools RB_RenderDebugTools draws over the view at the size it was drawn, which TAAU must not change (r_showLines
+// draws over the window).
+bool RB_DebugToolsDraw() {
+	return r_showLightCount.GetBool() || r_showTris.GetInteger() != 0 || r_showLights.GetInteger() != 0 || tr.testImage != nullptr
+		|| r_showCenterOfProjection.GetBool() || backEnd.numDebugBatches > 0;
+}
+
 /*
 =================
 RB_ShutdownDebugTools

@@ -245,7 +245,7 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 		const d3d12Texture_t * texture = textures.Find( handle );
 		uint32 sampler = 0;
 		if ( texture != nullptr && texture->kind == kind ) {
-			sampler = texture->samplerSlot;
+			sampler = ( latch.lodBias != 0.0f ) ? samplers.Biased( texture->samplerSlot, latch.lodBias ) : texture->samplerSlot;
 			incomplete |= texture->IncompleteCopy();
 			colorFlags |= texture->surface.linear ? static_cast<uint32>( bit ) : 0u;
 		} else {

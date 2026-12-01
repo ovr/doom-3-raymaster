@@ -50,6 +50,7 @@ void idRenderBackend::SetDefaultState() {
 	latch.polyOfsScale = latch.polyOfsBias = 0.0f;
 	latch.depthBoundsMin = latch.depthBoundsMax = 0.0f;
 	latch.viewport = latch.scissor = { 0, 0, renderSystem->GetWidth(), renderSystem->GetHeight() };
+	latch.lodBias = 0.0f;
 }
 
 /*

@@ -6,7 +6,8 @@
 	TAA, the first pass of the HDR resolve (d3d12_Taa.h): a thread per pixel of the output's rectangle blends this
 	frame's jittered samples into the history of the frames before. Rows count up from the bottom as GL's, in every
 	texture: the motion and the reprojection need no flip. The input and the output rectangles may differ in size;
-	the history keeps the output's of the frame before.
+	the history keeps the output's of the frame before. Under TAAU the output is the larger: the filter's distances
+	count its pixels, and this frame's share follows how near its samples fell to the pixel.
 */
 
 #include "../include/gbuffer.hlsli"
@@ -44,6 +45,7 @@ static const uint TAA_VISUALIZE = 8u;
 static const uint TAA_RESPONSIVE = 16u;				// the stencil holds the responsive mask (d3d12_StateMap.h)
 static const uint TAA_VISUALIZE_RESPONSIVE = 32u;	// the visualization shows that mask
 static const uint TAA_RESPONSIVE_BASE = 64u;
+static const uint TAA_UPSCALE = 128u;				// the output is larger than the input (TAAU)
 static const uint RESPONSIVE_BIT = 0x01u;			// D3D12_TAA_RESPONSIVE_STENCIL
 // The box's half width in deviations where the mask is set: what a translucent drew moves on its own, unlike the
 // motion found for its pixel, so less of the history passes.
@@ -139,10 +141,13 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	const int2 first = int2( inputRect.xy );
 	const int2 last = first + int2( inputRect.zw ) - 1;
 	const int2 center = clamp( int2( floor( position ) ), first, last );
+	const bool upscale = ( flags & TAA_UPSCALE ) != 0;
+	const float2 outputPerInput = outputRect.zw / inputRect.zw;
 
 	Texture2D<float> depthMap = ResourceDescriptorHeap[depthSrv];
 	float3 filtered = 0.0;
 	float weights = 0.0;
+	float coverage = 0.0;		// the filter's sum over the samples, without the luma weights
 	float3 m1 = 0.0;
 	float3 m2 = 0.0;
 	float3 low = HALF_MAX;
@@ -159,9 +164,12 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 			const float4 c = SceneAt( tap );
 			alpha = ( x == 0 && y == 0 ) ? c.a : alpha;
 			centerColor = ( x == 0 && y == 0 ) ? c.rgb : centerColor;
-			// Blackman-Harris, its Gaussian fit, at the sample's distance from the output pixel's centre
-			const float2 d = ( float2( tap ) + 0.5 - jitter - position ) * filterScale;
-			const float w = exp( -2.29 * dot( d, d ) ) * HdrWeight( c.rgb );
+			// Blackman-Harris, its Gaussian fit, at the sample's distance from the output pixel's centre in output pixels
+			const float2 offset = float2( tap ) + 0.5 - jitter - position;
+			const float2 d = ( upscale ? offset * outputPerInput : offset ) * filterScale;
+			const float bh = exp( -2.29 * dot( d, d ) );
+			const float w = bh * HdrWeight( c.rgb );
+			coverage += bh;
 			filtered += c.rgb * w;
 			weights += w;
 			const float3 ycocg = RgbToYCoCg( c.rgb );
@@ -196,9 +204,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	}
 	const float3 mean = m1 / 9.0;
 	const float3 sigma = sqrt( max( m2 / 9.0 - mean * mean, 0.0 ) ) * ( responsive > 0.0 ? lerp( 1.0, RESPONSIVE_SIGMA, responsive ) : 1.0 );
-	// the box holds this frame's own value: a thin line is not clipped toward its dark neighbours
-	const float3 boxLow = min( max( low, mean - sigma ), currentYCoCg );
-	const float3 boxHigh = max( min( high, mean + sigma ), currentYCoCg );
+	const float3 sigmaLow = max( low, mean - sigma );
+	const float3 sigmaHigh = min( high, mean + sigma );
 
 	// where the output pixel was: by the G-buffer's motion at the nearest depth, else by the camera
 	const float2 ndc = ( position - inputRect.xy ) / inputRect.zw * 2.0 - 1.0;
@@ -228,7 +235,7 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	bool clipped = false;
 	float3 history = 0.0;
 	if ( valid ) {
-		const bool still = all( prevNdc == ndc ) && all( historyRect == outputRect ) && all( inputRect == outputRect );
+		const bool still = all( prevNdc == ndc ) && all( historyRect == outputRect );
 		if ( still ) {
 			Texture2D<float4> historyMap = ResourceDescriptorHeap[historySrv];
 			history = historyMap.Load( int3( pixel, 0 ) ).rgb;
@@ -237,6 +244,12 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		}
 		history = Finite( float4( history * historyScale, 0.0 ) ).rgb;
 		const float3 historyYCoCg = RgbToYCoCg( history );
+		// the box holds this frame's own value: a thin line is not clipped toward its dark neighbours. Under TAAU a still
+		// pixel's is the 3x3's min and max as far as the mask does not hold: the drawn pixels' sigma is narrower than the
+		// detail of the output's size, and clipped it every frame (stepped diagonals, rods broken into dots)
+		const bool wide = upscale && still;
+		const float3 boxLow = min( wide ? lerp( low, sigmaLow, responsive ) : sigmaLow, currentYCoCg );
+		const float3 boxHigh = max( wide ? lerp( high, sigmaHigh, responsive ) : sigmaHigh, currentYCoCg );
 		const float3 inside = ClipToBox( historyYCoCg, boxLow, boxHigh );
 		clipped = any( inside != historyYCoCg );
 		history = clipped ? YCoCgToRgb( inside ) : history;
@@ -244,7 +257,14 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 
 	float3 result = current;
 	if ( valid ) {
-		const float weight = responsive > 0.0 ? lerp( currentWeight, max( currentWeight, responsiveWeight ), responsive ) : currentWeight;
+		float weight = responsive > 0.0 ? lerp( currentWeight, max( currentWeight, responsiveWeight ), responsive ) : currentWeight;
+		if ( upscale ) {
+			// by the coverage over its mean for samples of random place, so the history converges to the filtered image;
+			// where that mean is below a sample's at the centre (1), by the coverage alone: no frame counts more than
+			// without the upscale, so an edge flickers no more
+			const float meanCoverage = 3.14159265 / ( 2.29 * filterScale * filterScale * outputPerInput.x * outputPerInput.y );
+			weight *= coverage / max( meanCoverage, 1.0 );
+		}
 		const float wc = weight * HdrWeight( current );
 		const float wh = ( 1.0 - weight ) * HdrWeight( history );
 		result = ( current * wc + history * wh ) / ( wc + wh );

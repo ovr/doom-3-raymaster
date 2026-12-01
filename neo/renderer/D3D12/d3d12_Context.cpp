@@ -435,10 +435,10 @@ void idD3D12Context::BeginTaaResponsive( const renderRect_t & viewport ) {
 	recorder.Invalidate();
 }
 
-void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-	const hdrExposureStep_t & step ) {
+bool idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+	const renderRect_t & output, const hdrExposureStep_t & step ) {
 	if ( !hdrScene ) {
-		return;
+		return false;
 	}
 	const bool taa = settings.Taa() && hdr.TaaReady();
 	const bool responsive = recorder.TaaResponsive();
@@ -451,12 +451,15 @@ void idD3D12Context::ResolveHdrScene( const postProcessSettings_t & settings, co
 	}
 	EndHdrScene();
 	if ( device.IsLost() ) {
-		return;
+		return false;
 	}
-	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded, responsive, responsiveBase };
-	hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	const bool upscale = taa && ( output.width != viewport.width || output.height != viewport.height );
+	const d3d12TaaInput_t taaInput = { taaHistory, view, encoded, responsive, responsiveBase, upscale ? std::optional( output ) : std::nullopt };
+	const bool resolved = hdr.Resolve( graph, scene, settings, viewport, preExposure, step, taa ? &taaInput : nullptr,
+		( groups.Depth() > 0 ) ? &groups : nullptr );
 	nrd.DrawValidation( graph, scene, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
+	return resolved && upscale;
 }
 
 std::optional<hdrExposure_t> idD3D12Context::LastHdrExposure() const {

@@ -240,6 +240,7 @@ struct renderLatch_t {
 	float				depthBoundsMax = 0.0f;
 	renderRect_t		viewport = {};
 	renderRect_t		scissor = {};
+	float				lodBias = 0.0f;			// added to the bias of every sampler with mips (TAAU, R13)
 	programHandle_t		program = programHandle_t::NONE;
 	textureHandle_t		textures[MAX_TEXTURE_SLOTS][2] = {};	// [slot][textureKind_t]; what a draw samples
 };

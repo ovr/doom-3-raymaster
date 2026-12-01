@@ -71,8 +71,8 @@ public:
 	void							CopyOutputToTexture( textureHandle_t texture, int x, int y, int width, int height ) override;
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height ) override;
 	void							BeginHdrScene( const postProcessSettings_t & settings ) override;
-	void							ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										const hdrExposureStep_t & step ) override;
+	bool							ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										const renderRect_t & output, const hdrExposureStep_t & step ) override;
 	void							EndHdrScene() override;
 	void							SetHdrSceneGamma( bool encoded, const renderRect_t & viewport ) override;
 	void							BeginTaaResponsive( const renderRect_t & viewport ) override;

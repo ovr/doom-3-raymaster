@@ -871,8 +871,11 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 		windowWidth = ( windowWidth * r_screenFraction.GetInteger() ) / 100;
 		windowHeight = ( windowHeight * r_screenFraction.GetInteger() ) / 100;
 	}
+	// what RB_PostProcess stretches the view to, TAAU's output (R13); a cropped view is not stretched
+	const idScreenRect output = tr.renderCrops[tr.currentRenderCrop];
 	tr.CropRenderSize( windowWidth, windowHeight );
 	tr.GetCroppedViewport( &parms->viewport );
+	parms->outputViewport = cropped ? parms->viewport : output;
 
 	// the scissor bounds may be shrunk in subviews even if
 	// the viewport stays the same

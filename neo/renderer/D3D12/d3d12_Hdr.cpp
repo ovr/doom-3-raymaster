@@ -526,16 +526,19 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	return true;
 }
 
-void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
+bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 	const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taaInput,
 	idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
 	ID3D12PipelineState * tonemapPso = Tonemap();
-	const renderRect_t rect = SceneRect( scene, viewport );
+	const renderRect_t inputRect = SceneRect( scene, viewport );
+	// where TAA leaves the view and the rest works: under TAAU the output's rectangle
+	const renderRect_t rect = ( taaInput != nullptr && taaInput->output ) ? SceneRect( scene, *taaInput->output ) : inputRect;
 	if ( !hdrColor.resource || !output.resource || !lut || !combineLut || !exposureHistogram || !exposureAdapt || !eyeReadback
-		|| tonemapPso == nullptr || rect.width == 0 || rect.height == 0 || ( taaInput != nullptr && !taa ) ) {
-		return;
+		|| tonemapPso == nullptr || inputRect.width == 0 || inputRect.height == 0 || rect.width == 0 || rect.height == 0
+		|| ( taaInput != nullptr && !taa ) ) {
+		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
 	const uint32 height = static_cast<uint32>( scene.Height() );
@@ -549,9 +552,9 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const d3d12GraphResource_t histogramBuffer = graph.Import( "Exposure histogram", { histogram.Get(), &histogramState, {}, histogramUav, {},
 		d3d12Exposure::BINS * 4, 1 } );
 	const d3d12GraphResource_t eye = graph.Import( "EyeAdaptation", { eyeAdaptation.Get(), &eyeState, eyeSrv, eyeUav, {}, d3d12Exposure::EYE_BYTES, 1 } );
-	// what the rest reads: the scene, or TAA's blend of it of the same size
-	const d3d12GraphResource_t sceneColor = ( taaInput != nullptr ) ? AddTaa( graph, scene, settings, *taaInput, sceneInput, rect, preExposure, lumaScale )
-		: sceneInput;
+	// what the rest reads: the scene, or TAA's blend of it in rect
+	const d3d12GraphResource_t sceneColor = ( taaInput != nullptr ) ? AddTaa( graph, scene, settings, *taaInput, sceneInput, inputRect, rect, preExposure,
+		lumaScale ) : sceneInput;
 
 	const d3d12LutParms_t parms = D3D12_LutParms( settings );
 	if ( !lutParms || *lutParms != parms ) {
@@ -635,15 +638,17 @@ void idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	graph.Execute( groups );
 	// after Execute: a submit inside it closed the copy's list with an older fence, so this one is late, never early
 	readbacks[slot] = { submitter.PendingFence(), resolves++, preExposure };
+	return true;
 }
 
-// The output has the scene's size and the input's rectangle: the bloom and the rest read it as they read the scene.
+// The output has the scene's size and outputRect, the input's or TAAU's larger one: the bloom and the rest read it as
+// they read the scene.
 d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
-	const d3d12TaaInput_t & input, d3d12GraphResource_t sceneColor, const renderRect_t & rect, float preExposure, float lumaScale ) {
+	const d3d12TaaInput_t & input, d3d12GraphResource_t sceneColor, const renderRect_t & inputRect, const renderRect_t & outputRect, float preExposure,
+	float lumaScale ) {
 	const rtView_t & view = input.view;
 	const uint32 width = static_cast<uint32>( scene.Width() );
 	const uint32 height = static_cast<uint32>( scene.Height() );
-	const renderRect_t outputRect = rect;
 	const idD3D12TaaHistory::use_t use = input.history.Use( view, width, height );
 	const bool store = view.store && use.next != nullptr;
 
@@ -682,7 +687,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 		out[2] = static_cast<float>( r.width );
 		out[3] = static_cast<float>( r.height );
 	};
-	toFloats( rect, base.inputRect );
+	toFloats( inputRect, base.inputRect );
 	toFloats( outputRect, base.outputRect );
 	toFloats( ( use.previous != nullptr ) ? use.previous->rect : outputRect, base.historyRect );
 	if ( input.encoded ) {
@@ -702,7 +707,8 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	base.lumaScale = lumaScale;
 	base.flags = ( previous.IsValid() ? d3d12Taa::HISTORY : 0u ) | ( input.encoded ? d3d12Taa::ENCODED : 0u ) | ( gbuffer ? d3d12Taa::GBUFFER : 0u )
 		| ( visualize ? d3d12Taa::VISUALIZE : 0u ) | ( responsive ? d3d12Taa::RESPONSIVE : 0u )
-		| ( settings.taaVisualize == 2 ? d3d12Taa::VISUALIZE_RESPONSIVE : 0u ) | ( baseUse.IsValid() ? d3d12Taa::RESPONSIVE_BASE : 0u );
+		| ( settings.taaVisualize == 2 ? d3d12Taa::VISUALIZE_RESPONSIVE : 0u ) | ( baseUse.IsValid() ? d3d12Taa::RESPONSIVE_BASE : 0u )
+		| ( ( outputRect.width != inputRect.width || outputRect.height != inputRect.height ) ? d3d12Taa::UPSCALE : 0u );
 
 	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ },
 		{ output, d3d12GraphAccess_t::UAV, 0 } };

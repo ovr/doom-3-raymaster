@@ -3068,10 +3068,28 @@ static gbufferLastView_t & RB_LastMainView( const viewDef_t & viewDef ) {
 	return backEnd.gbufferLast[( viewDef.renderView.viewEyeBuffer == 1 ) ? 1 : 0];
 }
 
+// R13: what the HDR main view resolves into. Drawn smaller than the rectangle RB_PostProcess would stretch it to, TAA
+// brings it there (TAAU); a debug view draws over the resolved frame at the size the view was drawn, so it keeps the
+// viewport and the stretch.
+static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
+	const idScreenRect & v = viewDef.viewport;
+	const idScreenRect & o = viewDef.outputViewport;
+	const renderRect_t viewport = { v.x1, v.y1, v.GetWidth(), v.GetHeight() };
+	const rayTracingSettings_t & rayTracing = viewDef.rayTracing;
+	const bool debug = rayTracing.gbufferDebug != gbufferDebug_t::NONE || rayTracing.rtDebug != rtDebug_t::NONE || rayTracing.reflection.validation
+		|| rayTracing.indirect.validation || RB_DebugToolsDraw();
+	const bool larger = o.GetWidth() >= viewport.width && o.GetHeight() >= viewport.height
+		&& ( o.GetWidth() > viewport.width || o.GetHeight() > viewport.height );
+	if ( !viewDef.postProcess.Taa() || debug || !larger ) {
+		return viewport;
+	}
+	return { o.x1, o.y1, o.GetWidth(), o.GetHeight() };
+}
+
 // The HDR main view's place in its eye's history (R14, R18): it follows the frame before when that drew the same
 // view at the same size and no later time, with no cut between; else a new epoch starts, and nothing of before is read.
 // TAA's history follows by the size before the resolution scale, of the same world; its sequence picks the jitter,
-// which the view's clip matrices have until RB_EndMainViewHistory.
+// which the view's clip matrices have until RB_EndMainViewHistory; so long its textures have TAAU's LOD bias.
 static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	const gbufferLastView_t & last = RB_LastMainView( viewDef );
 	const idScreenRect & v = viewDef.viewport;
@@ -3086,13 +3104,19 @@ static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 	backEnd.taaSequence = backEnd.taaFollows ? last.taaSequence + 1 : 0;
 
 	backEnd.viewJitter = viewDef.postProcess.Taa();
-	const std::array<float, 2> jitter = backEnd.viewJitter ? R_TaaJitter( backEnd.taaSequence, viewDef.postProcess.taaSamples ) : std::array<float, 2>{};
+	backEnd.taaOutput = RB_TaaOutput( viewDef );
+	const renderRect_t & output = backEnd.taaOutput;
+	const bool upscale = output.width != v.GetWidth() || output.height != v.GetHeight();
+	const uint32 samples = upscale ? R_TaaUpscaleSamples( viewDef.postProcess.taaSamples, v.GetWidth(), v.GetHeight(), output.width, output.height )
+		: viewDef.postProcess.taaSamples;
+	const std::array<float, 2> jitter = backEnd.viewJitter ? R_TaaJitter( backEnd.taaSequence, samples ) : std::array<float, 2>{};
 	const std::array<float, 2> clip = R_TaaJitterClip( jitter, v.GetWidth(), v.GetHeight() );
 	for ( int i = 0; i < 2; i++ ) {
 		backEnd.jitter[i] = jitter[i];
 		backEnd.jitterClip[i] = clip[i];
 	}
 	backEnd.currentSpace = nullptr;
+	renderBackend->TextureLodBias( upscale ? R_TaaLodBias( v.GetWidth(), v.GetHeight(), output.width, output.height ) : 0.0f );
 }
 
 // A screenshot draws between two frames of the history: it reads it as the next frame will, and leaves the camera
@@ -3100,6 +3124,7 @@ static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 static void RB_EndMainViewHistory( const viewDef_t & viewDef ) {
 	backEnd.viewJitter = false;
 	backEnd.currentSpace = nullptr;
+	renderBackend->TextureLodBias( 0.0f );
 	gbufferLastView_t & last = RB_LastMainView( viewDef );
 	if ( tr.takingScreenshot && ( backEnd.viewFollows || backEnd.taaFollows ) ) {
 		last.frame = viewDef.rayTracing.frameCount;
@@ -3242,21 +3267,24 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 
 	if ( hdrMainView ) {
 		const idScreenRect & v = backEnd.viewDef->viewport;
+		const renderRect_t viewport = { v.x1, v.y1, v.GetWidth(), v.GetHeight() };
 		renderLog.OpenMainBlock( MRB_HDR );
-		renderBackend->ResolveHdrScene( backEnd.viewDef->postProcess, RB_RayTracingView( *backEnd.viewDef ), { v.x1, v.y1, v.GetWidth(), v.GetHeight() },
-			RB_HdrExposureStep( *backEnd.viewDef, stereoEye ) );
+		if ( renderBackend->ResolveHdrScene( backEnd.viewDef->postProcess, RB_RayTracingView( *backEnd.viewDef ), viewport,
+				history ? backEnd.taaOutput : viewport, RB_HdrExposureStep( *backEnd.viewDef, stereoEye ) ) ) {
+			backEnd.upscaledView = backEnd.viewDef;
+		}
 		renderLog.CloseMainBlock();
 		backEnd.hdrPhase = false;
 		backEnd.hdrGamma = false;
 		if ( backEnd.gbufferView ) {
-			renderBackend->DrawGBufferDebug( backEnd.viewDef->rayTracing.gbufferDebug, { v.x1, v.y1, v.GetWidth(), v.GetHeight() } );
+			renderBackend->DrawGBufferDebug( backEnd.viewDef->rayTracing.gbufferDebug, viewport );
 		}
 		const rtDebug_t rtDebug = backEnd.viewDef->rayTracing.rtDebug;
 		// drawn before the resolve
 		const bool inScene = ( rtDebug == rtDebug_t::REFLECTION || rtDebug == rtDebug_t::SHADOWS || rtDebug == rtDebug_t::INDIRECT );
 		if ( rtDebug != rtDebug_t::NONE && !inScene && backEnd.viewDef->gpuScene != nullptr ) {
 			renderLog.OpenMainBlock( MRB_RT_DEBUG );
-			renderBackend->DrawRayTracingDebug( rtDebug, RB_RayTracingView( *backEnd.viewDef ), { v.x1, v.y1, v.GetWidth(), v.GetHeight() } );
+			renderBackend->DrawRayTracingDebug( rtDebug, RB_RayTracingView( *backEnd.viewDef ), viewport );
 			renderLog.CloseMainBlock();
 		}
 		RB_RenderDebugTools( (drawSurf_t **)&backEnd.viewDef->drawSurfs[0], backEnd.viewDef->numDrawSurfs );
@@ -3348,7 +3376,9 @@ void RB_PostProcess( const void * data ) {
 
 	// only do the post process step if resolution scaling is enabled. Prevents the unnecessary copying of the framebuffer and
 	// corresponding full screen quad pass.
-	if ( rs_enable.GetInteger() == 0 ) {
+	// TAAU resolved the view at the size this would stretch it to (R13)
+	const postProcessCommand_t * cmd = (const postProcessCommand_t *)data;
+	if ( rs_enable.GetInteger() == 0 || cmd->viewDef == backEnd.upscaledView ) {
 		return;
 	}
 
@@ -3356,7 +3386,6 @@ void RB_PostProcess( const void * data ) {
 	renderLog.OpenBlock( "RB_PostProcess" );
 
 	// resolve the scaled rendering to a temporary texture
-	postProcessCommand_t * cmd = (postProcessCommand_t *)data;
 	const idScreenRect & viewport = cmd->viewDef->viewport;
 	globalImages->currentRenderImage->CopyFramebuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
 

@@ -458,6 +458,9 @@ struct viewDef_t {
 	idScreenRect		viewport;				// in real pixels and proper Y flip
 	int					windowWidth;			// the viewport's size before the resolution scale: TAA's history follows it (R18)
 	int					windowHeight;
+	// the viewport before the resolution scale and r_screenFraction, which RB_PostProcess stretches the view to: TAAU's
+	// output (R13); zero in a view RenderScene did not make
+	idScreenRect		outputViewport;
 	postProcessSettings_t	postProcess;		// R_DefaultPostProcessSettings; the back end reads the main view's
 	rayTracingSettings_t	rayTracing;			// R_DefaultRayTracingSettings; the same
 	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame
@@ -750,6 +753,8 @@ struct backEndState_t {
 	bool				taaResponsiveBegun;		// at the first stage that marks it
 	float				jitter[2];				// rtView_t's, 0 without TAA
 	float				jitterClip[2];			// in clip space (R_TaaJitterClip)
+	renderRect_t		taaOutput;				// what the HDR main view resolves into: its viewport, or under TAAU the larger output
+	const viewDef_t *	upscaledView;			// the view TAAU brought to its output this frame (or eye): RB_PostProcess leaves it
 	hdrLastResolve_t	hdrLastResolve;
 	gbufferLastView_t	gbufferLast[2];
 
@@ -1426,6 +1431,7 @@ void RB_AddDebugPolygon( const idVec4 &color, const idWinding &winding, const in
 void RB_ClearDebugPolygons( int time );
 void RB_SnapshotDebugGeometry();
 void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs );
+[[nodiscard]] bool RB_DebugToolsDraw();		// RB_RenderDebugTools draws something over a 3D view this frame
 void RB_ShutdownDebugTools();
 
 // front end, game thread, outside jobs: lines and text drawn in the frame being built

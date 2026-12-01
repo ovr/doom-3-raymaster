@@ -2052,6 +2052,20 @@ void Test_WarpSamplerSlots() {
 		const uint32 reused = heap.Acquire( Packed( 3 ) );
 		Check( reused == slot, va( "after the GPU, another sampler gets it: %u, not %u", reused, slot ) );
 
+		// TAAU's LOD bias: a sampler with mips has a twin with the bias added, held while it is held
+		const uint64 mipped = D3D12_PackSampler( { samplerFilter_t::LINEAR_MIP_LINEAR, samplerAddress_t::REPEAT, 4.0f, 0.5f } );
+		const uint32 base = heap.Acquire( mipped );
+		const int held = heap.Used();
+		const uint32 biased = heap.Biased( base, -1.0f );
+		samplerDesc_t wanted = D3D12_UnpackSampler( mipped );
+		wanted.lodBias = -0.5f;
+		Check( biased != base && heap.Biased( base, -1.0f ) == biased && heap.Used() == held + 1 && heap.Acquire( D3D12_PackSampler( wanted ) ) == biased,
+			"a biased twin is made once, of the bias added" );
+		heap.Release( biased );
+		Check( heap.Biased( reused, -1.0f ) == reused && heap.Biased( base, 0.0f ) == base, "a sampler without mips, or no bias, is its own" );
+		heap.Release( base );
+		Check( heap.Used() == held - 1, "the twin goes with its sampler" );
+
 		int most = 0;
 		for ( int i = 0; i < 3 * static_cast<int>( idD3D12SamplerHeap::SIZE ); i++ ) {
 			heap.Release( heap.Acquire( Packed( 100 + i ) ) );
@@ -11370,12 +11384,12 @@ void Taa( idTestGpu & gpu ) {
 	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
 	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, const rtView_t & view,
 			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt, bool responsive = false,
-			bool responsiveBase = false ) {
+			bool responsiveBase = false, std::optional<renderRect_t> upscaled = std::nullopt ) {
 		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
-		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase };
+		const d3d12TaaInput_t input = { history, view, encoded, responsive, responsiveBase, upscaled };
 		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr );
 	};
 	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
@@ -11598,6 +11612,133 @@ void Taa( idTestGpu & gpu ) {
 		const std::array<int, 3> counts = tints( shown(), { 3, 3, SMALLER - 6, SMALLER - 6 } );
 		Check( counts[1] == 0 && counts[2] == 0, va( "size: a smaller viewport resamples the history, %d rejected and %d clipped", counts[1],
 			counts[2] ) );
+	}
+
+	// TAAU: a view drawn at half the size in both axes, brought to the whole output
+	{
+		const renderRect_t input = { 0, 0, HALF, HALF };
+		const uint32 samples = R_TaaUpscaleSamples( 8, HALF, HALF, SIZE, SIZE );
+		// the input's edge on a pixel boundary: every jittered sample lies on its column's side, as a drawn edge's would
+		const color_t halfEdge = [&]( int column, int ) { return ( column < HALF / 2 ) ? a : b; };
+		const auto upscaled = newHistory();
+		int flatWrong = 0;
+		int outside = 0;
+		float moved = 0.0f;
+		float error = 0.0f;		// of the edge's four columns from the step, in steps: the mean over the rows, summed
+		std::vector<uint64> before;
+		for ( uint32 sequence = 0; sequence < 3 * samples; sequence++ ) {
+			columns( halfEdge );
+			resolve( *upscaled, settings, view( 1, sequence, samples ), input, 1.0f, std::nullopt, false, false, whole );
+			const std::vector<uint64> texels = read( *upscaled );
+			if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "TAAU: the history is read" ) ) {
+				return;
+			}
+			error = 0.0f;
+			for ( int row = 0; row < SIZE; row++ ) {
+				for ( int column = 0; column < SIZE; column++ ) {
+					const idVec4 c = at( texels, column, row );
+					const idVec3 step = ( column < HALF ) ? a : b;
+					if ( column < HALF - 2 || column >= HALF + 2 ) {
+						flatWrong += ( c.ToVec3() != step || c.w != 1.0f ) ? 1 : 0;
+						continue;
+					}
+					for ( int i = 0; i < 3; i++ ) {
+						outside += ( c[i] < Min( a[i], b[i] ) || c[i] > Max( a[i], b[i] ) ) ? 1 : 0;
+						error += idMath::Fabs( c[i] - step[i] ) / idMath::Fabs( a[i] - b[i] ) / ( 3.0f * SIZE );
+						if ( sequence >= 2 * samples ) {
+							moved = Max( moved, idMath::Fabs( c[i] - at( before, column, row )[i] ) / idMath::Fabs( a[i] - b[i] ) );
+						}
+					}
+				}
+			}
+			before = texels;
+		}
+		const idD3D12TaaHistory::surface_t * latest = upscaled->Latest( 0 );
+		Check( samples == 32 && latest != nullptr && latest->rect == whole, "TAAU: a cycle of 32, the history holds the output's rectangle" );
+		Check( flatWrong == 0, va( "TAAU: %d texels of a flat colour are not it to the bit", flatWrong ) );
+		Check( outside == 0, va( "TAAU: %d channels of the edge lie outside its sides", outside ) );
+		Check( moved < 0.05f, va( "TAAU: the edge moves by %g of its step a frame after two cycles", moved ) );
+		// the same frames resolved at the half size and stretched as RB_PostProcess does, bilinear
+		const auto halfSize = newHistory();
+		for ( uint32 sequence = 0; sequence < 3 * samples; sequence++ ) {
+			columns( halfEdge );
+			resolve( *halfSize, settings, view( 1, sequence, 8 ), input );
+		}
+		const std::vector<uint64> smallTexels = read( *halfSize );
+		float stretched = smallTexels.empty() ? 1.0f : 0.0f;
+		for ( int row = 0; row < SIZE && !smallTexels.empty(); row++ ) {
+			for ( int column = HALF - 2; column < HALF + 2; column++ ) {
+				const float x = ( static_cast<float>( column ) + 0.5f ) * 0.5f - 0.5f;
+				const int x0 = static_cast<int>( idMath::Floor( x ) );
+				const float t = x - static_cast<float>( x0 );
+				const idVec4 c = at( smallTexels, x0, row / 2 ) * ( 1.0f - t ) + at( smallTexels, Min( x0 + 1, HALF - 1 ), row / 2 ) * t;
+				const idVec3 step = ( column < HALF ) ? a : b;
+				for ( int i = 0; i < 3; i++ ) {
+					stretched += idMath::Fabs( c[i] - step[i] ) / idMath::Fabs( a[i] - b[i] ) / ( 3.0f * SIZE );
+				}
+			}
+		}
+		Check( error < 0.5f * stretched, va( "TAAU: the edge is %g steps off, a stretch of the half size's TAA %g", error, stretched ) );
+		printf( "  TAAU edge: %g steps off the step (a stretch %g), moves %g\n", error, stretched, moved );
+
+		// the output's rectangle: the input in the scene's upper half, nothing of the rows below it shown
+		const color_t green = []( int, int ) { return idVec3( 0.0f, 1.0f, 0.0f ); };
+		const auto offset = newHistory();
+		int grey = 0;
+		int wrong = 0;
+		for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+			fill( 1, HALF, [&]( int column, int row ) { return ( row < HALF ) ? green( column, row ) : halfEdge( column, row ); }, 0.5f );
+			resolve( *offset, settings, view( 1, sequence, samples ), { 0, HALF, HALF, HALF }, 1.0f, std::nullopt, false, false, whole );
+		}
+		const std::vector<uint32> texels = shown();
+		const uint32 left = texels.empty() ? 0 : texels[0];
+		const uint32 right = texels.empty() ? 0 : texels[SIZE - 1];
+		for ( int row = 0; row < SIZE && !texels.empty(); row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column] & 0xFFFFFFu;
+				grey += ( texel == 0x808080u || texel == 0x7F7F7Fu ) ? 1 : 0;
+				if ( column < HALF - 2 || column >= HALF + 2 ) {
+					wrong += ( texel != ( ( ( column < HALF ) ? left : right ) & 0xFFFFFFu ) ) ? 1 : 0;
+				}
+			}
+		}
+		const idD3D12TaaHistory::surface_t * offsetLatest = offset->Latest( 0 );
+		Check( !texels.empty() && grey == 0 && left != right, va( "TAAU: the tonemap fills the output, %d texels left grey", grey ) );
+		Check( wrong == 0, va( "TAAU: %d texels of the flat sides are not theirs: the input's rectangle is read", wrong ) );
+		Check( offsetLatest != nullptr && offsetLatest->rect == whole, "TAAU: an offset input, the output's rectangle in the history" );
+
+		// at scale 1 the output is the viewport: the frames of before, to the bit
+		const auto plain = newHistory();
+		const auto same = newHistory();
+		int differ = 0;
+		for ( uint32 sequence = 0; sequence < 4; sequence++ ) {
+			columns( edge );
+			resolve( *plain, settings, view( 1, sequence, 8 ), whole );
+			const std::vector<uint32> plainShown = shown();
+			columns( edge );
+			resolve( *same, settings, view( 1, sequence, 8 ), whole, 1.0f, std::nullopt, false, false, whole );
+			differ += ( read( *plain ) != read( *same ) || plainShown != shown() || plainShown.empty() ) ? 1 : 0;
+		}
+		Check( differ == 0, va( "TAAU: an output of the viewport's size changes %d of 4 frames", differ ) );
+
+		// a scale that moves keeps the history: TAAU, then the whole size, then TAAU again
+		const auto moving = newHistory();
+		uint32 sequence = 0;
+		for ( ; sequence < 8; sequence++ ) {
+			columns( ramp( HALF ) );
+			resolve( *moving, settings, view( 1, sequence, samples ), input, 1.0f, std::nullopt, false, false, whole );
+		}
+		columns( ramp( SIZE ) );
+		resolve( *moving, visualize, view( 1, sequence++, 8 ), whole );
+		const std::array<int, 3> toWhole = tints( shown(), { 3, 3, SIZE - 6, SIZE - 6 } );
+		const idD3D12TaaHistory::surface_t * wholeLatest = moving->Latest( 0 );
+		const bool wholeRect = wholeLatest != nullptr && wholeLatest->rect == whole;
+		columns( ramp( HALF ) );
+		resolve( *moving, visualize, view( 1, sequence++, samples ), input, 1.0f, std::nullopt, false, false, whole );
+		const std::array<int, 3> toHalf = tints( shown(), { 3, 3, SIZE - 6, SIZE - 6 } );
+		Check( wholeRect && toWhole[1] == 0 && toHalf[1] == 0, va( "TAAU: across a scale change the history is read, %d and %d rejected",
+			toWhole[1], toHalf[1] ) );
+		printf( "  TAAU scale change: %d and %d of %d clipped\n", toWhole[2], toHalf[2], ( SIZE - 6 ) * ( SIZE - 6 ) );
 	}
 
 	// encoded
@@ -11934,6 +12075,12 @@ void Test_TaaJitter() {
 			va( "NRD's cameraJitter of stride %u (%g %g) is the sample's offset in its uv (%g %g)", stride, nrd[0], nrd[1], seen.x / stride,
 			-seen.y / stride ) );
 	}
+	Check( R_TaaUpscaleSamples( 8, 1280, 720, 1280, 720 ) == 8 && R_TaaUpscaleSamples( 8, 640, 360, 1280, 720 ) == 32
+		&& R_TaaUpscaleSamples( 8, 960, 720, 1280, 720 ) == 11 && R_TaaUpscaleSamples( 32, 320, 180, 1280, 720 ) == 64,
+		"TAAU's cycle: the samples times the areas' ratio, rounded up, at most 64" );
+	Check( R_TaaLodBias( 1280, 720, 1280, 720 ) == 0.0f && R_TaaLodBias( 640, 360, 1280, 720 ) == -1.0f && R_TaaLodBias( 960, 720, 1280, 720 ) == -0.25f
+		&& R_TaaLodBias( 320, 180, 1280, 720 ) == -2.0f && R_TaaLodBias( 160, 90, 1280, 720 ) == -2.0f,
+		"TAAU's LOD bias: log2 of the scale in quarter mips, 0 to -2" );
 	constexpr float NONE[2] = { 0.0f, 0.0f };
 	const std::array<float, 2> none = D3D12_NrdCameraJitter( NONE, 2 );
 	Check( none[0] == 0.0f && !std::signbit( none[0] ) && none[1] == 0.0f && !std::signbit( none[1] ), "no jitter is +0 for NRD, as before TAA" );

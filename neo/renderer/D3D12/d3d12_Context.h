@@ -120,9 +120,10 @@ public:
 	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
 	void							BeginHdrScene( const postProcessSettings_t & settings );
-	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps.
-	void							ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										const hdrExposureStep_t & step );
+	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps. True when TAA
+	// brought the view to output, larger than viewport (TAAU).
+	[[nodiscard]] bool				ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+										const renderRect_t & output, const hdrExposureStep_t & step );
 	void							EndHdrScene();
 	// The gamma composite of the view inside viewport: to the scene's sRGB encoding or back.
 	void							SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );

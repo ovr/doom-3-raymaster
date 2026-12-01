@@ -32,7 +32,8 @@
 	                  resolve's first pass blends them into the history of the frames before, this frame's weight at
 	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples;
 	                  up to taaResponsive where the stencil's responsive mask is set (translucents that move or
-	                  animate), as much as they changed the pixel; 0 = no mask
+	                  animate), as much as they changed the pixel; 0 = no mask. A view drawn smaller than its output
+	                  (the resolution scale) is brought to the output's size by the same pass (TAAU, R13)
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
@@ -148,4 +149,23 @@ struct hdrExposure_t {
 // The jitter in GL's clip space of a viewport of width x height: what a clip matrix's rows 0 and 1 add of row 3.
 [[nodiscard]] inline std::array<float, 2> R_TaaJitterClip( const std::array<float, 2> & pixels, int width, int height ) {
 	return { 2.0f * pixels[0] / static_cast<float>( Max( width, 1 ) ), 2.0f * pixels[1] / static_cast<float>( Max( height, 1 ) ) };
+}
+
+// TAAU's jitter cycle for a view drawn at input and shown at output size: samples times the ratio of the areas (rounded
+// up, at most 64), so an output pixel sees as many samples fall near it as without the upscale.
+[[nodiscard]] inline uint32 R_TaaUpscaleSamples( uint32 samples, int inputWidth, int inputHeight, int outputWidth, int outputHeight ) {
+	const uint64 input = static_cast<uint64>( Max( inputWidth, 1 ) ) * static_cast<uint64>( Max( inputHeight, 1 ) );
+	const uint64 output = static_cast<uint64>( Max( outputWidth, 1 ) ) * static_cast<uint64>( Max( outputHeight, 1 ) );
+	return static_cast<uint32>( Min<uint64>( ( Max( samples, 1u ) * output + input - 1 ) / input, 64 ) );
+}
+
+// TAAU's texture LOD bias: log2 of the scale (the axes' geometric mean), so textures keep the output size's detail.
+// In quarter mips from 0 down to -2: every value is a set of sampler slots.
+[[nodiscard]] inline float R_TaaLodBias( int inputWidth, int inputHeight, int outputWidth, int outputHeight ) {
+	const double input = static_cast<double>( Max( inputWidth, 1 ) ) * static_cast<double>( Max( inputHeight, 1 ) );
+	const double output = static_cast<double>( Max( outputWidth, 1 ) ) * static_cast<double>( Max( outputHeight, 1 ) );
+	// math.h's double functions: <cmath> here would give every renderer file float overloads of the C maths, and their
+	// other rounding changes frames
+	const double quarters = ::round( 2.0 * ::log2( input / output ) );
+	return static_cast<float>( Min( Max( quarters, -8.0 ), 0.0 ) ) * 0.25f;
 }

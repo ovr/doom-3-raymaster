@@ -5,7 +5,9 @@
 #pragma once
 
 /*
-	TAA (R13, R18), the first pass of the HDR resolve (internal/taa.hlsl), per pixel of the output's rectangle:
+	TAA (R13, R18), the first pass of the HDR resolve (internal/taa.hlsl), per pixel of the output's rectangle, which
+	under TAAU is larger than the drawn one (the weights below are then in the output's pixels and the frame's share
+	follows how near its samples fell):
 
 	  SceneColor (this frame's jittered samples; the sRGB encoding decoded per tap where it still holds it)
 	    └─ 3 x 3 about the pixel: Blackman-Harris at each sample's distance (its centre less the jitter), the
@@ -84,13 +86,15 @@ private:
 
 // What a resolve's TAA reads besides the scene: the view's jitter, camera and history, the scene's rectangle
 // that still holds the sRGB encoding of the gamma composite (the decode pass is spared), whether the stencil
-// holds the scene's responsive mask, and whether the other HDR surface holds the scene before its marked draws.
+// holds the scene's responsive mask, whether the other HDR surface holds the scene before its marked draws, and
+// TAAU's output rectangle, larger than the viewport (nullopt: the viewport's).
 struct d3d12TaaInput_t {
 	idD3D12TaaHistory &				history;
 	const rtView_t &				view;
 	std::optional<renderRect_t>		encoded;
 	bool							responsive = false;
 	bool							responsiveBase = false;
+	std::optional<renderRect_t>		output;
 };
 
 namespace d3d12Taa {
@@ -101,6 +105,7 @@ constexpr uint32					VISUALIZE = 8u;		// visualizeUav gets r_taaVisualize's view
 constexpr uint32					RESPONSIVE = 16u;	// the stencil's D3D12_TAA_RESPONSIVE_STENCIL bit is the mask
 constexpr uint32					VISUALIZE_RESPONSIVE = 32u;	// the view shows the mask (r_taaVisualize 2)
 constexpr uint32					RESPONSIVE_BASE = 64u;	// baseSrv: the scene before the marked draws
+constexpr uint32					UPSCALE = 128u;		// outputRect is larger than inputRect (TAAU)
 // Rows: GL's clip space of this frame, without the jitter, to the frame before's; the identity to the bit when the
 // camera did not move, so a still pixel reads its history with a Load.
 [[nodiscard]] std::array<float, 16>	Reprojection( const rtView_t & view );
