@@ -5120,7 +5120,7 @@ void RenderGraphExternal( idTestGpu & gpu ) {
 
 #if defined( USE_FSR )
 // AMD's FidelityFX DLLs from the exe's folder: FSR 3.1 for every device, FSR 4 never on WARP (the ML upscaler needs an
-// AMD GPU), and Newest() the highest version number.
+// AMD GPU), Newest() the highest version number, and Pick() Auto that one, FSR 4 without one the same.
 void FsrVersions( idTestGpu & gpu ) {
 	const idD3D12Fsr fsr( gpu.device );
 	printf( "  %s\n", fsr.Status().c_str() );
@@ -5138,6 +5138,11 @@ void FsrVersions( idTestGpu & gpu ) {
 		Check( newest != nullptr && version.number <= newest->number, va( "%s is newer than Newest() %s", version.name.c_str(),
 			newest != nullptr ? newest->name.c_str() : "nullptr" ) );
 	}
+	// by the id, so that Auto and the version it names share a context
+	Check( fsr.Pick( fsrVersion_t::AUTO ) == newest, "Auto picks Newest()" );
+	Check( fsr.Pick( fsrVersion_t::FSR3 ) == fsr3, "FSR 3 picks the newest FSR 3" );
+	const idD3D12Fsr::version_t * fsr4 = fsr.Newest( 4 );
+	Check( fsr.Pick( fsrVersion_t::FSR4 ) == ( fsr4 != nullptr ? fsr4 : newest ), "FSR 4 picks the newest FSR 4, without one Newest()" );
 	CheckNoLayerErrors( gpu );
 }
 

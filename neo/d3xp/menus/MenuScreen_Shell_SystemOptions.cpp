@@ -41,12 +41,18 @@ extern idCVar r_hdrTonemap;
 extern idCVar r_hdrAgxLook;
 extern idCVar r_rayTracing;
 extern idCVar r_antiAliasing;
+extern idCVar r_fsr;
+extern idCVar r_fsrVersion;
 
-// r_antiAliasing's values in its order, r_hdrTonemap's, then r_hdrAgxLook's
+// r_antiAliasing's values in its order, r_fsr's, r_hdrTonemap's, then r_hdrAgxLook's
 constexpr const char * ANTI_ALIASING_LABELS[] = { "Off", "TAA" };
+constexpr const char * FSR_LABELS[] = { "Off", "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance" };
 constexpr const char * TONEMAP_LABELS[] = { "Off", "AgX", "Film" };
 constexpr const char * COLOR_LOOK_LABELS[] = { "Base", "Punchy" };
 constexpr int NUM_ANTI_ALIASING = static_cast<int>( std::size( ANTI_ALIASING_LABELS ) );
+constexpr int NUM_FSR = static_cast<int>( std::size( FSR_LABELS ) );
+// r_fsrVersion: 0 auto, 1 FSR 4, 2 FSR 3.1
+constexpr int FSR_VERSION_FSR4 = 1;
 constexpr int NUM_TONEMAPS = static_cast<int>( std::size( TONEMAP_LABELS ) );
 constexpr int NUM_COLOR_LOOKS = static_cast<int>( std::size( COLOR_LOOK_LABELS ) );
 constexpr int TONEMAP_AGX = 1;
@@ -82,6 +88,17 @@ static windowMode_t GetWindowMode() {
 	return WINDOW_MODE_FULLSCREEN;
 }
 
+// FSR resolves the frames: it takes TAA's place, so the anti-aliasing row reads "FSR" and does not change
+[[nodiscard]] static bool FsrOn() {
+	return renderSystem->HasFsr() && r_fsr.GetInteger() > 0;
+}
+
+// the version the frames get: FSR 4 asked of a GPU without it runs auto
+[[nodiscard]] static int FsrVersionShown() {
+	const int version = idMath::ClampInt( 0, 2, r_fsrVersion.GetInteger() );
+	return ( version == FSR_VERSION_FSR4 && !renderSystem->HasFsr4() ) ? 0 : version;
+}
+
 static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, bool disabled ) {
 	if ( field >= options.GetChildren().Num() ) {
 		return;
@@ -96,8 +113,9 @@ static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, b
 UpdateDisabledControls
 
 Controls that cannot apply are shown dimmed, without arrows: the resolution of a borderless window
-(always the desktop's), anti-aliasing and the tonemap without an HDR scene, the look of a curve other
-than AgX, ray tracing without an HDR scene or on a GPU that cannot trace.
+(always the desktop's), AMD FSR without it, its version with FSR off, anti-aliasing without an HDR
+scene or under FSR, the tonemap without an HDR scene, the look of a curve other than AgX, ray tracing
+without an HDR scene or on a GPU that cannot trace.
 ========================
 */
 static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
@@ -107,7 +125,9 @@ static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
 	using fields_t = idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings;
 	const bool hdr = renderSystem->HasHdrScene();
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RESOLUTION, GetWindowMode() == WINDOW_MODE_BORDERLESS );
-	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, !hdr );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_FSR, !renderSystem->HasFsr() );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_FSR_VERSION, !FsrOn() );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, !hdr || FsrOn() );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_TONEMAP, !hdr );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_COLORLOOK, !hdr || r_hdrTonemap.GetInteger() != TONEMAP_AGX );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RAYTRACING, !renderSystem->HasRayTracing() );
@@ -176,6 +196,22 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler * data ) {
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VSYNC );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VSYNC );
+	options->AddChild( control );
+
+	control = new (TAG_SWF) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "AMD FSR" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR );
+	options->AddChild( control );
+
+	control = new (TAG_SWF) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "FSR Version" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR_VERSION );
+	control->SetupEvents( CHOICE_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR_VERSION );
 	options->AddChild( control );
 
 	control = new (TAG_SWF) idMenuWidget_ControlButton();
@@ -387,13 +423,23 @@ bool idMenuScreen_Shell_SystemOptions::HandleAction( idWidgetAction & action, co
 				}
 				return true;
 			}
-			if ( widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP ) {
-				// only the two rows: a whole list update while an arrow is held loses the release that stops the repeat
-				systemData.AdjustField( idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP, parms[0].ToInteger() );
+			if ( widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP
+					|| widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR ) {
+				// only the rows it changes: a whole list update while an arrow is held loses the release that stops the repeat
+				const int field = widget->GetDataSourceFieldIndex();
+				systemData.AdjustField( field, parms[0].ToInteger() );
 				UpdateDisabledControls( options );
 				widget->Update();
-				if ( options != nullptr && idMenuDataSource_SystemSettings::SYSTEM_FIELD_COLORLOOK < options->GetChildren().Num() ) {
-					options->GetChildByIndex( idMenuDataSource_SystemSettings::SYSTEM_FIELD_COLORLOOK ).Update();
+				const auto updateRow = [this]( int row ) {
+					if ( options != nullptr && row < options->GetChildren().Num() ) {
+						options->GetChildByIndex( row ).Update();
+					}
+				};
+				if ( field == idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP ) {
+					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_COLORLOOK );
+				} else {
+					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR_VERSION );
+					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
 				}
 				return true;
 			}
@@ -488,6 +534,8 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalColorLook = r_hdrAgxLook.GetInteger();
 	originalRayTracing = r_rayTracing.GetBool();
 	originalAntiAliasing = r_antiAliasing.GetInteger();
+	originalFsr = r_fsr.GetInteger();
+	originalFsrVersion = r_fsrVersion.GetInteger();
 	originalVolume = s_volume_dB.GetFloat();
 	originalFullscreen = r_fullscreen.GetInteger();
 	originalBorderless = r_borderless.GetBool();
@@ -604,9 +652,26 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			r_swapInterval.SetInteger( AdjustOption( r_swapInterval.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
+		case SYSTEM_FIELD_FSR: {
+			// takes effect at the next frame, drawn at the preset's size; the first one under FSR makes its context
+			if ( renderSystem->HasFsr() ) {
+				r_fsr.SetInteger( NextChoice( r_fsr.GetInteger(), NUM_FSR, adjustAmount ) );
+			}
+			break;
+		}
+		case SYSTEM_FIELD_FSR_VERSION: {
+			// FSR 4 only where the GPU runs it
+			if ( FsrOn() ) {
+				static constexpr int all[] = { 0, 1, 2 };
+				static constexpr int withoutFsr4[] = { 0, 2 };
+				const bool fsr4 = renderSystem->HasFsr4();
+				r_fsrVersion.SetInteger( AdjustOption( FsrVersionShown(), fsr4 ? all : withoutFsr4, fsr4 ? 3 : 2, adjustAmount ) );
+			}
+			break;
+		}
 		case SYSTEM_FIELD_ANTIALIASING: {
 			// takes effect at the next frame: the history starts with it
-			if ( renderSystem->HasHdrScene() ) {
+			if ( renderSystem->HasHdrScene() && !FsrOn() ) {
 				r_antiAliasing.SetInteger( NextChoice( r_antiAliasing.GetInteger(), NUM_ANTI_ALIASING, adjustAmount ) );
 			}
 			break;
@@ -710,8 +775,21 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			} else {
 				return "#str_swf_disabled";
 			}
+		case SYSTEM_FIELD_FSR:
+			return renderSystem->HasFsr() ? FSR_LABELS[idMath::ClampInt( 0, NUM_FSR - 1, r_fsr.GetInteger() )] : "Not available";
+		case SYSTEM_FIELD_FSR_VERSION: {
+			const int version = FsrVersionShown();
+			if ( version == 0 ) {
+				const char * name = renderSystem->FsrAutoVersion();
+				return ( name[0] != '\0' ) ? va( "Auto (%s)", name ) : "Auto";
+			}
+			return ( version == FSR_VERSION_FSR4 ) ? "FSR 4" : "FSR 3";
+		}
 		case SYSTEM_FIELD_ANTIALIASING:
-			// what the frames get: without an HDR scene none
+			// what the frames get: without an HDR scene none, under FSR FSR's
+			if ( FsrOn() ) {
+				return "FSR";
+			}
 			return renderSystem->HasHdrScene() ? ANTI_ALIASING_LABELS[idMath::ClampInt( 0, NUM_ANTI_ALIASING - 1, r_antiAliasing.GetInteger() )] : "Off";
 		case SYSTEM_FIELD_MOTIONBLUR:
 			if ( r_motionBlur.GetInteger() == 0 ) {
@@ -767,6 +845,9 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 	if ( originalAntiAliasing != r_antiAliasing.GetInteger() ) {
+		return true;
+	}
+	if ( originalFsr != r_fsr.GetInteger() || originalFsrVersion != r_fsrVersion.GetInteger() ) {
 		return true;
 	}
 	if ( originalVolume != s_volume_dB.GetFloat() ) {

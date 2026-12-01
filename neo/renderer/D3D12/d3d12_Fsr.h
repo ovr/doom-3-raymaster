@@ -60,7 +60,8 @@ public:
 	[[nodiscard]] std::span<const version_t>	Versions() const { return versions; }
 	// The newest version of a major one (4 the ML upscaler), 0 of all: what the loader takes without an override.
 	[[nodiscard]] const version_t *	Newest( int major = 0 ) const;
-	// r_fsrVersion's: FSR4 or FSR3 the newest of that major, nullptr for AUTO or when there is none (the newest of all).
+	// r_fsrVersion's: FSR4 or FSR3 the newest of that major, AUTO (or a major there is none of) the newest of all, by
+	// its id: Auto and the version it names share a context, so a switch between them keeps the history.
 	[[nodiscard]] const version_t *	Pick( fsrVersion_t version ) const;
 	// "FSR 4.1.2, FSR 3.1.6, FSR 2.3.4" or why there is no FSR, for the log.
 	[[nodiscard]] const idStr &		Status() const { return status; }

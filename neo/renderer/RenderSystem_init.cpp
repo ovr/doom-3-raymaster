@@ -1883,6 +1883,19 @@ bool idRenderSystemLocal::HasRayTracing() const {
 	return HasHdrScene() && renderBackend->Caps().rayTracing;
 }
 
+bool idRenderSystemLocal::HasFsr() const {
+	return HasHdrScene() && renderBackend->Caps().fsr;
+}
+
+bool idRenderSystemLocal::HasFsr4() const {
+	return HasFsr() && renderBackend->Caps().fsr4;
+}
+
+const char * idRenderSystemLocal::FsrAutoVersion() const {
+	const char * name = HasFsr() ? renderBackend->Caps().fsrAuto : nullptr;
+	return ( name != nullptr ) ? name : "";
+}
+
 /*
 ========================
 idRenderSystemLocal::IsBackendRunning

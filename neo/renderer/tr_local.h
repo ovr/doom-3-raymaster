@@ -794,6 +794,9 @@ public:
 	bool					IsBackendRunning() const override;
 	bool					HasHdrScene() const override;
 	bool					HasRayTracing() const override;
+	bool					HasFsr() const override;
+	bool					HasFsr4() const override;
+	const char *			FsrAutoVersion() const override;
 	virtual bool			IsFullScreen() const;
 	virtual stereo3DMode_t	GetStereo3DMode() const;
 	virtual bool			IsStereoScopicRenderingSupported() const;

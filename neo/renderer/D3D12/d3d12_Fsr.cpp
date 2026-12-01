@@ -420,9 +420,7 @@ const idD3D12Fsr::version_t * idD3D12Fsr::Newest( int major ) const {
 }
 
 const idD3D12Fsr::version_t * idD3D12Fsr::Pick( fsrVersion_t version ) const {
-	switch ( version ) {
-		case fsrVersion_t::FSR4:	return Newest( 4 );
-		case fsrVersion_t::FSR3:	return Newest( 3 );
-		default:					return nullptr;
-	}
+	const int major = ( version == fsrVersion_t::FSR4 ) ? 4 : ( version == fsrVersion_t::FSR3 ) ? 3 : 0;
+	const version_t * picked = Newest( major );
+	return ( picked != nullptr ) ? picked : Newest();
 }

@@ -159,6 +159,9 @@ public:
 	virtual bool			IsBackendRunning() const = 0;
 	[[nodiscard]] virtual bool			HasHdrScene() const = 0;	// the backend has one and r_hdr is on: the tonemap settings apply
 	[[nodiscard]] virtual bool			HasRayTracing() const = 0;	// an HDR scene on a GPU that traces: r_rayTracing applies
+	[[nodiscard]] virtual bool			HasFsr() const = 0;			// an HDR scene and AMD FSR for the GPU: r_fsr applies
+	[[nodiscard]] virtual bool			HasFsr4() const = 0;		// with HasFsr: FSR 4 runs on the GPU
+	[[nodiscard]] virtual const char *	FsrAutoVersion() const = 0;	// with HasFsr: the version r_fsrVersion 0 runs, "FSR 4.1.2"; else ""
 
 	virtual bool			IsFullScreen() const = 0;
 	virtual int				GetWidth() const = 0;
