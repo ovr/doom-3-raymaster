@@ -7,7 +7,8 @@
 /*
 	The resolve of the HDR scene (R13) into the output, on the render graph:
 
-	  SceneColor (RGBA16F, radiance x preExposure; with TAA (d3d12_Taa.h) its blend into the history) ───────────┐
+	  SceneColor (RGBA16F, radiance x preExposure; with TAA (d3d12_Taa.h) its blend into the history; with
+	  taaSharpness above 0 [TAA sharpen, compute: a cross of 5 taps] of that into a transient) ──────────────────┐
 	    ├─[Exposure histogram, compute: 64 bins of EV100, a value per 2 x 2]                                     │
 	    │   └─[Eye adaptation, one thread]─→ EyeAdaptation ─[copy]─→ readback: the next frame's preExposure      │
 	    ├─[Bloom downsample: 13 taps, Karis on the first]─→ chain (RGBA16F, mips 1/2 .. 1/64 of the viewport)    │
@@ -76,6 +77,27 @@ constexpr DXGI_FORMAT				FORMAT = DXGI_FORMAT_R32G32_FLOAT;	// ( sum of log2 lum
 [[nodiscard]] bool					Active( const postProcessSettings_t & settings );
 }
 
+// The sharpen after TAA (internal/sharpen.hlsl): per pixel of TAA's output rectangle a lobe of its four neighbours,
+// held inside their and its own min and max, times taaSharpness: 1 the strongest lobe, -0.1875 (out = 4 c - 0.75 of
+// their sum), 0.5 half of it. The history stays unsharpened: the pass writes a transient the rest reads.
+namespace d3d12Sharpen {
+// Under TAA with taaSharpness above 0, and not while r_taaVisualize shows TAA's own view.
+[[nodiscard]] bool					Active( const postProcessSettings_t & settings );
+// The pass from input into output inside rect, both of the same size.
+void								AddPass( idD3D12RenderGraph & graph, const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t input,
+										d3d12GraphResource_t output, const renderRect_t & rect, float sharpness );
+}
+
+// b0 of internal/sharpen.hlsl.
+struct d3d12SharpenParms_t {
+	int32							rect[4];		// x, y, width, height
+	float							strength;		// the lobe's scale, 0 .. 1
+	uint32							inputSrv;
+	uint32							outputUav;
+	uint32							unused;
+};
+static_assert( sizeof( d3d12SharpenParms_t ) == 32 );
+
 namespace d3d12Exposure {
 constexpr uint32					BINS = 64;					// include/exposure.hlsli
 constexpr uint32					HISTOGRAM_OFFSET = 16;		// of the counts in EyeAdaptation
@@ -115,8 +137,8 @@ public:
 	// After the internal passes: the compute pipelines, the LUT and its sampler, the eye adaptation's buffers.
 	void							CreateDefaults();
 	// The HDR scene inside viewport, drawn with preExposure, into the output, which must both exist; the eye
-	// adaptation moves by step. taa: its pass first, which needs TaaReady; nullptr none. With taa's output (TAAU) the
-	// rest works in that rectangle. Executes the graph; false when nothing was resolved.
+	// adaptation moves by step. taa: its pass first, which needs TaaReady, then the sharpen; nullptr none. With taa's
+	// output (TAAU) the rest works in that rectangle. Executes the graph; false when nothing was resolved.
 	bool							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taa,
 										idD3D12DebugGroups * groups );
@@ -165,6 +187,7 @@ private:
 	d3d12ComputePipeline_t			localExposureGrid;
 	d3d12ComputePipeline_t			localExposureBlur;
 	d3d12ComputePipeline_t			taa;
+	d3d12ComputePipeline_t			sharpen;
 	idComPtr<ID3D12PipelineState>	tonemap;
 	idComPtr<ID3D12PipelineState>	encode;
 	idComPtr<ID3D12Resource>		lut;

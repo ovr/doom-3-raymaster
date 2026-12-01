@@ -117,13 +117,6 @@ float3 HistoryCatmullRom( float2 position ) {
 	return sum;
 }
 
-// The nearest RGBA16F value of v, 0 .. HALF_MAX (ties to even): a typed store and f32tof16 may truncate (AMD's),
-// and a still flat colour must hold to the bit. fp16's subnormals keep more bits than they can store.
-float3 HalfNearest( float3 v ) {
-	const uint3 bits = asuint( clamp( v, 0.0, HALF_MAX ) );
-	return min( asfloat( ( bits + 0x0FFFu + ( ( bits >> 13 ) & 1u ) ) & ~0x1FFFu ), HALF_MAX );
-}
-
 // Per axis, a projection: a step toward the centre scaled by the thinnest axis (a grey scene's chroma, an ulp wide)
 // turned ulp noise there into whole levels of luma, and a driver's flake grew over the screen.
 float3 ClipToBox( float3 h, float3 low, float3 high ) {

@@ -33,7 +33,9 @@
 	                  least taaCurrentFrameWeight; Blackman-Harris over taaFilterSize pixels for this frame's samples;
 	                  up to taaResponsive where the stencil's responsive mask is set (translucents that move or
 	                  animate), as much as they changed the pixel; 0 = no mask. A view drawn smaller than its output
-	                  (the resolution scale) is brought to the output's size by the same pass (TAAU, R13)
+	                  (the resolution scale) is brought to the output's size by the same pass (TAAU, R13). Then a
+	                  contrast-adaptive sharpen of taaSharpness (0 none, 1 its strongest lobe) held inside each
+	                  pixel's cross of neighbours; the history stays unsharpened
 */
 
 enum class hdrTonemapper_t : uint8 { CLAMP, AGX, FILMIC, COUNT };
@@ -93,6 +95,7 @@ struct postProcessSettings_t {
 	float							taaCurrentFrameWeight = 0.04f;
 	float							taaFilterSize = 1.0f;		// pixels: 1 the Blackman-Harris of a pixel's width
 	float							taaResponsive = 0.3f;		// this frame's weight inside the responsive mask
+	float							taaSharpness = 0.5f;		// the sharpen after TAA: 0 none, 1 its strongest lobe
 	uint8							taaVisualize = 0;			// 1 where the history is rejected (red) or clipped (blue), 2 the mask (green)
 
 	[[nodiscard]] bool				Taa() const { return hdr && antiAliasing == antiAliasing_t::TAA; }

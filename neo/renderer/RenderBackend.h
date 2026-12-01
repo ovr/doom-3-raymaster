@@ -133,7 +133,9 @@ If you have questions concerning this license or the applicable additional terms
 		read back chose (a frame or more late). With settings.Taa() it anti-aliases first: shared code
 		drew the view with the jitter of rtView_t::jitter (R14), and the resolve blends the scene into
 		its eye's TAA history (R18), found through the G-buffer's motion where rtView_t::gbuffer says
-		it holds the frame, else through the camera; the tonemap reads that blend.
+		it holds the frame, else through the camera; the tonemap reads that blend, sharpened by
+		settings.taaSharpness (0 none) inside each pixel's range of itself and its four neighbours. The
+		history keeps the blend unsharpened.
 		TAAU: given an output rectangle larger than the viewport, TAA reconstructs the view at the output's
 		size from its jittered samples (the jitter stays in the viewport's pixels), keeps the history at that
 		size, and the rest of the resolve works there: the tonemapped frame fills the output's rectangle, and

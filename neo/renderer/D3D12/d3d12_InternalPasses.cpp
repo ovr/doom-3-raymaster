@@ -77,6 +77,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "localExposureGrid", shaderStageType_t::COMPUTE, "internal_localExposureGrid", nullptr },
 	{ "localExposureBlur", shaderStageType_t::COMPUTE, "internal_localExposureBlur", nullptr },
 	{ "taa", shaderStageType_t::COMPUTE, "internal_taa", nullptr },
+	{ "sharpen", shaderStageType_t::COMPUTE, "internal_sharpen", nullptr },
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode", nullptr },
 	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug", nullptr },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },

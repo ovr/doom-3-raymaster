@@ -12028,6 +12028,407 @@ void Taa( idTestGpu & gpu ) {
 }
 
 /*
+	The sharpen after TAA (d3d12Sharpen): its pass alone on 64 x 64 RGBA32F textures, then in the resolve.
+
+	  flat      a flat colour stays to the bit at any sharpness
+	  edge      a soft edge between an HDR colour and a dark one gets steeper, more the higher the sharpness, each
+	            texel inside the min and max of its cross; the flat sides and a hard step stay to the bit (no ring)
+	  finite    NaN, infinities, 1e30 and HALF_MAX among small values: finite texels inside their cross's range
+	  alpha     passes through
+	  rect      only the rectangle is written, and its taps stay inside it
+	  resolve   0 and r_taaVisualize add no pass, above 0 one pass and one transient; under TAAU it fills the
+	            output's rectangle beyond the drawn one, and changes the frame only about the edge
+*/
+void TaaSharpen( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr int HALF = SIZE / 2;
+	constexpr float HALF_MAX = 65504.0f;
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	const d3d12HlslStage_t & stage = fixture.passes.Stage( "internal_sharpen" );
+	const d3d12ComputePipeline_t pipeline = D3D12_CreateComputePipeline( gpu.device, computeRoot, stage.code, stage.reflection, L"test sharpen" );
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = SIZE;
+	desc.Height = SIZE;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	desc.SampleDesc.Count = 1;
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const idComPtr<ID3D12Resource> source = GraphTarget( gpu, desc );
+	const idComPtr<ID3D12Resource> target = GraphTarget( gpu, desc );
+	if ( !Check( computeRoot.Get() && pipeline && source && target, "the compute root signature, the sharpen and its textures" ) ) {
+		return;
+	}
+	d3d12ResourceState_t sourceState;
+	d3d12ResourceState_t targetState;
+	const d3d12Descriptor_t srv = gpu.srvPool.Allocate();
+	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+	srvDesc.Format = desc.Format;
+	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srvDesc.Texture2D.MipLevels = 1;
+	gpu.srvPool.CreateSrv( srv, *source.Get(), srvDesc );
+	const d3d12Descriptor_t uav = gpu.srvPool.Allocate();
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = desc.Format;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	gpu.srvPool.CreateUav( uav, *target.Get(), uavDesc );
+
+	using texels_t = std::vector<idVec4>;
+	const auto upload = [&]( ID3D12Resource & texture, d3d12ResourceState_t & state, const texels_t & texels ) {
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed = {};
+		UINT rows = 0;
+		UINT64 total = 0;
+		gpu.device.Get().GetCopyableFootprints( &desc, 0, 1, 0, &placed, &rows, nullptr, &total );
+		const std::optional<d3d12UploadSpan_t> span = gpu.uploader.Stage( total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT );
+		if ( !Check( span.has_value(), "staging for the sharpen's texels" ) ) {
+			return false;
+		}
+		for ( UINT row = 0; row < rows; row++ ) {
+			memcpy( span->cpu + static_cast<size_t>( row ) * placed.Footprint.RowPitch, &texels[static_cast<size_t>( row ) * SIZE], SIZE * sizeof( idVec4 ) );
+		}
+		gpu.uploader.TextureRegion( texture, state, 0, *span, placed.Footprint, rows );
+		return true;
+	};
+	const idVec4 untouched( -1.0f, -2.0f, -3.0f, -4.0f );
+	// what the pass writes over rect at sharpness into a target that held untouched
+	const auto run = [&]( const texels_t & input, const renderRect_t & rect, float sharpness ) {
+		texels_t result;
+		if ( !upload( *source.Get(), sourceState, input ) || !upload( *target.Get(), targetState, texels_t( SIZE * SIZE, untouched ) ) ) {
+			return result;
+		}
+		fixture.Bind();
+		const d3d12GraphResource_t in = graph.Import( "test sharpen input", { source.Get(), &sourceState, srv, {}, {}, SIZE, SIZE } );
+		const d3d12GraphResource_t out = graph.Import( "test sharpen output", { target.Get(), &targetState, {}, uav, {}, SIZE, SIZE } );
+		d3d12Sharpen::AddPass( graph, pipeline, in, out, rect, sharpness );
+		graph.Execute();
+		result = ReadTexels<idVec4>( gpu, *target.Get(), targetState );
+		fixture.Bind();
+		return result;
+	};
+	// colour's texels, rgb rounded to halves as TAA's output holds them (a huge or non-finite value as it is)
+	const auto field = [&]( const std::function<idVec4( int column, int row )> & color ) {
+		texels_t texels( static_cast<size_t>( SIZE ) * SIZE );
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				idVec4 c = color( column, row );
+				for ( int i = 0; i < 3; i++ ) {
+					int exponent = 0;
+					if ( std::isfinite( c[i] ) && c[i] != 0.0f && idMath::Fabs( c[i] ) <= HALF_MAX ) {
+						std::frexp( c[i], &exponent );
+						const float ulp = std::ldexp( 1.0f, exponent - 11 );
+						c[i] = std::round( c[i] / ulp ) * ulp;
+					}
+				}
+				texels[static_cast<size_t>( row ) * SIZE + column] = c;
+			}
+		}
+		return texels;
+	};
+	const auto at = []( const texels_t & texels, int column, int row ) { return texels[static_cast<size_t>( row ) * SIZE + column]; };
+	// channel's min and max over the cross about a texel, its taps clamped to rect; input made finite and 0 .. HALF_MAX
+	const auto crossRange = [&]( const texels_t & input, const renderRect_t & rect, int column, int row, int channel ) {
+		const auto value = [&]( int x, int y ) {
+			const float v = at( input, idMath::ClampInt( rect.x, rect.x + rect.width - 1, x ), idMath::ClampInt( rect.y, rect.y + rect.height - 1, y ) )[channel];
+			return std::isfinite( v ) ? idMath::ClampFloat( 0.0f, HALF_MAX, v ) : 0.0f;
+		};
+		const std::array<float, 5> taps = { value( column, row ), value( column + 1, row ), value( column - 1, row ), value( column, row + 1 ),
+			value( column, row - 1 ) };
+		return std::pair( *std::min_element( taps.begin(), taps.end() ), *std::max_element( taps.begin(), taps.end() ) );
+	};
+	const renderRect_t whole = { 0, 0, SIZE, SIZE };
+	const std::array<float, 3> sharpnesses = { 0.25f, 0.5f, 1.0f };
+
+	// flat
+	{
+		int wrong = 0;
+		for ( const idVec4 & color : { idVec4( 0.3f, 0.6f, 1.2f, 0.5f ), idVec4( 40000.0f, 0.0f, 2.5f, 1.0f ) } ) {
+			const texels_t flat = field( [&]( int, int ) { return color; } );
+			for ( const float sharpness : sharpnesses ) {
+				wrong += ( run( flat, whole, sharpness ) != flat ) ? 1 : 0;
+			}
+		}
+		Check( wrong == 0, va( "flat: %d of 6 flat fields changed", wrong ) );
+	}
+
+	// edge: a to b over four columns, an S as TAA leaves a step
+	const idVec4 a( 0.0625f, 0.25f, 0.75f, 1.0f );
+	const idVec4 b( 3.0f, 0.875f, 0.125f, 1.0f );
+	const auto soft = [&]( int column, int ) {
+		constexpr std::array<float, 4> S = { 0.1f, 0.35f, 0.65f, 0.9f };
+		const float t = ( column < 30 ) ? 0.0f : ( ( column > 33 ) ? 1.0f : S[column - 30] );
+		return a * ( 1.0f - t ) + b * t;
+	};
+	{
+		// per row and channel, the sum over the columns of each texel's distance to the nearer side, in steps
+		const auto softness = [&]( const texels_t & texels ) {
+			float sum = 0.0f;
+			for ( int row = 0; row < SIZE && texels.size() == static_cast<size_t>( SIZE ) * SIZE; row++ ) {
+				for ( int column = 26; column < 38; column++ ) {
+					for ( int i = 0; i < 3; i++ ) {
+						const float v = at( texels, column, row )[i];
+						sum += Min( idMath::Fabs( v - a[i] ), idMath::Fabs( v - b[i] ) ) / idMath::Fabs( b[i] - a[i] );
+					}
+				}
+			}
+			return sum / ( 3.0f * SIZE );
+		};
+		const texels_t input = field( soft );
+		const float before = softness( input );
+		std::array<float, 3> after = {};
+		int outside = 0;
+		int flatWrong = 0;
+		for ( size_t s = 0; s < sharpnesses.size(); s++ ) {
+			const texels_t result = run( input, whole, sharpnesses[s] );
+			if ( !Check( result.size() == input.size(), "edge: the result is read" ) ) {
+				return;
+			}
+			after[s] = softness( result );
+			for ( int row = 0; row < SIZE; row++ ) {
+				for ( int column = 0; column < SIZE; column++ ) {
+					const idVec4 c = at( result, column, row );
+					if ( column < 30 || column > 33 ) {
+						flatWrong += ( c != at( input, column, row ) ) ? 1 : 0;
+					}
+					for ( int i = 0; i < 3; i++ ) {
+						const auto [low, high] = crossRange( input, whole, column, row, i );
+						outside += ( c[i] < low || c[i] > high ) ? 1 : 0;
+					}
+				}
+			}
+		}
+		Check( after[0] < before && after[1] < after[0] && after[2] < after[1], va( "edge: steeper as the sharpness grows, %g of a step soft, then %g, %g and %g",
+			before, after[0], after[1], after[2] ) );
+		Check( outside == 0, va( "edge: %d channels outside their cross's min and max", outside ) );
+		Check( flatWrong == 0, va( "edge: %d texels of the flat sides changed", flatWrong ) );
+		printf( "  sharpen edge: %g of a step soft, %g at 0.25, %g at 0.5, %g at 1\n", before, after[0], after[1], after[2] );
+		const texels_t step = field( [&]( int column, int ) { return ( column < HALF ) ? a : b; } );
+		Check( run( step, whole, 1.0f ) == step, "edge: a hard step stays to the bit" );
+	}
+
+	// finite
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float inf = std::numeric_limits<float>::infinity();
+		const std::array<float, 8> special = { nan, inf, -inf, 1e30f, HALF_MAX, 60000.0f, -5.0f, 20000.0f };
+		const texels_t input = field( [&]( int column, int row ) {
+			idVec4 c( 0.01f + 0.003f * static_cast<float>( column ), 0.1f + 0.05f * static_cast<float>( row % 4 ), 0.2f, 1.0f );
+			const int k = column * 7 + row * 3;
+			if ( k % 3 == 0 ) {
+				c[k % 4] = special[static_cast<size_t>( k / 3 ) % special.size()];
+			}
+			return c;
+		} );
+		int notFinite = 0;
+		int outside = 0;
+		for ( const float sharpness : { 0.5f, 1.0f } ) {
+			const texels_t result = run( input, whole, sharpness );
+			notFinite += ( result.size() != input.size() ) ? 1 : 0;
+			for ( int row = 0; row < SIZE && result.size() == input.size(); row++ ) {
+				for ( int column = 0; column < SIZE; column++ ) {
+					const idVec4 c = at( result, column, row );
+					for ( int i = 0; i < 4; i++ ) {
+						notFinite += std::isfinite( c[i] ) ? 0 : 1;
+					}
+					for ( int i = 0; i < 3; i++ ) {
+						const auto [low, high] = crossRange( input, whole, column, row, i );
+						outside += ( c[i] < low || c[i] > high ) ? 1 : 0;
+					}
+				}
+			}
+		}
+		Check( notFinite == 0 && outside == 0, va( "finite: %d values not finite, %d channels outside their cross's range", notFinite, outside ) );
+	}
+
+	// alpha
+	{
+		const texels_t input = field( [&]( int column, int row ) {
+			idVec4 c = soft( column, row );
+			c.w = static_cast<float>( ( column * 37 + row * 11 ) % 97 ) / 32.0f - 1.0f;
+			return c;
+		} );
+		const texels_t result = run( input, whole, 1.0f );
+		int wrong = ( result.size() != input.size() ) ? 1 : 0;
+		for ( size_t i = 0; i < result.size() && i < input.size(); i++ ) {
+			wrong += ( result[i].w != input[i].w ) ? 1 : 0;
+		}
+		Check( wrong == 0, va( "alpha: %d texels' alpha changed", wrong ) );
+	}
+
+	// rect: a grey bowl rising to a flat border, brighter outside; a tap past the border would darken the border
+	{
+		const renderRect_t rect = { 8, 4, 40, 50 };
+		const float halfWidth = static_cast<float>( rect.width - 1 ) * 0.5f;
+		const float halfHeight = static_cast<float>( rect.height - 1 ) * 0.5f;
+		const auto inside = [&]( int column, int row ) {
+			return column >= rect.x && row >= rect.y && column < rect.x + rect.width && row < rect.y + rect.height;
+		};
+		const texels_t input = field( [&]( int column, int row ) {
+			if ( !inside( column, row ) ) {
+				return idVec4( 5.0f, 5.0f, 5.0f, 1.0f );
+			}
+			const float d = Max( idMath::Fabs( static_cast<float>( column - rect.x ) - halfWidth ) / halfWidth,
+				idMath::Fabs( static_cast<float>( row - rect.y ) - halfHeight ) / halfHeight );
+			const float v = 0.2f + 0.6f * d;
+			return idVec4( v, v, v, 1.0f );
+		} );
+		const texels_t result = run( input, rect, 1.0f );
+		int written = 0;
+		int border = 0;
+		int ranged = 0;
+		for ( int row = 0; row < SIZE && result.size() == input.size(); row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const idVec4 c = at( result, column, row );
+				if ( !inside( column, row ) ) {
+					written += ( c != untouched ) ? 1 : 0;
+					continue;
+				}
+				const bool edge = column == rect.x || row == rect.y || column == rect.x + rect.width - 1 || row == rect.y + rect.height - 1;
+				border += ( edge && c != at( input, column, row ) ) ? 1 : 0;
+				for ( int i = 0; i < 3; i++ ) {
+					const auto [low, high] = crossRange( input, rect, column, row, i );
+					ranged += ( c[i] < low || c[i] > high || c.w != 1.0f ) ? 1 : 0;
+				}
+			}
+		}
+		Check( !result.empty() && written == 0 && border == 0 && ranged == 0, va( "rect: %d texels written outside it, %d of its border changed, %d "
+			"channels inside it off their cross", written, border, ranged ) );
+	}
+	gpu.srvPool.Free( srv );
+	gpu.srvPool.Free( uav );
+
+	// resolve
+	idD3D12HdrPipeline hdr( gpu.device, gpu, computeRoot, fixture.passes, gpu.samplers, gpu.srvPool );
+	hdr.CreateDefaults();
+	fixture.Bind();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( fixture.scene.Color( true ).resource && hdr.TaaReady(), "the HDR scene and TAA" ) || !Check( fixture.scene.EnsureGBuffer(), "the G-buffer" ) ) {
+		return;
+	}
+	// a's columns left of edgeColumn, b's from it, the depth 0.5
+	const auto columns = [&]( int edgeColumn ) {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & scene = fixture.scene.Color( true );
+		gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		idD3D12SceneTarget::surface_t & depthSurface = fixture.scene.Depth();
+		gpu.barriers.Transition( *depthSurface.resource.Get(), depthSurface.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Flush();
+		for ( const bool left : { true, false } ) {
+			const D3D12_RECT rect = left ? D3D12_RECT{ 0, 0, edgeColumn, SIZE } : D3D12_RECT{ edgeColumn, 0, SIZE, SIZE };
+			const idVec4 & c = left ? a : b;
+			const float rgba[4] = { c.x, c.y, c.z, 1.0f };
+			gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false, true ), rgba, 1, &rect );
+		}
+		gpu.List().ClearDepthStencilView( fixture.scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, 0.5f, 0, 0, nullptr );
+	};
+	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
+	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, uint32 sequence, uint32 samples,
+			const renderRect_t & viewport, std::optional<renderRect_t> upscaled = std::nullopt ) {
+		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Flush();
+		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+		gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false ), grey, 0, nullptr );
+		rtView_t view;
+		for ( int row = 0; row < 4; row++ ) {
+			for ( int column = 0; column < 4; column++ ) {
+				view.worldToClip[row][column] = view.prevWorldToClip[row][column] = ( row == column ) ? 1.0f : 0.0f;
+			}
+		}
+		view.taaEpoch = 1;
+		view.taaSequence = sequence;
+		const std::array<float, 2> jitter = R_TaaJitter( sequence, samples );
+		view.jitter[0] = jitter[0];
+		view.jitter[1] = jitter[1];
+		const d3d12TaaInput_t input = { history, view, std::nullopt, false, false, upscaled };
+		hdr.Resolve( graph, fixture.scene, settings, viewport, 1.0f, hdrExposureStep_t(), &input, nullptr );
+		return graph.LastStats();
+	};
+	const auto shown = [&]() {
+		std::vector<uint32> texels = fixture.Read( *output.resource.Get(), output.state );
+		fixture.Bind();
+		return texels;
+	};
+	const auto newHistory = [&]() { return std::make_unique<idD3D12TaaHistory>( gpu.device, gpu.graveyard, gpu.srvPool ); };
+	postProcessSettings_t none;
+	none.hdr = true;
+	none.antiAliasing = antiAliasing_t::TAA;
+	none.autoExposure = false;
+	none.tonemapper = hdrTonemapper_t::CLAMP;
+	none.dither = false;
+	none.bloomQuality = 0;
+	none.localExposure = false;
+	none.taaSharpness = 0.0f;
+	postProcessSettings_t half = none;
+	half.taaSharpness = 0.5f;
+	postProcessSettings_t full = none;
+	full.taaSharpness = 1.0f;
+	{
+		const auto history = newHistory();
+		columns( HALF );
+		resolve( *history, none, 0, 8, whole );		// the first resolve builds the combine LUT
+		std::array<idD3D12RenderGraph::stats_t, 4> stats;
+		uint32 sequence = 1;
+		for ( const postProcessSettings_t * settings : { &none, &half } ) {
+			for ( const uint8 visualize : { uint8( 0 ), uint8( 1 ) } ) {
+				postProcessSettings_t s = *settings;
+				s.taaVisualize = visualize;
+				columns( HALF );
+				stats[( settings == &half ? 2 : 0 ) + visualize] = resolve( *history, s, sequence++, 8, whole );
+			}
+		}
+		Check( stats[2].passes == stats[0].passes + 1 && stats[2].transients == stats[0].transients + 1, va( "resolve: 0.5 adds one pass and "
+			"one transient (%d and %d passes, %d and %d transients)", stats[0].passes, stats[2].passes, stats[0].transients, stats[2].transients ) );
+		Check( stats[3].passes == stats[1].passes && stats[3].transients == stats[1].transients, "resolve: under r_taaVisualize nothing is sharpened" );
+		Check( !d3d12Sharpen::Active( none ) && d3d12Sharpen::Active( half ), "resolve: 0 is off" );
+		postProcessSettings_t noTaa = half;
+		noTaa.antiAliasing = antiAliasing_t::NONE;
+		Check( !d3d12Sharpen::Active( noTaa ), "resolve: nothing without TAA" );
+	}
+	{
+		const renderRect_t input = { 0, 0, HALF, HALF };
+		const uint32 samples = R_TaaUpscaleSamples( 8, HALF, HALF, SIZE, SIZE );
+		std::array<std::vector<uint32>, 2> frames;
+		std::array<std::vector<uint64>, 2> histories;
+		for ( size_t i = 0; i < frames.size(); i++ ) {
+			const auto history = newHistory();
+			for ( uint32 sequence = 0; sequence < 3 * samples; sequence++ ) {
+				columns( HALF / 2 );
+				resolve( *history, ( i == 0 ) ? none : full, sequence, samples, input, whole );
+			}
+			frames[i] = shown();
+			if ( idD3D12TaaHistory::surface_t * surface = history->Latest( 0 ) ) {
+				histories[i] = ReadTexels<uint64>( gpu, *surface->resource.Get(), surface->state );
+				fixture.Bind();
+			}
+		}
+		Check( !histories[0].empty() && histories[0] == histories[1], "resolve: TAA's history stays unsharpened" );
+		int changed = 0;
+		int wrong = ( frames[0].empty() || frames[0].size() != frames[1].size() ) ? 1 : 0;
+		for ( int row = 0; row < SIZE && wrong == 0; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const size_t i = static_cast<size_t>( row ) * SIZE + column;
+				if ( column < HALF - 3 || column >= HALF + 3 ) {
+					wrong += ( frames[0][i] != frames[1][i] ) ? 1 : 0;
+				} else if ( row >= HALF && column >= HALF ) {
+					changed += ( frames[0][i] != frames[1][i] ) ? 1 : 0;
+				}
+			}
+		}
+		Check( wrong == 0 && changed > 0, va( "resolve: under TAAU the sharpen fills the output's rectangle, %d texels off the edge differ, %d "
+			"about it beyond the drawn rectangle", wrong, changed ) );
+	}
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
 	TAA's jitter on the CPU: Halton(2,3) from index 1, its cycle, the shift of a projected point by the jittered
 	matrix, the sample a pixel's centre shows, and NRD's cameraJitter of it (its uv counts down; a grid's texels).
 */
@@ -12332,6 +12733,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_LocalExposure", OnGpu<LocalExposure> },
 	{ "Warp_Taa", OnWarp<Taa> },
 	{ "Gpu_Taa", OnGpu<Taa> },
+	{ "Warp_TaaSharpen", OnWarp<TaaSharpen> },
+	{ "Gpu_TaaSharpen", OnGpu<TaaSharpen> },
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
 };
 

@@ -380,6 +380,28 @@ std::array<idVec3, d3d12Bloom::MAX_LEVELS> d3d12Bloom::Tints( const postProcessS
 	return tints;
 }
 
+bool d3d12Sharpen::Active( const postProcessSettings_t & settings ) {
+	return settings.Taa() && settings.taaSharpness > 0.0f && settings.taaVisualize == 0;
+}
+
+void d3d12Sharpen::AddPass( idD3D12RenderGraph & graph, const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t input,
+	d3d12GraphResource_t output, const renderRect_t & rect, float sharpness ) {
+	d3d12SharpenParms_t base = {};
+	base.rect[0] = rect.x;
+	base.rect[1] = rect.y;
+	base.rect[2] = rect.width;
+	base.rect[3] = rect.height;
+	base.strength = idMath::ClampFloat( 0.0f, 1.0f, sharpness );
+	graph.AddPass( "TAA sharpen", d3d12GraphPass_t::COMPUTE, { { input, d3d12GraphAccess_t::SRV }, { output, d3d12GraphAccess_t::UAV, 0 } },
+		[&pipeline, base, input, output]( idD3D12GraphContext & context ) {
+			d3d12SharpenParms_t parms = base;
+			parms.inputSrv = context.Srv( input );
+			parms.outputUav = context.Uav( output );
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, static_cast<uint32>( parms.rect[2] ), static_cast<uint32>( parms.rect[3] ) );
+		} );
+}
+
 bool d3d12LocalExposure::Active( const postProcessSettings_t & settings ) {
 	const auto changes = []( float value ) { return idMath::Fabs( value - 1.0f ) > 1e-3f; };
 	return settings.localExposure && ( settings.visualize == 4 || changes( settings.localHighlightContrast ) || changes( settings.localShadowContrast )
@@ -414,6 +436,8 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	localExposureBlur = D3D12_CreateComputePipeline( device, computeRoot, localBlurStage.code, localBlurStage.reflection, L"doom3 local exposure blur" );
 	const d3d12HlslStage_t & taaStage = passes.Stage( "internal_taa" );
 	taa = D3D12_CreateComputePipeline( device, computeRoot, taaStage.code, taaStage.reflection, L"doom3 taa" );
+	const d3d12HlslStage_t & sharpenStage = passes.Stage( "internal_sharpen" );
+	sharpen = D3D12_CreateComputePipeline( device, computeRoot, sharpenStage.code, sharpenStage.reflection, L"doom3 TAA sharpen" );
 
 	// committed buffers start zeroed: the histogram empty; EyeAdaptation is set by the first resolve's reset
 	histogram = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_DEFAULT, d3d12Exposure::BINS * 4, D3D12_RESOURCE_STATE_COMMON, L"doom3 exposure histogram",
@@ -552,9 +576,21 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const d3d12GraphResource_t histogramBuffer = graph.Import( "Exposure histogram", { histogram.Get(), &histogramState, {}, histogramUav, {},
 		d3d12Exposure::BINS * 4, 1 } );
 	const d3d12GraphResource_t eye = graph.Import( "EyeAdaptation", { eyeAdaptation.Get(), &eyeState, eyeSrv, eyeUav, {}, d3d12Exposure::EYE_BYTES, 1 } );
-	// what the rest reads: the scene, or TAA's blend of it in rect
-	const d3d12GraphResource_t sceneColor = ( taaInput != nullptr ) ? AddTaa( graph, scene, settings, *taaInput, sceneInput, inputRect, rect, preExposure,
-		lumaScale ) : sceneInput;
+	// what the rest reads: the scene, or TAA's blend of it in rect, sharpened
+	d3d12GraphResource_t sceneColor = sceneInput;
+	if ( taaInput != nullptr ) {
+		sceneColor = AddTaa( graph, scene, settings, *taaInput, sceneInput, inputRect, rect, preExposure, lumaScale );
+		if ( sharpen && d3d12Sharpen::Active( settings ) ) {
+			d3d12PoolDesc_t desc;
+			desc.format = d3d12TargetId_t::HDR_FORMAT;
+			desc.width = width;
+			desc.height = height;
+			desc.unorderedAccess = true;
+			const d3d12GraphResource_t sharpened = graph.Create( "TAA sharpened", desc );
+			d3d12Sharpen::AddPass( graph, sharpen, sceneColor, sharpened, rect, settings.taaSharpness );
+			sceneColor = sharpened;
+		}
+	}
 
 	const d3d12LutParms_t parms = D3D12_LutParms( settings );
 	if ( !lutParms || *lutParms != parms ) {
