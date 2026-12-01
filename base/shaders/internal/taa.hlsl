@@ -47,11 +47,17 @@ static const uint TAA_VISUALIZE = 8u;
 static const uint TAA_RESPONSIVE = 16u;				// the stencil holds the responsive mask (d3d12_StateMap.h)
 static const uint TAA_VISUALIZE_RESPONSIVE = 32u;	// the visualization shows that mask
 static const uint TAA_RESPONSIVE_BASE = 64u;
-static const uint TAA_UPSCALE = 128u;				// the output is larger than the input (TAAU)
 static const uint TAA_WEIGHT = 256u;				// blend by the history's accumulated weight (d3d12_Taa.h)
 static const uint TAA_WEIGHT_HISTORY = 512u;		// weightSrv holds the history's weight
 static const uint TAA_WEIGHT_STORE = 1024u;
 static const uint RESPONSIVE_BIT = 0x01u;			// D3D12_TAA_RESPONSIVE_STENCIL
+// internal_taa_upscale (UPSCALE=1) is TAAU, the output larger than the input; internal_taa is native, without TAAU's
+// code: its registers slowed the native pass by 8-10 % at 4K.
+#if defined( UPSCALE )
+static const bool UPSCALED = true;
+#else
+static const bool UPSCALED = false;
+#endif
 // How far the clamp moved the history, against the box's size and at least half its brightest luma: a box of samples
 // that agree is no measure, and the mixed pixel next to an edge would lose its weight every frame.
 static const float WEIGHT_BOX_FLOOR = 0.5;
@@ -233,7 +239,7 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	const int2 first = int2( inputRect.xy );
 	const int2 last = first + int2( inputRect.zw ) - 1;
 	const int2 center = clamp( int2( floor( position ) ), first, last );
-	const bool upscale = ( flags & TAA_UPSCALE ) != 0;
+	const bool upscale = UPSCALED;
 	const float2 outputPerInput = outputRect.zw / inputRect.zw;
 
 	Texture2D<float> depthMap = ResourceDescriptorHeap[depthSrv];

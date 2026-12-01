@@ -436,6 +436,8 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	localExposureBlur = D3D12_CreateComputePipeline( device, computeRoot, localBlurStage.code, localBlurStage.reflection, L"doom3 local exposure blur" );
 	const d3d12HlslStage_t & taaStage = passes.Stage( "internal_taa" );
 	taa = D3D12_CreateComputePipeline( device, computeRoot, taaStage.code, taaStage.reflection, L"doom3 taa" );
+	const d3d12HlslStage_t & taaUpscaleStage = passes.Stage( "internal_taa_upscale" );
+	taaUpscale = D3D12_CreateComputePipeline( device, computeRoot, taaUpscaleStage.code, taaUpscaleStage.reflection, L"doom3 taau" );
 	const d3d12HlslStage_t & sharpenStage = passes.Stage( "internal_sharpen" );
 	sharpen = D3D12_CreateComputePipeline( device, computeRoot, sharpenStage.code, sharpenStage.reflection, L"doom3 TAA sharpen" );
 
@@ -561,7 +563,7 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const renderRect_t rect = ( taaInput != nullptr && taaInput->output ) ? SceneRect( scene, *taaInput->output ) : inputRect;
 	if ( !hdrColor.resource || !output.resource || !lut || !combineLut || !exposureHistogram || !exposureAdapt || !eyeReadback
 		|| tonemapPso == nullptr || inputRect.width == 0 || inputRect.height == 0 || rect.width == 0 || rect.height == 0
-		|| ( taaInput != nullptr && !taa ) ) {
+		|| ( taaInput != nullptr && !TaaReady() ) ) {
 		return false;
 	}
 	const uint32 width = static_cast<uint32>( scene.Width() );
@@ -754,7 +756,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	base.flags = ( previous.IsValid() ? d3d12Taa::HISTORY : 0u ) | ( input.encoded ? d3d12Taa::ENCODED : 0u ) | ( gbuffer ? d3d12Taa::GBUFFER : 0u )
 		| ( visualize ? d3d12Taa::VISUALIZE : 0u ) | ( responsive ? d3d12Taa::RESPONSIVE : 0u )
 		| ( settings.taaVisualize == 2 ? d3d12Taa::VISUALIZE_RESPONSIVE : 0u ) | ( baseUse.IsValid() ? d3d12Taa::RESPONSIVE_BASE : 0u )
-		| ( upscale ? d3d12Taa::UPSCALE : 0u ) | ( weighted ? d3d12Taa::WEIGHT : 0u )
+		| ( weighted ? d3d12Taa::WEIGHT : 0u )
 		| ( weightPrevious.IsValid() ? d3d12Taa::WEIGHT_HISTORY : 0u ) | ( weightOutput.IsValid() ? d3d12Taa::WEIGHT_STORE : 0u );
 
 	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ },
@@ -778,8 +780,9 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	if ( weightPrevious.IsValid() ) {
 		uses.push_back( { weightPrevious, d3d12GraphAccess_t::SRV } );
 	}
-	graph.AddPass( "TAA", d3d12GraphPass_t::COMPUTE, uses, [this, base, sceneColor, depthUse, output, previous, motionUse, albedoUse, shown, visualize, outputRect,
-		baseUse, weightOutput, weightPrevious]( idD3D12GraphContext & context ) {
+	const d3d12ComputePipeline_t & pipeline = upscale ? taaUpscale : taa;
+	graph.AddPass( "TAA", d3d12GraphPass_t::COMPUTE, uses, [&pipeline, base, sceneColor, depthUse, output, previous, motionUse, albedoUse, shown, visualize,
+		outputRect, baseUse, weightOutput, weightPrevious]( idD3D12GraphContext & context ) {
 		d3d12TaaParms_t parms = base;
 		parms.sceneSrv = context.Srv( sceneColor );
 		parms.depthSrv = context.Srv( depthUse );
@@ -792,7 +795,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 		parms.weightSrv = weightPrevious.IsValid() ? context.Srv( weightPrevious ) : 0;
 		parms.weightUav = weightOutput.IsValid() ? context.Uav( weightOutput ) : 0;
 		const d3d12UploadSpan_t span = context.Parms( parms );
-		context.Dispatch( taa, &span, static_cast<uint32>( outputRect.width ), static_cast<uint32>( outputRect.height ) );
+		context.Dispatch( pipeline, &span, static_cast<uint32>( outputRect.width ), static_cast<uint32>( outputRect.height ) );
 	} );
 	if ( store ) {
 		input.history.Written( view, outputRect, preExposure, weightOutput.IsValid() );

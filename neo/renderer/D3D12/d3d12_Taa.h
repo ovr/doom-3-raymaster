@@ -111,7 +111,6 @@ constexpr uint32					VISUALIZE = 8u;		// visualizeUav gets r_taaVisualize's view
 constexpr uint32					RESPONSIVE = 16u;	// the stencil's D3D12_TAA_RESPONSIVE_STENCIL bit is the mask
 constexpr uint32					VISUALIZE_RESPONSIVE = 32u;	// the view shows the mask (r_taaVisualize 2)
 constexpr uint32					RESPONSIVE_BASE = 64u;	// baseSrv: the scene before the marked draws
-constexpr uint32					UPSCALE = 128u;		// outputRect is larger than inputRect (TAAU)
 constexpr uint32					WEIGHT = 256u;		// blend by the history's accumulated weight
 constexpr uint32					WEIGHT_HISTORY = 512u;	// weightSrv: the history's weight
 constexpr uint32					WEIGHT_STORE = 1024u;	// weightUav: this frame's

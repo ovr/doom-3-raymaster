@@ -142,7 +142,7 @@ public:
 	bool							Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const postProcessSettings_t & settings,
 										const renderRect_t & viewport, float preExposure, const hdrExposureStep_t & step, const d3d12TaaInput_t * taa,
 										idD3D12DebugGroups * groups );
-	[[nodiscard]] bool				TaaReady() const { return static_cast<bool>( taa ); }
+	[[nodiscard]] bool				TaaReady() const { return static_cast<bool>( taa ) && static_cast<bool>( taaUpscale ); }
 	// The next resolve's adaptation jumps to its target (a level load, a new output size). The readbacks are
 	// dropped: the gamma-phase blends depend on preExposure, so the frames until the next one are drawn with
 	// the manual exposure, as after Init, and give the same target whatever ran before.
@@ -187,6 +187,7 @@ private:
 	d3d12ComputePipeline_t			localExposureGrid;
 	d3d12ComputePipeline_t			localExposureBlur;
 	d3d12ComputePipeline_t			taa;
+	d3d12ComputePipeline_t			taaUpscale;		// TAAU, its own variant: its code slowed the native pass
 	d3d12ComputePipeline_t			sharpen;
 	idComPtr<ID3D12PipelineState>	tonemap;
 	idComPtr<ID3D12PipelineState>	encode;
