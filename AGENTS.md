@@ -4,6 +4,8 @@ Guidance for AI coding agents (Claude Code, Codex, etc.) in this repository. `CL
 
 DOOM 3 BFG Edition (id Tech 4, GPL) ported to a CMake build on modern Windows. Only 64-bit MSVC (x64) builds are supported. You need VS2022 or its Build Tools, the Windows 10 SDK, and XAudio2 2.9 (Windows 10+). The legacy DirectX SDK is not used.
 
+The project is often open in a separate git worktree. What git does not track is then missing there and lives in the main checkout: `AGENTS_LOCAL.md`, the game installs `testing_1/` … `testing_5/`, `external/` (the Direct3D 12 SDK, FFmpeg, Qt), `research/`, and the submodules of `third_party/` until they are initialized. `git worktree list` names the main checkout first (`git rev-parse --path-format=absolute --git-common-dir` gives its `.git`): read `AGENTS_LOCAL.md` from there, and point the build and the game at its folders (`-DD3BFG_D3D12_SDK_ROOT=<main>/external/d3d12-x64`, `-DD3BFG_FFMPEG_ROOT=<main>/external/ffmpeg-x64`, `+set fs_basepath <main>/testing_1`) instead of copying them.
+
 This file holds what applies to every change. Before you change one of these areas, read its document:
 - `docs/d3d12.md`: the Direct3D 12 backend, its render programs, caches, descriptors, render graph, cvars, `d3d12Tests` and the visual gate.
 - `docs/hdr.md`: the HDR scene, its colours, the resolve, eye adaptation, bloom and local exposure.
