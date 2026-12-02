@@ -1,0 +1,4 @@
+# git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub reads this file by itself)
+
+# style: clang-format the new code
+6678610681272e00ab57c7edb5fc7e40d9e36510

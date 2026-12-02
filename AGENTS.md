@@ -53,7 +53,7 @@ cmake --build --preset release       # also: debug, retail
 
 ```
 cmake --build --preset release --target idlibTests
-ctest --test-dir build/vs2022-x64 -C Release
+ctest --preset release                                      # or: ctest --test-dir build/vs2022-x64 -C Release
 build/vs2022-x64/bin/Release/idlibTests.exe LCP_Symmetric   # one test (substring filter), or "all"
 build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DAZ
 ```
@@ -65,7 +65,26 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - `ctest` also runs `renderApiLeaks` (`tools/check-render-api-leaks.ps1`): it fails when any file uses an OpenGL name (the OpenGL backend is removed), or a file outside `neo/renderer/D3D12/` and `neo/tests/d3d12_*` a Direct3D 12, DXGI or DXC name. `precompiled.h` includes no API header, so their types don't compile there either. GL's conventions keep their names (`GLS_*`, `GLMatrix`, `GLClipToD3D`).
 - `ctest` also runs `d3d12Tests` (see Direct3D 12 below).
 - `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` as well.
-- There is no lint step and no other test suite. Game code is checked by running the game and the visual demos (below).
+- There is no other test suite. Game code is checked by running the game and the visual demos (below).
+
+## Format
+
+The new C++ code is formatted with clang-format (`.clang-format`): `python tools/format/format.py` formats in place, `--check` only reports, `--list` prints the files it covers.
+
+- A file is covered when it is tracked and starts with this project's three-line licence header. id's code, the vendored libraries, the submodules and the generated `neo/renderer/BlueNoise.h` are never formatted: don't reformat them by hand either.
+- clang-format must be the version pinned in `tools/format/requirements.txt` (`pip install -r tools/format/requirements.txt`): another version formats differently, and the script refuses it.
+- Run it before a commit that touches covered files. HLSL, Python, PowerShell and CMake files are not formatted.
+- A commit that only reformats goes into `.git-blame-ignore-revs`.
+
+## CI
+
+GitHub Actions, in `.github/`:
+
+- `workflows/ci.yml` runs on every push to a branch and on pull requests from forks: `format` (the check above) and `build`, which builds `release`, `debug` and `retail` and runs `ctest --preset release` after the Release build.
+- `workflows/release.yml` runs on a tag `v*`: it builds Release, runs the tests, packs the archives with `tools\package-release.ps1` and publishes them in the tag's GitHub release. Started by hand (`workflow_dispatch`), it only keeps the archives as an artifact of the run.
+- `actions/build` is the shared part: it caches `external\d3d12-x64`, `external\qt-x64` and `external\ffmpeg-x64` by the hash of their install scripts, installs what is missing, configures and builds one preset. Qt and FFmpeg are part of every CI build.
+- The runner has no GPU and no game data: the `Gpu_*` tests skip themselves there (the WARP ones run), and the visual demos, the editor checks and `dmapCheck` stay local.
+- `tools\package-release.ps1 -Version <name>` takes only the files it lists from the build folder (never the tests or `d3d10warp.dll`) and stops when one is missing; `-AllowIncomplete` packs a local build without FFmpeg, FSR or Qt.
 
 ## Architecture
 

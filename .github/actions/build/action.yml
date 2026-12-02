@@ -1,0 +1,58 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+name: Build
+description: The SDKs (cached by their install script), then the configure and the build of one preset
+
+inputs:
+  preset:
+    description: The build preset of CMakePresets.json (release, debug or retail)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cache DXC, the Agility SDK and WARP
+      uses: actions/cache@v6
+      with:
+        path: external/d3d12-x64
+        key: d3d12-x64-${{ hashFiles('tools/d3d12/install-d3d12-sdk.ps1') }}
+
+    - name: Cache Qt
+      uses: actions/cache@v6
+      with:
+        path: external/qt-x64
+        key: qt-x64-${{ hashFiles('tools/qt/install-qt.ps1') }}
+
+    - name: Cache FFmpeg
+      id: ffmpeg
+      uses: actions/cache@v6
+      with:
+        path: external/ffmpeg-x64
+        key: ffmpeg-x64-${{ hashFiles('tools/ffmpeg/build-ffmpeg-x64.cmd', 'tools/ffmpeg/build-ffmpeg-x64.sh') }}
+
+    # both leave at once when their folder is complete
+    - name: Install DXC, the Agility SDK and WARP
+      shell: powershell
+      run: tools\d3d12\install-d3d12-sdk.ps1
+
+    - name: Install Qt
+      shell: powershell
+      run: tools\qt\install-qt.ps1
+
+    - name: Build FFmpeg
+      if: steps.ffmpeg.outputs.cache-hit != 'true'
+      shell: cmd
+      run: |
+        C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed make diffutils" || exit /b 1
+        call tools\ffmpeg\build-ffmpeg-x64.cmd || exit /b 1
+
+    - name: Configure
+      shell: powershell
+      run: cmake --preset vs2022-x64
+
+    - name: Build
+      shell: powershell
+      env:
+        PRESET: ${{ inputs.preset }}
+      run: cmake --build --preset $env:PRESET --parallel -- -nologo -verbosity:minimal

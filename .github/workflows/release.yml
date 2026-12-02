@@ -1,0 +1,64 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+name: Release
+
+# A tag v* builds Release and publishes the archives in the tag's GitHub release.
+# A manual run builds the same archives as an artifact of the run and publishes nothing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/build
+        with:
+          preset: release
+
+      - name: Test
+        run: ctest --preset release
+
+      - name: Package
+        shell: powershell
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          $version = if ( $env:REF_TYPE -eq 'tag' ) { $env:REF_NAME } else { 'dev-' + $env:SHA.Substring( 0, 8 ) }
+          tools\package-release.ps1 -Version $version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: build/release/*.zip
+          if-no-files-found: error
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        # pwsh: Windows PowerShell stops on the stderr of a release that does not exist yet
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $archives = ( Get-ChildItem build\release\*.zip ).FullName
+          gh release view $env:TAG *> $null
+          if ( $LASTEXITCODE -eq 0 ) {
+            gh release upload $env:TAG @archives --clobber
+          } else {
+            gh release create $env:TAG @archives --title $env:TAG --generate-notes --verify-tag
+          }
+          exit $LASTEXITCODE
