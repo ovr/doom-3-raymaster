@@ -13,7 +13,7 @@ namespace {
 // inside a frame the windows are served this often: a normal frame is shorter and skips it
 constexpr qint64 PUMP_INTERVAL_MSEC = 30;
 
-}	// namespace
+} // namespace
 
 EngineClient::EngineClient( idEditorEngine * engine_, QWidget * viewport_, QObject * parent )
 	: QObject( parent ), engine( engine_ ), viewport( viewport_ ) {

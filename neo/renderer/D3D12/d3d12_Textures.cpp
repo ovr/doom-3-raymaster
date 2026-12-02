@@ -58,7 +58,7 @@ void SwapRow565( const byte * from, byte * to, int width ) {
 	return ( format >= 0 && format < static_cast<int>( std::size( NAMES ) ) ) ? NAMES[format] : "?";
 }
 
-}	// namespace
+} // namespace
 
 uint64 D3D12_HashBytes( uint64 hash, std::span<const byte> bytes ) {
 	constexpr uint64 K = 0x9FB21C651E98DF25ull;
@@ -74,15 +74,14 @@ uint64 D3D12_HashBytes( uint64 hash, std::span<const byte> bytes ) {
 }
 
 idD3D12TextureStore::idD3D12TextureStore( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12DescriptorPool & rtvs, idD3D12SamplerHeap & samplerHeap, idD3D12Uploader & copies, idD3D12Barriers & batch, bool unaligned ) :
-	device( owner ),
-	graveyard( graves ),
-	srvPool( srvs ),
-	rtvPool( rtvs ),
-	samplers( samplerHeap ),
-	uploader( copies ),
-	barriers( batch ),
-	unalignedBlocks( unaligned ) {
+	idD3D12DescriptorPool & rtvs, idD3D12SamplerHeap & samplerHeap, idD3D12Uploader & copies, idD3D12Barriers & batch, bool unaligned ) : device( owner ),
+																																		  graveyard( graves ),
+																																		  srvPool( srvs ),
+																																		  rtvPool( rtvs ),
+																																		  samplers( samplerHeap ),
+																																		  uploader( copies ),
+																																		  barriers( batch ),
+																																		  unalignedBlocks( unaligned ) {
 }
 
 // Never uploaded again, so they go to ALL_SHADER_RESOURCE for good.
@@ -117,7 +116,8 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-			IID_PPV_ARGS( &surface.resource ) ), "CreateCommittedResource (texture)" ) ) {
+							IID_PPV_ARGS( &surface.resource ) ),
+			 "CreateCommittedResource (texture)" ) ) {
 		return false;
 	}
 	surface.resource->SetName( WideName( "doom3 texture ", name ).c_str() );
@@ -229,7 +229,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		return nullptr;
 	}
 	const bool fits = ( copy == d3d12CopyKind_t::COLOR ) ? ( texture->format.resource == DXGI_FORMAT_R8G8B8A8_UNORM )
-		: ( texture->format.rtv == DXGI_FORMAT_R32_FLOAT );
+														 : ( texture->format.rtv == DXGI_FORMAT_R32_FLOAT );
 	if ( texture->kind != textureKind_t::TEX_2D || !fits ) {
 		common->Warning( "d3d12: '%s' is no target of a %s copy", texture->name.c_str(), ( copy == d3d12CopyKind_t::COLOR ) ? "colour" : "depth" );
 		return nullptr;
@@ -265,8 +265,8 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		}
 	}
 	texture->copiedResized = ( width != Max( 1, texture->opts.width ) || height != Max( 1, texture->opts.height ) );
-	texture->uploads.clear();	// level 0 holds no upload now, and the surface may be another one
-	stateChanges++;				// the copy takes the surface out of its read state
+	texture->uploads.clear(); // level 0 holds no upload now, and the surface may be another one
+	stateChanges++;			  // the copy takes the surface out of its read state
 	if ( copy == d3d12CopyKind_t::COLOR ) {
 		samplerDesc_t sampler = D3D12_UnpackSampler( texture->sampler );
 		sampler.filter = samplerFilter_t::LINEAR;
@@ -285,7 +285,7 @@ void idD3D12TextureStore::Upload( textureHandle_t handle, int mipLevel, int face
 	}
 	d3d12TextureSurface_t & surface = texture->surface;
 	if ( mipLevel < 0 || mipLevel >= surface.levels || face < 0 || face >= surface.faces || surface.linear ) {
-		return;		// a float copy of the HDR scene has no level of the texture's format
+		return; // a float copy of the HDR scene has no level of the texture's format
 	}
 	const d3d12FormatInfo_t & format = texture->format;
 	const int levelWidth = Max( 1, surface.width >> mipLevel );
@@ -427,18 +427,17 @@ void idD3D12TextureStore::DestroyAll() {
 	bytes = 0;
 }
 
-idD3D12TextureCheck::idD3D12TextureCheck( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) :
-	device( owner ),
-	submitter( submit ),
-	barriers( batch ),
-	graveyard( graves ) {
+idD3D12TextureCheck::idD3D12TextureCheck( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) : device( owner ),
+																																						 submitter( submit ),
+																																						 barriers( batch ),
+																																						 graveyard( graves ) {
 }
 
 d3d12TextureCheckResult_t idD3D12TextureCheck::Run( idD3D12TextureStore & store ) {
 	d3d12TextureCheckResult_t result;
 	used = 0;
 	pending.clear();
-	store.NoteStateChange();	// the readbacks leave what they read in COPY_SOURCE
+	store.NoteStateChange(); // the readbacks leave what they read in COPY_SOURCE
 	store.ForEach( [&]( textureHandle_t, d3d12Texture_t & texture ) {
 		result.textures++;
 		bool recorded = false;

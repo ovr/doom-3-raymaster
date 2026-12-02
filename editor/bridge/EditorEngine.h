@@ -7,7 +7,7 @@
 // when they could not start. Needs <windows.h> first.
 
 // the Qt interface from editor\Doom3EditorUI.dll
-int		Editor_RunUi( HINSTANCE instance, const char * engineCmdLine );
+int Editor_RunUi( HINSTANCE instance, const char * engineCmdLine );
 
 // a plain Win32 frame around the viewport, with the game's own input
-int		Editor_RunBare( HINSTANCE instance, const char * engineCmdLine );
+int Editor_RunBare( HINSTANCE instance, const char * engineCmdLine );

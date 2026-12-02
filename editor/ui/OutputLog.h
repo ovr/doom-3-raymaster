@@ -16,21 +16,21 @@ class OutputLog final : public QWidget {
 public:
 	explicit OutputLog( QWidget * parent = nullptr );
 
-	void				Append( const QString & text );
-	void				FocusCommandLine();
+	void Append( const QString & text );
+	void FocusCommandLine();
 
 signals:
-	void				commandEntered( const QString & command );
+	void commandEntered( const QString & command );
 
 protected:
-	bool				eventFilter( QObject * watched, QEvent * event ) override;
+	bool eventFilter( QObject * watched, QEvent * event ) override;
 
 private:
-	void				Submit();
-	void				ShowHistory( int index );
+	void Submit();
+	void ShowHistory( int index );
 
-	QPlainTextEdit *	view;
-	QLineEdit *			line;
-	QStringList			history;
-	qsizetype			historyAt = 0;
+	QPlainTextEdit * view;
+	QLineEdit * line;
+	QStringList history;
+	qsizetype historyAt = 0;
 };

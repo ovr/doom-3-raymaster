@@ -20,26 +20,26 @@ ASCII, Latin-1, Cyrillic and some punctuation have a glyph, the rest is drawn as
 class idMonoFont {
 public:
 	// The render backend's thread only. Rasterizes again when the face or the height changed.
-	void				Update( const char * face, int pixelHeight );
+	void Update( const char * face, int pixelHeight );
 
-	bool				IsReady() const { return material != nullptr && cellWidth > 0; }
-	int					CellWidth() const { return cellWidth; }
-	int					CellHeight() const { return cellHeight; }
-	const idMaterial *	Material() const { return material; }
+	bool IsReady() const { return material != nullptr && cellWidth > 0; }
+	int CellWidth() const { return cellWidth; }
+	int CellHeight() const { return cellHeight; }
+	const idMaterial * Material() const { return material; }
 
 	// false for a character without a glyph (a space, a control code)
-	bool				GlyphTexCoords( int ch, float & s1, float & t1, float & s2, float & t2 ) const;
+	bool GlyphTexCoords( int ch, float & s1, float & t1, float & s2, float & t2 ) const;
 
 private:
-	static void			RasterizeImage( idImage * image );
+	static void RasterizeImage( idImage * image );
 
-	idStr				face;
-	int					pixelHeight = 0;
-	int					cellWidth = 0;
-	int					cellHeight = 0;
-	float				invWidth = 0.0f;
-	float				invHeight = 0.0f;
-	const idMaterial *	material = nullptr;
+	idStr face;
+	int pixelHeight = 0;
+	int cellWidth = 0;
+	int cellHeight = 0;
+	float invWidth = 0.0f;
+	float invHeight = 0.0f;
+	const idMaterial * material = nullptr;
 };
 
 extern idMonoFont monoFont;

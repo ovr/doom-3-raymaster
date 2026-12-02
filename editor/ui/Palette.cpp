@@ -38,7 +38,8 @@ void Palette::Load() {
 	QStringList names;
 	engine->EnumEntityClasses( []( void * context, const char * classname ) {
 		static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( classname ) );
-	}, &names );
+	},
+		&names );
 	names.sort( Qt::CaseInsensitive );
 	list->addItems( names );
 	ApplyFilter( filter->text() );

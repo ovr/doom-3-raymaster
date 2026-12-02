@@ -29,19 +29,18 @@ idComPtr<ID3D12DescriptorHeap> CreateHeap( const idD3D12Device & device, D3D12_D
 
 const wchar_t * PoolName( D3D12_DESCRIPTOR_HEAP_TYPE type ) {
 	switch ( type ) {
-		case D3D12_DESCRIPTOR_HEAP_TYPE_RTV:	return L"doom3 RTV pool";
-		case D3D12_DESCRIPTOR_HEAP_TYPE_DSV:	return L"doom3 DSV pool";
-		default:								return L"doom3 SRV pool";
+		case D3D12_DESCRIPTOR_HEAP_TYPE_RTV: return L"doom3 RTV pool";
+		case D3D12_DESCRIPTOR_HEAP_TYPE_DSV: return L"doom3 DSV pool";
+		default:							 return L"doom3 SRV pool";
 	}
 }
 
-}	// namespace
+} // namespace
 
-idD3D12DescriptorPool::idD3D12DescriptorPool( const idD3D12Device & owner, D3D12_DESCRIPTOR_HEAP_TYPE heapType, uint32 shaderVisible ) :
-	device( owner ),
-	type( heapType ),
-	increment( owner.Get().GetDescriptorHandleIncrementSize( heapType ) ),
-	visibleSize( shaderVisible ) {
+idD3D12DescriptorPool::idD3D12DescriptorPool( const idD3D12Device & owner, D3D12_DESCRIPTOR_HEAP_TYPE heapType, uint32 shaderVisible ) : device( owner ),
+																																		 type( heapType ),
+																																		 increment( owner.Get().GetDescriptorHandleIncrementSize( heapType ) ),
+																																		 visibleSize( shaderVisible ) {
 	assert( shaderVisible == 0 || heapType == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV );
 	if ( shaderVisible > 0 ) {
 		visible = CreateHeap( owner, heapType, shaderVisible, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, L"doom3 shader-visible SRV heap" );
@@ -168,11 +167,10 @@ D3D12_GPU_DESCRIPTOR_HANDLE idD3D12DescriptorPool::VisibleGpu( d3d12Descriptor_t
 	return handle;
 }
 
-idD3D12SamplerHeap::idD3D12SamplerHeap( const idD3D12Device & owner, idD3D12Graveyard & graves ) :
-	device( owner ),
-	graveyard( graves ),
-	heap( CreateHeap( owner, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, SIZE, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, L"doom3 shader-visible samplers" ) ),
-	increment( owner.Get().GetDescriptorHandleIncrementSize( D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER ) ) {
+idD3D12SamplerHeap::idD3D12SamplerHeap( const idD3D12Device & owner, idD3D12Graveyard & graves ) : device( owner ),
+																								   graveyard( graves ),
+																								   heap( CreateHeap( owner, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, SIZE, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, L"doom3 shader-visible samplers" ) ),
+																								   increment( owner.Get().GetDescriptorHandleIncrementSize( D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER ) ) {
 	if ( heap ) {
 		cpuStart = heap->GetCPUDescriptorHandleForHeapStart();
 	}
@@ -233,7 +231,7 @@ uint32 idD3D12SamplerHeap::Biased( uint32 slot, float bias ) {
 		}
 	}
 	sampler.lodBias += bias;
-	const uint32 biased = Acquire( D3D12_PackSampler( sampler ) );	// may grow slots
+	const uint32 biased = Acquire( D3D12_PackSampler( sampler ) ); // may grow slots
 	slots[slot].biased.push_back( { bias, biased } );
 	return biased;
 }

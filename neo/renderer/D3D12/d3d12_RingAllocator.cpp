@@ -7,8 +7,7 @@
 
 #include "d3d12_RingAllocator.h"
 
-idD3D12RingAllocator::idD3D12RingAllocator( uint64 ringSize ) :
-	size( ringSize ) {
+idD3D12RingAllocator::idD3D12RingAllocator( uint64 ringSize ) : size( ringSize ) {
 	assert( size > 0 );
 }
 
@@ -18,7 +17,7 @@ std::optional<uint64> idD3D12RingAllocator::TryAllocate( uint64 bytes, uint64 al
 		return std::nullopt;
 	}
 	if ( used == 0 ) {
-		head = tail = 0;		// an empty ring starts over: its whole length is one free run
+		head = tail = 0; // an empty ring starts over: its whole length is one free run
 	}
 	const uint64 aligned = ( head + align - 1 ) & ~( align - 1 );
 	uint64 offset = aligned;

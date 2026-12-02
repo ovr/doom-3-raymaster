@@ -20,7 +20,7 @@ namespace {
 constexpr int REPORT_MSEC = 1000;
 
 // The commands reach the backend through this; Init sets it, Shutdown clears it.
-idD3D12Context *	activeContext = nullptr;
+idD3D12Context * activeContext = nullptr;
 
 [[nodiscard]] constexpr double Megabytes( uint64 bytes ) {
 	return static_cast<double>( bytes ) / ( 1024.0 * 1024.0 );
@@ -34,7 +34,7 @@ idD3D12Context *	activeContext = nullptr;
 	return static_cast<double>( microseconds ) / 1000.0;
 }
 
-}	// namespace
+} // namespace
 
 void D3D12_SetActiveContext( idD3D12Context * context ) {
 	activeContext = context;
@@ -161,13 +161,13 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	const idD3D12BufferStore & buffers = context.buffers;
 	const d3d12DrawStats_t & draw = sum.draw;
 	common->Printf( "d3d12 stats: %d frames; per frame: %.1f draws (%.1f skipped, %.1f unbound, %.1f incomplete), %.1f PSO binds, %.1f PSOs created, "
-		"%d depth biases (%.1f draws with the nearest one), "
-		"%.1f resource binds, %.1f KB parms, %.1f debug groups; uploads %.1f KB staged (max %.1f KB) + %.1f KB in place, "
-		"%.1f submits (%.1f after their draws), %.1f waits (%.1f in Reserve), "
-		"%.1f barriers, %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
-		"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
-		"staging %.1f of %.0f MB, constants %.1f of %.0f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
-		"%d PSOs created by draws in these frames, %d warmed since Init\n",
+					"%d depth biases (%.1f draws with the nearest one), "
+					"%.1f resource binds, %.1f KB parms, %.1f debug groups; uploads %.1f KB staged (max %.1f KB) + %.1f KB in place, "
+					"%.1f submits (%.1f after their draws), %.1f waits (%.1f in Reserve), "
+					"%.1f barriers, %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
+					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
+					"staging %.1f of %.0f MB, constants %.1f of %.0f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
+					"%d PSOs created by draws in these frames, %d warmed since Init\n",
 		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.psoBinds * perFrame,
 		sum.psoCreated * perFrame, context.pipelines.Bias().Num(), sum.nearestBiases * perFrame, draw.resourceBinds * perFrame,
 		Kilobytes( draw.parmBytes ) * perFrame, sum.debugGroups * perFrame,

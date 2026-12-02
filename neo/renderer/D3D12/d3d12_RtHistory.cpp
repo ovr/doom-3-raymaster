@@ -16,18 +16,17 @@ constexpr std::array<const wchar_t *, static_cast<size_t>( rtHistorySlot_t::COUN
 
 [[nodiscard]] uint32 BytesPerTexel( DXGI_FORMAT format ) {
 	switch ( format ) {
-		case DXGI_FORMAT_R32G32B32A32_FLOAT:	return 16;
-		case DXGI_FORMAT_R16G16B16A16_FLOAT:	return 8;
-		default:								return 4;
+		case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
+		case DXGI_FORMAT_R16G16B16A16_FLOAT: return 8;
+		default:							 return 4;
 	}
 }
 
-}	// namespace
+} // namespace
 
-idD3D12RtHistory::idD3D12RtHistory( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs ) :
-	device( owner ),
-	graveyard( graves ),
-	srvPool( srvs ) {
+idD3D12RtHistory::idD3D12RtHistory( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs ) : device( owner ),
+																															 graveyard( graves ),
+																															 srvPool( srvs ) {
 }
 
 idD3D12RtHistory::use_t idD3D12RtHistory::Use( rtHistorySlot_t slot, DXGI_FORMAT format, uint32 width, uint32 height, const rtView_t & view ) {
@@ -121,7 +120,8 @@ bool idD3D12RtHistory::Create( pair_t & pair, rtHistorySlot_t slot ) {
 	for ( surface_t & surface : pair.surfaces ) {
 		surface.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 		if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, surface.state.current, nullptr,
-				IID_PPV_ARGS( &surface.resource ) ), "CreateCommittedResource (rt history)" ) ) {
+								IID_PPV_ARGS( &surface.resource ) ),
+				 "CreateCommittedResource (rt history)" ) ) {
 			return false;
 		}
 		surface.resource->SetName( NAMES[static_cast<size_t>( slot )] );

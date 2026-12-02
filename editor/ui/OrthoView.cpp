@@ -14,39 +14,39 @@
 
 namespace {
 
-constexpr int		MAX_BRUSHES = 4000;
-constexpr float		DEPTH_ALL = 1.0e6f;				// the view shows every depth
-constexpr double	QUERY_MARGIN = 0.5;				// of the view's size, asked for around it
-constexpr double	SCALE_MIN = 0.005;
-constexpr double	SCALE_MAX = 64.0;
-constexpr double	ZOOM_PER_NOTCH = 1.2;
-constexpr double	MIN_GRID_PIXELS = 6.0;
-constexpr int		GRID_MAJOR = 8;					// every this many lines is a brighter one
-constexpr int		DRAG_START_PIXELS = 4;
-constexpr double	CAMERA_SIZE = 10.0;				// pixels
-constexpr int		CAMERA_POLL_MSEC = 100;
+constexpr int MAX_BRUSHES = 4000;
+constexpr float DEPTH_ALL = 1.0e6f;	 // the view shows every depth
+constexpr double QUERY_MARGIN = 0.5; // of the view's size, asked for around it
+constexpr double SCALE_MIN = 0.005;
+constexpr double SCALE_MAX = 64.0;
+constexpr double ZOOM_PER_NOTCH = 1.2;
+constexpr double MIN_GRID_PIXELS = 6.0;
+constexpr int GRID_MAJOR = 8; // every this many lines is a brighter one
+constexpr int DRAG_START_PIXELS = 4;
+constexpr double CAMERA_SIZE = 10.0; // pixels
+constexpr int CAMERA_POLL_MSEC = 100;
 
-const QColor		BACKGROUND( 24, 24, 26 );
-const QColor		GRID_MINOR( 40, 40, 44 );
-const QColor		GRID_MAJOR_COLOR( 58, 58, 64 );
-const QColor		GRID_AXIS( 90, 90, 100 );
-const QColor		SELECTED( 255, 190, 30 );
-const QColor		GHOST( 255, 255, 255 );
-const QColor		BOX( 80, 255, 255 );
-const QColor		CAMERA_COLOR( 120, 220, 120 );
+const QColor BACKGROUND( 24, 24, 26 );
+const QColor GRID_MINOR( 40, 40, 44 );
+const QColor GRID_MAJOR_COLOR( 58, 58, 64 );
+const QColor GRID_AXIS( 90, 90, 100 );
+const QColor SELECTED( 255, 190, 30 );
+const QColor GHOST( 255, 255, 255 );
+const QColor BOX( 80, 255, 255 );
+const QColor CAMERA_COLOR( 120, 220, 120 );
 
 [[nodiscard]] QColor BrushColor( int kind, bool ofEntity ) {
 	switch ( kind ) {
 		case EDITOR_VIEW_BRUSH_HIDDEN:	return QColor( 90, 90, 90 );
 		case EDITOR_VIEW_BRUSH_PORTAL:	return QColor( 255, 60, 255 );
 		case EDITOR_VIEW_BRUSH_CLIP:	return QColor( 230, 230, 60 );
-		case EDITOR_VIEW_BRUSH_TRIGGER:	return QColor( 255, 140, 40 );
+		case EDITOR_VIEW_BRUSH_TRIGGER: return QColor( 255, 140, 40 );
 		case EDITOR_VIEW_PATCH:			return QColor( 70, 170, 170 );
 		default:						return ofEntity ? QColor( 110, 160, 230 ) : QColor( 190, 190, 190 );
 	}
 }
 
-}	// namespace
+} // namespace
 
 OrthoView::OrthoView( idEditorEngine * engine_, QWidget * parent ) : QWidget( parent ), engine( engine_ ) {
 	setMinimumSize( 160, 120 );
@@ -177,8 +177,7 @@ void OrthoView::Query() {
 			self->lastDepth[0] = brush.depth[0];
 			self->lastDepth[1] = brush.depth[1];
 		}
-		self->brushes.append( brush );
-	}, this );
+		self->brushes.append( brush ); }, this );
 	engine->EnumViewEntities( mins, maxs, []( void * context, const editorViewEntity_t & info ) {
 		auto * const self = static_cast<OrthoView *>( context );
 		if ( info.hasPrimitives ) {
@@ -189,8 +188,7 @@ void OrthoView::Query() {
 		entity.isLight = info.isLight;
 		entity.selected = info.selected;
 		entity.box = QRectF( QPointF( info.mins[self->axisU], info.mins[self->axisV] ), QPointF( info.maxs[self->axisU], info.maxs[self->axisV] ) );
-		self->entities.append( entity );
-	}, this );
+		self->entities.append( entity ); }, this );
 
 	// for the UI script
 	int selected = 0;

@@ -52,8 +52,8 @@ constexpr float ANGLE_SNAPS[] = { 1.0f, 5.0f, 15.0f, 45.0f, 90.0f };
 constexpr int DEFAULT_ANGLE_SNAP = 2;
 constexpr int STATUS_MESSAGE_MSEC = 6000;
 constexpr int BOX_HEIGHT_MAX = 4096;
-constexpr float HOLLOW_DEFAULT = 8.0f;			// the wall's thickness when the grid is off
-constexpr int DEFAULT_GRID = 4;		// index into GRID_SIZES
+constexpr float HOLLOW_DEFAULT = 8.0f; // the wall's thickness when the grid is off
+constexpr int DEFAULT_GRID = 4;		   // index into GRID_SIZES
 constexpr int MAP_NAME_ROLE = Qt::UserRole;
 
 [[nodiscard]] QSettings Settings() {
@@ -83,7 +83,8 @@ constexpr int MAP_NAME_ROLE = Qt::UserRole;
 		auto * const item = new QListWidgetItem( title.isEmpty() || title == name ? name : QStringLiteral( "%1  (%2)" ).arg( name, title ) );
 		item->setData( MAP_NAME_ROLE, name );
 		static_cast<QListWidget *>( context )->addItem( item );
-	}, list );
+	},
+		list );
 	list->sortItems();
 	list->setCurrentRow( 0 );
 
@@ -102,7 +103,7 @@ constexpr int MAP_NAME_ROLE = Qt::UserRole;
 	return list->currentItem()->data( MAP_NAME_ROLE ).toString();
 }
 
-}	// namespace
+} // namespace
 
 MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWindow( parent ), engine( engine_ ) {
 	setWindowTitle( tr( "Doom 3 Editor" ) );
@@ -522,10 +523,10 @@ void MainWindow::Deselect() {
 		return;
 	}
 	struct selection_t {
-		int		count = 0;
-		int		entity = 0;
-		int		primitive = 0;
-		int		face = -1;
+		int count = 0;
+		int entity = 0;
+		int primitive = 0;
+		int face = -1;
 	} selection;
 	engine->EnumBrushSelection( []( void * context, int entityIndex, int primitive, int face ) {
 		auto * const found = static_cast<selection_t *>( context );
@@ -533,7 +534,8 @@ void MainWindow::Deselect() {
 		found->entity = entityIndex;
 		found->primitive = primitive;
 		found->face = face;
-	}, &selection );
+	},
+		&selection );
 	if ( selection.count == 1 && selection.face != -1 ) {
 		engine->SelectBrush( selection.entity, selection.primitive, -1, false );
 	} else {
@@ -561,7 +563,8 @@ void MainWindow::MakeEntity() {
 	QStringList classes;
 	engine->EnumBrushEntityClasses( []( void * context, const char * classname ) {
 		static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( classname ) );
-	}, &classes );
+	},
+		&classes );
 	QInputDialog dialog( this );
 	dialog.setObjectName( QStringLiteral( "makeEntityDialog" ) );
 	dialog.setWindowTitle( tr( "Make Entity" ) );
@@ -593,7 +596,11 @@ void MainWindow::BuildFinished( const BuildResult & result ) {
 	switch ( result.status ) {
 		case EDITOR_BUILD_OK:
 			text = tr( "Build OK: %1 areas, %2 portals, %3 triangles, %4 AAS files, %5 s" )
-				.arg( result.areas ).arg( result.portals ).arg( result.triangles ).arg( result.aasFiles ).arg( result.seconds, 0, 'f', 1 );
+					   .arg( result.areas )
+					   .arg( result.portals )
+					   .arg( result.triangles )
+					   .arg( result.aasFiles )
+					   .arg( result.seconds, 0, 'f', 1 );
 			break;
 		case EDITOR_BUILD_LEAKED:
 			text = tr( "Build LEAKED: %1 points of the leak line" ).arg( result.leakPoints );
@@ -616,9 +623,7 @@ void MainWindow::BuildFinished( const BuildResult & result ) {
 	const bool leaked = ( result.status == EDITOR_BUILD_LEAKED );
 	const QString error = result.error;
 	QTimer::singleShot( 0, this, [this, leaked, error] {
-		QMessageBox box( QMessageBox::Warning, tr( "Build" ), leaked
-			? tr( "The map leaks: an entity can see the void outside, so nothing was compiled.\n\nThe red line in the viewport leads from the entity to the hole. Close the hole and build again." )
-			: tr( "The build failed:\n\n%1" ).arg( error ), QMessageBox::Ok, this );
+		QMessageBox box( QMessageBox::Warning, tr( "Build" ), leaked ? tr( "The map leaks: an entity can see the void outside, so nothing was compiled.\n\nThe red line in the viewport leads from the entity to the hole. Close the hole and build again." ) : tr( "The build failed:\n\n%1" ).arg( error ), QMessageBox::Ok, this );
 		box.setObjectName( QStringLiteral( "buildMessage" ) );
 		QPushButton * const goButton = leaked ? box.addButton( tr( "Go To Leak" ), QMessageBox::ActionRole ) : nullptr;
 		box.exec();
@@ -681,7 +686,8 @@ bool MainWindow::ConfirmDiscard() {
 	}
 	const QString map = QString::fromLocal8Bit( engine->CurrentMap() );
 	return QMessageBox::question( this, tr( "Unsaved Changes" ), tr( "%1 has changes that are not saved. Discard them?" ).arg( map ),
-		QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel ) == QMessageBox::Discard;
+			   QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel )
+		== QMessageBox::Discard;
 }
 
 void MainWindow::DocumentChanged() {
@@ -785,14 +791,14 @@ void MainWindow::MapChanged() {
 	orthoView->CenterOnCamera();
 	buildResultLabel->clear();
 	statusBar()->showMessage( map.isEmpty()
-		? tr( "File > New Map or Open Map, or a double click on a map in the Content Browser, starts editing." )
-		: tr( "Click selects (Ctrl adds, Shift takes a face), drag the gizmo to move. B: box tool, drag to draw a brush. Hold the right mouse button to look; W A S D fly, Q / E down and up, Shift faster." ) );
+			? tr( "File > New Map or Open Map, or a double click on a map in the Content Browser, starts editing." )
+			: tr( "Click selects (Ctrl adds, Shift takes a face), drag the gizmo to move. B: box tool, drag to draw a brush. Hold the right mouse button to look; W A S D fly, Q / E down and up, Shift faster." ) );
 }
 
 void MainWindow::ShowAbout() {
-	QMessageBox::about( this, tr( "About Doom 3 Editor" ), tr(
-		"<b>Doom 3 Editor</b><br>"
-		"The level and material editor of the DOOM 3 BFG Edition port.<br><br>"
-		"The engine and the editor are free software under the GNU General Public License, version 3 or later.<br>"
-		"The user interface uses Qt %1 under the GNU Lesser General Public License, version 3." ).arg( QString::fromLatin1( qVersion() ) ) );
+	QMessageBox::about( this, tr( "About Doom 3 Editor" ), tr( "<b>Doom 3 Editor</b><br>"
+															   "The level and material editor of the DOOM 3 BFG Edition port.<br><br>"
+															   "The engine and the editor are free software under the GNU General Public License, version 3 or later.<br>"
+															   "The user interface uses Qt %1 under the GNU Lesser General Public License, version 3." )
+															   .arg( QString::fromLatin1( qVersion() ) ) );
 }

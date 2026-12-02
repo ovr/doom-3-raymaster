@@ -20,11 +20,13 @@ idCVar r_d3d12PipelineLibrary( "r_d3d12PipelineLibrary", "1", CVAR_RENDERER | CV
 	"1 = Direct3D 12 keeps its PSOs in fs_savepath/renderprogs/dxbc/pipelines.bin, so the next run loads them instead of compiling" );
 idCVar r_d3d12FrameBuffers( "r_d3d12FrameBuffers", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_INIT,
 	"where Direct3D 12 keeps the vertex cache's per-frame buffers: 0 = UPLOAD heaps the GPU reads in place, 1 = DEFAULT heaps "
-	"with a copy per frame, 2 = GPU_UPLOAD heaps (video memory the CPU writes; needs Resizable BAR)", 0, 2 );
+	"with a copy per frame, 2 = GPU_UPLOAD heaps (video memory the CPU writes; needs Resizable BAR)",
+	0, 2 );
 // at most VERTCACHE_NUM_FRAMES - 1: the vertex cache maps the set the frame before the one in flight read
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
-	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)", 1, 2 );
+	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
+	1, 2 );
 
 namespace {
 
@@ -33,7 +35,7 @@ namespace {
 }
 
 constexpr uint64 CONSTANTS_RING_SIZE = 16 << 20;
-constexpr uint32 SHADER_VISIBLE_SRVS = 1 << 17;	// every texture view and scene surface at once; ~4 MB of descriptors
+constexpr uint32 SHADER_VISIBLE_SRVS = 1 << 17; // every texture view and scene surface at once; ~4 MB of descriptors
 constexpr uint64 STAGING_RING_SIZE = 64 << 20;	// four uploader pieces: the GPU copies one while the CPU fills the next
 constexpr const char * JOURNAL_FILE = "renderprogs/dxbc/pipelines.journal";
 constexpr const char * LIBRARY_FILE = "renderprogs/dxbc/pipelines.bin";
@@ -89,7 +91,7 @@ constexpr const char * LIBRARY_FILE = "renderprogs/dxbc/pipelines.bin";
 	}
 }
 
-}	// namespace
+} // namespace
 
 std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( const renderBackendInit_t & init ) {
 	auto loaded = idD3D12Library::Load();
@@ -109,47 +111,46 @@ std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( co
 	return context;
 }
 
-idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice ) :
-	library( std::move( loadedLibrary ) ),
-	device( std::move( createdDevice ) ),
-	liveObjects( device ),
-	queue( device ),
-	graveyard( queue ),
-	commands( device, queue ),
-	timers( device, queue ),
-	passTimer( device, queue ),
-	barriers( *this ),
-	srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
-	rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
-	dsvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
-	samplers( device, graveyard ),
-	constants( device, CONSTANTS_RING_SIZE, L"doom3 constants ring" ),
-	staging( device, STAGING_RING_SIZE, L"doom3 staging ring" ),
-	uploader( device, *this, staging, barriers, graveyard ),
-	buffers( device, graveyard, uploader, barriers, FramePlacement( device ) ),
-	textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ),
-	hlslCompiler( library, D3D12_GameDataReader(), r_d3d12ShaderCache.GetBool(), r_d3d12ShaderThreads.GetInteger() ),
-	shaders( hlslCompiler, graveyard ),
-	rootSignature( device, library ),
-	computeRootSignature( device, library ),
-	journal( LoadJournal() ),
-	pipelineLibrary( OpenPipelineLibrary( device ) ),
-	pipelines( device, rootSignature, &journal, pipelineLibrary ? &*pipelineLibrary : nullptr ),
-	scene( device, graveyard, srvPool, rtvPool, dsvPool ),
-	passes( device, rootSignature, hlslCompiler, *this, barriers, uploader, constants, samplers, srvPool ),
-	readback( device, *this, barriers, graveyard ),
-	copies( *this, barriers, scene, textures, passes, rtvPool ),
-	recorder( device, *this, barriers, scene, passes, pipelines, shaders, buffers, textures, constants, samplers ),
-	resourcePool( device, graveyard, srvPool, rtvPool ),
-	graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
-	hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
-	gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures ),
-	rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
-	rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
-	rtHistory( device, graveyard, srvPool ),
-	nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
-	taaHistory( device, graveyard, srvPool ),
-	fsr( device ) {
+idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice ) : library( std::move( loadedLibrary ) ),
+																									device( std::move( createdDevice ) ),
+																									liveObjects( device ),
+																									queue( device ),
+																									graveyard( queue ),
+																									commands( device, queue ),
+																									timers( device, queue ),
+																									passTimer( device, queue ),
+																									barriers( *this ),
+																									srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
+																									rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
+																									dsvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
+																									samplers( device, graveyard ),
+																									constants( device, CONSTANTS_RING_SIZE, L"doom3 constants ring" ),
+																									staging( device, STAGING_RING_SIZE, L"doom3 staging ring" ),
+																									uploader( device, *this, staging, barriers, graveyard ),
+																									buffers( device, graveyard, uploader, barriers, FramePlacement( device ) ),
+																									textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ),
+																									hlslCompiler( library, D3D12_GameDataReader(), r_d3d12ShaderCache.GetBool(), r_d3d12ShaderThreads.GetInteger() ),
+																									shaders( hlslCompiler, graveyard ),
+																									rootSignature( device, library ),
+																									computeRootSignature( device, library ),
+																									journal( LoadJournal() ),
+																									pipelineLibrary( OpenPipelineLibrary( device ) ),
+																									pipelines( device, rootSignature, &journal, pipelineLibrary ? &*pipelineLibrary : nullptr ),
+																									scene( device, graveyard, srvPool, rtvPool, dsvPool ),
+																									passes( device, rootSignature, hlslCompiler, *this, barriers, uploader, constants, samplers, srvPool ),
+																									readback( device, *this, barriers, graveyard ),
+																									copies( *this, barriers, scene, textures, passes, rtvPool ),
+																									recorder( device, *this, barriers, scene, passes, pipelines, shaders, buffers, textures, constants, samplers ),
+																									resourcePool( device, graveyard, srvPool, rtvPool ),
+																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
+																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
+																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures ),
+																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
+																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
+																									rtHistory( device, graveyard, srvPool ),
+																									nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
+																									taaHistory( device, graveyard, srvPool ),
+																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	graph.SetPassTimer( &passTimer );
@@ -338,7 +339,7 @@ void idD3D12Context::EndFrameStats() {
 	samplers.ResetFrameCounters();
 	groups.ResetFrameCounters();
 	timers.ResetFrameCounters();
-	graph.Reset();		// what a trace held for a composite that never came
+	graph.Reset(); // what a trace held for a composite that never came
 	resourcePool.EndFrame();
 }
 
@@ -728,7 +729,8 @@ void idD3D12Context::PrintInfo() const {
 	common->Printf( "D3D12 pipelines: %d PSOs, %d warmed from the journal and %d made by draws, %d from the library; %d depth biases; depth bounds %s\n",
 		pipelines.Num(), made.warmed, made.drawn, made.loaded, pipelines.Bias().Num(), device.Features().depthBounds ? "in every PSO" : "unsupported" );
 	common->Printf( "D3D12 pipeline journal: %d keys of %d programs; library %s\n", journal.NumEntries(), journal.NumPrograms(),
-		!pipelineLibrary ? "off" : pipelineLibrary->FromFile() ? va( "opened over %.1f MB", Megabytes( pipelineLibrary->FileBytes() ) ) : "new" );
+		!pipelineLibrary ? "off" : pipelineLibrary->FromFile() ? va( "opened over %.1f MB", Megabytes( pipelineLibrary->FileBytes() ) )
+															   : "new" );
 	common->Printf( "D3D12 GPU timers: %s, %.3f MHz; the frame timer and %d x %d r_pix slots\n", timers.Available() ? "on" : "off",
 		static_cast<double>( timers.Frequency() ) / 1.0e6, TIMESTAMP_SETS, idD3D12GpuTimers::SLOTS_PER_SET );
 	if ( swapChain ) {

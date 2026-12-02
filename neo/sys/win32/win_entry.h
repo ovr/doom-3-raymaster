@@ -9,10 +9,10 @@
 class idEngineHost;
 
 // the game: starts the engine and runs the frame loop, never returns
-int		Sys_GameMain( HINSTANCE hInstance, const char *cmdLine );
+int Sys_GameMain( HINSTANCE hInstance, const char * cmdLine );
 
 // A host (framework/EngineHost.h) drives the same steps itself; host is nullptr for the game.
-void	Sys_EngineInit( HINSTANCE hInstance, const char *cmdLine, idEngineHost *host );
-void	Sys_EngineFrame();
+void Sys_EngineInit( HINSTANCE hInstance, const char * cmdLine, idEngineHost * host );
+void Sys_EngineFrame();
 // shuts the engine down and ends the process
-void	Sys_EngineShutdown();
+void Sys_EngineShutdown();

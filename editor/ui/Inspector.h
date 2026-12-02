@@ -28,41 +28,41 @@ public:
 	explicit Inspector( idEditorEngine * engine, QWidget * parent = nullptr );
 
 	// reads the selection and its values again
-	void				Refresh();
+	void Refresh();
 	// puts a material on the selected face or brushes; false when no brush is selected
-	bool				ApplyMaterial( const QString & name );
+	bool ApplyMaterial( const QString & name );
 
 signals:
 	// the button next to the material: the Content Browser's current material is wanted
-	void				materialPickRequested();
+	void materialPickRequested();
 
 private:
-	void				ItemChanged( QTreeWidgetItem * item, int column );
-	void				ItemActivated( QTreeWidgetItem * item, int column );
-	void				AddKey();
-	void				ResetKey();
-	[[nodiscard]] QWidget *	CreateBrushPage();
-	void				RefreshBrush();
-	void				FaceRowSelected();
-	void				ApplyTexture();
+	void ItemChanged( QTreeWidgetItem * item, int column );
+	void ItemActivated( QTreeWidgetItem * item, int column );
+	void AddKey();
+	void ResetKey();
+	[[nodiscard]] QWidget * CreateBrushPage();
+	void RefreshBrush();
+	void FaceRowSelected();
+	void ApplyTexture();
 
-	idEditorEngine *	engine;
-	QLabel *			title;
-	bool				brushIsPatch = false;	// the one listed "face" is a patch
-	QStackedWidget *	pages;
-	QTreeWidget *		tree;
-	QLineEdit *			newKey;
-	QLineEdit *			newValue;
-	QPushButton *		resetButton;
-	int					entity = 0;			// 0 = nothing selected
-	bool				refreshing = false;
+	idEditorEngine * engine;
+	QLabel * title;
+	bool brushIsPatch = false; // the one listed "face" is a patch
+	QStackedWidget * pages;
+	QTreeWidget * tree;
+	QLineEdit * newKey;
+	QLineEdit * newValue;
+	QPushButton * resetButton;
+	int entity = 0; // 0 = nothing selected
+	bool refreshing = false;
 
-	QTreeWidget *		faceList = nullptr;
-	QLineEdit *			faceMaterial = nullptr;
-	QDoubleSpinBox *	faceValues[5] = {};	// shift S, shift T, repeat S, repeat T, rotate
-	double				loadedValues[5] = {};
-	int					numBrushes = 0;
-	int					brushEntity = 0;	// of the first selected brush
-	int					brushPrimitive = -1;
-	int					brushFace = -1;
+	QTreeWidget * faceList = nullptr;
+	QLineEdit * faceMaterial = nullptr;
+	QDoubleSpinBox * faceValues[5] = {}; // shift S, shift T, repeat S, repeat T, rotate
+	double loadedValues[5] = {};
+	int numBrushes = 0;
+	int brushEntity = 0; // of the first selected brush
+	int brushPrimitive = -1;
+	int brushFace = -1;
 };

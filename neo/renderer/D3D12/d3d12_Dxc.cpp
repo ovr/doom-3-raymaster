@@ -15,7 +15,7 @@
 namespace {
 
 // va's buffers are shared, and D3D12_DxcCompile runs on several threads at once.
-template <typename... Args>
+template<typename... Args>
 [[nodiscard]] idStr Text( const char * format, Args... args ) {
 	idStr text;
 	text.Format( format, args... );
@@ -86,8 +86,8 @@ public:
 	ULONG STDMETHODCALLTYPE Release() override { return 1; }
 
 private:
-	IDxcUtils &						utils;
-	const d3d12ShaderReader_t &		reader;
+	IDxcUtils & utils;
+	const d3d12ShaderReader_t & reader;
 };
 
 std::expected<idComPtr<IDxcUtils>, idStr> CreateUtils( const idD3D12Library & library ) {
@@ -153,7 +153,7 @@ std::expected<idComPtr<IDxcResult>, idStr> Run( const idD3D12Library & library, 
 	return result;
 }
 
-}	// namespace
+} // namespace
 
 std::expected<d3d12DxcOutput_t, idStr> D3D12_DxcCompile( const idD3D12Library & library, std::string_view source, const char * name,
 	const char * entry, const char * profile, std::span<const char * const> defines, const d3d12ShaderReader_t * include ) {

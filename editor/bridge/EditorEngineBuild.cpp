@@ -22,19 +22,19 @@
 
 namespace {
 
-constexpr int		BUILD_PUMP_MSEC = 30;
-const char * const	STATUS_NAMES[] = { "OK", "LEAKED", "CANCELLED", "FAILED" };
+constexpr int BUILD_PUMP_MSEC = 30;
+const char * const STATUS_NAMES[] = { "OK", "LEAKED", "CANCELLED", "FAILED" };
 
 [[nodiscard]] int BuildStatus( compileStatus_t status ) {
 	switch ( status ) {
-		case compileStatus_t::OK:			return EDITOR_BUILD_OK;
-		case compileStatus_t::LEAKED:		return EDITOR_BUILD_LEAKED;
-		case compileStatus_t::CANCELLED:	return EDITOR_BUILD_CANCELLED;
-		default:							return EDITOR_BUILD_FAILED;
+		case compileStatus_t::OK:		 return EDITOR_BUILD_OK;
+		case compileStatus_t::LEAKED:	 return EDITOR_BUILD_LEAKED;
+		case compileStatus_t::CANCELLED: return EDITOR_BUILD_CANCELLED;
+		default:						 return EDITOR_BUILD_FAILED;
 	}
 }
 
-}	// namespace
+} // namespace
 
 void idEditorEngineLocal::PumpBuild() {
 	const int now = Sys_Milliseconds();

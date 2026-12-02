@@ -16,10 +16,15 @@
 
 namespace {
 
-enum Column { COLUMN_NAME, COLUMN_CLASS, COLUMN_PRIMITIVES, NUM_COLUMNS };
+enum Column {
+	COLUMN_NAME,
+	COLUMN_CLASS,
+	COLUMN_PRIMITIVES,
+	NUM_COLUMNS
+};
 constexpr int ENTITY_INDEX_ROLE = Qt::UserRole;
 
-}	// namespace
+} // namespace
 
 Outliner::Outliner( idEditorEngine * engine_, QWidget * parent ) : QWidget( parent ), engine( engine_ ) {
 	filter = new QLineEdit( this );
@@ -69,7 +74,8 @@ void Outliner::Reload() {
 		auto * const item = new QTreeWidgetItem( { name, classname, QString() } );
 		item->setData( COLUMN_NAME, ENTITY_INDEX_ROLE, entity.index );
 		static_cast<QList<QTreeWidgetItem *> *>( context )->append( item );
-	}, &items );
+	},
+		&items );
 	tree->addTopLevelItems( items );
 
 	tree->setSortingEnabled( true );
@@ -81,7 +87,8 @@ void Outliner::UpdateBrushCounts() {
 	QHash<int, int> counts;
 	engine->EnumEntities( []( void * context, const editorEntityInfo_t & entity ) {
 		static_cast<QHash<int, int> *>( context )->insert( entity.index, entity.numPrimitives );
-	}, &counts );
+	},
+		&counts );
 	for ( int i = 0; i < tree->topLevelItemCount(); i++ ) {
 		QTreeWidgetItem * const item = tree->topLevelItem( i );
 		const int index = item->data( COLUMN_NAME, ENTITY_INDEX_ROLE ).toInt();
@@ -114,7 +121,8 @@ void Outliner::SyncSelection() {
 	QSet<int> selected;
 	engine->EnumSelection( []( void * context, int index ) {
 		static_cast<QSet<int> *>( context )->insert( index );
-	}, &selected );
+	},
+		&selected );
 
 	syncing = true;
 	QTreeWidgetItem * first = nullptr;

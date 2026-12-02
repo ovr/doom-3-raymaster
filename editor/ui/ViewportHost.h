@@ -16,18 +16,18 @@ public:
 	explicit ViewportHost( QWidget * parent = nullptr );
 
 	// from here on the engine window exists and follows this widget
-	void				Attach( idEditorEngine * engine );
+	void Attach( idEditorEngine * engine );
 
-	[[nodiscard]] QPaintEngine *	paintEngine() const override { return nullptr; }
+	[[nodiscard]] QPaintEngine * paintEngine() const override { return nullptr; }
 
 protected:
-	void				resizeEvent( QResizeEvent * event ) override;
+	void resizeEvent( QResizeEvent * event ) override;
 	// A click on a Qt widget does not move the Win32 focus away from the engine's window,
 	// so the keys would stay in the game: take the focus back for Qt.
-	bool				eventFilter( QObject * watched, QEvent * event ) override;
+	bool eventFilter( QObject * watched, QEvent * event ) override;
 
 private:
-	void				SyncSize();
+	void SyncSize();
 
-	idEditorEngine *	engine = nullptr;
+	idEditorEngine * engine = nullptr;
 };

@@ -1,0 +1,57 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+
+# The style of the new code only: tools/format/format.py picks the files, id's code is never formatted.
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: Latest
+
+# no limit: the breaks the author made stay
+ColumnLimit: 0
+UseTab: Always
+TabWidth: 4
+IndentWidth: 4
+ContinuationIndentWidth: 4
+AccessModifierOffset: -4
+IndentCaseLabels: true
+BreakBeforeBraces: Attach
+BreakBeforeBinaryOperators: NonAssignment
+
+PointerAlignment: Middle
+ReferenceAlignment: Middle
+SpacesInParens: Custom
+SpacesInParensOptions:
+  InConditionalStatements: true
+  InCStyleCasts: false
+  InEmptyParentheses: false
+  Other: true
+SpaceBeforeParens: ControlStatements
+SpaceAfterTemplateKeyword: false
+Cpp11BracedListStyle: false
+SpacesBeforeTrailingComments: 1
+
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLambdasOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+# true breaks an enum with an underlying type after every comma when there is no column limit
+AllowShortEnumsOnASingleLine: false
+
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+AlignEscapedNewlines: DontAlign
+# not Leave: with tabs it gives another result on every run
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+  AcrossEmptyLines: true
+  AcrossComments: true
+
+# the order of the includes matters (precompiled.h first), comments keep their breaks
+SortIncludes: Never
+ReflowComments: Never
+FixNamespaceComments: false
+MaxEmptyLinesToKeep: 1
+InsertNewlineAtEOF: true

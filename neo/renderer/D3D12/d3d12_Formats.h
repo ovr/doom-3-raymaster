@@ -33,22 +33,27 @@
 	tests, on WARP and an RX 7900 XTX), so INT8 stays R8 with R R R R and needs no expansion to RGBA8.
 */
 
-enum class d3d12Convert_t : uint8 { NONE, SWAP_565, DECODE_DXT1, DECODE_DXT5 };
+enum class d3d12Convert_t : uint8 {
+	NONE,
+	SWAP_565,
+	DECODE_DXT1,
+	DECODE_DXT5
+};
 
 struct d3d12FormatInfo_t {
-	DXGI_FORMAT						resource = DXGI_FORMAT_UNKNOWN;	// UNKNOWN: no texture of this format
-	DXGI_FORMAT						srv = DXGI_FORMAT_UNKNOWN;
-	DXGI_FORMAT						rtv = DXGI_FORMAT_UNKNOWN;		// DEPTH_COPY only: CopyDepthToTexture draws into it
-	UINT							mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-	uint8							blockBytes = 0;		// of the resource: per pixel, or per 4 x 4 block when compressed
-	uint8							sourceBytes = 0;	// of the data shared code uploads, per pixel or per block
-	bool							compressed = false;	// the resource is block compressed
-	bool							sourceBlocks = false;	// the uploaded data is DXT blocks: compressed or decoded
-	d3d12Convert_t					convert = d3d12Convert_t::NONE;
-	constexpr bool					operator==( const d3d12FormatInfo_t & ) const = default;
+	DXGI_FORMAT resource = DXGI_FORMAT_UNKNOWN; // UNKNOWN: no texture of this format
+	DXGI_FORMAT srv = DXGI_FORMAT_UNKNOWN;
+	DXGI_FORMAT rtv = DXGI_FORMAT_UNKNOWN; // DEPTH_COPY only: CopyDepthToTexture draws into it
+	UINT mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	uint8 blockBytes = 0;	   // of the resource: per pixel, or per 4 x 4 block when compressed
+	uint8 sourceBytes = 0;	   // of the data shared code uploads, per pixel or per block
+	bool compressed = false;   // the resource is block compressed
+	bool sourceBlocks = false; // the uploaded data is DXT blocks: compressed or decoded
+	d3d12Convert_t convert = d3d12Convert_t::NONE;
+	constexpr bool operator==( const d3d12FormatInfo_t & ) const = default;
 };
 
 // width, height: of level 0 (a cube's height is its width). unalignedBlocks: OPTIONS8, a BC base level of
 // any size; without it a BC texture whose base is not a multiple of 4 is decoded into RGBA8.
-[[nodiscard]] d3d12FormatInfo_t	D3D12_FormatFor( textureFormat_t format, textureColor_t color, textureRole_t role, int width, int height,
-									bool unalignedBlocks );
+[[nodiscard]] d3d12FormatInfo_t D3D12_FormatFor( textureFormat_t format, textureColor_t color, textureRole_t role, int width, int height,
+	bool unalignedBlocks );

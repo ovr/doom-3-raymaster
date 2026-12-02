@@ -14,7 +14,7 @@ namespace {
 constexpr uint64 PARM_BYTES = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 constexpr int SHOW_MARGIN = 16;
 constexpr DXGI_FORMAT GAMMA_LUT_FORMAT = DXGI_FORMAT_R16G16B16A16_UNORM;
-constexpr UINT GAMMA_LUT_ROW_BYTES = 256 * 4 * sizeof( uint16 );	// one row, already a multiple of the 256-byte pitch
+constexpr UINT GAMMA_LUT_ROW_BYTES = 256 * 4 * sizeof( uint16 ); // one row, already a multiple of the 256-byte pitch
 
 // A whole magnification, or the level of a minification.
 [[nodiscard]] float ShowScale( float fit, float & level ) {
@@ -22,7 +22,7 @@ constexpr UINT GAMMA_LUT_ROW_BYTES = 256 * 4 * sizeof( uint16 );	// one row, alr
 	return ( fit >= 1.0f ) ? idMath::Floor( fit ) : fit;
 }
 
-}	// namespace
+} // namespace
 
 d3d12GammaRamp_t D3D12_IdentityGamma() {
 	d3d12GammaRamp_t ramp;
@@ -46,16 +46,15 @@ bool D3D12_GammaIsIdentity( const d3d12GammaRamp_t & ramp ) {
 
 idD3D12InternalPasses::idD3D12InternalPasses( const idD3D12Device & owner, const idD3D12RootSignature & signature, idD3D12HlslCompiler & dxc,
 	idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Uploader & copies, idD3D12UploadRing & constantRing,
-	idD3D12SamplerHeap & samplerHeap, idD3D12DescriptorPool & srvs ) :
-	device( owner ),
-	root( signature ),
-	compiler( dxc ),
-	submitter( submit ),
-	barriers( batch ),
-	uploader( copies ),
-	constants( constantRing ),
-	samplers( samplerHeap ),
-	srvPool( srvs ) {
+	idD3D12SamplerHeap & samplerHeap, idD3D12DescriptorPool & srvs ) : device( owner ),
+																	   root( signature ),
+																	   compiler( dxc ),
+																	   submitter( submit ),
+																	   barriers( batch ),
+																	   uploader( copies ),
+																	   constants( constantRing ),
+																	   samplers( samplerHeap ),
+																	   srvPool( srvs ) {
 }
 
 namespace {
@@ -108,7 +107,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 #endif
 };
 
-}	// namespace
+} // namespace
 
 std::span<const d3d12InternalStage_t> D3D12_InternalStages() {
 	return INTERNAL_STAGES;
@@ -276,7 +275,7 @@ void idD3D12InternalPasses::SetGamma( const d3d12GammaRamp_t & ramp ) {
 	gamma = ramp;
 	gammaIdentity = D3D12_GammaIsIdentity( ramp );
 	if ( gammaIdentity || ( !gammaLut && !CreateGammaLut() ) ) {
-		return;		// an identity ramp never reads the LUT, so it waits for the next ramp that does
+		return; // an identity ramp never reads the LUT, so it waits for the next ramp that does
 	}
 	const std::optional<d3d12UploadSpan_t> span = uploader.Stage( GAMMA_LUT_ROW_BYTES, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT );
 	if ( !span ) {
@@ -305,7 +304,8 @@ bool idD3D12InternalPasses::CreateGammaLut() {
 	desc.SampleDesc.Count = 1;
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-			IID_PPV_ARGS( &gammaLut ) ), "CreateCommittedResource (gamma LUT)" ) ) {
+							IID_PPV_ARGS( &gammaLut ) ),
+			 "CreateCommittedResource (gamma LUT)" ) ) {
 		return false;
 	}
 	gammaLut->SetName( L"doom3 gamma LUT" );
@@ -413,7 +413,7 @@ void idD3D12InternalPasses::CopyDepth( d3d12Descriptor_t depthSrv, D3D12_CPU_DES
 	if ( !depthCopy ) {
 		depthCopy = CreatePipeline( depthCopyPs, DXGI_FORMAT_R32_FLOAT, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 depth copy" );
 		if ( !depthCopy ) {
-			return;		// a lost device
+			return; // a lost device
 		}
 	}
 	d3d12DrawResources_t resources;
@@ -430,7 +430,7 @@ void idD3D12InternalPasses::CopyDecodedScene( d3d12Descriptor_t sceneSrv, D3D12_
 		sceneCopy = CreatePipeline( Stage( "internal_sceneCopy" ).code, d3d12TargetId_t::HDR_FORMAT, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
 			L"doom3 scene copy" );
 		if ( !sceneCopy ) {
-			return;		// a lost device
+			return; // a lost device
 		}
 	}
 	d3d12DrawResources_t resources;
@@ -449,7 +449,7 @@ void idD3D12InternalPasses::GBufferDebug( std::span<const d3d12Descriptor_t, idD
 		pso = CreatePipeline( Stage( "internal_gbufferDebug" ).code, id.ColorView(), static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
 			L"doom3 G-buffer debug" );
 		if ( !pso ) {
-			return;		// a lost device
+			return; // a lost device
 		}
 	}
 	const d3d12UploadSpan_t parms = Parms();

@@ -48,15 +48,14 @@ constexpr uint32 AlignUp( uint32 value, uint32 align ) {
 	return ( value + align - 1 ) & ~( align - 1 );
 }
 
-}	// namespace
+} // namespace
 
 idD3D12SceneTarget::idD3D12SceneTarget( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12DescriptorPool & rtvs, idD3D12DescriptorPool & dsvs ) :
-	device( owner ),
-	graveyard( graves ),
-	srvPool( srvs ),
-	rtvPool( rtvs ),
-	dsvPool( dsvs ) {
+	idD3D12DescriptorPool & rtvs, idD3D12DescriptorPool & dsvs ) : device( owner ),
+																   graveyard( graves ),
+																   srvPool( srvs ),
+																   rtvPool( rtvs ),
+																   dsvPool( dsvs ) {
 	rtvUnorm = rtvPool.Allocate();
 	rtvSrgb = rtvPool.Allocate();
 	rtvHdr = rtvPool.Allocate();
@@ -215,7 +214,8 @@ void idD3D12SceneTarget::CreateColor( surface_t & surface, DXGI_FORMAT format, c
 	memcpy( clear.Color, CLEAR_COLOR, sizeof( clear.Color ) );
 	surface.state.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
 	if ( device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, surface.state.current, &clear,
-			IID_PPV_ARGS( &surface.resource ) ), "CreateCommittedResource (scene colour)" ) ) {
+						   IID_PPV_ARGS( &surface.resource ) ),
+			 "CreateCommittedResource (scene colour)" ) ) {
 		surface.resource->SetName( name );
 		surface.srv = srvPool.Allocate();
 		srvPool.CreateSrv( surface.srv, *surface.resource.Get(), ShaderView( viewFormat ) );
@@ -229,7 +229,8 @@ void idD3D12SceneTarget::CreateDepth() {
 	clear.DepthStencil = { CLEAR_DEPTH, CLEAR_STENCIL };
 	depth.state.current = D3D12_RESOURCE_STATE_DEPTH_WRITE;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, depth.state.current, &clear,
-			IID_PPV_ARGS( &depth.resource ) ), "CreateCommittedResource (scene depth)" ) ) {
+							IID_PPV_ARGS( &depth.resource ) ),
+			 "CreateCommittedResource (scene depth)" ) ) {
 		return;
 	}
 	depth.resource->SetName( L"doom3 scene depth" );
@@ -307,7 +308,7 @@ presentResult_t idD3D12SwapChain::Present( presentMode_t mode ) {
 	const UINT presentFlags = ( immediate && ( flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ) != 0 ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
 	const HRESULT hr = swapChain->Present( immediate ? 0 : 1, presentFlags );
 	if ( hr == DXGI_STATUS_OCCLUDED ) {
-		return presentResult_t::OK;		// minimized or covered: the frame still counts
+		return presentResult_t::OK; // minimized or covered: the frame still counts
 	}
 	return device->Check( hr, "IDXGISwapChain::Present" ) ? presentResult_t::OK : presentResult_t::DEVICE_LOST;
 }
@@ -326,7 +327,7 @@ void idD3D12SwapChain::SetLatency( UINT frames ) {
 
 void idD3D12SwapChain::Resize( int newWidth, int newHeight ) {
 	for ( backBuffer_t & buffer : buffers ) {
-		buffer.resource.Reset();	// ResizeBuffers fails while any reference to a back buffer exists
+		buffer.resource.Reset(); // ResizeBuffers fails while any reference to a back buffer exists
 	}
 	width = Max( newWidth, 1 );
 	height = Max( newHeight, 1 );
@@ -338,11 +339,10 @@ idD3D12SwapChain::backBuffer_t & idD3D12SwapChain::Current() {
 	return buffers[swapChain->GetCurrentBackBufferIndex()];
 }
 
-idD3D12Readback::idD3D12Readback( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) :
-	device( owner ),
-	submitter( submit ),
-	barriers( batch ),
-	graveyard( graves ) {
+idD3D12Readback::idD3D12Readback( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) : device( owner ),
+																																				 submitter( submit ),
+																																				 barriers( batch ),
+																																				 graveyard( graves ) {
 }
 
 // The part of the request outside the source reads black.

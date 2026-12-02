@@ -54,7 +54,7 @@ namespace {
 	return ( program * 2 + ( found.skinned ? 1 : 0 ) ) * 2 + ( ( type == shaderStageType_t::VERTEX ) ? 0 : 1 );
 }
 
-}	// namespace
+} // namespace
 
 hlslParms_t D3D12_ProgramParms( const char * stageName ) {
 	const std::optional<renderProgStage_t> found = R_FindRenderProg( stageName );
@@ -92,10 +92,10 @@ std::expected<d3d12Program_t, idStr> D3D12_LinkProgram( const d3d12ShaderStage_t
 void idD3D12ShaderLibrary::Prebuild() {
 	const std::span<const renderProgDef_t> table = R_RenderProgs();
 	struct stage_t {
-		size_t							index;
-		size_t							source;
-		shaderStageType_t				type;
-		hlslParms_t						parms;
+		size_t index;
+		size_t source;
+		shaderStageType_t type;
+		hlslParms_t parms;
 	};
 	std::vector<d3d12HlslSource_t> sources;
 	std::vector<stage_t> wanted;

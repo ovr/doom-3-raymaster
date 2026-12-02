@@ -25,18 +25,18 @@
 
 namespace {
 
-constexpr int		ICON_SIZE = 96;
-constexpr int		CELL_WIDTH = 132;
-constexpr int		CELL_HEIGHT = ICON_SIZE + 48;
-constexpr int		NO_PREVIEW = -1;
-const int			FULL_NAME_ROLE = Qt::UserRole;
+constexpr int ICON_SIZE = 96;
+constexpr int CELL_WIDTH = 132;
+constexpr int CELL_HEIGHT = ICON_SIZE + 48;
+constexpr int NO_PREVIEW = -1;
+const int FULL_NAME_ROLE = Qt::UserRole;
 
 // the editorPreviewKind_t of an asset kind's pictures
 [[nodiscard]] int PreviewKind( int assetKind ) {
 	switch ( assetKind ) {
 		case EDITOR_ASSET_MATERIAL:		return EDITOR_PREVIEW_MATERIAL;
 		case EDITOR_ASSET_MODEL:		return EDITOR_PREVIEW_MODEL;
-		case EDITOR_ASSET_ENTITY_CLASS:	return EDITOR_PREVIEW_ENTITY_CLASS;
+		case EDITOR_ASSET_ENTITY_CLASS: return EDITOR_PREVIEW_ENTITY_CLASS;
 		default:						return NO_PREVIEW;
 	}
 }
@@ -51,7 +51,7 @@ const int			FULL_NAME_ROLE = Qt::UserRole;
 	return picture;
 }
 
-}	// namespace
+} // namespace
 
 // The names of one kind and the rows the filter leaves. The pictures come from the cache when a
 // row is painted, so only what is seen is ever made.
@@ -130,15 +130,15 @@ private:
 		}
 	}
 
-	ThumbnailCache *	thumbnails;
-	int					kind = EDITOR_ASSET_MATERIAL;
-	QStringList			names;
-	QString				filter;
-	QList<int>			shown;			// indexes into names
-	QHash<QString, int>	rowOf;			// name -> row of shown
-	QPixmap				placeholder;
-	QPixmap				soundPicture;
-	QPixmap				mapPicture;
+	ThumbnailCache * thumbnails;
+	int kind = EDITOR_ASSET_MATERIAL;
+	QStringList names;
+	QString filter;
+	QList<int> shown;		   // indexes into names
+	QHash<QString, int> rowOf; // name -> row of shown
+	QPixmap placeholder;
+	QPixmap soundPicture;
+	QPixmap mapPicture;
 };
 
 ContentBrowser::ContentBrowser( EngineClient * engineClient, QWidget * parent ) : QWidget( parent ), client( engineClient ) {
@@ -223,9 +223,7 @@ void ContentBrowser::ShowKind( int kind ) {
 		return;
 	}
 	QStringList names;
-	client->Engine()->EnumAssets( kind, []( void * context, const char * name ) {
-		static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) );
-	}, &names );
+	client->Engine()->EnumAssets( kind, []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &names );
 	names.sort( Qt::CaseInsensitive );
 
 	thumbnails->DropWanted();

@@ -16,7 +16,7 @@ namespace {
 
 constexpr int MAX_ANISOTROPY = 16;
 
-constexpr uint64 UNDEFINED_STATE_BITS = ( 0xFull << 16 ) | ( 0x1Full << 58 );	// bits 16-19 and 58-62
+constexpr uint64 UNDEFINED_STATE_BITS = ( 0xFull << 16 ) | ( 0x1Full << 58 ); // bits 16-19 and 58-62
 constexpr uint64 STENCIL_TEST_BITS = GLS_STENCIL_FUNC_BITS | GLS_STENCIL_FRONT_OP_BITS;
 
 // By the 3-bit GLS values. GL's INCR and DECR saturate; its *_WRAP ops are D3D12's INCR and DECR.
@@ -37,15 +37,15 @@ constexpr D3D12_BLEND DEST_FACTORS[8] = {
 	D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_DEST_ALPHA, D3D12_BLEND_INV_DEST_ALPHA
 };
 
-constexpr DXGI_FORMAT ATTRIB_FORMATS[] = {	// by vertexAttribFormat_t
+constexpr DXGI_FORMAT ATTRIB_FORMATS[] = { // by vertexAttribFormat_t
 	DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM
 };
 
 // The VS_IN semantics of R_VertexInputs, as D3D12 names them.
 struct vertexInput_t {
-	int								index;			// PC_ATTRIB_INDEX_*
-	const char *					semantic;
-	UINT							semanticIndex;
+	int index; // PC_ATTRIB_INDEX_*
+	const char * semantic;
+	UINT semanticIndex;
 };
 constexpr vertexInput_t VERTEX_INPUTS[] = {
 	{ PC_ATTRIB_INDEX_VERTEX, "POSITION", 0 },
@@ -63,11 +63,11 @@ constexpr vertexInput_t VERTEX_INPUTS[] = {
 // D3D12 rejects a *_COLOR factor for alpha.
 [[nodiscard]] constexpr D3D12_BLEND AlphaFactor( D3D12_BLEND factor ) {
 	switch ( factor ) {
-		case D3D12_BLEND_SRC_COLOR:			return D3D12_BLEND_SRC_ALPHA;
-		case D3D12_BLEND_INV_SRC_COLOR:		return D3D12_BLEND_INV_SRC_ALPHA;
-		case D3D12_BLEND_DEST_COLOR:		return D3D12_BLEND_DEST_ALPHA;
-		case D3D12_BLEND_INV_DEST_COLOR:	return D3D12_BLEND_INV_DEST_ALPHA;
-		default:							return factor;
+		case D3D12_BLEND_SRC_COLOR:		 return D3D12_BLEND_SRC_ALPHA;
+		case D3D12_BLEND_INV_SRC_COLOR:	 return D3D12_BLEND_INV_SRC_ALPHA;
+		case D3D12_BLEND_DEST_COLOR:	 return D3D12_BLEND_DEST_ALPHA;
+		case D3D12_BLEND_INV_DEST_COLOR: return D3D12_BLEND_INV_DEST_ALPHA;
+		default:						 return factor;
 	}
 }
 
@@ -83,7 +83,7 @@ constexpr vertexInput_t VERTEX_INPUTS[] = {
 	}
 	switch ( key.stateBits & GLS_DEPTHFUNC_BITS ) {
 		case GLS_DEPTHFUNC_ALWAYS:	return D3D12_COMPARISON_FUNC_ALWAYS;
-		case GLS_DEPTHFUNC_GREATER:	return D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+		case GLS_DEPTHFUNC_GREATER: return D3D12_COMPARISON_FUNC_GREATER_EQUAL;
 		case GLS_DEPTHFUNC_EQUAL:	return D3D12_COMPARISON_FUNC_EQUAL;
 		default:					return D3D12_COMPARISON_FUNC_LESS_EQUAL;
 	}
@@ -117,14 +117,14 @@ void FillInputs( d3d12PipelineDesc_t & desc, uint8 layoutType, uint16 programAtt
 
 [[nodiscard]] D3D12_TEXTURE_ADDRESS_MODE AddressMode( samplerAddress_t address ) {
 	switch ( address ) {
-		case samplerAddress_t::CLAMP:				return D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+		case samplerAddress_t::CLAMP:			   return D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 		case samplerAddress_t::BORDER_BLACK:
-		case samplerAddress_t::BORDER_TRANSPARENT:	return D3D12_TEXTURE_ADDRESS_MODE_BORDER;
-		default:									return D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+		case samplerAddress_t::BORDER_TRANSPARENT: return D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+		default:								   return D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 	}
 }
 
-}	// namespace
+} // namespace
 
 uint64 D3D12_PackSampler( const samplerDesc_t & sampler ) {
 	const int anisotropy = idMath::ClampInt( 1, MAX_ANISOTROPY, static_cast<int>( sampler.maxAnisotropy + 0.5f ) );
@@ -154,7 +154,7 @@ D3D12_SAMPLER_DESC D3D12_SamplerFor( uint64 packedSampler, bool anisoPointMip ) 
 			break;
 		case samplerFilter_t::LINEAR_MIP_NEAREST:
 			desc.Filter = !anisotropic ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
-				: ( anisoPointMip ? D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT : D3D12_FILTER_ANISOTROPIC );
+									   : ( anisoPointMip ? D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT : D3D12_FILTER_ANISOTROPIC );
 			desc.MaxLOD = D3D12_FLOAT32_MAX;
 			break;
 		case samplerFilter_t::LINEAR_MIP_LINEAR:
@@ -184,7 +184,7 @@ pipelineKey_t D3D12_NormalizeKey( const pipelineKey_t & key ) {
 	uint64 bits = key.stateBits & GLS_PIPELINE_BITS & ~( UNDEFINED_STATE_BITS | GLS_POLYGON_OFFSET );
 	int raster = key.raster & D3D12_KEY_RASTER_BITS;
 	if ( ( raster & D3D12_KEY_CULL_BITS ) == D3D12_KEY_CULL_BITS ) {
-		raster &= ~D3D12_KEY_CULL_BITS;		// no such cull: none
+		raster &= ~D3D12_KEY_CULL_BITS; // no such cull: none
 	}
 	if ( ( raster & D3D12_KEY_STRICT_DEPTH ) != 0 ) {
 		bits &= ~GLS_DEPTHFUNC_BITS;
@@ -240,7 +240,8 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 	D3D12_RASTERIZER_DESC & raster = desc.raster;
 	raster.FillMode = ( !lines && ( bits & GLS_POLYMODE_LINE ) != 0 ) ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
 	const int cull = lines ? 0 : ( key.raster & D3D12_KEY_CULL_BITS );
-	raster.CullMode = ( cull == 1 ) ? D3D12_CULL_MODE_FRONT : ( cull == 2 ) ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+	raster.CullMode = ( cull == 1 ) ? D3D12_CULL_MODE_FRONT : ( cull == 2 ) ? D3D12_CULL_MODE_BACK
+																			: D3D12_CULL_MODE_NONE;
 	raster.FrontCounterClockwise = FALSE;
 	if ( !lines && key.depthBias != 0 ) {
 		raster.DepthBias = bias.bias;

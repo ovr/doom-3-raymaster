@@ -135,42 +135,42 @@ FfxApiResource Input( ID3D12Resource * resource ) {
 }
 
 struct idD3D12Fsr::library_t {
-	idD3D12Module					upscaler;
-	idD3D12Module					loader;		// freed first: it may hold the upscaler's functions
-	PfnFfxCreateContext				createContext = nullptr;
-	PfnFfxDestroyContext			destroyContext = nullptr;
-	PfnFfxConfigure					configure = nullptr;
-	PfnFfxQuery						query = nullptr;
-	PfnFfxDispatch					dispatch = nullptr;
+	idD3D12Module upscaler;
+	idD3D12Module loader; // freed first: it may hold the upscaler's functions
+	PfnFfxCreateContext createContext = nullptr;
+	PfnFfxDestroyContext destroyContext = nullptr;
+	PfnFfxConfigure configure = nullptr;
+	PfnFfxQuery query = nullptr;
+	PfnFfxDispatch dispatch = nullptr;
 };
 
 // Destroyed only once no list that may use it is pending: the owner retires it, or waits for the device first.
 struct idD3D12Fsr::context_t {
-	const idD3D12Device &			device;
-	PfnFfxDestroyContext			destroy;
-	ffxContext						handle = nullptr;
-	uint32							width = 0;
-	uint32							height = 0;
-	uint64							version = 0;		// the override's id, 0 none
-	bool							debugChecking = false;
-	idStr							running;
-	bool							dispatched = false;	// the last dispatch's, which a new history must differ from
-	bool							failing = false;	// the last dispatch failed: said once per run of failures
-	uint32							epoch = 0;
-	uint32							sequence = 0;
-	std::array<uint32, 2>			renderSize = {};
-	std::array<uint32, 2>			outputSize = {};
+	const idD3D12Device & device;
+	PfnFfxDestroyContext destroy;
+	ffxContext handle = nullptr;
+	uint32 width = 0;
+	uint32 height = 0;
+	uint64 version = 0; // the override's id, 0 none
+	bool debugChecking = false;
+	idStr running;
+	bool dispatched = false; // the last dispatch's, which a new history must differ from
+	bool failing = false;	 // the last dispatch failed: said once per run of failures
+	uint32 epoch = 0;
+	uint32 sequence = 0;
+	std::array<uint32, 2> renderSize = {};
+	std::array<uint32, 2> outputSize = {};
 
-									context_t( const idD3D12Device & owner, PfnFfxDestroyContext destroyContext ) : device( owner ), destroy( destroyContext ) {}
-									~context_t() {
+	context_t( const idD3D12Device & owner, PfnFfxDestroyContext destroyContext ) : device( owner ), destroy( destroyContext ) {}
+	~context_t() {
 		if ( handle != nullptr ) {
 			device.BeginForeignCalls();
 			destroy( &handle, nullptr );
 			device.EndForeignCalls();
 		}
 	}
-									context_t( const context_t & ) = delete;
-	context_t &						operator=( const context_t & ) = delete;
+	context_t( const context_t & ) = delete;
+	context_t & operator=( const context_t & ) = delete;
 };
 
 idD3D12Fsr::idD3D12Fsr( const idD3D12Device & owner ) : device( owner ) {
@@ -434,7 +434,8 @@ const idD3D12Fsr::version_t * idD3D12Fsr::Newest( int major ) const {
 }
 
 const idD3D12Fsr::version_t * idD3D12Fsr::Pick( fsrVersion_t version ) const {
-	const int major = ( version == fsrVersion_t::FSR4 ) ? 4 : ( version == fsrVersion_t::FSR3 ) ? 3 : 0;
+	const int major = ( version == fsrVersion_t::FSR4 ) ? 4 : ( version == fsrVersion_t::FSR3 ) ? 3
+																								: 0;
 	const version_t * picked = Newest( major );
 	return ( picked != nullptr ) ? picked : Newest();
 }

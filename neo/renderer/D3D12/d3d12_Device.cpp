@@ -39,7 +39,7 @@ bool Resolve( HMODULE module, const char * name, F & function ) {
 
 // VS_FIXEDFILEINFO straight from the module's resources: no version.dll, which the engine does not link.
 uint64 FileVersion( HMODULE module ) {
-	HRSRC info = FindResourceA( module, MAKEINTRESOURCEA( VS_VERSION_INFO ), MAKEINTRESOURCEA( 16 ) );	// RT_VERSION
+	HRSRC info = FindResourceA( module, MAKEINTRESOURCEA( VS_VERSION_INFO ), MAKEINTRESOURCEA( 16 ) ); // RT_VERSION
 	HGLOBAL loaded = ( info != nullptr ) ? LoadResource( module, info ) : nullptr;
 	const byte * data = ( loaded != nullptr ) ? static_cast<const byte *>( LockResource( loaded ) ) : nullptr;
 	if ( data == nullptr ) {
@@ -63,11 +63,11 @@ idStr VersionText( uint64 version ) {
 
 const char * VendorName( uint32 vendorId ) {
 	switch ( vendorId ) {
-		case 0x1002:	return "AMD";
-		case 0x10DE:	return "NVIDIA";
-		case 0x8086:	return "Intel";
-		case 0x1414:	return "Microsoft";
-		default:		return "unknown vendor";
+		case 0x1002: return "AMD";
+		case 0x10DE: return "NVIDIA";
+		case 0x8086: return "Intel";
+		case 0x1414: return "Microsoft";
+		default:	 return "unknown vendor";
 	}
 }
 
@@ -75,7 +75,7 @@ const char * VendorName( uint32 vendorId ) {
 constexpr D3D_FEATURE_LEVEL REQUIRED_LEVEL = D3D_FEATURE_LEVEL_12_2;
 constexpr D3D_SHADER_MODEL REQUIRED_SHADER_MODEL = D3D_SHADER_MODEL_6_6;
 constexpr const char * REQUIREMENT = "This GPU is too old for Direct3D 12: it needs DX12 Ultimate, feature level 12_2 and shader model 6.6 "
-	"(Radeon RX 6000, GeForce RTX 20, Intel Arc or newer)";
+									 "(Radeon RX 6000, GeForce RTX 20, Intel Arc or newer)";
 
 idStr LevelText( D3D_FEATURE_LEVEL level ) {
 	return va( "%d_%d", ( level >> 12 ) & 0xF, ( level >> 8 ) & 0xF );
@@ -87,10 +87,10 @@ idStr ShaderModelText( D3D_SHADER_MODEL model ) {
 
 const char * RaytracingTierText( D3D12_RAYTRACING_TIER tier ) {
 	switch ( tier ) {
-		case D3D12_RAYTRACING_TIER_NOT_SUPPORTED:	return "none";
-		case D3D12_RAYTRACING_TIER_1_0:				return "tier 1.0 (no inline ray queries: off)";
-		case D3D12_RAYTRACING_TIER_1_1:				return "tier 1.1";
-		default:									return "tier 1.2 or newer";
+		case D3D12_RAYTRACING_TIER_NOT_SUPPORTED: return "none";
+		case D3D12_RAYTRACING_TIER_1_0:			  return "tier 1.0 (no inline ray queries: off)";
+		case D3D12_RAYTRACING_TIER_1_1:			  return "tier 1.1";
+		default:								  return "tier 1.2 or newer";
 	}
 }
 
@@ -116,7 +116,7 @@ int MaxFeatureLevel( const idD3D12Library & library, IDXGIAdapter1 & adapter ) {
 idStr LevelOf( const idD3D12Library & library, IDXGIAdapter1 & adapter ) {
 	const int level = MaxFeatureLevel( library, adapter );
 	return ( level == 0 ) ? va( "%s has no Direct3D 12", AdapterName( adapter ).c_str() )
-		: va( "%s has feature level %s", AdapterName( adapter ).c_str(), LevelText( static_cast<D3D_FEATURE_LEVEL>( level ) ).c_str() );
+						  : va( "%s has feature level %s", AdapterName( adapter ).c_str(), LevelText( static_cast<D3D_FEATURE_LEVEL>( level ) ).c_str() );
 }
 
 bool CanCreateDevice( const idD3D12Library & library, IDXGIAdapter1 & adapter ) {
@@ -135,6 +135,11 @@ idStr RuntimeText() {
 	std::error_code failed;
 	const bool agility = std::filesystem::equivalent( std::filesystem::path( corePath ).parent_path(), agilityDir, failed );
 	return va( "%s %s", agility ? "Agility SDK" : "system", VersionText( FileVersion( core ) ).c_str() );
+}
+
+// The Basic Render Driver (1414:008c) is WARP as well, and a Windows Server without a GPU does not flag it as software.
+bool IsSoftware( const DXGI_ADAPTER_DESC1 & desc ) {
+	return ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) != 0 || ( desc.VendorId == 0x1414 && desc.DeviceId == 0x8c );
 }
 
 // "" picks the first hardware adapter by GPU preference that can run D3D12, "warp" the software one, "N" the Nth.
@@ -160,7 +165,7 @@ std::expected<idComPtr<IDXGIAdapter1>, idStr> FindAdapter( const idD3D12Library 
 	for ( UINT i = 0; SUCCEEDED( factory.EnumAdapterByGpuPreference( i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS( &adapter ) ) ); i++ ) {
 		DXGI_ADAPTER_DESC1 desc = {};
 		adapter->GetDesc1( &desc );
-		if ( ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) == 0 ) {
+		if ( !IsSoftware( desc ) ) {
 			if ( CanCreateDevice( library, *adapter.Get() ) ) {
 				return adapter;
 			}
@@ -181,7 +186,8 @@ int EnableDebugLayers( const idD3D12Library & library, int debugLevel ) {
 	idComPtr<ID3D12Debug> debug;
 	if ( FAILED( library.getDebugInterface( IID_PPV_ARGS( &debug ) ) ) ) {
 		common->Warning( "d3d12: r_debugContext %d needs the debug layer (D3D12\\d3d12SDKLayers.dll next to the exe, or the Windows "
-			"optional feature Graphics Tools)", debugLevel );
+						 "optional feature Graphics Tools)",
+			debugLevel );
 		return 0;
 	}
 	debug->EnableDebugLayer();
@@ -295,7 +301,7 @@ const char * DredDeviceState( D3D12_DRED_DEVICE_STATE state ) {
 	switch ( state ) {
 		case D3D12_DRED_DEVICE_STATE_HUNG:		return "hung";
 		case D3D12_DRED_DEVICE_STATE_FAULT:		return "faulted";
-		case D3D12_DRED_DEVICE_STATE_PAGEFAULT:	return "page fault";
+		case D3D12_DRED_DEVICE_STATE_PAGEFAULT: return "page fault";
 		default:								return "unknown (removed by the application or the driver)";
 	}
 }
@@ -315,7 +321,7 @@ void PrintAllocations( const char * what, const D3D12_DRED_ALLOCATION_NODE * nod
 	}
 }
 
-}	// namespace
+} // namespace
 
 void idD3D12EventLog::NewList() {
 	if ( lists.size() == LISTS ) {
@@ -363,21 +369,21 @@ idStr D3D12_BreadcrumbText( const D3D12_AUTO_BREADCRUMB_NODE & node ) {
 idStr D3D12_ErrorText( HRESULT hr ) {
 	const char * name = "";
 	switch ( hr ) {
-		case E_FAIL:							name = " E_FAIL"; break;
-		case E_INVALIDARG:						name = " E_INVALIDARG"; break;
-		case E_OUTOFMEMORY:						name = " E_OUTOFMEMORY"; break;
-		case E_NOTIMPL:							name = " E_NOTIMPL"; break;
-		case E_NOINTERFACE:						name = " E_NOINTERFACE"; break;
-		case DXGI_ERROR_DEVICE_REMOVED:			name = " DXGI_ERROR_DEVICE_REMOVED"; break;
-		case DXGI_ERROR_DEVICE_RESET:			name = " DXGI_ERROR_DEVICE_RESET"; break;
-		case DXGI_ERROR_DEVICE_HUNG:			name = " DXGI_ERROR_DEVICE_HUNG"; break;
-		case DXGI_ERROR_DRIVER_INTERNAL_ERROR:	name = " DXGI_ERROR_DRIVER_INTERNAL_ERROR"; break;
-		case DXGI_ERROR_INVALID_CALL:			name = " DXGI_ERROR_INVALID_CALL"; break;
-		case DXGI_ERROR_UNSUPPORTED:			name = " DXGI_ERROR_UNSUPPORTED"; break;
-		case DXGI_ERROR_NOT_FOUND:				name = " DXGI_ERROR_NOT_FOUND"; break;
-		case D3D12_ERROR_ADAPTER_NOT_FOUND:		name = " D3D12_ERROR_ADAPTER_NOT_FOUND"; break;
-		case D3D12_ERROR_DRIVER_VERSION_MISMATCH:	name = " D3D12_ERROR_DRIVER_VERSION_MISMATCH"; break;
-		default:								break;
+		case E_FAIL:							  name = " E_FAIL"; break;
+		case E_INVALIDARG:						  name = " E_INVALIDARG"; break;
+		case E_OUTOFMEMORY:						  name = " E_OUTOFMEMORY"; break;
+		case E_NOTIMPL:							  name = " E_NOTIMPL"; break;
+		case E_NOINTERFACE:						  name = " E_NOINTERFACE"; break;
+		case DXGI_ERROR_DEVICE_REMOVED:			  name = " DXGI_ERROR_DEVICE_REMOVED"; break;
+		case DXGI_ERROR_DEVICE_RESET:			  name = " DXGI_ERROR_DEVICE_RESET"; break;
+		case DXGI_ERROR_DEVICE_HUNG:			  name = " DXGI_ERROR_DEVICE_HUNG"; break;
+		case DXGI_ERROR_DRIVER_INTERNAL_ERROR:	  name = " DXGI_ERROR_DRIVER_INTERNAL_ERROR"; break;
+		case DXGI_ERROR_INVALID_CALL:			  name = " DXGI_ERROR_INVALID_CALL"; break;
+		case DXGI_ERROR_UNSUPPORTED:			  name = " DXGI_ERROR_UNSUPPORTED"; break;
+		case DXGI_ERROR_NOT_FOUND:				  name = " DXGI_ERROR_NOT_FOUND"; break;
+		case D3D12_ERROR_ADAPTER_NOT_FOUND:		  name = " D3D12_ERROR_ADAPTER_NOT_FOUND"; break;
+		case D3D12_ERROR_DRIVER_VERSION_MISMATCH: name = " D3D12_ERROR_DRIVER_VERSION_MISMATCH"; break;
+		default:								  break;
 	}
 	// not va: the DXC runs of BuildAll report on worker threads
 	idStr text;
@@ -514,7 +520,7 @@ void idD3D12Device::ReadFeatures() {
 	features.adapterName = Utf8( desc.Description );
 	features.vendorId = desc.VendorId;
 	features.dedicatedVideoMemory = desc.DedicatedVideoMemory;
-	features.warp = ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) != 0;
+	features.warp = IsSoftware( desc );
 	LARGE_INTEGER umdVersion = {};
 	if ( SUCCEEDED( adapter->CheckInterfaceSupport( __uuidof( IDXGIDevice ), &umdVersion ) ) ) {
 		features.driverVersion = static_cast<uint64>( umdVersion.QuadPart );
@@ -561,7 +567,7 @@ bool idD3D12Device::Check( HRESULT hr, const char * what ) const {
 		ReportLoss();
 		return false;
 	}
-	DrainMessages();	// the layer usually says why
+	DrainMessages(); // the layer usually says why
 	common->FatalError( "d3d12: %s failed: %s", what, D3D12_ErrorText( hr ).c_str() );
 	return false;
 }
@@ -753,8 +759,7 @@ void idD3D12Device::ReportLiveObjects() const {
 #endif
 }
 
-idD3D12Queue::idD3D12Queue( const idD3D12Device & owner ) :
-	device( owner ) {
+idD3D12Queue::idD3D12Queue( const idD3D12Device & owner ) : device( owner ) {
 	D3D12_COMMAND_QUEUE_DESC desc = {};
 	desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
 	device.Check( device.Get().CreateCommandQueue( &desc, IID_PPV_ARGS( &queue ) ), "CreateCommandQueue" );
@@ -780,7 +785,7 @@ uint64 idD3D12Queue::Signal() {
 }
 
 void idD3D12Queue::Wait( uint64 value ) {
-	value = Min( value, lastSignaled );		// nothing will ever signal a later value
+	value = Min( value, lastSignaled ); // nothing will ever signal a later value
 	if ( value <= waited ) {
 		return;
 	}
@@ -854,9 +859,8 @@ void idD3D12Graveyard::CollectAll() {
 	graves.clear();
 }
 
-idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue ) :
-	device( owner ),
-	queue( commandQueue ) {
+idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue ) : device( owner ),
+																										 queue( commandQueue ) {
 }
 
 ID3D12GraphicsCommandList4 & idD3D12CommandStream::Open() {

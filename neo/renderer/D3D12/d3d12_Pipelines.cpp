@@ -34,7 +34,7 @@ D3D12_ROOT_PARAMETER1 RootCbv( UINT shaderRegister, D3D12_SHADER_VISIBILITY visi
 	}
 	idComPtr<ID3D12RootSignature> signature;
 	if ( device.Check( device.Get().CreateRootSignature( 0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS( &signature ) ),
-			"CreateRootSignature" ) ) {
+			 "CreateRootSignature" ) ) {
 		signature->SetName( name );
 	}
 	return signature;
@@ -46,25 +46,25 @@ D3D12_ROOT_PARAMETER1 RootCbv( UINT shaderRegister, D3D12_SHADER_VISIBILITY visi
 #pragma warning( disable : 4324 )
 template<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE TYPE, typename T>
 struct alignas( void * ) d3d12Subobject_t {
-	D3D12_PIPELINE_STATE_SUBOBJECT_TYPE	type = TYPE;
-	T								value = {};
+	D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = TYPE;
+	T value = {};
 };
 #pragma warning( pop )
 
 // DEPTH_STENCIL1 carries DepthBoundsTestEnable, which the plain graphics description lacks.
 struct d3d12PipelineStream_t {
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature *>		root;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, D3D12_SHADER_BYTECODE>					vs;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE>					ps;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, D3D12_BLEND_DESC>					blend;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT>							sampleMask;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, D3D12_RASTERIZER_DESC>			raster;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, D3D12_DEPTH_STENCIL_DESC1>	depthStencil;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT, D3D12_INPUT_LAYOUT_DESC>		inputLayout;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY, D3D12_PRIMITIVE_TOPOLOGY_TYPE>	topology;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY>	targets;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT>			depthFormat;
-	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC>				sample;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature *> root;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, D3D12_SHADER_BYTECODE> vs;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE> ps;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, D3D12_BLEND_DESC> blend;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT> sampleMask;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, D3D12_RASTERIZER_DESC> raster;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, D3D12_DEPTH_STENCIL_DESC1> depthStencil;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT, D3D12_INPUT_LAYOUT_DESC> inputLayout;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY, D3D12_PRIMITIVE_TOPOLOGY_TYPE> topology;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY> targets;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT> depthFormat;
+	d3d12Subobject_t<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC> sample;
 };
 
 [[nodiscard]] std::string_view View( const idStr & text ) {
@@ -91,22 +91,25 @@ constexpr size_t MAX_JOURNAL_NAME = 1024;
 // Little-endian fields into a file image.
 class idByteWriter {
 public:
-	template<typename T> void		Put( const T & value ) {
+	template<typename T>
+	void Put( const T & value ) {
 		static_assert( std::is_trivially_copyable_v<T> );
 		const byte * bytes = reinterpret_cast<const byte *>( &value );
 		data.insert( data.end(), bytes, bytes + sizeof( T ) );
 	}
-	void							PutBytes( std::string_view text ) { data.insert( data.end(), text.begin(), text.end() ); }
-	[[nodiscard]] std::vector<byte>	Take() { return std::move( data ); }
+	void PutBytes( std::string_view text ) { data.insert( data.end(), text.begin(), text.end() ); }
+	[[nodiscard]] std::vector<byte> Take() { return std::move( data ); }
+
 private:
-	std::vector<byte>				data;
+	std::vector<byte> data;
 };
 
 // Fields out of a file image; any read past its end fails, and so does every read after it.
 class idByteReader {
 public:
-	explicit						idByteReader( std::span<const byte> file ) : data( file ) {}
-	template<typename T> bool		Get( T & value ) {
+	explicit idByteReader( std::span<const byte> file ) : data( file ) {}
+	template<typename T>
+	bool Get( T & value ) {
 		static_assert( std::is_trivially_copyable_v<T> );
 		if ( !ok || data.size() - offset < sizeof( T ) ) {
 			ok = false;
@@ -116,7 +119,7 @@ public:
 		offset += sizeof( T );
 		return true;
 	}
-	bool							GetText( size_t length, std::string & text ) {
+	bool GetText( size_t length, std::string & text ) {
 		if ( !ok || data.size() - offset < length ) {
 			ok = false;
 			return false;
@@ -125,23 +128,24 @@ public:
 		offset += length;
 		return true;
 	}
-	[[nodiscard]] bool				AtEnd() const { return ok && offset == data.size(); }
+	[[nodiscard]] bool AtEnd() const { return ok && offset == data.size(); }
+
 private:
-	std::span<const byte>			data;
-	size_t							offset = 0;
-	bool							ok = true;
+	std::span<const byte> data;
+	size_t offset = 0;
+	bool ok = true;
 };
 
 // The header of pipelines.bin, then names x 16 bytes of digests, then libraryBytes. The runtime checks the adapter
 // and the driver again in CreatePipelineLibrary.
 struct d3d12LibraryHeader_t {
-	uint32							magic = LIBRARY_MAGIC;
-	uint32							version = idD3D12PipelineLibrary::VERSION;
-	uint64							driverVersion = 0;
-	uint32							vendorId = 0;
-	uint32							names = 0;
-	uint64							libraryBytes = 0;
-	bool							operator==( const d3d12LibraryHeader_t & ) const = default;
+	uint32 magic = LIBRARY_MAGIC;
+	uint32 version = idD3D12PipelineLibrary::VERSION;
+	uint64 driverVersion = 0;
+	uint32 vendorId = 0;
+	uint32 names = 0;
+	uint64 libraryBytes = 0;
+	bool operator==( const d3d12LibraryHeader_t & ) const = default;
 };
 static_assert( sizeof( d3d12LibraryHeader_t ) == 32 && sizeof( d3d12PipelineName_t ) == 16 );
 
@@ -174,7 +178,7 @@ static_assert( sizeof( d3d12LibraryHeader_t ) == 32 && sizeof( d3d12PipelineName
 	return checksum;
 }
 
-}	// namespace
+} // namespace
 
 std::array<wchar_t, 40> d3d12PipelineName_t::Text() const {
 	std::array<wchar_t, 40> name = {};
@@ -406,7 +410,7 @@ std::vector<byte> idD3D12PipelineJournal::Write() const {
 std::optional<idD3D12PipelineLibrary> idD3D12PipelineLibrary::Open( const idD3D12Device & device, std::vector<byte> file ) {
 	D3D12_FEATURE_DATA_SHADER_CACHE shaderCache = {};
 	if ( !D3D12_CheckFeature( device.Get(), D3D12_FEATURE_SHADER_CACHE, &shaderCache, sizeof( shaderCache ) )
-			|| ( shaderCache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY ) == 0 ) {
+		|| ( shaderCache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY ) == 0 ) {
 		return std::nullopt;
 	}
 	idD3D12PipelineLibrary opened( device );
@@ -494,11 +498,10 @@ std::vector<byte> idD3D12PipelineLibrary::Write() const {
 }
 
 idD3D12PipelineFactory::idD3D12PipelineFactory( const idD3D12Device & owner, const idD3D12RootSignature & signature, idD3D12PipelineJournal * keys,
-	idD3D12PipelineLibrary * psos ) :
-	device( owner ),
-	root( signature ),
-	journal( keys ),
-	library( psos ) {
+	idD3D12PipelineLibrary * psos ) : device( owner ),
+									  root( signature ),
+									  journal( keys ),
+									  library( psos ) {
 }
 
 ID3D12PipelineState * idD3D12PipelineFactory::Get( d3d12Program_t & program, const pipelineKey_t & key ) {

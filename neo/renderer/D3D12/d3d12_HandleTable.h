@@ -26,39 +26,40 @@
 template<typename Record, typename Handle, int MAX_RECORDS = 65536>
 class idD3D12HandleTable {
 public:
-	static constexpr int			CHUNK = 256;
+	static constexpr int CHUNK = 256;
 	static_assert( MAX_RECORDS > 0 && MAX_RECORDS % CHUNK == 0 );
 	static_assert( sizeof( Handle ) == sizeof( uint64 ) );
 
-	[[nodiscard]] Handle			Add( Record && record );		// NONE, and the record untouched, when the table is full
-	[[nodiscard]] Record			Remove( Handle handle );		// moves the record out of a live handle
-	[[nodiscard]] Record &			Get( Handle handle );			// asserts a live handle
-	[[nodiscard]] const Record &	Get( Handle handle ) const;
-	[[nodiscard]] Record *			Find( Handle handle );			// nullptr for NONE, a dead or a foreign handle
-	[[nodiscard]] const Record *	Find( Handle handle ) const;
-	[[nodiscard]] int				Num() const { return live; }
+	[[nodiscard]] Handle Add( Record && record ); // NONE, and the record untouched, when the table is full
+	[[nodiscard]] Record Remove( Handle handle ); // moves the record out of a live handle
+	[[nodiscard]] Record & Get( Handle handle );  // asserts a live handle
+	[[nodiscard]] const Record & Get( Handle handle ) const;
+	[[nodiscard]] Record * Find( Handle handle ); // nullptr for NONE, a dead or a foreign handle
+	[[nodiscard]] const Record * Find( Handle handle ) const;
+	[[nodiscard]] int Num() const { return live; }
 	// visit( handle, record ) for the live records in index order; it must not add or remove.
-	template<typename F> void		ForEach( F && visit );
-	void							Clear();						// destroys every live record; their handles die
+	template<typename F>
+	void ForEach( F && visit );
+	void Clear(); // destroys every live record; their handles die
 
 private:
 	struct slot_t {
-		std::optional<Record>		record;
-		uint32						generation = 1;
+		std::optional<Record> record;
+		uint32 generation = 1;
 	};
 	using chunk_t = std::array<slot_t, CHUNK>;
 
-	[[nodiscard]] static constexpr Handle	MakeHandle( uint32 index, uint32 generation ) {
+	[[nodiscard]] static constexpr Handle MakeHandle( uint32 index, uint32 generation ) {
 		return static_cast<Handle>( ( static_cast<uint64>( generation ) << 32 ) | ( static_cast<uint64>( index ) + 1 ) );
 	}
-	[[nodiscard]] static constexpr uint64	IndexPlusOne( Handle handle ) { return static_cast<uint64>( handle ) & 0xFFFFFFFFull; }
-	[[nodiscard]] slot_t *			Live( Handle handle ) const;	// the slot of a live handle, else nullptr
-	void							Kill( uint32 index, slot_t & slot );
+	[[nodiscard]] static constexpr uint64 IndexPlusOne( Handle handle ) { return static_cast<uint64>( handle ) & 0xFFFFFFFFull; }
+	[[nodiscard]] slot_t * Live( Handle handle ) const; // the slot of a live handle, else nullptr
+	void Kill( uint32 index, slot_t & slot );
 
-	std::array<std::unique_ptr<chunk_t>, MAX_RECORDS / CHUNK>	chunks;
-	std::vector<uint32>				freeIndexes;					// a min-heap of the indexes below nextIndex
-	uint32							nextIndex = 0;					// the first index never used
-	int								live = 0;
+	std::array<std::unique_ptr<chunk_t>, MAX_RECORDS / CHUNK> chunks;
+	std::vector<uint32> freeIndexes; // a min-heap of the indexes below nextIndex
+	uint32 nextIndex = 0;			 // the first index never used
+	int live = 0;
 };
 
 template<typename Record, typename Handle, int MAX_RECORDS>

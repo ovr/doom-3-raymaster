@@ -13,20 +13,20 @@
 namespace {
 
 // entities without a model are drawn as a box when the view is this near
-constexpr float		MARKER_DISTANCE = 512.0f;
-constexpr float		PLAYER_EYE_HEIGHT = 68.0f;
-constexpr float		SKIN_MARGIN = 12.0f;				// how far a skin reaches beyond its joints
-const idBounds		DEFAULT_MARKER_BOUNDS( idVec3( -8.0f, -8.0f, -8.0f ), idVec3( 8.0f, 8.0f, 8.0f ) );
-constexpr float		CELL_SIZE = 512.0f;					// the preview's primitives share a model by the cell they are in
-constexpr float		OUTLINE_DISTANCE = 1536.0f;			// portal, clip and trigger brushes are outlined this near
-constexpr int		MAX_OUTLINE_LINES = 8000;			// of the renderer's 16384 debug lines
-constexpr float		HEAD_LIGHT_RADIUS = 4096.0f;
-constexpr float		PICK_BOX_MARGIN = 0.5f;				// around a primitive's box in the pick's first test
-constexpr float		PICK_SAME_SURFACE = 1.0f;			// a brush this near behind the traced surface is that surface
-const idVec4		PORTAL_COLOR( 1.0f, 0.2f, 1.0f, 1.0f );
-const idVec4		CLIP_COLOR( 1.0f, 0.9f, 0.2f, 1.0f );
-const idVec4		TRIGGER_COLOR( 1.0f, 0.5f, 0.1f, 1.0f );
-const idVec4		LEAK_COLOR( 1.0f, 0.0f, 0.0f, 1.0f );
+constexpr float MARKER_DISTANCE = 512.0f;
+constexpr float PLAYER_EYE_HEIGHT = 68.0f;
+constexpr float SKIN_MARGIN = 12.0f; // how far a skin reaches beyond its joints
+const idBounds DEFAULT_MARKER_BOUNDS( idVec3( -8.0f, -8.0f, -8.0f ), idVec3( 8.0f, 8.0f, 8.0f ) );
+constexpr float CELL_SIZE = 512.0f;			// the preview's primitives share a model by the cell they are in
+constexpr float OUTLINE_DISTANCE = 1536.0f; // portal, clip and trigger brushes are outlined this near
+constexpr int MAX_OUTLINE_LINES = 8000;		// of the renderer's 16384 debug lines
+constexpr float HEAD_LIGHT_RADIUS = 4096.0f;
+constexpr float PICK_BOX_MARGIN = 0.5f;	  // around a primitive's box in the pick's first test
+constexpr float PICK_SAME_SURFACE = 1.0f; // a brush this near behind the traced surface is that surface
+const idVec4 PORTAL_COLOR( 1.0f, 0.2f, 1.0f, 1.0f );
+const idVec4 CLIP_COLOR( 1.0f, 0.9f, 0.2f, 1.0f );
+const idVec4 TRIGGER_COLOR( 1.0f, 0.5f, 0.1f, 1.0f );
+const idVec4 LEAK_COLOR( 1.0f, 0.0f, 0.0f, 1.0f );
 
 // The brightness of the light at the camera while the geometry is a preview: a new map has no
 // light of its own yet. 0 = only the map's lights, as in the compiled world.
@@ -36,7 +36,7 @@ idCVar editor_previewLight( "editor_previewLight", "0.6", CVAR_SYSTEM | CVAR_FLO
 // memory: fine for a room, an engine error for a retail map without areas to cull by.
 idCVar editor_previewShadows( "editor_previewShadows", "0", CVAR_SYSTEM | CVAR_BOOL, "brushes shown uncompiled cast shadows; for small maps only" );
 
-int					numPreviewModels = 0;
+int numPreviewModels = 0;
 
 [[nodiscard]] idMapPrimitive * ClonePrimitive( const idMapPrimitive & primitive ) {
 	if ( primitive.GetType() == idMapPrimitive::TYPE_BRUSH ) {
@@ -56,7 +56,7 @@ int					numPreviewModels = 0;
 	return DEFAULT_MARKER_BOUNDS;
 }
 
-}	// namespace
+} // namespace
 
 // cleared for a brush that encloses no volume
 static idBounds BoundsOfPrimitive( const idMapPrimitive & primitive ) {
@@ -639,7 +639,7 @@ int idEditorWorld::FindEntity( const char * name ) const {
 }
 
 idStr idEditorWorld::UniqueName( const char * base ) const {
-	for ( int n = 1; ; n++ ) {
+	for ( int n = 1;; n++ ) {
 		const idStr name = va( "%s_%d", base, n );
 		if ( FindEntity( name ) == -1 ) {
 			return name;
@@ -711,7 +711,7 @@ void idEditorWorld::ShowEntity( int index ) {
 	}
 }
 
-void idEditorWorld::PoseSkinnedModel( const idDict & args, renderEntity_t & renderEntity, idJointMat * & joints ) {
+void idEditorWorld::PoseSkinnedModel( const idDict & args, renderEntity_t & renderEntity, idJointMat *& joints ) {
 	const idRenderModel * const model = renderEntity.hModel;
 	const int numJoints = model->NumJoints();
 	if ( joints != nullptr ) {

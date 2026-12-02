@@ -15,15 +15,15 @@
 
 namespace {
 
-constexpr float		SPHERE_RADIUS = 32.0f;
-constexpr int		SPHERE_RINGS = 24;
-constexpr int		SPHERE_SEGMENTS = 48;
-constexpr float		PREVIEW_FOV = 40.0f;
-constexpr int		PREVIEW_TIME_MSEC = 1000;		// a fixed time: the same picture every time
-constexpr int		MIN_PREVIEW_SIZE = 16;
-constexpr float		BACKGROUND = 0.11f;
-constexpr int		PREVIEW_LOAD_MARK = 1;			// the images only a picture needed
-constexpr int		PURGE_EVERY = 64;				// pictures
+constexpr float SPHERE_RADIUS = 32.0f;
+constexpr int SPHERE_RINGS = 24;
+constexpr int SPHERE_SEGMENTS = 48;
+constexpr float PREVIEW_FOV = 40.0f;
+constexpr int PREVIEW_TIME_MSEC = 1000; // a fixed time: the same picture every time
+constexpr int MIN_PREVIEW_SIZE = 16;
+constexpr float BACKGROUND = 0.11f;
+constexpr int PREVIEW_LOAD_MARK = 1; // the images only a picture needed
+constexpr int PURGE_EVERY = 64;		 // pictures
 
 // A sphere with the texture wrapped twice around it, so a tiling material shows its seams.
 [[nodiscard]] idRenderModel * MakeSphere() {
@@ -105,7 +105,7 @@ void SetShaderParms( float * parms ) {
 	parms[SHADERPARM_ALPHA] = 1.0f;
 }
 
-}	// namespace
+} // namespace
 
 void idEditorPreview::Init() {
 	world = renderSystem->AllocRenderWorld();

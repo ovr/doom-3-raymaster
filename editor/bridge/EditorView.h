@@ -18,50 +18,50 @@
 // what the left button does in the view; x and y are pixels of the engine window
 class idEditorViewClient {
 public:
-	virtual void		ViewMouseDown( int x, int y, bool ctrl, bool shift ) = 0;
-	virtual void		ViewMouseMove( int x, int y ) = 0;
-	virtual void		ViewMouseUp() = 0;
+	virtual void ViewMouseDown( int x, int y, bool ctrl, bool shift ) = 0;
+	virtual void ViewMouseMove( int x, int y ) = 0;
+	virtual void ViewMouseUp() = 0;
 
 protected:
-						~idEditorViewClient() = default;
+	~idEditorViewClient() = default;
 };
 
 class idEditorView {
 public:
-	void				SetClient( idEditorViewClient * newClient ) { client = newClient; }
+	void SetClient( idEditorViewClient * newClient ) { client = newClient; }
 	// takes over the messages of the engine window; edit mode starts off
-	void				Attach( HWND engineWindow );
-	void				SetEditMode( bool edit );
-	[[nodiscard]] bool	EditMode() const { return editMode; }
+	void Attach( HWND engineWindow );
+	void SetEditMode( bool edit );
+	[[nodiscard]] bool EditMode() const { return editMode; }
 
-	void				SetView( const idVec3 & newOrigin, const idAngles & newAngles );
+	void SetView( const idVec3 & newOrigin, const idAngles & newAngles );
 	// moves the camera by what was held since the last call
-	void				Frame();
+	void Frame();
 
-	[[nodiscard]] const idVec3 &	Origin() const { return origin; }
-	[[nodiscard]] idMat3	Axis() const { return angles.ToMat3(); }
+	[[nodiscard]] const idVec3 & Origin() const { return origin; }
+	[[nodiscard]] idMat3 Axis() const { return angles.ToMat3(); }
 	// the horizontal angle is fixed, the vertical one keeps the pixels square
-	void				GetFov( float & fovX, float & fovY ) const;
+	void GetFov( float & fovX, float & fovY ) const;
 	// the direction of the view ray through a pixel of the window
-	[[nodiscard]] idVec3	RayThroughPixel( int x, int y ) const;
+	[[nodiscard]] idVec3 RayThroughPixel( int x, int y ) const;
 
 private:
-	static LRESULT CALLBACK	WindowProc( HWND window, UINT message, WPARAM wParam, LPARAM lParam );
+	static LRESULT CALLBACK WindowProc( HWND window, UINT message, WPARAM wParam, LPARAM lParam );
 	// true when the message is the view's and the engine must not get it
-	[[nodiscard]] bool	HandleMessage( UINT message, WPARAM wParam, LPARAM lParam, LRESULT & result );
-	void				StartLook();
-	void				StopLook();
+	[[nodiscard]] bool HandleMessage( UINT message, WPARAM wParam, LPARAM lParam, LRESULT & result );
+	void StartLook();
+	void StopLook();
 
-	idEditorViewClient *	client = nullptr;
-	bool				leftDown = false;
-	HWND				window = nullptr;
-	WNDPROC				engineProc = nullptr;
-	bool				editMode = false;
-	bool				looking = false;
-	POINT				lookAnchor = {};
+	idEditorViewClient * client = nullptr;
+	bool leftDown = false;
+	HWND window = nullptr;
+	WNDPROC engineProc = nullptr;
+	bool editMode = false;
+	bool looking = false;
+	POINT lookAnchor = {};
 
-	idVec3				origin = vec3_origin;
-	idAngles			angles = ang_zero;
-	float				flySpeed = 300.0f;		// units per second
-	int					lastFrameMsec = 0;
+	idVec3 origin = vec3_origin;
+	idAngles angles = ang_zero;
+	float flySpeed = 300.0f; // units per second
+	int lastFrameMsec = 0;
 };

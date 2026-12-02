@@ -58,13 +58,12 @@ constexpr uint64 AS_ALIGN = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNME
 	return desc;
 }
 
-}	// namespace
+} // namespace
 
-idD3D12BlasArena::idD3D12BlasArena( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Graveyard & graves, const wchar_t * label ) :
-	device( owner ),
-	submitter( submit ),
-	graveyard( graves ),
-	name( label ) {
+idD3D12BlasArena::idD3D12BlasArena( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Graveyard & graves, const wchar_t * label ) : device( owner ),
+																																				 submitter( submit ),
+																																				 graveyard( graves ),
+																																				 name( label ) {
 }
 
 std::optional<idD3D12BlasArena::range_t> idD3D12BlasArena::Allocate( uint64 bytes ) {
@@ -162,18 +161,17 @@ void idD3D12BlasArena::Drop() {
 
 idD3D12RayTracing::idD3D12RayTracing( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Graveyard & graves,
 	idD3D12DescriptorPool & srvs, idD3D12Barriers & barrierBatch, idD3D12Uploader & copies, idD3D12BufferStore & bufferStore, uint64 unused,
-	uint64 budget ) :
-	device( owner ),
-	submitter( submit ),
-	graveyard( graves ),
-	srvPool( srvs ),
-	barriers( barrierBatch ),
-	uploader( copies ),
-	buffers( bufferStore ),
-	unusedBuilds( unused ),
-	scratchBudget( budget ),
-	builtArena( owner, submit, graves, L"doom3 rt blas" ),
-	compactedArena( owner, submit, graves, L"doom3 rt blas compacted" ) {
+	uint64 budget ) : device( owner ),
+					  submitter( submit ),
+					  graveyard( graves ),
+					  srvPool( srvs ),
+					  barriers( barrierBatch ),
+					  uploader( copies ),
+					  buffers( bufferStore ),
+					  unusedBuilds( unused ),
+					  scratchBudget( budget ),
+					  builtArena( owner, submit, graves, L"doom3 rt blas" ),
+					  compactedArena( owner, submit, graves, L"doom3 rt blas compacted" ) {
 	scratchState.decays = true;
 	skinnedState.decays = true;
 	tableState.decays = true;
@@ -202,7 +200,7 @@ bool idD3D12RayTracing::Reserve( idComPtr<ID3D12Resource> & buffer, d3d12Resourc
 		return false;
 	}
 	if ( buffer ) {
-		barriers.Flush();	// the batch may still name the old state
+		barriers.Flush(); // the batch may still name the old state
 		graveyard.Bury( std::move( buffer ) );
 	}
 	d3d12ResourceState_t fresh;
@@ -265,7 +263,7 @@ void idD3D12RayTracing::ReadCompactedSizes() {
 		if ( read[size.slot] > 0 && Align( read[size.slot] ) < entry.bytes ) {
 			entry.compactedBytes = read[size.slot];
 		} else {
-			entry.compacted = true;		// nothing to gain
+			entry.compacted = true; // nothing to gain
 		}
 	}
 	if ( read != nullptr ) {
@@ -337,11 +335,11 @@ bool idD3D12RayTracing::PlaceBuffers( uint64 skinnedBytes, uint64 skinnedBlasByt
 	ID3D12Resource * const oldTable = table.Get();
 	const uint64 tableBytes = Max<uint64>( instances.size(), 1 ) * sizeof( d3d12RtInstance_t );
 	if ( !Reserve( scratch, scratchState, scratchCapacity, scratchBytes, D3D12_RESOURCE_STATE_COMMON, L"doom3 rt scratch" )
-			|| !Reserve( skinned, skinnedState, skinnedCapacity, Max( skinnedBytes, 4ull ), D3D12_RESOURCE_STATE_COMMON, L"doom3 rt skinned vertices" )
-			|| !Reserve( skinnedBlas, skinnedBlasState, skinnedBlasCapacity, skinnedBlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-				L"doom3 rt skinned blas" )
-			|| !Reserve( tlas, tlasState, tlasCapacity, tlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, L"doom3 rt tlas" )
-			|| !Reserve( table, tableState, tableCapacity, tableBytes, D3D12_RESOURCE_STATE_COMMON, L"doom3 rt instance table" ) ) {
+		|| !Reserve( skinned, skinnedState, skinnedCapacity, Max( skinnedBytes, 4ull ), D3D12_RESOURCE_STATE_COMMON, L"doom3 rt skinned vertices" )
+		|| !Reserve( skinnedBlas, skinnedBlasState, skinnedBlasCapacity, skinnedBlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+			L"doom3 rt skinned blas" )
+		|| !Reserve( tlas, tlasState, tlasCapacity, tlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, L"doom3 rt tlas" )
+		|| !Reserve( table, tableState, tableCapacity, tableBytes, D3D12_RESOURCE_STATE_COMMON, L"doom3 rt instance table" ) ) {
 		return false;
 	}
 	if ( skinned.Get() != oldSkinned ) {
@@ -420,7 +418,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	builtArena.Retire();
 	compactedArena.Retire();
 	ReadCompactedSizes();
-	Evict();		// before anything of this build points at an entry
+	Evict(); // before anything of this build points at an entry
 	Compact();
 
 	const std::span<const gpuSceneGeometry_t> geometries = scene.Geometries();
@@ -429,7 +427,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	for ( const gpuSceneInstance_t & instance : sceneInstances ) {
 		maxDescs += instance.numGeometries;
 	}
-	geometryDescs.reserve( maxDescs );		// the inputs point into it: it must not move
+	geometryDescs.reserve( maxDescs ); // the inputs point into it: it must not move
 	std::vector<placed_t> placed( sceneInstances.size() );
 	std::vector<uint32> skinnedOffsets( sceneInstances.size(), d3d12RtInstance_t::NOT_SKINNED );
 	// A full update builds every structure it lacks, so the frame traces all its casters; a delta up to the budget.
@@ -446,9 +444,9 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			}
 		}
 	};
-	uint64 staticScratch = 0;		// of the build's new static BLAS
-	uint64 batchScratch = 0;		// of the batch being filled
-	uint64 batchRegion = 0;			// the largest batch
+	uint64 staticScratch = 0; // of the build's new static BLAS
+	uint64 batchScratch = 0;  // of the batch being filled
+	uint64 batchRegion = 0;	  // the largest batch
 	uint32 batch = 0;
 	uint64 skinnedBytes = 0;
 	uint64 skinnedBlasBytes = 0;
@@ -493,10 +491,10 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			build.inputs = inputs;
 			build.firstDesc = firstDesc;
 			build.targetOffset = Align( skinnedBlasBytes );
-			build.scratchOffset = TakeScratch( info.ScratchDataSizeInBytes );	// after the batches' region, once that is known
+			build.scratchOffset = TakeScratch( info.ScratchDataSizeInBytes ); // after the batches' region, once that is known
 			build.batch = batch;
 			skinnedBlasBytes = build.targetOffset + Align( info.ResultDataMaxSizeInBytes );
-			placed[i] = { std::addressof( skinnedBlas ), build.targetOffset };	// ComPtr's & releases it
+			placed[i] = { std::addressof( skinnedBlas ), build.targetOffset }; // ComPtr's & releases it
 			skinnedOffsets[i] = static_cast<uint32>( base );
 			stats.skinned++;
 			stats.skinnedVerts += static_cast<int>( instance.skinnedVerts );
@@ -508,11 +506,10 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			const std::vector<blasGeometry_t> & madeFrom = found->second.geometries;
 			bool same = madeFrom.size() == records.size();
 			for ( size_t g = 0; same && g < records.size(); g++ ) {
-				same = madeFrom[g] == blasGeometry_t{ records[g].vertexOffset, records[g].indexOffset, records[g].numIndexes, records[g].numVerts,
-					BlasOpaque( records[g] ) };
+				same = madeFrom[g] == blasGeometry_t{ records[g].vertexOffset, records[g].indexOffset, records[g].numIndexes, records[g].numVerts, BlasOpaque( records[g] ) };
 			}
 			if ( !same ) {
-				wait( instance.blasKey );		// two models with one key: the second waits for the first to go
+				wait( instance.blasKey ); // two models with one key: the second waits for the first to go
 				continue;
 			}
 			found->second.lastUsed = builds;
@@ -706,7 +703,7 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 				// the builds before are done with the scratch the next batch takes
 				if ( build.batch != batch ) {
 					context.UavBarrier( scratchUse );
-					barriers.Flush();	// the graph's batch: a raw build flushes nothing
+					barriers.Flush(); // the graph's batch: a raw build flushes nothing
 					batch = build.batch;
 				}
 				D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
@@ -763,8 +760,6 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE };
 			context.List().EmitRaytracingAccelerationStructurePostbuildInfo( &desc, static_cast<UINT>( sources.size() ), sources.data() );
 		} );
-		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse]( idD3D12GraphContext & context ) {
-			context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, asking.size() * sizeof( uint64 ) );
-		}, true );
+		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, asking.size() * sizeof( uint64 ) ); }, true );
 	}
 }

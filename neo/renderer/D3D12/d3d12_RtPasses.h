@@ -53,124 +53,124 @@ class idD3D12TextureStore;
 
 class idD3D12RtPasses {
 public:
-									idD3D12RtPasses( const idD3D12Device & device, const idD3D12ComputeRootSignature & computeRoot,
-										idD3D12InternalPasses & passes, idD3D12SamplerHeap & samplers, idD3D12BufferStore & buffers,
-										idD3D12TextureStore & textures, idD3D12Barriers & barriers );
-									idD3D12RtPasses( const idD3D12RtPasses & ) = delete;
-	idD3D12RtPasses &				operator=( const idD3D12RtPasses & ) = delete;
-	void							CreateDefaults();	// the samplers and the noise texture
-	void							SetNrd( idD3D12Nrd * denoiser ) { nrd = denoiser; }	// nullptr: nothing is filtered
-	void							DestroyDefaults();	// the noise texture, before the texture store's DestroyAll
+	idD3D12RtPasses( const idD3D12Device & device, const idD3D12ComputeRootSignature & computeRoot,
+		idD3D12InternalPasses & passes, idD3D12SamplerHeap & samplers, idD3D12BufferStore & buffers,
+		idD3D12TextureStore & textures, idD3D12Barriers & barriers );
+	idD3D12RtPasses( const idD3D12RtPasses & ) = delete;
+	idD3D12RtPasses & operator=( const idD3D12RtPasses & ) = delete;
+	void CreateDefaults();									 // the samplers and the noise texture
+	void SetNrd( idD3D12Nrd * denoiser ) { nrd = denoiser; } // nullptr: nothing is filtered
+	void DestroyDefaults();									 // the noise texture, before the texture store's DestroyAll
 
 	// b4 of a draw that traces: the heap indices of what the last build holds, their transitions queued for the
 	// open list. All zero (nothing valid) while the last build cannot be traced.
-	[[nodiscard]] d3d12TraceResources_t	DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
+	[[nodiscard]] d3d12TraceResources_t DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
 
 	// After the resolve: view's rays over viewport of the output, executed. Nothing while the last build is not
 	// valid or the device is lost.
-	void							Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
-										rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
+	void Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
+		rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
 	// In the HDR scene's linear phase, after the G-buffer: the reflections of viewport added to its colour, or put
 	// in its place (settings.alone), the glossy ones through NRD or r_rtReference's mean in history, executed. While
 	// the last build cannot be traced the glossy pixels take what those hold; nothing without them or a G-buffer.
 	// Trace (the rays and their filter: the G-buffer, the GPU scene and the history only) may go before the lights,
 	// Composite after them, with the same viewport and in the same frame; Reflections is both.
-	void							TraceReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
-										idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings,
-										const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
-	void							CompositeReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
-										const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										float preExposure, idD3D12DebugGroups * groups );
-	void							Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
-										idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings, const rtView_t & view,
-										const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
+	void TraceReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
+		idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings,
+		const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
+	void CompositeReflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+		const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+		float preExposure, idD3D12DebugGroups * groups );
+	void Reflections( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
+		idD3D12GpuScene & gpuScene, const rtReflectionSettings_t & settings, const rtView_t & view,
+		const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
 	// In the HDR scene's linear phase, after the bracket of the traced lights: viewport of the scene loses what the
 	// light target holds of it, executed (settings.show: what is left, in the scene's place). Nothing without one.
 	// settings.Penumbrae() and a G-buffer of the frame: what is left goes through NRD, which takes the light target's
 	// penumbrae as well; settings.reference: into its mean in history.
-	void							Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
-										const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										float preExposure, idD3D12DebugGroups * groups );
+	void Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
+		const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+		float preExposure, idD3D12DebugGroups * groups );
 	// In the HDR scene's linear phase, after the lights and the G-buffer: one bounce of light added to viewport of
 	// the scene (settings.alone: in its place, without the albedo), through NRD or r_rtReference's means, executed.
 	// While the last build cannot be traced the frame takes what those hold; nothing without them or a G-buffer.
 	// Trace and Composite as the reflections'.
-	void							TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
-										idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings,
-										const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
-	void							CompositeIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
-										const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										float preExposure, idD3D12DebugGroups * groups );
-	void							Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
-										idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings, const rtView_t & view,
-										const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
+	void TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history,
+		idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings,
+		const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
+	void CompositeIndirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene,
+		const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+		float preExposure, idD3D12DebugGroups * groups );
+	void Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
+		idD3D12GpuScene & gpuScene, const rtIndirectSettings_t & settings, const rtView_t & view,
+		const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
 
 private:
 	// What the upsample reads of the indirect light's grid (include/rtGuide.hlsli), in one graph.
 	struct guideUses_t {
-		d3d12GraphResource_t		guides;
-		d3d12GraphResource_t		slope;
+		d3d12GraphResource_t guides;
+		d3d12GraphResource_t slope;
 	};
 	// What a trace leaves its composite: held in the graph of generation, which Reset (the frame's end) ends.
 	struct reflectionTrace_t {
-		uint64						generation = 0;
-		renderRect_t				viewport;
-		renderRect_t				rect;
-		d3d12GraphResource_t		filtered;
-		d3d12GraphResource_t		rays;				// NRD's: the mirrors' rays, invalid without
-		d3d12GraphResource_t		normalRoughness;
-		bool						nrdOutput = false;
+		uint64 generation = 0;
+		renderRect_t viewport;
+		renderRect_t rect;
+		d3d12GraphResource_t filtered;
+		d3d12GraphResource_t rays; // NRD's: the mirrors' rays, invalid without
+		d3d12GraphResource_t normalRoughness;
+		bool nrdOutput = false;
 	};
 	struct indirectTrace_t {
-		uint64						generation = 0;
-		renderRect_t				viewport;
-		renderRect_t				rect;
-		uint32						stride = 1;
-		uint32						width = 0;			// the grid's
-		uint32						height = 0;
-		d3d12GraphResource_t		filtered;
-		d3d12GraphResource_t		spread;
-		guideUses_t					guides;
+		uint64 generation = 0;
+		renderRect_t viewport;
+		renderRect_t rect;
+		uint32 stride = 1;
+		uint32 width = 0; // the grid's
+		uint32 height = 0;
+		d3d12GraphResource_t filtered;
+		d3d12GraphResource_t spread;
+		guideUses_t guides;
 	};
 	// Adds rt guides over rect of the scene, a texel per stride pixels a side. nullopt without a G-buffer.
-	[[nodiscard]] std::optional<guideUses_t>	AddGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtView_t & view,
-										const renderRect_t & viewport, const renderRect_t & rect, uint32 stride );
+	[[nodiscard]] std::optional<guideUses_t> AddGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtView_t & view,
+		const renderRect_t & viewport, const renderRect_t & rect, uint32 stride );
 	// r_rtReference: signal into its plain mean over the frames in slot of history (internal/rtAccumulate.hlsl).
 	// signal invalid: a frame without rays, the mean stays; restart: it starts again. Invalid when there is neither
 	// a mean nor a signal.
-	[[nodiscard]] d3d12GraphResource_t	Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
-										rtHistorySlot_t slot, uint32 width, uint32 height, d3d12GraphResource_t signal, bool restart );
-	[[nodiscard]] ID3D12PipelineState *	DebugPipeline();
-	[[nodiscard]] ID3D12PipelineState *	CompositePipeline( bool add, bool nrdOutput );
-	[[nodiscard]] ID3D12PipelineState *	ShadowRatioPipeline();
-	[[nodiscard]] ID3D12PipelineState *	ShadowApplyPipeline( bool show, bool nrdOutput );
-	[[nodiscard]] ID3D12PipelineState *	UpsamplePipeline( bool add );
-	[[nodiscard]] const d3d12ComputePipeline_t *	ComputePipeline( d3d12ComputePipeline_t & pipeline, const char * stage, const wchar_t * name );
+	[[nodiscard]] d3d12GraphResource_t Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
+		rtHistorySlot_t slot, uint32 width, uint32 height, d3d12GraphResource_t signal, bool restart );
+	[[nodiscard]] ID3D12PipelineState * DebugPipeline();
+	[[nodiscard]] ID3D12PipelineState * CompositePipeline( bool add, bool nrdOutput );
+	[[nodiscard]] ID3D12PipelineState * ShadowRatioPipeline();
+	[[nodiscard]] ID3D12PipelineState * ShadowApplyPipeline( bool show, bool nrdOutput );
+	[[nodiscard]] ID3D12PipelineState * UpsamplePipeline( bool add );
+	[[nodiscard]] const d3d12ComputePipeline_t * ComputePipeline( d3d12ComputePipeline_t & pipeline, const char * stage, const wchar_t * name );
 	// Whether the last build can be traced; makes the static buffers and the textures readable when it can.
-	[[nodiscard]] bool				Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
+	[[nodiscard]] bool Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
 
-	const idD3D12Device &			device;
-	const idD3D12ComputeRootSignature &	computeRoot;
-	idD3D12InternalPasses &			passes;
-	idD3D12SamplerHeap &			samplers;
-	idD3D12BufferStore &			buffers;
-	idD3D12TextureStore &			textures;
-	idD3D12Barriers &				barriers;
-	textureHandle_t					noise = textureHandle_t::NONE;
+	const idD3D12Device & device;
+	const idD3D12ComputeRootSignature & computeRoot;
+	idD3D12InternalPasses & passes;
+	idD3D12SamplerHeap & samplers;
+	idD3D12BufferStore & buffers;
+	idD3D12TextureStore & textures;
+	idD3D12Barriers & barriers;
+	textureHandle_t noise = textureHandle_t::NONE;
 	// scene id, sequence and the store's state changes at the last MakeTexturesReadable: a draw asks per draw
-	std::optional<std::array<uint64, 3>>	readable;
-	idComPtr<ID3D12PipelineState>	debug;			// on first use, as all of them
-	std::array<idComPtr<ID3D12PipelineState>, 4>	composite;	// by NRD's output, then add
-	d3d12ComputePipeline_t			reflect;
-	idComPtr<ID3D12PipelineState>	shadowRatio;
-	std::array<idComPtr<ID3D12PipelineState>, 4>	shadowApply;	// by NRD's output, then show
-	d3d12ComputePipeline_t			guides;
-	d3d12ComputePipeline_t			indirect;
-	d3d12ComputePipeline_t			accumulate;
-	std::array<idComPtr<ID3D12PipelineState>, 2>	upsample;	// by add
-	uint32							linearSampler = 0;
-	uint32							clampSampler = 0;
-	idD3D12Nrd *					nrd = nullptr;
-	std::optional<reflectionTrace_t>	reflectionTrace;
-	std::optional<indirectTrace_t>	indirectTrace;
+	std::optional<std::array<uint64, 3>> readable;
+	idComPtr<ID3D12PipelineState> debug;					// on first use, as all of them
+	std::array<idComPtr<ID3D12PipelineState>, 4> composite; // by NRD's output, then add
+	d3d12ComputePipeline_t reflect;
+	idComPtr<ID3D12PipelineState> shadowRatio;
+	std::array<idComPtr<ID3D12PipelineState>, 4> shadowApply; // by NRD's output, then show
+	d3d12ComputePipeline_t guides;
+	d3d12ComputePipeline_t indirect;
+	d3d12ComputePipeline_t accumulate;
+	std::array<idComPtr<ID3D12PipelineState>, 2> upsample; // by add
+	uint32 linearSampler = 0;
+	uint32 clampSampler = 0;
+	idD3D12Nrd * nrd = nullptr;
+	std::optional<reflectionTrace_t> reflectionTrace;
+	std::optional<indirectTrace_t> indirectTrace;
 };

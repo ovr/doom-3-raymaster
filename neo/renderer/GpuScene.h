@@ -48,108 +48,115 @@ class idRenderWorldLocal;
 struct viewDef_t;
 
 // The textures of a geometry record, in its textures[] order.
-enum class gpuSceneTexture_t : uint8 { DIFFUSE, BUMP, SPECULAR, EMISSIVE, ALPHA, COUNT };
+enum class gpuSceneTexture_t : uint8 {
+	DIFFUSE,
+	BUMP,
+	SPECULAR,
+	EMISSIVE,
+	ALPHA,
+	COUNT
+};
 constexpr int GPU_SCENE_TEXTURES = static_cast<int>( gpuSceneTexture_t::COUNT );
 
 // One surface of an instance as include/raytracing.hlsli reads it. On the GPU textures[] are the backend's view
 // indices; shared code sends the textureHandle_t of each beside the record (gpuSceneWrite_t).
 struct gpuSceneGeometry_t {
-	static constexpr uint32	GEO_OPAQUE = 1u << 0;		// no alpha test: any hit is the hit
-	static constexpr uint32	GEO_SKINNED = 1u << 1;		// the vertices are the instance's skinned ones of the frame
-	static constexpr uint32	GEO_TWO_SIDED = 1u << 2;
-	static constexpr uint32	GEO_NO_SHADING = 1u << 3;	// an occluder only: a GUI, a mirror
-	static constexpr uint32	GEO_CASTS_SHADOW = 1u << 4;	// without it the BLAS holds the geometry not opaque: shadow rays skip it
-	static constexpr uint32	GEO_NO_SELF_SHADOW = 1u << 5;	// MF_NOSELFSHADOW, a local surface: no shadow of or on another such
-	static constexpr uint32	GEO_SHADOW_ONLY = 1u << 6;	// nothing draws it: its instance is not MASK_VISIBLE
+	static constexpr uint32 GEO_OPAQUE = 1u << 0;  // no alpha test: any hit is the hit
+	static constexpr uint32 GEO_SKINNED = 1u << 1; // the vertices are the instance's skinned ones of the frame
+	static constexpr uint32 GEO_TWO_SIDED = 1u << 2;
+	static constexpr uint32 GEO_NO_SHADING = 1u << 3;	  // an occluder only: a GUI, a mirror
+	static constexpr uint32 GEO_CASTS_SHADOW = 1u << 4;	  // without it the BLAS holds the geometry not opaque: shadow rays skip it
+	static constexpr uint32 GEO_NO_SELF_SHADOW = 1u << 5; // MF_NOSELFSHADOW, a local surface: no shadow of or on another such
+	static constexpr uint32 GEO_SHADOW_ONLY = 1u << 6;	  // nothing draws it: its instance is not MASK_VISIBLE
 
-	uint32		vertexOffset;		// bytes into the static vertex buffer: idDrawVert
-	uint32		indexOffset;		// bytes into the static index buffer: triIndex_t
-	uint32		numIndexes;
-	uint32		numVerts;
-	uint32		flags;				// GEO_*
-	uint32		skinnedOffset;		// GEO_SKINNED: the bytes of the instance's skinned vertices before this geometry's
-	uint32		unused[2];
-	uint32		textures[8];		// gpuSceneTexture_t, then unused
-	idVec4		colors[3];			// diffuse, specular, emissive: the stage colours, clamped as the interactions clamp them
-	idVec4		matrices[GPU_SCENE_TEXTURES][2];	// the S and T rows of each texture's stage matrix
-	idVec4		alphaTest;			// x the reference, y the alpha stage's colour alpha
+	uint32 vertexOffset; // bytes into the static vertex buffer: idDrawVert
+	uint32 indexOffset;	 // bytes into the static index buffer: triIndex_t
+	uint32 numIndexes;
+	uint32 numVerts;
+	uint32 flags;		  // GEO_*
+	uint32 skinnedOffset; // GEO_SKINNED: the bytes of the instance's skinned vertices before this geometry's
+	uint32 unused[2];
+	uint32 textures[8];						// gpuSceneTexture_t, then unused
+	idVec4 colors[3];						// diffuse, specular, emissive: the stage colours, clamped as the interactions clamp them
+	idVec4 matrices[GPU_SCENE_TEXTURES][2]; // the S and T rows of each texture's stage matrix
+	idVec4 alphaTest;						// x the reference, y the alpha stage's colour alpha
 };
 static_assert( sizeof( gpuSceneGeometry_t ) == 288 );
 
 // A light stage as include/rtLighting.hlsli reads it, in world space; projection and falloff are the backend's views
 // on the GPU, beside the record shared code sends their textureHandle_t (gpuSceneLightWrite_t).
 struct gpuSceneLight_t {
-	static constexpr uint32	LIGHT_SHADOWS = 1u << 0;	// LightCastsShadows
-	static constexpr uint32	LIGHT_AMBIENT = 1u << 1;	// interactionAmbient's fixed direction, no shadows
+	static constexpr uint32 LIGHT_SHADOWS = 1u << 0; // LightCastsShadows
+	static constexpr uint32 LIGHT_AMBIENT = 1u << 1; // interactionAmbient's fixed direction, no shadows
 
-	idVec4		origin;				// xyz globalLightOrigin
-	idVec4		project[4];			// the S, T and Q planes of the projection, the stage's texture matrix baked in; the falloff's S
-	idVec4		color;				// r_lightScale times the stage's colour: RB_RenderInteractions' lightColor, in gamma
-	idVec4		boundsMin;			// globalLightBounds
-	idVec4		boundsMax;
-	uint32		projection;
-	uint32		falloff;
-	uint32		flags;				// LIGHT_*
-	float		emitterRadius;		// of the disk at origin that emits (R_LightEmitterRadius); 0 a point
+	idVec4 origin;	   // xyz globalLightOrigin
+	idVec4 project[4]; // the S, T and Q planes of the projection, the stage's texture matrix baked in; the falloff's S
+	idVec4 color;	   // r_lightScale times the stage's colour: RB_RenderInteractions' lightColor, in gamma
+	idVec4 boundsMin;  // globalLightBounds
+	idVec4 boundsMax;
+	uint32 projection;
+	uint32 falloff;
+	uint32 flags;		 // LIGHT_*
+	float emitterRadius; // of the disk at origin that emits (R_LightEmitterRadius); 0 a point
 };
 static_assert( sizeof( gpuSceneLight_t ) == 144 );
 
 struct gpuSceneLightWrite_t {
-	gpuSceneLight_t			light;
-	const idMaterial *		material;	// the light's: EnsureNotPurged
-	idImage *				images[2];	// projection, falloff
-	textureHandle_t			textures[2];	// filled by the back end
+	gpuSceneLight_t light;
+	const idMaterial * material; // the light's: EnsureNotPurged
+	idImage * images[2];		 // projection, falloff
+	textureHandle_t textures[2]; // filled by the back end
 };
 
 // A record of this frame: the material's images become textures on the main thread.
 struct gpuSceneWrite_t {
-	int						index;		// of the geometry record
-	gpuSceneGeometry_t		record;
-	const idMaterial *		material;	// EnsureNotPurged before its images are read
-	idImage *				images[GPU_SCENE_TEXTURES];
-	textureHandle_t			textures[GPU_SCENE_TEXTURES];	// filled by the back end
+	int index; // of the geometry record
+	gpuSceneGeometry_t record;
+	const idMaterial * material; // EnsureNotPurged before its images are read
+	idImage * images[GPU_SCENE_TEXTURES];
+	textureHandle_t textures[GPU_SCENE_TEXTURES]; // filled by the back end
 };
 
 // A group of an entity's surfaces in this frame's acceleration structure: its geometries cull and cast alike.
 struct gpuSceneInstance_t {
-	static constexpr uint32	MASK_VISIBLE = 1u << 0;		// reflection and debug rays
-	static constexpr uint32	MASK_SHADOW = 1u << 1;		// shadow rays: every caster
-	static constexpr uint32	MASK_SHADOW_GLOBAL = 1u << 2;	// the shadow rays of a local surface: the casters that are not local
+	static constexpr uint32 MASK_VISIBLE = 1u << 0;		  // reflection and debug rays
+	static constexpr uint32 MASK_SHADOW = 1u << 1;		  // shadow rays: every caster
+	static constexpr uint32 MASK_SHADOW_GLOBAL = 1u << 2; // the shadow rays of a local surface: the casters that are not local
 
-	float					transform[3][4];	// object to world, the rows of the drawn model matrix
-	uint32					firstGeometry;
-	uint32					numGeometries;
-	uint32					mask;
-	uint32					skinnedVerts;		// a skinned instance: the vertices of its geometries, else 0
-	uint64					blasKey;			// equal keys, equal positions and opacity: one BLAS; 0 a skinned one of its own
-	vertCacheHandle_t		jointCache;			// skinned: this frame's joints
-	int						numJoints;
-	bufferHandle_t			jointBuffer;		// filled by the back end from jointCache
-	int						jointOffset;
+	float transform[3][4]; // object to world, the rows of the drawn model matrix
+	uint32 firstGeometry;
+	uint32 numGeometries;
+	uint32 mask;
+	uint32 skinnedVerts;		  // a skinned instance: the vertices of its geometries, else 0
+	uint64 blasKey;				  // equal keys, equal positions and opacity: one BLAS; 0 a skinned one of its own
+	vertCacheHandle_t jointCache; // skinned: this frame's joints
+	int numJoints;
+	bufferHandle_t jointBuffer; // filled by the back end from jointCache
+	int jointOffset;
 };
 
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
 struct gpuSceneFrame_t {
-	uint32					sceneId;			// of the render world's scene
-	uint32					sequence;			// one more per gather of the scene
-	uint32					base;				// the update the writes follow: the last one of the frame before
-	bool					full;				// every slot was dropped: the writes are the whole scene
-	int						staticGeneration;	// idVertexCache's: the static buffers the offsets point into
-	int						geometryCapacity;	// records the buffer holds; it only grows
-	gpuSceneWrite_t *		writes;				// in index order
-	int						numWrites;
-	gpuSceneInstance_t *	instances;
-	int						numInstances;
-	int						numGeometries;		// records in live slots, for r_rtStats
-	gpuSceneLightWrite_t *	lights;				// all of the frame's
-	int						numLights;
+	uint32 sceneId;			  // of the render world's scene
+	uint32 sequence;		  // one more per gather of the scene
+	uint32 base;			  // the update the writes follow: the last one of the frame before
+	bool full;				  // every slot was dropped: the writes are the whole scene
+	int staticGeneration;	  // idVertexCache's: the static buffers the offsets point into
+	int geometryCapacity;	  // records the buffer holds; it only grows
+	gpuSceneWrite_t * writes; // in index order
+	int numWrites;
+	gpuSceneInstance_t * instances;
+	int numInstances;
+	int numGeometries;			   // records in live slots, for r_rtStats
+	gpuSceneLightWrite_t * lights; // all of the frame's
+	int numLights;
 };
 
 // What UpdateGpuScene gets: the frame with its static buffers.
 struct gpuSceneUpdate_t {
-	const gpuSceneFrame_t *	frame;
-	bufferHandle_t			staticVertexBuffer;
-	bufferHandle_t			staticIndexBuffer;
+	const gpuSceneFrame_t * frame;
+	bufferHandle_t staticVertexBuffer;
+	bufferHandle_t staticIndexBuffer;
 };
 
 // What the backend made of an update's acceleration structures, for r_rtStats.
@@ -157,11 +164,11 @@ struct gpuSceneUpdate_t {
 enum class gpuSceneRefusal_t {
 	NONE,
 	DEVICE_LOST,
-	NOTHING_HELD,			// a delta while the backend holds no scene: after a refusal, before the first full one
+	NOTHING_HELD, // a delta while the backend holds no scene: after a refusal, before the first full one
 	OTHER_SCENE,
-	GAP,					// its writes do not follow the update applied last
-	STATIC_BUFFERS,			// another generation of the static vertex cache
-	TEXTURE_DESTROYED,		// a SAMPLED texture that a held record views
+	GAP,			   // its writes do not follow the update applied last
+	STATIC_BUFFERS,	   // another generation of the static vertex cache
+	TEXTURE_DESTROYED, // a SAMPLED texture that a held record views
 	NO_MEMORY,
 };
 [[nodiscard]] constexpr const char * GpuScene_RefusalName( gpuSceneRefusal_t refusal ) {
@@ -170,18 +177,18 @@ enum class gpuSceneRefusal_t {
 }
 
 struct gpuSceneStats_t {
-	gpuSceneRefusal_t		refusal = gpuSceneRefusal_t::NONE;
-	bool					traceable = false;	// the structures of the update stand: the frame's passes and draws may trace
-	int						tlasInstances = 0;
-	int						waiting = 0;		// instances left out: their BLAS waits (the build budget, a buffer, a key)
-	int						lacking = 0;		// of those, what the last full update could not build either
-	int						blas = 0;			// static BLAS kept, one per distinct model
-	int						built = 0;			// static BLAS built this frame
-	int						compacted = 0;		// static BLAS copied at their compacted size this frame
-	int						skinned = 0;		// skinned instances, skinned and built again every frame
-	int						skinnedVerts = 0;
-	uint64					blasBytes = 0;		// of the static BLAS
-	uint64					frameBytes = 0;		// the TLAS, the skinned BLAS and vertices, the scratch
+	gpuSceneRefusal_t refusal = gpuSceneRefusal_t::NONE;
+	bool traceable = false; // the structures of the update stand: the frame's passes and draws may trace
+	int tlasInstances = 0;
+	int waiting = 0;   // instances left out: their BLAS waits (the build budget, a buffer, a key)
+	int lacking = 0;   // of those, what the last full update could not build either
+	int blas = 0;	   // static BLAS kept, one per distinct model
+	int built = 0;	   // static BLAS built this frame
+	int compacted = 0; // static BLAS copied at their compacted size this frame
+	int skinned = 0;   // skinned instances, skinned and built again every frame
+	int skinnedVerts = 0;
+	uint64 blasBytes = 0;  // of the static BLAS
+	uint64 frameBytes = 0; // the TLAS, the skinned BLAS and vertices, the scratch
 };
 
 // The instance a record of a slot belongs to: what is drawn before what only casts, in each the one-sided before
@@ -200,8 +207,8 @@ constexpr int GPU_SCENE_GROUPS = 8;
 }
 
 struct gpuSceneGroups_t {
-	int						count[GPU_SCENE_GROUPS] = {};			// records of each group, one after another
-	int						skinnedVerts[GPU_SCENE_GROUPS] = {};
+	int count[GPU_SCENE_GROUPS] = {}; // records of each group, one after another
+	int skinnedVerts[GPU_SCENE_GROUPS] = {};
 };
 
 // A slot's records in the order of its instances, each group keeping its order and counting its skinned vertices
@@ -256,9 +263,9 @@ struct gpuSceneGroups_t {
 // Which refused updates ask the front end for a full one: a scene's first and a refused full one. The deltas gathered
 // before the front end saw the request are refused too; asking again would send a second full update.
 struct gpuSceneRecovery_t {
-	uint32					awaiting = 0;		// the scene whose full update is asked for and not applied yet
+	uint32 awaiting = 0; // the scene whose full update is asked for and not applied yet
 
-	[[nodiscard]] bool		Asks( uint32 sceneId, bool full, bool applied ) {
+	[[nodiscard]] bool Asks( uint32 sceneId, bool full, bool applied ) {
 		if ( applied ) {
 			awaiting = ( full && awaiting == sceneId ) ? 0 : awaiting;
 			return false;
@@ -274,13 +281,17 @@ struct gpuSceneRecovery_t {
 // Whether a frame traces every caster: not while what its scene's full update could not build still waits, for at
 // most LIMIT gathers. From then on those instances only lack their own shadows, as one that joins a delta does.
 struct gpuSceneSettle_t {
-	static constexpr uint32	LIMIT = 60;			// gathers after the full update
-	enum class state_t { TRACES, WAITS, GIVES_UP };	// GIVES_UP: the first update past the limit, which traces
-	uint32					fullSequence = 0;
-	bool					gaveUp = false;
+	static constexpr uint32 LIMIT = 60; // gathers after the full update
+	enum class state_t {
+		TRACES,
+		WAITS,
+		GIVES_UP
+	}; // GIVES_UP: the first update past the limit, which traces
+	uint32 fullSequence = 0;
+	bool gaveUp = false;
 
 	// After an applied update; lacking its gpuSceneStats_t's.
-	[[nodiscard]] state_t	After( uint32 sequence, bool full, int lacking ) {
+	[[nodiscard]] state_t After( uint32 sequence, bool full, int lacking ) {
 		if ( full ) {
 			fullSequence = sequence;
 			gaveUp = false;
@@ -300,21 +311,25 @@ struct gpuSceneSettle_t {
 // First fit over [0, capacity), free ranges sorted and merged. A failed fit grows the capacity (at least double).
 class idGpuSceneRanges {
 public:
-	[[nodiscard]] int		Allocate( int count );
-	void					Free( int first, int count );
-	void					Clear() { free.Clear(); capacity = 0; used = 0; }
-	[[nodiscard]] int		Capacity() const { return capacity; }
-	[[nodiscard]] int		Used() const { return used; }
-	[[nodiscard]] int		NumFreeRanges() const { return free.Num(); }
+	[[nodiscard]] int Allocate( int count );
+	void Free( int first, int count );
+	void Clear() {
+		free.Clear();
+		capacity = 0;
+		used = 0;
+	}
+	[[nodiscard]] int Capacity() const { return capacity; }
+	[[nodiscard]] int Used() const { return used; }
+	[[nodiscard]] int NumFreeRanges() const { return free.Num(); }
 
 private:
 	struct range_t {
-		int					first;
-		int					count;
+		int first;
+		int count;
 	};
-	idList<range_t>			free;		// sorted by first, never adjacent
-	int						capacity = 0;
-	int						used = 0;
+	idList<range_t> free; // sorted by first, never adjacent
+	int capacity = 0;
+	int used = 0;
 };
 
 inline int idGpuSceneRanges::Allocate( int count ) {
@@ -371,65 +386,65 @@ inline void idGpuSceneRanges::Free( int first, int count ) {
 // One per render world, on the front end's thread.
 class idGpuScene {
 public:
-							idGpuScene();
+	idGpuScene();
 	// A view after R_AddModels: its update into frame memory and view.gpuScene. A view of the same frame that
 	// gathers the same (the second eye) gets the same update.
-	void					Gather( idRenderWorldLocal & world, viewDef_t & view );
-	void					FreeEntity( int index );	// FreeEntityDef
-	void					Reset();					// the next Gather sends a full update
-	[[nodiscard]] uint32	Id() const { return id; }
+	void Gather( idRenderWorldLocal & world, viewDef_t & view );
+	void FreeEntity( int index ); // FreeEntityDef
+	void Reset();				  // the next Gather sends a full update
+	[[nodiscard]] uint32 Id() const { return id; }
 	// Whether a view may count on the trace, as far as the front end knows before it gathers: the back end traced
 	// this scene at or after its last full update, and the next update is no full one.
-	[[nodiscard]] bool		TracedSince( const rtTracedScene_t & traced ) const;
+	[[nodiscard]] bool TracedSince( const rtTracedScene_t & traced ) const;
 
 private:
 	struct slot_t {
-		const idRenderModel *	model = nullptr;	// what the records were built from; nullptr none
-		int					modified = 0;			// the entity's lastModifiedFrameNum then
-		int					firstGeometry = 0;
-		int					numGeometries = 0;
-		gpuSceneGroups_t	groups;					// its records by instance
-		uint64				blasKey[GPU_SCENE_GROUPS] = {};
-		bool				animated = false;		// a material that is not constant: built again every frame
-		bool				skinned = false;
+		const idRenderModel * model = nullptr; // what the records were built from; nullptr none
+		int modified = 0;					   // the entity's lastModifiedFrameNum then
+		int firstGeometry = 0;
+		int numGeometries = 0;
+		gpuSceneGroups_t groups; // its records by instance
+		uint64 blasKey[GPU_SCENE_GROUPS] = {};
+		bool animated = false; // a material that is not constant: built again every frame
+		bool skinned = false;
 	};
 	// A gather of this frame, by the view it was made for.
 	struct gather_t {
-		const viewDef_t *	view;
-		gpuSceneFrame_t *	out;
+		const viewDef_t * view;
+		gpuSceneFrame_t * out;
 	};
 
-	void					BuildSlot( slot_t & slot, const idRenderEntityLocal & def, const idRenderModel & model, bool skinned );
-	void					FreeSlot( slot_t & slot );
-	void					Emit( const gpuSceneWrite_t & write );	// a write only when it differs from the held record
-	void					GatherLights( idRenderWorldLocal & world, const viewDef_t & view );
+	void BuildSlot( slot_t & slot, const idRenderEntityLocal & def, const idRenderModel & model, bool skinned );
+	void FreeSlot( slot_t & slot );
+	void Emit( const gpuSceneWrite_t & write ); // a write only when it differs from the held record
+	void GatherLights( idRenderWorldLocal & world, const viewDef_t & view );
 
 	struct sent_t {
-		gpuSceneGeometry_t	record;
-		const idMaterial *	material = nullptr;
-		idImage *			images[GPU_SCENE_TEXTURES] = {};
-		bool				valid = false;
+		gpuSceneGeometry_t record;
+		const idMaterial * material = nullptr;
+		idImage * images[GPU_SCENE_TEXTURES] = {};
+		bool valid = false;
 	};
 
-	idList<slot_t>			slots;				// by entityDef index
-	idList<sent_t>			sent;				// by geometry index: what the GPU holds since the last full update
-	idGpuSceneRanges		geometries;
-	idList<gpuSceneWrite_t>	writes;				// this frame's so far, before the copy into frame memory
-	idList<gpuSceneWrite_t>	building;			// BuildSlot's records before the slot knows how many it holds
-	idList<gpuSceneInstance_t>	instances;
-	idList<gpuSceneLightWrite_t>	lights;
-	idList<int>				seen;				// by slot: the gather it was last taken in
-	idList<int>				lightSeen;			// by lightDef
-	idList<gather_t>		gathers;			// of gatherFrame
-	uint32					id;
-	uint32					sequence = 0;
-	uint32					fullSequence = 0;	// of the last full update
-	uint32					frameBase = 0;		// the sequence before gatherFrame's first gather
-	int						staticGeneration = -1;
-	bool					full = true;		// the next gather drops every slot
-	bool					frameFull = false;	// a gather of gatherFrame did: its updates are full
-	int						gatherFrame = -1;
-	int						gatherCount = 0;
+	idList<slot_t> slots; // by entityDef index
+	idList<sent_t> sent;  // by geometry index: what the GPU holds since the last full update
+	idGpuSceneRanges geometries;
+	idList<gpuSceneWrite_t> writes;	  // this frame's so far, before the copy into frame memory
+	idList<gpuSceneWrite_t> building; // BuildSlot's records before the slot knows how many it holds
+	idList<gpuSceneInstance_t> instances;
+	idList<gpuSceneLightWrite_t> lights;
+	idList<int> seen;		  // by slot: the gather it was last taken in
+	idList<int> lightSeen;	  // by lightDef
+	idList<gather_t> gathers; // of gatherFrame
+	uint32 id;
+	uint32 sequence = 0;
+	uint32 fullSequence = 0; // of the last full update
+	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
+	int staticGeneration = -1;
+	bool full = true;		// the next gather drops every slot
+	bool frameFull = false; // a gather of gatherFrame did: its updates are full
+	int gatherFrame = -1;
+	int gatherCount = 0;
 };
 
 // The back end's half, on the main thread: textures and joints, then the backend; a failure asks for a full one.

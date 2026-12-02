@@ -38,99 +38,118 @@
 // A transient resource as the pool keys it: graph resources of equal descriptions may get the same one.
 struct d3d12PoolDesc_t {
 	// ACCELERATION_STRUCTURE: a buffer for a build's result, with an acceleration structure SRV and no other view
-	enum class kind_t : uint8 { TEXTURE_2D, TEXTURE_3D, BUFFER, ACCELERATION_STRUCTURE };
-	kind_t							kind = kind_t::TEXTURE_2D;
-	DXGI_FORMAT						format = DXGI_FORMAT_UNKNOWN;	// a buffer: UNKNOWN, raw views of 32-bit words
-	uint32							width = 1;			// a buffer: its bytes, a multiple of 4 (of 256 for a structure)
-	uint32							height = 1;
-	uint16							depth = 1;			// TEXTURE_3D
-	uint16							mips = 1;
-	bool							renderTarget = false;	// TEXTURE_2D only
-	bool							unorderedAccess = false;
-	constexpr bool					operator==( const d3d12PoolDesc_t & ) const = default;
-	[[nodiscard]] constexpr uint32	MipWidth( int mip ) const { return std::max( 1u, width >> mip ); }
-	[[nodiscard]] constexpr uint32	MipHeight( int mip ) const { return std::max( 1u, height >> mip ); }
+	enum class kind_t : uint8 {
+		TEXTURE_2D,
+		TEXTURE_3D,
+		BUFFER,
+		ACCELERATION_STRUCTURE
+	};
+	kind_t kind = kind_t::TEXTURE_2D;
+	DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // a buffer: UNKNOWN, raw views of 32-bit words
+	uint32 width = 1;						  // a buffer: its bytes, a multiple of 4 (of 256 for a structure)
+	uint32 height = 1;
+	uint16 depth = 1; // TEXTURE_3D
+	uint16 mips = 1;
+	bool renderTarget = false; // TEXTURE_2D only
+	bool unorderedAccess = false;
+	constexpr bool operator==( const d3d12PoolDesc_t & ) const = default;
+	[[nodiscard]] constexpr uint32 MipWidth( int mip ) const { return std::max( 1u, width >> mip ); }
+	[[nodiscard]] constexpr uint32 MipHeight( int mip ) const { return std::max( 1u, height >> mip ); }
 };
 
 struct d3d12PooledResource_t {
-	d3d12PoolDesc_t					desc;
-	idStr							name;
-	idComPtr<ID3D12Resource>		resource;
-	std::vector<d3d12ResourceState_t>	states;		// one per mip; one for a buffer
-	d3d12Descriptor_t				srv;			// every mip; a buffer: raw
-	std::vector<d3d12Descriptor_t>	mipSrvs;		// one mip each, with more than one mip
-	std::vector<d3d12Descriptor_t>	uavs;			// per mip, unorderedAccess
-	std::vector<d3d12Descriptor_t>	rtvs;			// per mip, renderTarget
-	uint64							bytes = 0;
-	uint64							lastUsed = 0;	// the pool's frame of the last Release
-	bool							inUse = false;
+	d3d12PoolDesc_t desc;
+	idStr name;
+	idComPtr<ID3D12Resource> resource;
+	std::vector<d3d12ResourceState_t> states; // one per mip; one for a buffer
+	d3d12Descriptor_t srv;					  // every mip; a buffer: raw
+	std::vector<d3d12Descriptor_t> mipSrvs;	  // one mip each, with more than one mip
+	std::vector<d3d12Descriptor_t> uavs;	  // per mip, unorderedAccess
+	std::vector<d3d12Descriptor_t> rtvs;	  // per mip, renderTarget
+	uint64 bytes = 0;
+	uint64 lastUsed = 0; // the pool's frame of the last Release
+	bool inUse = false;
 	// The barrier subresource of a mip: the whole resource when it has one mip.
-	[[nodiscard]] UINT				Subresource( int mip ) const { return ( states.size() == 1 ) ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : static_cast<UINT>( mip ); }
+	[[nodiscard]] UINT Subresource( int mip ) const { return ( states.size() == 1 ) ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : static_cast<UINT>( mip ); }
 };
 
 // Committed resources kept between frames by description. A resource
 // no graph took for UNUSED_FRAMES frames goes through the graveyard with its views.
 class idD3D12ResourcePool {
 public:
-	static constexpr uint64			UNUSED_FRAMES = 30;
+	static constexpr uint64 UNUSED_FRAMES = 30;
 
-									idD3D12ResourcePool( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
-										idD3D12DescriptorPool & rtvPool );
-									~idD3D12ResourcePool() { FreeAll(); }
-									idD3D12ResourcePool( const idD3D12ResourcePool & ) = delete;
-	idD3D12ResourcePool &			operator=( const idD3D12ResourcePool & ) = delete;
+	idD3D12ResourcePool( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
+		idD3D12DescriptorPool & rtvPool );
+	~idD3D12ResourcePool() { FreeAll(); }
+	idD3D12ResourcePool( const idD3D12ResourcePool & ) = delete;
+	idD3D12ResourcePool & operator=( const idD3D12ResourcePool & ) = delete;
 
 	// A free resource of the description, else a new one; nullptr only on a lost device.
-	[[nodiscard]] d3d12PooledResource_t *	Acquire( const d3d12PoolDesc_t & desc, const char * name );
-	void							Release( d3d12PooledResource_t & pooled );
-	void							EndFrame();		// Present: frees the resources unused for UNUSED_FRAMES frames
-	void							FreeAll();		// none may be in use
-	[[nodiscard]] int				Num() const { return static_cast<int>( entries.size() ); }
-	[[nodiscard]] uint64			Bytes() const { return bytes; }
-	[[nodiscard]] int				CreatedThisFrame() const { return created; }
+	[[nodiscard]] d3d12PooledResource_t * Acquire( const d3d12PoolDesc_t & desc, const char * name );
+	void Release( d3d12PooledResource_t & pooled );
+	void EndFrame(); // Present: frees the resources unused for UNUSED_FRAMES frames
+	void FreeAll();	 // none may be in use
+	[[nodiscard]] int Num() const { return static_cast<int>( entries.size() ); }
+	[[nodiscard]] uint64 Bytes() const { return bytes; }
+	[[nodiscard]] int CreatedThisFrame() const { return created; }
 
 private:
-	[[nodiscard]] std::unique_ptr<d3d12PooledResource_t>	Create( const d3d12PoolDesc_t & desc );
-	void							CreateViews( d3d12PooledResource_t & pooled );
-	void							Free( d3d12PooledResource_t & pooled );
+	[[nodiscard]] std::unique_ptr<d3d12PooledResource_t> Create( const d3d12PoolDesc_t & desc );
+	void CreateViews( d3d12PooledResource_t & pooled );
+	void Free( d3d12PooledResource_t & pooled );
 
-	const idD3D12Device &			device;
-	idD3D12Graveyard &				graveyard;
-	idD3D12DescriptorPool &			srvPool;
-	idD3D12DescriptorPool &			rtvPool;
-	std::vector<std::unique_ptr<d3d12PooledResource_t>>	entries;	// pointers stay valid while the graph holds them
-	uint64							frame = 1;
-	uint64							bytes = 0;
-	int								created = 0;
+	const idD3D12Device & device;
+	idD3D12Graveyard & graveyard;
+	idD3D12DescriptorPool & srvPool;
+	idD3D12DescriptorPool & rtvPool;
+	std::vector<std::unique_ptr<d3d12PooledResource_t>> entries; // pointers stay valid while the graph holds them
+	uint64 frame = 1;
+	uint64 bytes = 0;
+	int created = 0;
 };
 
 // A resource of one graph build, valid until Execute returns.
 struct d3d12GraphResource_t {
-	uint16							index = UINT16_MAX;
-	[[nodiscard]] constexpr bool	IsValid() const { return index != UINT16_MAX; }
-	constexpr bool					operator==( const d3d12GraphResource_t & ) const = default;
+	uint16 index = UINT16_MAX;
+	[[nodiscard]] constexpr bool IsValid() const { return index != UINT16_MAX; }
+	constexpr bool operator==( const d3d12GraphResource_t & ) const = default;
 };
 
 // AS_READ: a ray query, or a TLAS build over this BLAS. AS_WRITE: the destination of a build.
-enum class d3d12GraphAccess_t : uint8 { SRV, UAV, RTV, COPY_SOURCE, COPY_DEST, AS_READ, AS_WRITE, DEPTH_READ };
-enum class d3d12GraphPass_t : uint8 { RASTER, COMPUTE, COPY, AS_BUILD };
+enum class d3d12GraphAccess_t : uint8 {
+	SRV,
+	UAV,
+	RTV,
+	COPY_SOURCE,
+	COPY_DEST,
+	AS_READ,
+	AS_WRITE,
+	DEPTH_READ
+};
+enum class d3d12GraphPass_t : uint8 {
+	RASTER,
+	COMPUTE,
+	COPY,
+	AS_BUILD
+};
 
 struct d3d12GraphUse_t {
-	static constexpr uint16			ALL_MIPS = UINT16_MAX;
-	d3d12GraphResource_t			resource;
-	d3d12GraphAccess_t				access = d3d12GraphAccess_t::SRV;
-	uint16							mip = ALL_MIPS;
+	static constexpr uint16 ALL_MIPS = UINT16_MAX;
+	d3d12GraphResource_t resource;
+	d3d12GraphAccess_t access = d3d12GraphAccess_t::SRV;
+	uint16 mip = ALL_MIPS;
 };
 
 // A resource the frame owns: the graph transitions it through its state, the views stay the owner's.
 struct d3d12GraphImport_t {
-	ID3D12Resource *				resource = nullptr;
-	d3d12ResourceState_t *			state = nullptr;	// of the whole resource; a structure's is RAYTRACING_ACCELERATION_STRUCTURE
-	d3d12Descriptor_t				srv;
-	d3d12Descriptor_t				uav;
-	D3D12_CPU_DESCRIPTOR_HANDLE		rtv = {};
-	uint32							width = 0;
-	uint32							height = 0;
+	ID3D12Resource * resource = nullptr;
+	d3d12ResourceState_t * state = nullptr; // of the whole resource; a structure's is RAYTRACING_ACCELERATION_STRUCTURE
+	d3d12Descriptor_t srv;
+	d3d12Descriptor_t uav;
+	D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+	uint32 width = 0;
+	uint32 height = 0;
 };
 
 class idD3D12RenderGraph;
@@ -138,132 +157,133 @@ class idD3D12RenderGraph;
 // What a pass records with. A resource must be one of the pass's uses; Parms comes before anything is recorded.
 class idD3D12GraphContext {
 public:
-	[[nodiscard]] ID3D12GraphicsCommandList4 &	List();
-	[[nodiscard]] ID3D12Resource &	Resource( d3d12GraphResource_t resource ) const;
-	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS	Address( d3d12GraphResource_t resource ) const { return Resource( resource ).GetGPUVirtualAddress(); }
+	[[nodiscard]] ID3D12GraphicsCommandList4 & List();
+	[[nodiscard]] ID3D12Resource & Resource( d3d12GraphResource_t resource ) const;
+	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS Address( d3d12GraphResource_t resource ) const { return Resource( resource ).GetGPUVirtualAddress(); }
 	// Heap indices for ResourceDescriptorHeap; Srv also of an AS_READ or a DEPTH_READ use.
-	[[nodiscard]] uint32			Srv( d3d12GraphResource_t resource, uint16 mip = d3d12GraphUse_t::ALL_MIPS ) const;
-	[[nodiscard]] uint32			Uav( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
-	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Rtv( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
-	[[nodiscard]] uint32			Width( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
-	[[nodiscard]] uint32			Height( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
+	[[nodiscard]] uint32 Srv( d3d12GraphResource_t resource, uint16 mip = d3d12GraphUse_t::ALL_MIPS ) const;
+	[[nodiscard]] uint32 Uav( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Rtv( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
+	[[nodiscard]] uint32 Width( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
+	[[nodiscard]] uint32 Height( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	// 256-aligned parms in the constants ring. A full ring submits the open list and waits, so take them first.
-	[[nodiscard]] d3d12UploadSpan_t	Parms( std::span<const byte> bytes );
-	template<typename T> [[nodiscard]] d3d12UploadSpan_t	Parms( const T & value ) {
+	[[nodiscard]] d3d12UploadSpan_t Parms( std::span<const byte> bytes );
+	template<typename T>
+	[[nodiscard]] d3d12UploadSpan_t Parms( const T & value ) {
 		static_assert( std::is_trivially_copyable_v<T> );
 		return Parms( std::span( reinterpret_cast<const byte *>( &value ), sizeof( T ) ) );
 	}
 	// Groups enough for the threads; parms nullptr: no b0. constants: at most d3d12ComputeConstants_t::COUNT at b1.
-	void							Dispatch( const d3d12ComputePipeline_t & pipeline, const d3d12UploadSpan_t * parms, uint32 threadsX,
-										uint32 threadsY = 1, uint32 threadsZ = 1, std::span<const uint32> constants = {} );
+	void Dispatch( const d3d12ComputePipeline_t & pipeline, const d3d12UploadSpan_t * parms, uint32 threadsX,
+		uint32 threadsY = 1, uint32 threadsZ = 1, std::span<const uint32> constants = {} );
 	// The internal triangle over viewport (texture rows as the memory holds them) of target's mip, parms at b1.
 	// The pso has the graphics root signature, which every list of the backend has set.
-	void							Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
-										const d3d12UploadSpan_t & parms );
+	void Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
+		const d3d12UploadSpan_t & parms );
 	// Between two dispatches of one pass that write and then read the same UAV.
-	void							UavBarrier( d3d12GraphResource_t resource );
+	void UavBarrier( d3d12GraphResource_t resource );
 	// Groups of compiled shaders that bind registers (NRD's) under a root signature of their own: parms the root
 	// CBV of parameter 0, table that of parameter 1. The next Dispatch sets the compute root signature again.
-	void							DispatchTable( ID3D12RootSignature & root, ID3D12PipelineState & pso, const d3d12UploadSpan_t * parms,
-										D3D12_GPU_DESCRIPTOR_HANDLE table, uint32 groupsX, uint32 groupsY );
+	void DispatchTable( ID3D12RootSignature & root, ID3D12PipelineState & pso, const d3d12UploadSpan_t * parms,
+		D3D12_GPU_DESCRIPTOR_HANDLE table, uint32 groupsX, uint32 groupsY );
 	// A library that records into the list itself, with heaps and root signatures of its own (FidelityFX): the
 	// barriers are flushed before it; after it the list has the graph's bindings again (SetListBindings), and the
 	// next Dispatch sets the compute root signature.
-	void							External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record );
+	void External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record );
 
 private:
 	friend class idD3D12RenderGraph;
-	explicit						idD3D12GraphContext( idD3D12RenderGraph & owner ) : graph( owner ) {}
-	void							CheckUse( d3d12GraphResource_t resource, std::initializer_list<d3d12GraphAccess_t> accesses ) const;
+	explicit idD3D12GraphContext( idD3D12RenderGraph & owner ) : graph( owner ) {}
+	void CheckUse( d3d12GraphResource_t resource, std::initializer_list<d3d12GraphAccess_t> accesses ) const;
 
-	idD3D12RenderGraph &			graph;
-	int								pass = -1;
-	uint64							computeRootList = 0;	// the list serial the compute root signature was set in
+	idD3D12RenderGraph & graph;
+	int pass = -1;
+	uint64 computeRootList = 0; // the list serial the compute root signature was set in
 };
 
 class idD3D12RenderGraph {
 public:
 	struct stats_t {
-		int							passes = 0;		// kept
-		int							culled = 0;
-		int							transients = 0;
-		int							barriers = 0;	// transitions and UAV barriers asked for
+		int passes = 0; // kept
+		int culled = 0;
+		int transients = 0;
+		int barriers = 0; // transitions and UAV barriers asked for
 	};
 
-									idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
-										idD3D12ResourcePool & pool, idD3D12DescriptorPool & srvPool, idD3D12DescriptorPool & rtvPool,
-										idD3D12UploadRing & constants, const idD3D12ComputeRootSignature & computeRoot );
-									idD3D12RenderGraph( const idD3D12RenderGraph & ) = delete;
-	idD3D12RenderGraph &			operator=( const idD3D12RenderGraph & ) = delete;
+	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
+		idD3D12ResourcePool & pool, idD3D12DescriptorPool & srvPool, idD3D12DescriptorPool & rtvPool,
+		idD3D12UploadRing & constants, const idD3D12ComputeRootSignature & computeRoot );
+	idD3D12RenderGraph( const idD3D12RenderGraph & ) = delete;
+	idD3D12RenderGraph & operator=( const idD3D12RenderGraph & ) = delete;
 
 	// Names are literals: the graph keeps the pointers.
-	[[nodiscard]] d3d12GraphResource_t	Create( const char * name, const d3d12PoolDesc_t & desc );
-	[[nodiscard]] d3d12GraphResource_t	Import( const char * name, const d3d12GraphImport_t & import );
-	void							AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses,
-										std::function<void( idD3D12GraphContext & )> record, bool neverCull = false );
-	void							AddPass( const char * name, d3d12GraphPass_t type, std::initializer_list<d3d12GraphUse_t> passUses,
-										std::function<void( idD3D12GraphContext & )> record, bool neverCull = false ) {
+	[[nodiscard]] d3d12GraphResource_t Create( const char * name, const d3d12PoolDesc_t & desc );
+	[[nodiscard]] d3d12GraphResource_t Import( const char * name, const d3d12GraphImport_t & import );
+	void AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses,
+		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false );
+	void AddPass( const char * name, d3d12GraphPass_t type, std::initializer_list<d3d12GraphUse_t> passUses,
+		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false ) {
 		AddPass( name, type, std::span( passUses.begin(), passUses.size() ), std::move( record ), neverCull );
 	}
 	// Records the kept passes into the open list and empties the graph; imports stay in their last state.
 	// groups: a debug group per pass (r_pix 2), nullptr for none. While a resource is held only the passes go:
 	// the next Execute's passes may use the handles of this one's.
-	void							Execute( idD3D12DebugGroups * groups = nullptr );
+	void Execute( idD3D12DebugGroups * groups = nullptr );
 	// Before Execute: resource stays past it (a transient acquired) and its writers are kept, until the last use
 	// of a later Execute that does not hold it again. Invalid: nothing.
-	void							Hold( d3d12GraphResource_t resource );
-	void							Reset() { Clear(); }	// every held resource back to the pool: a frame's end
-	[[nodiscard]] uint64			Generation() const { return generation; }	// a handle of another is gone
-	[[nodiscard]] const stats_t &	LastStats() const { return lastStats; }
+	void Hold( d3d12GraphResource_t resource );
+	void Reset() { Clear(); }									   // every held resource back to the pool: a frame's end
+	[[nodiscard]] uint64 Generation() const { return generation; } // a handle of another is gone
+	[[nodiscard]] const stats_t & LastStats() const { return lastStats; }
 	// r_pix 4: every kept pass is timed, with the barriers before it; nullptr for none.
-	void							SetPassTimer( idD3D12PassTimer * timer ) { passTimer = timer; }
+	void SetPassTimer( idD3D12PassTimer * timer ) { passTimer = timer; }
 	// What every list of the submitter starts with (the heaps, the graphics root signature), set again after External.
-	void							SetListBindings( std::function<void( ID3D12GraphicsCommandList4 & )> bind ) { listBindings = std::move( bind ); }
+	void SetListBindings( std::function<void( ID3D12GraphicsCommandList4 & )> bind ) { listBindings = std::move( bind ); }
 
 private:
 	friend class idD3D12GraphContext;
 	struct resource_t {
-		const char *				name = nullptr;
-		d3d12PoolDesc_t				desc;
-		d3d12GraphImport_t			import;
-		bool						imported = false;
-		d3d12PooledResource_t *		pooled = nullptr;	// in Execute, from its first to its last kept pass
-		int							first = -1;			// kept passes of the batch
-		int							last = -1;
-		int							heldIn = -1;		// the batch (Execute) that holds it past its end, -1 for none
-		std::optional<d3d12GraphAccess_t>	lastStructureAccess;	// AS_READ or AS_WRITE, in Execute
+		const char * name = nullptr;
+		d3d12PoolDesc_t desc;
+		d3d12GraphImport_t import;
+		bool imported = false;
+		d3d12PooledResource_t * pooled = nullptr; // in Execute, from its first to its last kept pass
+		int first = -1;							  // kept passes of the batch
+		int last = -1;
+		int heldIn = -1;									   // the batch (Execute) that holds it past its end, -1 for none
+		std::optional<d3d12GraphAccess_t> lastStructureAccess; // AS_READ or AS_WRITE, in Execute
 	};
 	struct pass_t {
-		const char *				name = nullptr;
-		d3d12GraphPass_t			type = d3d12GraphPass_t::RASTER;
-		uint32						firstUse = 0;
-		uint32						numUses = 0;
-		std::function<void( idD3D12GraphContext & )>	record;
-		bool						neverCull = false;
-		bool						kept = false;
+		const char * name = nullptr;
+		d3d12GraphPass_t type = d3d12GraphPass_t::RASTER;
+		uint32 firstUse = 0;
+		uint32 numUses = 0;
+		std::function<void( idD3D12GraphContext & )> record;
+		bool neverCull = false;
+		bool kept = false;
 	};
 
-	void							Cull();
-	void							Transition( const d3d12GraphUse_t & use );
-	void							Clear();
-	[[nodiscard]] std::span<const d3d12GraphUse_t>	Uses( const pass_t & pass ) const { return std::span( uses ).subspan( pass.firstUse, pass.numUses ); }
+	void Cull();
+	void Transition( const d3d12GraphUse_t & use );
+	void Clear();
+	[[nodiscard]] std::span<const d3d12GraphUse_t> Uses( const pass_t & pass ) const { return std::span( uses ).subspan( pass.firstUse, pass.numUses ); }
 
-	const idD3D12Device &			device;
-	idD3D12Submitter &				submitter;
-	idD3D12Barriers &				barriers;
-	idD3D12ResourcePool &			pool;
-	idD3D12DescriptorPool &			srvPool;
-	idD3D12DescriptorPool &			rtvPool;
-	idD3D12UploadRing &				constants;
-	const idD3D12ComputeRootSignature &	computeRoot;
-	idD3D12GraphContext				context;
-	idD3D12PassTimer *				passTimer = nullptr;
-	std::function<void( ID3D12GraphicsCommandList4 & )>	listBindings;
-	std::vector<resource_t>			resources;
-	std::vector<pass_t>				passes;
-	std::vector<d3d12GraphUse_t>	uses;
-	int								batch = 0;			// Executes since the graph was empty
-	uint64							generation = 0;		// Clears
-	stats_t							stats;
-	stats_t							lastStats;
+	const idD3D12Device & device;
+	idD3D12Submitter & submitter;
+	idD3D12Barriers & barriers;
+	idD3D12ResourcePool & pool;
+	idD3D12DescriptorPool & srvPool;
+	idD3D12DescriptorPool & rtvPool;
+	idD3D12UploadRing & constants;
+	const idD3D12ComputeRootSignature & computeRoot;
+	idD3D12GraphContext context;
+	idD3D12PassTimer * passTimer = nullptr;
+	std::function<void( ID3D12GraphicsCommandList4 & )> listBindings;
+	std::vector<resource_t> resources;
+	std::vector<pass_t> passes;
+	std::vector<d3d12GraphUse_t> uses;
+	int batch = 0;		   // Executes since the graph was empty
+	uint64 generation = 0; // Clears
+	stats_t stats;
+	stats_t lastStats;
 };

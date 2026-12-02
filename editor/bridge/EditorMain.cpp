@@ -44,7 +44,7 @@ void DropSwitchWithValue( std::string & cmdLine, std::string_view name ) {
 	cmdLine.erase( at, ( end == std::string::npos ) ? std::string::npos : end - at );
 }
 
-}	// namespace
+} // namespace
 
 int WINAPI WinMain( _In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPSTR cmdLine, _In_ int ) {
 	std::string engineCmdLine = cmdLine;

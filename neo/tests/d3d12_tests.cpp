@@ -62,10 +62,10 @@
 
 namespace {
 
-int		numChecks = 0;
-int		numFailures = 0;
-int		numFailuresInTest = 0;
-int		maxFailuresPerTest = 20;
+int numChecks = 0;
+int numFailures = 0;
+int numFailuresInTest = 0;
+int maxFailuresPerTest = 20;
 
 bool Check( bool condition, const char * what, const std::source_location where = std::source_location::current() ) {
 	numChecks++;
@@ -143,11 +143,17 @@ void Test_RingFull() {
 
 // ---- the handle table ----------------------------------------------------------------------------------------
 
-enum class testHandle_t : uint64 { NONE = 0 };
+enum class testHandle_t : uint64 {
+	NONE = 0
+};
 using testTable_t = idD3D12HandleTable<int, testHandle_t>;
 
-[[nodiscard]] constexpr uint64 Bits( testHandle_t handle ) { return static_cast<uint64>( handle ); }
-[[nodiscard]] constexpr uint64 IndexOf( testHandle_t handle ) { return ( Bits( handle ) & 0xFFFFFFFFull ) - 1; }
+[[nodiscard]] constexpr uint64 Bits( testHandle_t handle ) {
+	return static_cast<uint64>( handle );
+}
+[[nodiscard]] constexpr uint64 IndexOf( testHandle_t handle ) {
+	return ( Bits( handle ) & 0xFFFFFFFFull ) - 1;
+}
 
 void Test_HandleGenerations() {
 	testTable_t table;
@@ -265,21 +271,20 @@ void Test_HandleFindDuringAdd() {
 // explicit waits only.
 class idTestGpu final : public idD3D12Submitter {
 public:
-	idTestGpu( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice, uint64 stagingSize, d3d12BufferPlacement_t framePlacement ) :
-		library( std::move( loadedLibrary ) ),
-		device( std::move( createdDevice ) ),
-		liveObjects( device ),
-		queue( device ),
-		graveyard( queue ),
-		commands( device, queue ),
-		barriers( *this ),
-		srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
-		rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
-		samplers( device, graveyard ),
-		staging( device, stagingSize, L"test staging ring" ),
-		uploader( device, *this, staging, barriers, graveyard ),
-		buffers( device, graveyard, uploader, barriers, framePlacement ),
-		textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ) {
+	idTestGpu( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice, uint64 stagingSize, d3d12BufferPlacement_t framePlacement ) : library( std::move( loadedLibrary ) ),
+																																			  device( std::move( createdDevice ) ),
+																																			  liveObjects( device ),
+																																			  queue( device ),
+																																			  graveyard( queue ),
+																																			  commands( device, queue ),
+																																			  barriers( *this ),
+																																			  srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
+																																			  rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
+																																			  samplers( device, graveyard ),
+																																			  staging( device, stagingSize, L"test staging ring" ),
+																																			  uploader( device, *this, staging, barriers, graveyard ),
+																																			  buffers( device, graveyard, uploader, barriers, framePlacement ),
+																																			  textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ) {
 	}
 	~idTestGpu() {
 		if ( !device.IsLost() ) {
@@ -322,23 +327,23 @@ public:
 	// Blocks until the GPU has run everything submitted, behind the queue's back: Waited() does not move.
 	void FinishUnwaited();
 
-	idD3D12Library					library;
-	idD3D12Device					device;
-	idD3D12LiveObjectReport			liveObjects;
-	idD3D12Queue					queue;
-	idD3D12Graveyard				graveyard;
-	idD3D12CommandStream			commands;
-	idD3D12Barriers					barriers;
-	static constexpr uint32			SHADER_VISIBLE_SRVS = 4096;
-	idD3D12DescriptorPool			srvPool;
-	idD3D12DescriptorPool			rtvPool;
-	idD3D12SamplerHeap				samplers;
-	idD3D12UploadRing				staging;
-	idD3D12Uploader					uploader;
-	idD3D12BufferStore				buffers;
-	idD3D12TextureStore				textures;
-	int								submits = 0;
-	int								waits = 0;
+	idD3D12Library library;
+	idD3D12Device device;
+	idD3D12LiveObjectReport liveObjects;
+	idD3D12Queue queue;
+	idD3D12Graveyard graveyard;
+	idD3D12CommandStream commands;
+	idD3D12Barriers barriers;
+	static constexpr uint32 SHADER_VISIBLE_SRVS = 4096;
+	idD3D12DescriptorPool srvPool;
+	idD3D12DescriptorPool rtvPool;
+	idD3D12SamplerHeap samplers;
+	idD3D12UploadRing staging;
+	idD3D12Uploader uploader;
+	idD3D12BufferStore buffers;
+	idD3D12TextureStore textures;
+	int submits = 0;
+	int waits = 0;
 };
 
 std::vector<byte> idTestGpu::Read( ID3D12Resource & resource, d3d12ResourceState_t * state, uint64 offset, uint64 bytes ) {
@@ -370,7 +375,7 @@ void idTestGpu::FinishUnwaited() {
 		return;
 	}
 	device.Check( queue.Get().Signal( fence.Get(), 1 ), "Signal (test)" );
-	device.Check( fence->SetEventOnCompletion( 1, nullptr ), "SetEventOnCompletion (test)" );	// no event: blocks
+	device.Check( fence->SetEventOnCompletion( 1, nullptr ), "SetEventOnCompletion (test)" ); // no event: blocks
 }
 
 [[nodiscard]] std::unique_ptr<idTestGpu> CreateWarp( uint64 stagingSize, d3d12BufferPlacement_t framePlacement = d3d12BufferPlacement_t::UPLOAD ) {
@@ -481,8 +486,9 @@ void FrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	gpu.uploader.ResetFrameCounters();
 	gpu.buffers.Unmap( handle, 0, 64 );
 	Check( staged ? ( gpu.buffers.InPlaceBytesThisFrame() == 0 && gpu.uploader.BytesThisFrame() == 64 )
-		: ( gpu.buffers.InPlaceBytesThisFrame() == 64 && gpu.uploader.BytesThisFrame() == 0 ), "Unmap copies the dirty range of a staged buffer only" );
-	gpu.WaitIdle();		// a staged buffer decays to COMMON
+				  : ( gpu.buffers.InPlaceBytesThisFrame() == 64 && gpu.uploader.BytesThisFrame() == 0 ),
+		"Unmap copies the dirty range of a staged buffer only" );
+	gpu.WaitIdle(); // a staged buffer decays to COMMON
 	d3d12ResourceState_t decayed;
 	decayed.decays = true;
 	const std::vector<byte> read = gpu.Read( *buffer.resource.Get(), staged ? &decayed : nullptr, 0, BYTES );
@@ -583,25 +589,32 @@ void Test_WarpRingRetiresByWaited() {
 
 // ---- the format table and the sampler map --------------------------------------------------------------------
 
-enum testMap_t : UINT { R = 0, G = 1, B = 2, A = 3, ZERO = 4, ONE = 5 };
+enum testMap_t : UINT {
+	R = 0,
+	G = 1,
+	B = 2,
+	A = 3,
+	ZERO = 4,
+	ONE = 5
+};
 
 [[nodiscard]] constexpr UINT Mapping( testMap_t r, testMap_t g, testMap_t b, testMap_t a ) {
 	return D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING( r, g, b, a );
 }
 
 struct formatRow_t {
-	const char *		name;
-	textureFormat_t		format;
-	textureColor_t		color;
-	textureRole_t		role;
-	int					width, height;
-	bool				unalignedBlocks;
-	DXGI_FORMAT			resource;
-	DXGI_FORMAT			rtv;
-	UINT				mapping;
-	uint8				blockBytes, sourceBytes;
-	bool				compressed, sourceBlocks;
-	d3d12Convert_t		convert;
+	const char * name;
+	textureFormat_t format;
+	textureColor_t color;
+	textureRole_t role;
+	int width, height;
+	bool unalignedBlocks;
+	DXGI_FORMAT resource;
+	DXGI_FORMAT rtv;
+	UINT mapping;
+	uint8 blockBytes, sourceBytes;
+	bool compressed, sourceBlocks;
+	d3d12Convert_t convert;
 };
 
 void Test_FormatTable() {
@@ -651,8 +664,7 @@ void Test_FormatTable() {
 		Check( info.resource == row.resource && info.srv == row.resource, va( "%s: resource and view format %d", row.name, info.resource ) );
 		Check( info.rtv == row.rtv, va( "%s: render target view", row.name ) );
 		Check( info.mapping == row.mapping, va( "%s: mapping 0x%x, expected 0x%x", row.name, info.mapping, row.mapping ) );
-		Check( info.blockBytes == row.blockBytes && info.sourceBytes == row.sourceBytes, va( "%s: bytes %d / %d", row.name, info.blockBytes,
-			info.sourceBytes ) );
+		Check( info.blockBytes == row.blockBytes && info.sourceBytes == row.sourceBytes, va( "%s: bytes %d / %d", row.name, info.blockBytes, info.sourceBytes ) );
 		Check( info.compressed == row.compressed && info.sourceBlocks == row.sourceBlocks, va( "%s: blocks", row.name ) );
 		Check( info.convert == row.convert, va( "%s: conversion %d", row.name, static_cast<int>( info.convert ) ) );
 	}
@@ -668,8 +680,7 @@ void Test_SamplerPacking() {
 		{ samplerFilter_t::LINEAR, samplerAddress_t::BORDER_BLACK, 1.0f, 3.0f },
 	};
 	for ( const samplerDesc_t & sampler : samplers ) {
-		Check( D3D12_UnpackSampler( D3D12_PackSampler( sampler ) ) == sampler, va( "filter %d address %d: the round trip",
-			static_cast<int>( sampler.filter ), static_cast<int>( sampler.address ) ) );
+		Check( D3D12_UnpackSampler( D3D12_PackSampler( sampler ) ) == sampler, va( "filter %d address %d: the round trip", static_cast<int>( sampler.filter ), static_cast<int>( sampler.address ) ) );
 	}
 	Check( D3D12_PackSampler( samplers[0] ) != D3D12_PackSampler( { samplerFilter_t::LINEAR_MIP_LINEAR, samplerAddress_t::BORDER_TRANSPARENT, 16.0f, 0.5f } ),
 		"the bias is part of the key" );
@@ -679,11 +690,11 @@ void Test_SamplerPacking() {
 
 void Test_SamplerMap() {
 	struct row_t {
-		samplerFilter_t		filter;
-		float				anisotropy;
-		bool				anisoPointMip;
-		D3D12_FILTER		expected;
-		float				maxLod;
+		samplerFilter_t filter;
+		float anisotropy;
+		bool anisoPointMip;
+		D3D12_FILTER expected;
+		float maxLod;
 	};
 	const row_t rows[] = {
 		{ samplerFilter_t::NEAREST, 1.0f, false, D3D12_FILTER_MIN_MAG_MIP_POINT, 0.0f },
@@ -698,15 +709,14 @@ void Test_SamplerMap() {
 	for ( const row_t & row : rows ) {
 		const D3D12_SAMPLER_DESC desc = D3D12_SamplerFor( D3D12_PackSampler( { row.filter, samplerAddress_t::REPEAT, row.anisotropy, 0.0f } ),
 			row.anisoPointMip );
-		Check( desc.Filter == row.expected, va( "filter %d, anisotropy %g, OPTIONS19 %d: D3D12 filter 0x%x", static_cast<int>( row.filter ),
-			row.anisotropy, row.anisoPointMip, desc.Filter ) );
+		Check( desc.Filter == row.expected, va( "filter %d, anisotropy %g, OPTIONS19 %d: D3D12 filter 0x%x", static_cast<int>( row.filter ), row.anisotropy, row.anisoPointMip, desc.Filter ) );
 		Check( desc.MaxLOD == row.maxLod && desc.MinLOD == 0.0f, va( "filter %d: MaxLOD %g", static_cast<int>( row.filter ), desc.MaxLOD ) );
 		Check( desc.MaxAnisotropy == static_cast<UINT>( row.anisotropy ), "MaxAnisotropy" );
 	}
 	struct address_t {
-		samplerAddress_t			address;
-		D3D12_TEXTURE_ADDRESS_MODE	mode;
-		float						alpha;
+		samplerAddress_t address;
+		D3D12_TEXTURE_ADDRESS_MODE mode;
+		float alpha;
 	};
 	const address_t addresses[] = {
 		{ samplerAddress_t::REPEAT, D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0.0f },
@@ -745,7 +755,8 @@ void Test_WarpDescriptorSlots() {
 		heap.ResetFrameCounters();
 		Check( heap.Acquire( point ) == 2 && heap.BuiltThisFrame() == 0, "a held sampler is not made again" );
 		Check( heap.Heap() != nullptr && heap.Heap()->GetDesc().NumDescriptors == idD3D12SamplerHeap::SIZE
-			&& ( heap.Heap()->GetDesc().Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE ) != 0, "one shader-visible heap of 2048" );
+				&& ( heap.Heap()->GetDesc().Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE ) != 0,
+			"one shader-visible heap of 2048" );
 	}
 
 	idD3D12DescriptorPool pool( gpu->device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8 );
@@ -790,23 +801,23 @@ float4 psCube( float4 position : SV_Position ) : SV_Target {
 // Draws one pixel per point into a float target and reads them back.
 class idTestSampler {
 public:
-	static constexpr int			POINTS = 16;
-	explicit						idTestSampler( idTestGpu & gpu );
-	[[nodiscard]] bool				Ready() const { return pipelines[0] && pipelines[1] && mapped != nullptr; }
+	static constexpr int POINTS = 16;
+	explicit idTestSampler( idTestGpu & gpu );
+	[[nodiscard]] bool Ready() const { return pipelines[0] && pipelines[1] && mapped != nullptr; }
 	// The view must be readable by a pixel shader once the batch is flushed (MakeReadable's ALL_SHADER_RESOURCE).
-	[[nodiscard]] std::vector<idVec4>	Sample( d3d12Descriptor_t view, textureKind_t kind, const D3D12_SAMPLER_DESC & sampler,
-										std::span<const idVec4> points );
+	[[nodiscard]] std::vector<idVec4> Sample( d3d12Descriptor_t view, textureKind_t kind, const D3D12_SAMPLER_DESC & sampler,
+		std::span<const idVec4> points );
 
 private:
-	[[nodiscard]] d3d12Bytecode_t	Compile( const char * entry, const char * profile );
+	[[nodiscard]] d3d12Bytecode_t Compile( const char * entry, const char * profile );
 
-	idTestGpu &						gpu;
-	idComPtr<ID3D12RootSignature>	root;
-	std::array<idComPtr<ID3D12PipelineState>, 2>	pipelines;	// by textureKind_t
-	idComPtr<ID3D12DescriptorHeap>	viewHeap, samplerHeap, rtvHeap;
-	idComPtr<ID3D12Resource>		target, constants, readback;
-	d3d12ResourceState_t			targetState;
-	idVec4 *						mapped = nullptr;
+	idTestGpu & gpu;
+	idComPtr<ID3D12RootSignature> root;
+	std::array<idComPtr<ID3D12PipelineState>, 2> pipelines; // by textureKind_t
+	idComPtr<ID3D12DescriptorHeap> viewHeap, samplerHeap, rtvHeap;
+	idComPtr<ID3D12Resource> target, constants, readback;
+	d3d12ResourceState_t targetState;
+	idVec4 * mapped = nullptr;
 };
 
 d3d12Bytecode_t idTestSampler::Compile( const char * entry, const char * profile ) {
@@ -883,7 +894,8 @@ idTestSampler::idTestSampler( idTestGpu & owner ) : gpu( owner ) {
 	targetDesc.SampleDesc.Count = 1;
 	targetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 	if ( !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &targetDesc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
-			IID_PPV_ARGS( &target ) ), "CreateCommittedResource (test target)" ) ) {
+								IID_PPV_ARGS( &target ) ),
+			 "CreateCommittedResource (test target)" ) ) {
 		return;
 	}
 	targetState.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -1016,15 +1028,15 @@ constexpr samplerDesc_t POINT_CLAMP = { samplerFilter_t::NEAREST, samplerAddress
 // What GL sampled from one texel of the uploaded data: its internal format, then the swizzle of GL_SetTexParameters.
 [[nodiscard]] idVec4 GlTexel( textureFormat_t format, const byte * p ) {
 	switch ( format ) {
-		case FMT_RGBA8:		return idVec4( Unorm8( p[0] ), Unorm8( p[1] ), Unorm8( p[2] ), Unorm8( p[3] ) );
-		case FMT_XRGB8:		return idVec4( Unorm8( p[0] ), Unorm8( p[1] ), Unorm8( p[2] ), 1.0f );
-		case FMT_ALPHA:		return idVec4( 1.0f, 1.0f, 1.0f, Unorm8( p[0] ) );
-		case FMT_L8A8:		return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[1] ) );
-		case FMT_LUM8:		return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), 1.0f );
-		case FMT_INT8:		return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ) );
-		case FMT_X16:		return idVec4( Unorm16( p ), Unorm16( p ), Unorm16( p ), Unorm16( p ) );
-		case FMT_Y16_X16:	return idVec4( Unorm16( p ), Unorm16( p ), Unorm16( p ), Unorm16( p + 2 ) );
-		case FMT_DEPTH: {
+		case FMT_RGBA8:	  return idVec4( Unorm8( p[0] ), Unorm8( p[1] ), Unorm8( p[2] ), Unorm8( p[3] ) );
+		case FMT_XRGB8:	  return idVec4( Unorm8( p[0] ), Unorm8( p[1] ), Unorm8( p[2] ), 1.0f );
+		case FMT_ALPHA:	  return idVec4( 1.0f, 1.0f, 1.0f, Unorm8( p[0] ) );
+		case FMT_L8A8:	  return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[1] ) );
+		case FMT_LUM8:	  return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), 1.0f );
+		case FMT_INT8:	  return idVec4( Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ), Unorm8( p[0] ) );
+		case FMT_X16:	  return idVec4( Unorm16( p ), Unorm16( p ), Unorm16( p ), Unorm16( p ) );
+		case FMT_Y16_X16: return idVec4( Unorm16( p ), Unorm16( p ), Unorm16( p ), Unorm16( p + 2 ) );
+		case FMT_DEPTH:	  {
 			float depth;
 			memcpy( &depth, p, sizeof( depth ) );
 			return idVec4( depth, depth, depth, 1.0f );
@@ -1034,15 +1046,19 @@ constexpr samplerDesc_t POINT_CLAMP = { samplerFilter_t::NEAREST, samplerAddress
 			const int word = ( p[0] << 8 ) | p[1];
 			return idVec4( ( word >> 11 ) / 31.0f, ( ( word >> 5 ) & 63 ) / 63.0f, ( word & 31 ) / 31.0f, 1.0f );
 		}
-		default:			return idVec4( 0.0f, 0.0f, 0.0f, 0.0f );
+		default: return idVec4( 0.0f, 0.0f, 0.0f, 0.0f );
 	}
 }
 
 [[nodiscard]] int TexelBytes( textureFormat_t format ) {
 	switch ( format ) {
-		case FMT_ALPHA: case FMT_LUM8: case FMT_INT8:		return 1;
-		case FMT_L8A8: case FMT_RGB565: case FMT_X16:		return 2;
-		default:											return 4;
+		case FMT_ALPHA:
+		case FMT_LUM8:
+		case FMT_INT8:	 return 1;
+		case FMT_L8A8:
+		case FMT_RGB565:
+		case FMT_X16:	 return 2;
+		default:		 return 4;
 	}
 }
 
@@ -1079,8 +1095,7 @@ void TextureFormats( idTestGpu & gpu ) {
 		const float tolerance = ( format == FMT_X16 || format == FMT_Y16_X16 || format == FMT_DEPTH ) ? 1e-5f : 0.5f / 255.0f;
 		for ( size_t i = 0; i < sampled.size(); i++ ) {
 			const idVec4 expected = GlTexel( format, data.data() + i * bytes );
-			Check( Near( sampled[i], expected, tolerance ), va( "format %d texel %d: %s, GL %s", format, static_cast<int>( i ), Text( sampled[i] ),
-				Text( expected ) ) );
+			Check( Near( sampled[i], expected, tolerance ), va( "format %d texel %d: %s, GL %s", format, static_cast<int>( i ), Text( sampled[i] ), Text( expected ) ) );
 		}
 		gpu.textures.Destroy( handle );
 	}
@@ -1106,17 +1121,17 @@ void Borders( idTestGpu & gpu ) {
 		return;
 	}
 	struct row_t {
-		textureFormat_t		format;
-		samplerAddress_t	address;
-		idVec4				gl;
+		textureFormat_t format;
+		samplerAddress_t address;
+		idVec4 gl;
 	};
 	const row_t rows[] = {
-		{ FMT_INT8, samplerAddress_t::BORDER_BLACK, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ) },		// _noFalloff
+		{ FMT_INT8, samplerAddress_t::BORDER_BLACK, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ) }, // _noFalloff
 		{ FMT_INT8, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ) },
 		{ FMT_ALPHA, samplerAddress_t::BORDER_BLACK, idVec4( 1.0f, 1.0f, 1.0f, 0.0f ) },
 		{ FMT_L8A8, samplerAddress_t::BORDER_BLACK, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ) },
 		{ FMT_LUM8, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 1.0f ) },
-		{ FMT_RGB565, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 1.0f ) },	// lights with alphazeroclamp
+		{ FMT_RGB565, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 1.0f ) }, // lights with alphazeroclamp
 		{ FMT_XRGB8, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 1.0f ) },
 		{ FMT_RGBA8, samplerAddress_t::BORDER_BLACK, idVec4( 0.0f, 0.0f, 0.0f, 1.0f ) },
 		{ FMT_RGBA8, samplerAddress_t::BORDER_TRANSPARENT, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ) },
@@ -1131,8 +1146,7 @@ void Borders( idTestGpu & gpu ) {
 			SamplerOf( samplerFilter_t::NEAREST, row.address ), points );
 		if ( sampled.size() == 3 ) {
 			printf( "  format %2d address %d: border %s, inside %s\n", row.format, static_cast<int>( row.address ), Text( sampled[0] ), Text( sampled[2] ) );
-			Check( Near( sampled[0], row.gl, 1e-6f ) && Near( sampled[1], row.gl, 1e-6f ), va( "format %d address %d: border %s, GL %s", row.format,
-				static_cast<int>( row.address ), Text( sampled[0] ), Text( row.gl ) ) );
+			Check( Near( sampled[0], row.gl, 1e-6f ) && Near( sampled[1], row.gl, 1e-6f ), va( "format %d address %d: border %s, GL %s", row.format, static_cast<int>( row.address ), Text( sampled[0] ), Text( row.gl ) ) );
 			Check( Near( sampled[2], GlTexel( row.format, data.data() ), 0.5f / 255.0f ), va( "format %d: inside %s", row.format, Text( sampled[2] ) ) );
 		}
 		gpu.textures.Destroy( handle );
@@ -1207,8 +1221,7 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 			for ( size_t i = 0; i < sampled.size(); i++ ) {
 				const byte * texel = rgba.data() + ( static_cast<int>( points[i].w ) * 8 + static_cast<int>( points[i].z ) ) * 4;
 				const idVec4 expected( Unorm8( texel[0] ), Unorm8( texel[1] ), Unorm8( texel[2] ), Unorm8( texel[3] ) );
-				Check( Near( sampled[i], expected, tolerance ), va( "format %d native %d texel %d,%d: %s, decoder %s", format, native,
-					static_cast<int>( points[i].z ), static_cast<int>( points[i].w ), Text( sampled[i] ), Text( expected ) ) );
+				Check( Near( sampled[i], expected, tolerance ), va( "format %d native %d texel %d,%d: %s, decoder %s", format, native, static_cast<int>( points[i].z ), static_cast<int>( points[i].w ), Text( sampled[i] ), Text( expected ) ) );
 			}
 		}
 	}
@@ -1239,12 +1252,12 @@ void Test_GpuUnalignedBlocks() {
 	const float sc = s * 2.0f - 1.0f;
 	const float tc = t * 2.0f - 1.0f;
 	switch ( face ) {
-		case 0:		return idVec3( 1.0f, -tc, -sc );
-		case 1:		return idVec3( -1.0f, -tc, sc );
-		case 2:		return idVec3( sc, 1.0f, tc );
-		case 3:		return idVec3( sc, -1.0f, -tc );
-		case 4:		return idVec3( sc, -tc, 1.0f );
-		default:	return idVec3( -sc, -tc, -1.0f );
+		case 0:	 return idVec3( 1.0f, -tc, -sc );
+		case 1:	 return idVec3( -1.0f, -tc, sc );
+		case 2:	 return idVec3( sc, 1.0f, tc );
+		case 3:	 return idVec3( sc, -1.0f, -tc );
+		case 4:	 return idVec3( sc, -tc, 1.0f );
+		default: return idVec3( -sc, -tc, -1.0f );
 	}
 }
 
@@ -1291,8 +1304,7 @@ void Test_WarpCubeFaces() {
 		const std::vector<idVec4> sampled = sampler.Sample( gpu->textures.SampledView( handle, textureKind_t::TEX_CUBE ), textureKind_t::TEX_CUBE, point,
 			points );
 		for ( size_t i = 0; i < sampled.size(); i++ ) {
-			Check( Near( sampled[i], expected[i], 0.5f / 255.0f ), va( "face %d texel %d: %s, expected %s", firstFace + static_cast<int>( i ) / 4,
-				static_cast<int>( i ) % 4, Text( sampled[i] ), Text( expected[i] ) ) );
+			Check( Near( sampled[i], expected[i], 0.5f / 255.0f ), va( "face %d texel %d: %s, expected %s", firstFace + static_cast<int>( i ) / 4, static_cast<int>( i ) % 4, Text( sampled[i] ), Text( expected[i] ) ) );
 		}
 	}
 	const D3D12_SAMPLER_DESC mips = SamplerOf( samplerFilter_t::LINEAR_MIP_NEAREST, samplerAddress_t::CLAMP );
@@ -1300,7 +1312,8 @@ void Test_WarpCubeFaces() {
 	const std::vector<idVec4> sampledLevel = sampler.Sample( gpu->textures.SampledView( handle, textureKind_t::TEX_CUBE ), textureKind_t::TEX_CUBE, mips,
 		level1 );
 	Check( sampledLevel.size() == 2 && Near( sampledLevel[0], idVec4( 5 / 255.0f, 1 / 255.0f, 2 / 255.0f, 1.0f ), 0.5f / 255.0f )
-		&& Near( sampledLevel[1], idVec4( 0.0f, 1 / 255.0f, 2 / 255.0f, 1.0f ), 0.5f / 255.0f ), "level 1 of -Z and +X" );
+			&& Near( sampledLevel[1], idVec4( 0.0f, 1 / 255.0f, 2 / 255.0f, 1.0f ), 0.5f / 255.0f ),
+		"level 1 of -Z and +X" );
 
 	// R11: the fallbacks, and a view of the other kind, read opaque black
 	const idVec4 centre[] = { idVec4( 0.5f, 0.5f, 1.0f, 0.0f ) };
@@ -1357,8 +1370,7 @@ void Test_WarpTextureLevels() {
 	}
 	const std::vector<idVec4> levels = sampler.Sample( gpu->textures.SampledView( rgba, textureKind_t::TEX_2D ), textureKind_t::TEX_2D, mips, levelPoints );
 	for ( size_t level = 0; level < levels.size(); level++ ) {
-		Check( Near( levels[level], idVec4( 50 * level / 255.0f, 7 / 255.0f, 9 / 255.0f, 1.0f ), 0.5f / 255.0f ), va( "RGBA8 level %d: %s",
-			static_cast<int>( level ), Text( levels[level] ) ) );
+		Check( Near( levels[level], idVec4( 50 * level / 255.0f, 7 / 255.0f, 9 / 255.0f, 1.0f ), 0.5f / 255.0f ), va( "RGBA8 level %d: %s", static_cast<int>( level ), Text( levels[level] ) ) );
 	}
 	std::vector<idVec4> pitchPoints;
 	for ( int i = 0; i < 15; i++ ) {
@@ -1517,31 +1529,31 @@ void Test_HlslBindless() {
 		return made;
 	};
 	const auto built = compiler.Build( source(
-		"#include \"include/bindless.hlsli\"\n"
-		"TEXTURE2D( Texture2D, bumpMap, 0 );\n"
-		"TEXTURECUBE( TextureCube, environmentMap, 2 );\n"
-		"TEXTURE2D( Texture2D, unusedMap, 3 );\n"
-		"SAMPLER( bumpSampler, 0 );\n"
-		"SAMPLER( environmentSampler, 2 );\n"
-		"float4 PSMain( float4 position : SV_Position, float3 direction : TEXCOORD0 ) : SV_Target {\n"
-		"	return bumpMap.Sample( bumpSampler, direction.xy ) + environmentMap.Sample( environmentSampler, direction );\n"
-		"}\n" ), shaderStageType_t::FRAGMENT, hlslParms_t::ANY );
+										   "#include \"include/bindless.hlsli\"\n"
+										   "TEXTURE2D( Texture2D, bumpMap, 0 );\n"
+										   "TEXTURECUBE( TextureCube, environmentMap, 2 );\n"
+										   "TEXTURE2D( Texture2D, unusedMap, 3 );\n"
+										   "SAMPLER( bumpSampler, 0 );\n"
+										   "SAMPLER( environmentSampler, 2 );\n"
+										   "float4 PSMain( float4 position : SV_Position, float3 direction : TEXCOORD0 ) : SV_Target {\n"
+										   "	return bumpMap.Sample( bumpSampler, direction.xy ) + environmentMap.Sample( environmentSampler, direction );\n"
+										   "}\n" ),
+		shaderStageType_t::FRAGMENT, hlslParms_t::ANY );
 	if ( Check( built.has_value(), built ? "" : built.error().c_str() ) ) {
-		Check( built->reflection.samplerMask == 0x5 && built->reflection.cubeMask == 0x4, va( "samplers 0x%x, cubes 0x%x: not 0x5 and 0x4",
-			built->reflection.samplerMask, built->reflection.cubeMask ) );
+		Check( built->reflection.samplerMask == 0x5 && built->reflection.cubeMask == 0x4, va( "samplers 0x%x, cubes 0x%x: not 0x5 and 0x4", built->reflection.samplerMask, built->reflection.cubeMask ) );
 	}
 	const auto bound = compiler.Build( source(
-		"Texture2D map : register( t0 );\n"
-		"SamplerState mapSampler : register( s0 );\n"
-		"float4 PSMain( float4 position : SV_Position ) : SV_Target { return map.Sample( mapSampler, position.xy ); }\n" ),
+										   "Texture2D map : register( t0 );\n"
+										   "SamplerState mapSampler : register( s0 );\n"
+										   "float4 PSMain( float4 position : SV_Position ) : SV_Target { return map.Sample( mapSampler, position.xy ); }\n" ),
 		shaderStageType_t::FRAGMENT, hlslParms_t::ANY );
 	Check( !bound && bound.error().Find( "bindless.hlsli" ) >= 0, bound ? "a texture at t0 compiled" : bound.error().c_str() );
 	// a draw fills sampler<n> from the texture at n: a program reading another slot's sampler is refused
 	const auto lone = compiler.Build( source(
-		"#include \"include/bindless.hlsli\"\n"
-		"TEXTURE2D( Texture2D, map, 1 );\n"
-		"SAMPLER( mapSampler, 0 );\n"
-		"float4 PSMain( float4 position : SV_Position ) : SV_Target { return map.Sample( mapSampler, position.xy ); }\n" ),
+										  "#include \"include/bindless.hlsli\"\n"
+										  "TEXTURE2D( Texture2D, map, 1 );\n"
+										  "SAMPLER( mapSampler, 0 );\n"
+										  "float4 PSMain( float4 position : SV_Position ) : SV_Target { return map.Sample( mapSampler, position.xy ); }\n" ),
 		shaderStageType_t::FRAGMENT );
 	Check( !lone && lone.error().Find( "SAMPLER( ..., 0 )" ) >= 0, lone ? "sampler 0 with texture 1 compiled" : lone.error().c_str() );
 
@@ -1559,13 +1571,13 @@ void Test_HlslBindless() {
 		Check( !built->reflection.traces, "a stage without b4 does not trace" );
 	}
 	const auto vertexTrace = compiler.Build( source(
-		"#include \"include/rtDraw.hlsli\"\n"
-		"float4 VSMain( float4 position : POSITION ) : SV_Position { return RtDrawValid() ? position : 0.0; }\n" ),
+												 "#include \"include/rtDraw.hlsli\"\n"
+												 "float4 VSMain( float4 position : POSITION ) : SV_Position { return RtDrawValid() ? position : 0.0; }\n" ),
 		shaderStageType_t::VERTEX, hlslParms_t::TRACING );
 	Check( !vertexTrace && vertexTrace.error().Find( "marks as tracing" ) >= 0, vertexTrace ? "b4 compiled in a vertex stage" : vertexTrace.error().c_str() );
 	const auto shifted = compiler.Build( source(
-		"cbuffer TraceResources : register( b4 ) { uint rtTlas; uint rtFlags; };\n"
-		"float4 PSMain( float4 position : SV_Position ) : SV_Target { return float4( rtTlas, rtFlags, 0.0, 1.0 ); }\n" ),
+											 "cbuffer TraceResources : register( b4 ) { uint rtTlas; uint rtFlags; };\n"
+											 "float4 PSMain( float4 position : SV_Position ) : SV_Target { return float4( rtTlas, rtFlags, 0.0, 1.0 ); }\n" ),
 		shaderStageType_t::FRAGMENT, hlslParms_t::TRACING );
 	Check( !shifted && shifted.error().Find( "rtDraw.hlsli" ) >= 0, shifted ? "another b4 layout compiled" : shifted.error().c_str() );
 }
@@ -1683,30 +1695,33 @@ void Test_HlslCompute() {
 		return made;
 	};
 	const auto built = compiler.Build( source(
-		"cbuffer Parms : register( b0 ) { uint target; };\n"
-		"cbuffer Level : register( b1 ) { uint level; };\n"
-		"[numthreads( 8, 4, 1 )]\n"
-		"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
-		"	RWTexture2D<float4> output = ResourceDescriptorHeap[target];\n"
-		"	output[id.xy] = float4( level, 0.0, 0.0, 1.0 );\n"
-		"}\n" ), shaderStageType_t::COMPUTE, hlslParms_t::ANY );
+										   "cbuffer Parms : register( b0 ) { uint target; };\n"
+										   "cbuffer Level : register( b1 ) { uint level; };\n"
+										   "[numthreads( 8, 4, 1 )]\n"
+										   "void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
+										   "	RWTexture2D<float4> output = ResourceDescriptorHeap[target];\n"
+										   "	output[id.xy] = float4( level, 0.0, 0.0, 1.0 );\n"
+										   "}\n" ),
+		shaderStageType_t::COMPUTE, hlslParms_t::ANY );
 	if ( Check( built.has_value(), built ? "" : built.error().c_str() ) ) {
 		const std::array<uint32, 3> & group = built->reflection.threadGroup;
 		Check( group[0] == 8 && group[1] == 4 && group[2] == 1, va( "numthreads %u %u %u, not 8 4 1", group[0], group[1], group[2] ) );
 	}
 	const auto bound = compiler.Build( source(
-		"RWTexture2D<float4> output : register( u0 );\n"
-		"[numthreads( 8, 8, 1 )]\n"
-		"void CSMain( uint3 id : SV_DispatchThreadID ) { output[id.xy] = 1.0; }\n" ), shaderStageType_t::COMPUTE, hlslParms_t::ANY );
+										   "RWTexture2D<float4> output : register( u0 );\n"
+										   "[numthreads( 8, 8, 1 )]\n"
+										   "void CSMain( uint3 id : SV_DispatchThreadID ) { output[id.xy] = 1.0; }\n" ),
+		shaderStageType_t::COMPUTE, hlslParms_t::ANY );
 	Check( !bound && bound.error().Find( "ResourceDescriptorHeap" ) >= 0, bound ? "a UAV at u0 compiled" : bound.error().c_str() );
 	const auto large = compiler.Build( source(
-		"cbuffer Parms : register( b0 ) { uint target; };\n"
-		"cbuffer Level : register( b1 ) { uint4 a; uint4 b; uint c; };\n"
-		"[numthreads( 8, 8, 1 )]\n"
-		"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
-		"	RWTexture2D<float4> output = ResourceDescriptorHeap[target];\n"
-		"	output[id.xy] = float4( a.x, b.x, c, 1.0 );\n"
-		"}\n" ), shaderStageType_t::COMPUTE, hlslParms_t::ANY );
+										   "cbuffer Parms : register( b0 ) { uint target; };\n"
+										   "cbuffer Level : register( b1 ) { uint4 a; uint4 b; uint c; };\n"
+										   "[numthreads( 8, 8, 1 )]\n"
+										   "void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
+										   "	RWTexture2D<float4> output = ResourceDescriptorHeap[target];\n"
+										   "	output[id.xy] = float4( a.x, b.x, c, 1.0 );\n"
+										   "}\n" ),
+		shaderStageType_t::COMPUTE, hlslParms_t::ANY );
 	Check( !large && large.error().Find( "root constants" ) >= 0, large ? "36 bytes at b1 compiled" : large.error().c_str() );
 }
 
@@ -1808,7 +1823,7 @@ void Test_HlslProgramInterfaces() {
 		programs++;
 		const auto vertex = RepoStage( compiler, vertexName, shaderStageType_t::VERTEX );
 		const auto fragment = ( fragmentName != "-" ) ? RepoStage( compiler, fragmentName, shaderStageType_t::FRAGMENT )
-			: std::expected<d3d12ShaderStage_t, idStr>( std::unexpected( idStr( "-" ) ) );
+													  : std::expected<d3d12ShaderStage_t, idStr>( std::unexpected( idStr( "-" ) ) );
 		if ( !vertex || ( !fragment && fragmentName != "-" ) ) {
 			Check( false, va( "%s|%s: %s", vertexName.c_str(), fragmentName.c_str(), !vertex ? vertex.error().c_str() : fragment.error().c_str() ) );
 			continue;
@@ -1830,8 +1845,7 @@ void Test_HlslProgramInterfaces() {
 		Check( row && row->program->traces == program->traces, va( "%s: the table and the pixel stage agree on tracing", vertexName.c_str() ) );
 		// GL listed the attributes its compiler kept; a program of our own is held to its exact set
 		const bool exact = row && row->program->own;
-		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x",
-			vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
+		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
 	Check( programs == 47, va( "renderProgInfo.txt has %d programs, 47 expected", programs ) );
@@ -1969,13 +1983,14 @@ void Test_HlslBuildAll() {
 			continue;
 		}
 		const d3d12HlslResult_t one = serial.Build( *requests[i].source, requests[i].stage, requests[i].parms );
-		if ( !Check( all[i].has_value() && one.has_value(), va( "%s: %s", name, !all[i] ? all[i].error().c_str() : !one ? one.error().c_str() : "" ) ) ) {
+		if ( !Check( all[i].has_value() && one.has_value(), va( "%s: %s", name, !all[i] ? all[i].error().c_str() : !one ? one.error().c_str()
+																														: "" ) ) ) {
 			continue;
 		}
 		Check( all[i]->code == one->code, va( "%s: the same DXIL", name ) );
 		Check( SameStageInfo( all[i]->info, one->info ), va( "%s: the same parms", name ) );
 		Check( all[i]->reflection.samplerMask == one->reflection.samplerMask && all[i]->reflection.attribMask == one->reflection.attribMask
-			&& all[i]->reflection.usesJoints == one->reflection.usesJoints && all[i]->reflection.outputs.size() == one->reflection.outputs.size(),
+				&& all[i]->reflection.usesJoints == one->reflection.usesJoints && all[i]->reflection.outputs.size() == one->reflection.outputs.size(),
 			va( "%s: the same reflection", name ) );
 	}
 	Check( parallel.Compiled() < serial.Compiled(), va( "one DXC run per distinct text: %d runs for %d stages", parallel.Compiled(), serial.Compiled() ) );
@@ -2007,8 +2022,7 @@ void PrebuiltStages( idTestGpu & gpu ) {
 				shaderStageInfo_t a = {}, b = {};
 				const shaderHandle_t ha = prebuilt.CreateStage( type, name.c_str(), a );
 				const shaderHandle_t hb = plain.CreateStage( type, name.c_str(), b );
-				Check( ha != shaderHandle_t::NONE && hb != shaderHandle_t::NONE && SameStageInfo( a, b ), va( "%s %d: the parms", name.c_str(),
-					static_cast<int>( type ) ) );
+				Check( ha != shaderHandle_t::NONE && hb != shaderHandle_t::NONE && SameStageInfo( a, b ), va( "%s %d: the parms", name.c_str(), static_cast<int>( type ) ) );
 			}
 		}
 	}
@@ -2016,7 +2030,8 @@ void PrebuiltStages( idTestGpu & gpu ) {
 	Check( runs <= plainCompiler.Compiled(), va( "Prebuild: %d DXC runs, one stage at a time %d", runs, plainCompiler.Compiled() ) );
 	shaderStageInfo_t again = {};
 	Check( prebuilt.CreateStage( shaderStageType_t::VERTEX, "interaction.vfp", again ) != shaderHandle_t::NONE && again.numParms > 0
-		&& prebuiltCompiler.Compiled() == runs + 1, "a stage asked for again is compiled" );
+			&& prebuiltCompiler.Compiled() == runs + 1,
+		"a stage asked for again is compiled" );
 	printf( "  %d stages, %d DXC runs in %.0f ms; one at a time %d in %.0f ms\n", numStages, runs, prebuiltCompiler.Milliseconds(),
 		plainCompiler.Compiled(), plainCompiler.Milliseconds() );
 	prebuilt.Prebuild();
@@ -2184,21 +2199,24 @@ void Test_PipelineBlend() {
 	}
 	const D3D12_RENDER_TARGET_BLEND_DESC modulate = Desc( Key( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) ).blend.RenderTarget[0];
 	Check( modulate.SrcBlend == D3D12_BLEND_DEST_COLOR && modulate.SrcBlendAlpha == D3D12_BLEND_DEST_ALPHA && modulate.DestBlend == D3D12_BLEND_ZERO
-		&& modulate.DestBlendAlpha == D3D12_BLEND_ZERO, "DST_COLOR, ZERO: DEST_ALPHA for alpha" );
+			&& modulate.DestBlendAlpha == D3D12_BLEND_ZERO,
+		"DST_COLOR, ZERO: DEST_ALPHA for alpha" );
 	const D3D12_RENDER_TARGET_BLEND_DESC inverse = Desc( Key( GLS_SRCBLEND_ONE_MINUS_DST_COLOR | GLS_DSTBLEND_ONE_MINUS_SRC_COLOR ) ).blend.RenderTarget[0];
 	Check( inverse.SrcBlend == D3D12_BLEND_INV_DEST_COLOR && inverse.SrcBlendAlpha == D3D12_BLEND_INV_DEST_ALPHA
-		&& inverse.DestBlend == D3D12_BLEND_INV_SRC_COLOR && inverse.DestBlendAlpha == D3D12_BLEND_INV_SRC_ALPHA, "the inverse colour factors" );
+			&& inverse.DestBlend == D3D12_BLEND_INV_SRC_COLOR && inverse.DestBlendAlpha == D3D12_BLEND_INV_SRC_ALPHA,
+		"the inverse colour factors" );
 	const D3D12_RENDER_TARGET_BLEND_DESC color = Desc( Key( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) ).blend.RenderTarget[0];
 	Check( color.SrcBlend == D3D12_BLEND_ZERO && color.DestBlend == D3D12_BLEND_SRC_COLOR && color.DestBlendAlpha == D3D12_BLEND_SRC_ALPHA, "SRC_COLOR" );
 	const D3D12_RENDER_TARGET_BLEND_DESC alpha = Desc( Key( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) ).blend.RenderTarget[0];
 	Check( alpha.BlendEnable && alpha.SrcBlend == D3D12_BLEND_SRC_ALPHA && alpha.SrcBlendAlpha == D3D12_BLEND_SRC_ALPHA
-		&& alpha.DestBlend == D3D12_BLEND_INV_SRC_ALPHA && alpha.DestBlendAlpha == D3D12_BLEND_INV_SRC_ALPHA, "the GUI's alpha blend" );
+			&& alpha.DestBlend == D3D12_BLEND_INV_SRC_ALPHA && alpha.DestBlendAlpha == D3D12_BLEND_INV_SRC_ALPHA,
+		"the GUI's alpha blend" );
 	const D3D12_RENDER_TARGET_BLEND_DESC opaque = Desc( Key( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) ).blend.RenderTarget[0];
 	Check( !opaque.BlendEnable && opaque.SrcBlend == D3D12_BLEND_ONE && opaque.DestBlend == D3D12_BLEND_ZERO, "ONE, ZERO: off, as GL disables GL_BLEND" );
 
 	struct mask_t {
-		uint64	bits;
-		UINT8	writeMask;
+		uint64 bits;
+		UINT8 writeMask;
 	};
 	const mask_t masks[] = {
 		{ 0, D3D12_COLOR_WRITE_ENABLE_ALL },
@@ -2209,17 +2227,16 @@ void Test_PipelineBlend() {
 	};
 	for ( const mask_t & mask : masks ) {
 		const D3D12_BLEND_DESC blend = Desc( Key( mask.bits ) ).blend;
-		Check( blend.RenderTarget[0].RenderTargetWriteMask == mask.writeMask, va( "mask bits 0x%llx: write mask 0x%x", mask.bits,
-			blend.RenderTarget[0].RenderTargetWriteMask ) );
+		Check( blend.RenderTarget[0].RenderTargetWriteMask == mask.writeMask, va( "mask bits 0x%llx: write mask 0x%x", mask.bits, blend.RenderTarget[0].RenderTargetWriteMask ) );
 		Check( !blend.IndependentBlendEnable && !blend.AlphaToCoverageEnable, "one blend for every target, no alpha to coverage" );
 	}
 }
 
 void Test_PipelineDepth() {
 	struct row_t {
-		uint64					bits;
-		int						raster;
-		D3D12_COMPARISON_FUNC	func;
+		uint64 bits;
+		int raster;
+		D3D12_COMPARISON_FUNC func;
 	};
 	const row_t rows[] = {
 		{ GLS_DEPTHFUNC_LESS, 0, D3D12_COMPARISON_FUNC_LESS_EQUAL },
@@ -2227,7 +2244,7 @@ void Test_PipelineDepth() {
 		{ GLS_DEPTHFUNC_GREATER, 0, D3D12_COMPARISON_FUNC_GREATER_EQUAL },
 		{ GLS_DEPTHFUNC_EQUAL, 0, D3D12_COMPARISON_FUNC_EQUAL },
 		{ GLS_DEPTHFUNC_LESS, D3D12_KEY_STRICT_DEPTH, D3D12_COMPARISON_FUNC_LESS },
-		{ GLS_DEPTHFUNC_EQUAL, D3D12_KEY_STRICT_DEPTH, D3D12_COMPARISON_FUNC_LESS },	// GL_LESS from SetDefaultState until a State changes it
+		{ GLS_DEPTHFUNC_EQUAL, D3D12_KEY_STRICT_DEPTH, D3D12_COMPARISON_FUNC_LESS }, // GL_LESS from SetDefaultState until a State changes it
 	};
 	for ( const row_t & row : rows ) {
 		for ( const uint64 depthMask : { uint64( 0 ), GLS_DEPTHMASK } ) {
@@ -2253,10 +2270,12 @@ void Test_PipelineStencil() {
 
 	const D3D12_DEPTH_STENCIL_DESC1 swf = Desc( Key( GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( 129 ) | GLS_STENCIL_MAKE_MASK( 255 ) ) ).depthStencil;
 	Check( swf.StencilEnable && swf.StencilReadMask == 255 && swf.StencilWriteMask == 255 && swf.FrontFace.StencilFunc == D3D12_COMPARISON_FUNC_EQUAL
-		&& swf.FrontFace.StencilPassOp == D3D12_STENCIL_OP_KEEP && swf.BackFace.StencilFunc == D3D12_COMPARISON_FUNC_EQUAL, "a function alone turns the test on" );
+			&& swf.FrontFace.StencilPassOp == D3D12_STENCIL_OP_KEEP && swf.BackFace.StencilFunc == D3D12_COMPARISON_FUNC_EQUAL,
+		"a function alone turns the test on" );
 	const D3D12_DEPTH_STENCIL_DESC1 incr = Desc( Key( GLS_STENCIL_OP_PASS_INCR ) ).depthStencil;
 	Check( incr.StencilEnable && incr.FrontFace.StencilFunc == D3D12_COMPARISON_FUNC_ALWAYS && incr.FrontFace.StencilPassOp == D3D12_STENCIL_OP_INCR_SAT
-		&& incr.BackFace.StencilPassOp == D3D12_STENCIL_OP_INCR_SAT, "front ops alone turn the test on; GL's INCR saturates" );
+			&& incr.BackFace.StencilPassOp == D3D12_STENCIL_OP_INCR_SAT,
+		"front ops alone turn the test on; GL's INCR saturates" );
 	const D3D12_DEPTH_STENCILOP_DESC wrap = Desc( Key( GLS_STENCIL_OP_FAIL_INCR_WRAP | GLS_STENCIL_OP_ZFAIL_DECR_WRAP | GLS_STENCIL_OP_PASS_DECR ) ).depthStencil.FrontFace;
 	Check( wrap.StencilFailOp == D3D12_STENCIL_OP_INCR && wrap.StencilDepthFailOp == D3D12_STENCIL_OP_DECR && wrap.StencilPassOp == D3D12_STENCIL_OP_DECR_SAT,
 		"INCR_WRAP, DECR_WRAP, DECR: INCR, DECR, DECR_SAT" );
@@ -2273,10 +2292,10 @@ void Test_PipelineStencil() {
 	}
 
 	struct separate_t {
-		const char *		name;
-		uint64				bits;
-		D3D12_STENCIL_OP	front[3];
-		D3D12_STENCIL_OP	back[3];
+		const char * name;
+		uint64 bits;
+		D3D12_STENCIL_OP front[3];
+		D3D12_STENCIL_OP back[3];
 	};
 	const separate_t separates[] = {
 		{ "Z-pass", GLS_STENCIL_SHADOW_ZPASS, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT },
@@ -2312,7 +2331,8 @@ void Test_PipelineStencil() {
 	Check( marked.StencilEnable && marked.StencilWriteMask == D3D12_TAA_RESPONSIVE_STENCIL && marks( marked.FrontFace ) && marks( marked.BackFace ),
 		"TAA_RESPONSIVE replaces its bit alone where the depth test passes" );
 	Check( marked.DepthEnable == unmarked.DepthEnable && marked.DepthFunc == unmarked.DepthFunc && marked.DepthWriteMask == unmarked.DepthWriteMask
-		&& !unmarked.StencilEnable, "TAA_RESPONSIVE keeps the depth state" );
+			&& !unmarked.StencilEnable,
+		"TAA_RESPONSIVE keeps the depth state" );
 	const uint64 own = GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( 128 ) | GLS_STENCIL_MAKE_MASK( 255 );
 	Check( D3D12_NormalizeKey( Key( own | GLS_TAA_RESPONSIVE ) ) == D3D12_NormalizeKey( Key( own ) ), "under a stencil test of its own TAA_RESPONSIVE is nothing" );
 }
@@ -2350,13 +2370,14 @@ void Test_PipelineRaster() {
 	Check( srgb.numTargets == 1 && srgb.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the target id: the sRGB view" );
 	const d3d12PipelineDesc_t gbuffer = Desc( TargetKey( d3d12TargetId_t::GBuffer() ) );
 	Check( gbuffer.numTargets == 4 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-		&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the G-buffer: four targets" );
+			&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+		"the G-buffer: four targets" );
 	const d3d12PipelineDesc_t lights = Desc( TargetKey( d3d12TargetId_t::Lights(), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
 	const D3D12_RENDER_TARGET_BLEND_DESC & second = lights.blend.RenderTarget[1];
 	Check( lights.numTargets == 2 && lights.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.colorFormats[1] == DXGI_FORMAT_R16G16B16A16_FLOAT,
 		"the scene with the light target: two float targets" );
 	Check( lights.blend.IndependentBlendEnable && second.BlendEnable && second.SrcBlend == D3D12_BLEND_ONE && second.DestBlend == D3D12_BLEND_ONE
-		&& lights.blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_MAX && second.BlendOpAlpha == D3D12_BLEND_OP_ADD,
+			&& lights.blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_MAX && second.BlendOpAlpha == D3D12_BLEND_OP_ADD,
 		"the light target takes the scene's blend, its alpha added where the scene's goes by MAX (R16)" );
 	Check( plain.raster.DepthClipEnable && !plain.raster.MultisampleEnable && !plain.raster.AntialiasedLineEnable, "depth clip, aliased lines" );
 }
@@ -2367,11 +2388,14 @@ void Test_PipelineInputs() {
 	if ( gui.numInputs == 3 ) {
 		const D3D12_INPUT_ELEMENT_DESC * inputs = gui.inputs.data();
 		Check( idStr::Cmp( inputs[0].SemanticName, "POSITION" ) == 0 && inputs[0].Format == DXGI_FORMAT_R32G32B32_FLOAT && inputs[0].AlignedByteOffset == DRAWVERT_XYZ_OFFSET
-			&& inputs[0].InputSlot == 0, "POSITION" );
+				&& inputs[0].InputSlot == 0,
+			"POSITION" );
 		Check( idStr::Cmp( inputs[1].SemanticName, "TEXCOORD" ) == 0 && inputs[1].SemanticIndex == 0 && inputs[1].Format == DXGI_FORMAT_R16G16_FLOAT
-			&& inputs[1].AlignedByteOffset == DRAWVERT_ST_OFFSET, "TEXCOORD0: two halves" );
+				&& inputs[1].AlignedByteOffset == DRAWVERT_ST_OFFSET,
+			"TEXCOORD0: two halves" );
 		Check( idStr::Cmp( inputs[2].SemanticName, "COLOR" ) == 0 && inputs[2].SemanticIndex == 0 && inputs[2].Format == DXGI_FORMAT_R8G8B8A8_UNORM
-			&& inputs[2].AlignedByteOffset == DRAWVERT_COLOR_OFFSET && inputs[2].InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, "COLOR0" );
+				&& inputs[2].AlignedByteOffset == DRAWVERT_COLOR_OFFSET && inputs[2].InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+			"COLOR0" );
 	}
 	Check( Desc( Key( 0 ), static_cast<uint16>( vertexLayouts[LAYOUT_DRAW_VERT].attribMask ) ).numInputs == 6, "all six of a draw vert" );
 
@@ -2386,7 +2410,8 @@ void Test_PipelineInputs() {
 	const uint16 skinnedAttribs = positionColor | ( 1 << PC_ATTRIB_INDEX_COLOR2 );
 	const d3d12PipelineDesc_t skinned = Desc( Key( 0, 0, LAYOUT_DRAW_SHADOW_VERT_SKINNED ), skinnedAttribs );
 	Check( skinned.numInputs == 3 && !skinned.defaultAttribs && skinned.inputs[2].SemanticIndex == 1
-		&& skinned.inputs[2].AlignedByteOffset == SHADOWVERTSKINNED_COLOR2_OFFSET, "the skinned shadow vert: COLOR1 at its offset" );
+			&& skinned.inputs[2].AlignedByteOffset == SHADOWVERTSKINNED_COLOR2_OFFSET,
+		"the skinned shadow vert: COLOR1 at its offset" );
 }
 
 // What a PSO of the key is: its program, its layout (the IA's stride) and its description.
@@ -2411,14 +2436,15 @@ public:
 	}
 	uint64 Bits( int count ) { return ( ( static_cast<uint64>( Next() ) << 32 ) | Next() ) & ( ( count == 64 ) ? ~0ull : ( 1ull << count ) - 1 ); }
 	bool OneIn( uint32 n ) { return Next() % n == 0; }
+
 private:
 	uint64 state;
 };
 
 // Mostly the values shared code sends, sometimes anything: the stencil test on and off, separate ops equal to the front ones.
 [[nodiscard]] pipelineKey_t RandomKey( idTestRandom & random ) {
-	uint64 bits = random.Bits( 15 );		// blend, masks, polygon mode and offset, depth function
-	bits |= random.OneIn( 4 ) ? random.Bits( 5 ) << 15 : 0;		// TAA_RESPONSIVE and undefined bits
+	uint64 bits = random.Bits( 15 );						// blend, masks, polygon mode and offset, depth function
+	bits |= random.OneIn( 4 ) ? random.Bits( 5 ) << 15 : 0; // TAA_RESPONSIVE and undefined bits
 	bits |= random.Bits( 8 ) << GLS_STENCIL_FUNC_REF_SHIFT;
 	bits |= ( random.OneIn( 2 ) ? 0xFFull : random.Bits( 8 ) ) << GLS_STENCIL_FUNC_MASK_SHIFT;
 	if ( !random.OneIn( 3 ) ) {
@@ -2434,7 +2460,8 @@ private:
 	key.program = static_cast<uint16>( random.Bits( 5 ) );
 	key.layout = static_cast<uint8>( random.OneIn( 8 ) ? random.Bits( 8 ) : 1 + random.Next() % 3 );
 	key.raster = static_cast<uint8>( random.Bits( random.OneIn( 4 ) ? 8 : 7 ) );
-	key.depthBias = static_cast<uint8>( random.OneIn( 2 ) ? 0 : random.OneIn( 4 ) ? random.Bits( 8 ) : 1 + random.Next() % 2 );
+	key.depthBias = static_cast<uint8>( random.OneIn( 2 ) ? 0 : random.OneIn( 4 ) ? random.Bits( 8 )
+																				  : 1 + random.Next() % 2 );
 	key.target = static_cast<uint8>( random.Bits( random.OneIn( 4 ) ? 8 : 5 ) );
 	if ( random.OneIn( 4 ) ) {
 		key.pad[random.Next() % 2] = static_cast<uint8>( random.Bits( 8 ) );
@@ -2469,9 +2496,7 @@ void Test_PipelineNormalize() {
 		for ( const pipelineKey_t & variant : variants ) {
 			const bool sameKey = ( D3D12_NormalizeKey( variant ) == normal );
 			const bool sameBytes = ( PipelineBytes( variant ) == bytes );
-			if ( !Check( sameKey == sameBytes, va( "key %d: equal normalized keys %d, equal PSOs %d (0x%016llx %04x %02x %02x %02x %02x vs 0x%016llx %02x %02x)", i,
-					sameKey, sameBytes, key.stateBits, key.program, key.layout, key.raster, key.depthBias, key.target, variant.stateBits, variant.raster,
-					variant.target ) ) ) {
+			if ( !Check( sameKey == sameBytes, va( "key %d: equal normalized keys %d, equal PSOs %d (0x%016llx %04x %02x %02x %02x %02x vs 0x%016llx %02x %02x)", i, sameKey, sameBytes, key.stateBits, key.program, key.layout, key.raster, key.depthBias, key.target, variant.stateBits, variant.raster, variant.target ) ) ) {
 				continue;
 			}
 			compared++;
@@ -2579,8 +2604,7 @@ void Test_PipelineJournal() {
 		names.push_back( D3D12_PipelineLibraryName( program, entry, false ) );
 	}
 	const bool readBack = read.Read( targets.Write() );
-	Check( readBack && targets.NumEntries() == d3d12TargetId_t::COUNT && std::ranges::equal( read.EntriesFor( "interaction|interaction" ),
-		targets.EntriesFor( "interaction|interaction" ) ), "every target id is read back" );
+	Check( readBack && targets.NumEntries() == d3d12TargetId_t::COUNT && std::ranges::equal( read.EntriesFor( "interaction|interaction" ), targets.EntriesFor( "interaction|interaction" ) ), "every target id is read back" );
 	std::ranges::sort( names );
 	Check( std::ranges::adjacent_find( names ) == names.end(), "and has a name of its own in the pipeline library" );
 }
@@ -2594,9 +2618,11 @@ void Test_PipelineTargetIds() {
 		const d3d12TargetId_t normal = id.Normalized();
 		const pipelineKey_t key = TargetKey( id );
 		Check( normal.value < d3d12TargetId_t::COUNT && normal.Normalized() == normal && D3D12_KeyTarget( key ) == normal
-			&& D3D12_NormalizeKey( key ).target == normal.value, va( "target byte %d: its id is %u", value, normal.value ) );
+				&& D3D12_NormalizeKey( key ).target == normal.value,
+			va( "target byte %d: its id is %u", value, normal.value ) );
 		Check( normal.NumTargets() == id.NumTargets() && normal.ColorView() == id.ColorView() && normal.Hdr() == id.Hdr() && normal.Srgb() == id.Srgb()
-			&& normal.IsGBuffer() == id.IsGBuffer() && normal.IsLights() == id.IsLights(), va( "target byte %d reads as its id", value ) );
+				&& normal.IsGBuffer() == id.IsGBuffer() && normal.IsLights() == id.IsLights(),
+			va( "target byte %d reads as its id", value ) );
 		ids += ( normal == id ) ? 1 : 0;
 	}
 	Check( ids == d3d12TargetId_t::COUNT, va( "%d ids: not the output's two, the HDR scene, the G-buffer and the scene with the light target", ids ) );
@@ -2608,11 +2634,13 @@ void Test_PipelineTargetIds() {
 		"the output: its sRGB and its UNORM view" );
 	const d3d12TargetId_t gbuffer = d3d12TargetId_t::GBuffer();
 	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 4 && !hdr.IsGBuffer() && !ldr.IsGBuffer()
-		&& ldr.NumTargets() == 1, "the G-buffer is an id of its own" );
+			&& ldr.NumTargets() == 1,
+		"the G-buffer is an id of its own" );
 	const d3d12TargetId_t lights = d3d12TargetId_t::Lights();
 	Check( lights.IsLights() && lights.Hdr() && !lights.IsGBuffer() && !lights.Srgb() && lights.NumTargets() == 2
-		&& lights.Format( 0 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Format( 1 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Normalized() == lights
-		&& !hdr.IsLights() && hdr.NumTargets() == 1 && !gbuffer.IsLights() && !ldr.IsLights(), "the scene with the light target: two float targets" );
+			&& lights.Format( 0 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Format( 1 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Normalized() == lights
+			&& !hdr.IsLights() && hdr.NumTargets() == 1 && !gbuffer.IsLights() && !ldr.IsLights(),
+		"the scene with the light target: two float targets" );
 	Check( d3d12TargetId_t{ 200 }.Normalized() == unorm, "a byte past the ids is the output's UNORM" );
 	pipelineKey_t key = TargetKey( d3d12TargetId_t::GBuffer(), 0, 0xFF );
 	const pipelineKey_t normal = D3D12_NormalizeKey( key );
@@ -2621,8 +2649,8 @@ void Test_PipelineTargetIds() {
 
 // gui and shadow.vertex alone (no PS), from the repo's base/shaders.
 struct testPrograms_t {
-	d3d12Program_t					gui;
-	d3d12Program_t					shadow;
+	d3d12Program_t gui;
+	d3d12Program_t shadow;
 };
 
 [[nodiscard]] std::optional<testPrograms_t> LinkTestPrograms( idD3D12HlslCompiler & compiler ) {
@@ -2664,8 +2692,7 @@ int DrawTestKeys( idD3D12PipelineFactory & factory, testPrograms_t & programs, s
 	int pipelines = 0;
 	for ( pipelineKey_t key : keys ) {
 		key.program = programs.gui.dense;
-		Check( factory.Get( programs.gui, D3D12_NormalizeKey( key ) ) != nullptr, va( "gui: key 0x%016llx raster 0x%02x target %u", key.stateBits, key.raster,
-			key.target ) );
+		Check( factory.Get( programs.gui, D3D12_NormalizeKey( key ) ) != nullptr, va( "gui: key 0x%016llx raster 0x%02x target %u", key.stateBits, key.raster, key.target ) );
 		pipelines++;
 		pipelineKey_t shadowKey = key;
 		shadowKey.layout = LAYOUT_DRAW_SHADOW_VERT;
@@ -2757,7 +2784,7 @@ void PipelineWarm( idTestGpu & gpu ) {
 
 	if ( library ) {
 		std::vector<byte> stale = libraryFile;
-		stale[8] ^= 1;	// the driver version
+		stale[8] ^= 1; // the driver version
 		const std::optional<idD3D12PipelineLibrary> other = idD3D12PipelineLibrary::Open( gpu.device, stale );
 		Check( other && !other->FromFile() && other->Dirty(), "another driver's file: an empty library, written again" );
 		const std::optional<idD3D12PipelineLibrary> cut = idD3D12PipelineLibrary::Open( gpu.device,
@@ -2909,64 +2936,63 @@ void PassTimes( idTestGpu & gpu ) {
 // idGLClipToD3D, so memory row r is GL row r (glReadPixels' order). Vertices, indexes and parms share one UPLOAD buffer.
 class idTestRaster {
 public:
-	static constexpr int			SIZE = 64;
+	static constexpr int SIZE = 64;
 	struct draw_t {
-		uint64						stateBits = 0;
-		int							raster = 0;			// the cull, lines and strict depth bits of pipelineKey_t
-		uint8						stencilRef = 0;
-		uint8						depthBias = 0;		// a slot of Bias()
-		std::pair<float, float>		depthBounds = { 0.0f, 1.0f };
-		int							times = 1;
+		uint64 stateBits = 0;
+		int raster = 0; // the cull, lines and strict depth bits of pipelineKey_t
+		uint8 stencilRef = 0;
+		uint8 depthBias = 0; // a slot of Bias()
+		std::pair<float, float> depthBounds = { 0.0f, 1.0f };
+		int times = 1;
 	};
 	struct pixels_t {
-		std::vector<uint32>			color;		// R | G << 8 | B << 16 | A << 24
-		std::vector<uint32>			depth;		// the 24 bits
-		std::vector<byte>			stencil;
-		[[nodiscard]] static int	At( int column, int row ) { return row * SIZE + column; }
+		std::vector<uint32> color; // R | G << 8 | B << 16 | A << 24
+		std::vector<uint32> depth; // the 24 bits
+		std::vector<byte> stencil;
+		[[nodiscard]] static int At( int column, int row ) { return row * SIZE + column; }
 	};
 
-	explicit						idTestRaster( idTestGpu & gpu );
-									~idTestRaster();
-									idTestRaster( const idTestRaster & ) = delete;
-	idTestRaster &					operator=( const idTestRaster & ) = delete;
-	[[nodiscard]] bool				Ready() const { return mapped != nullptr && readback && viewHeap && samplerHeap; }
+	explicit idTestRaster( idTestGpu & gpu );
+	~idTestRaster();
+	idTestRaster( const idTestRaster & ) = delete;
+	idTestRaster & operator=( const idTestRaster & ) = delete;
+	[[nodiscard]] bool Ready() const { return mapped != nullptr && readback && viewHeap && samplerHeap; }
 	// Stages of base/shaders by GL's names ("depth.vertex"); nullptr when they do not build.
-	[[nodiscard]] d3d12Program_t *	Program( const char * vertex, const char * fragment );
-	void							Clear( const idVec4 & rgba, float depthValue, uint8 stencil );
-	void							ClearDepth( float depthValue, const D3D12_RECT & rect );
-	void							Draw( d3d12Program_t & program, const draw_t & draw, std::span<const idDrawVert> verts, std::span<const triIndex_t> indexes );
-	[[nodiscard]] pixels_t			Read();		// waits for the GPU
-	[[nodiscard]] idD3D12DepthBiasTable &	Bias() { return factory.Bias(); }
+	[[nodiscard]] d3d12Program_t * Program( const char * vertex, const char * fragment );
+	void Clear( const idVec4 & rgba, float depthValue, uint8 stencil );
+	void ClearDepth( float depthValue, const D3D12_RECT & rect );
+	void Draw( d3d12Program_t & program, const draw_t & draw, std::span<const idDrawVert> verts, std::span<const triIndex_t> indexes );
+	[[nodiscard]] pixels_t Read(); // waits for the GPU
+	[[nodiscard]] idD3D12DepthBiasTable & Bias() { return factory.Bias(); }
 
-	std::array<idVec4, MAX_RENDER_PARMS>	parms = {};	// the MVP starts as the identity: positions are GL clip space
+	std::array<idVec4, MAX_RENDER_PARMS> parms = {}; // the MVP starts as the identity: positions are GL clip space
 
 private:
-	static constexpr uint64			UPLOAD_BYTES = 4 << 20;
-	static constexpr uint64			ZERO_BYTES = 8192;		// the parms and joints of a stage without any
-	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS	Put( const void * data, uint64 bytes );
-	void							Target( D3D12_RESOURCE_STATES colorAfter, D3D12_RESOURCE_STATES depthAfter );
+	static constexpr uint64 UPLOAD_BYTES = 4 << 20;
+	static constexpr uint64 ZERO_BYTES = 8192; // the parms and joints of a stage without any
+	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS Put( const void * data, uint64 bytes );
+	void Target( D3D12_RESOURCE_STATES colorAfter, D3D12_RESOURCE_STATES depthAfter );
 
-	idTestGpu &						gpu;
-	idD3D12HlslCompiler				compiler;
-	idD3D12RootSignature			root;
-	idD3D12PipelineFactory			factory;
-	idD3D12DescriptorPool			dsvPool;
-	std::vector<std::unique_ptr<d3d12Program_t>>	programs;
-	idComPtr<ID3D12Resource>		color, depth, upload, readback;
-	d3d12ResourceState_t			colorState, depthState;
-	d3d12Descriptor_t				rtv, dsv;
-	idComPtr<ID3D12DescriptorHeap>	viewHeap, samplerHeap;
-	std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 3>	footprints = {};	// colour, depth plane, stencil plane
-	byte *							mapped = nullptr;
-	uint64							used = ZERO_BYTES;
+	idTestGpu & gpu;
+	idD3D12HlslCompiler compiler;
+	idD3D12RootSignature root;
+	idD3D12PipelineFactory factory;
+	idD3D12DescriptorPool dsvPool;
+	std::vector<std::unique_ptr<d3d12Program_t>> programs;
+	idComPtr<ID3D12Resource> color, depth, upload, readback;
+	d3d12ResourceState_t colorState, depthState;
+	d3d12Descriptor_t rtv, dsv;
+	idComPtr<ID3D12DescriptorHeap> viewHeap, samplerHeap;
+	std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 3> footprints = {}; // colour, depth plane, stencil plane
+	byte * mapped = nullptr;
+	uint64 used = ZERO_BYTES;
 };
 
-idTestRaster::idTestRaster( idTestGpu & owner ) :
-	gpu( owner ),
-	compiler( owner.library, RepoReader(), false ),
-	root( owner.device, owner.library ),
-	factory( owner.device, root, nullptr, nullptr ),
-	dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ) {
+idTestRaster::idTestRaster( idTestGpu & owner ) : gpu( owner ),
+												  compiler( owner.library, RepoReader(), false ),
+												  root( owner.device, owner.library ),
+												  factory( owner.device, root, nullptr, nullptr ),
+												  dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ) {
 	ID3D12Device5 & device = gpu.device.Get();
 	D3D12_HEAP_PROPERTIES defaultHeap = {};
 	defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -2988,10 +3014,12 @@ idTestRaster::idTestRaster( idTestGpu & owner ) :
 	depthClear.Format = depthDesc.Format;
 	depthClear.DepthStencil = { 1.0f, 0 };
 	if ( !root.Get()
-			|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc, D3D12_RESOURCE_STATE_RENDER_TARGET,
-				&colorClear, IID_PPV_ARGS( &color ) ), "CreateCommittedResource (test colour)" )
-			|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-				&depthClear, IID_PPV_ARGS( &depth ) ), "CreateCommittedResource (test depth)" ) ) {
+		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc, D3D12_RESOURCE_STATE_RENDER_TARGET,
+								  &colorClear, IID_PPV_ARGS( &color ) ),
+			"CreateCommittedResource (test colour)" )
+		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+								  &depthClear, IID_PPV_ARGS( &depth ) ),
+			"CreateCommittedResource (test depth)" ) ) {
 		Check( false, "the test target" );
 		return;
 	}
@@ -3257,9 +3285,10 @@ void RasterGlRows( idTestGpu & gpu ) {
 			const float inside = Min( Min( EdgeDistance( corners[0], corners[1], p ), EdgeDistance( corners[1], corners[2], p ) ),
 				EdgeDistance( corners[2], corners[0], p ) );
 			if ( idMath::Fabs( inside ) < 0.01f ) {
-				continue;	// on an edge: the fill rule decides
+				continue; // on an edge: the fill rule decides
 			}
-			const uint32 expected = ( inside > 0.0f ) ? RGBA_GREEN : ( p.x < 0.0f && p.y > 0.0f ) ? RGBA_RED : 0u;
+			const uint32 expected = ( inside > 0.0f ) ? RGBA_GREEN : ( p.x < 0.0f && p.y > 0.0f ) ? RGBA_RED
+																								  : 0u;
 			const uint32 drawn = pixels.color[idTestRaster::pixels_t::At( column, row )];
 			wrong += ( drawn != expected ) ? 1 : 0;
 			Check( drawn == expected, va( "memory row %d column %d: 0x%08x, GL 0x%08x", row, column, drawn, expected ) );
@@ -3277,8 +3306,8 @@ void RasterCull( idTestGpu & gpu ) {
 	if ( program == nullptr ) {
 		return;
 	}
-	const std::array<idDrawVert, 4> left = Quad( -0.9f, -0.5f, -0.1f, 0.5f );		// drawn counter-clockwise
-	const std::array<idDrawVert, 4> right = Quad( 0.1f, -0.5f, 0.9f, 0.5f );		// drawn clockwise
+	const std::array<idDrawVert, 4> left = Quad( -0.9f, -0.5f, -0.1f, 0.5f ); // drawn counter-clockwise
+	const std::array<idDrawVert, 4> right = Quad( 0.1f, -0.5f, 0.9f, 0.5f );  // drawn clockwise
 	const int leftPixel = idTestRaster::pixels_t::At( idTestRaster::SIZE / 4, idTestRaster::SIZE / 2 );
 	const int rightPixel = idTestRaster::pixels_t::At( idTestRaster::SIZE * 3 / 4, idTestRaster::SIZE / 2 );
 	raster.parms[RENDERPARM_COLOR] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
@@ -3301,7 +3330,8 @@ void RasterCull( idTestGpu & gpu ) {
 				const bool leftDrawn = pixels.color[leftPixel] != 0;
 				const bool rightDrawn = pixels.color[rightPixel] != 0;
 				Check( leftDrawn == !cullsGlFront && rightDrawn == !cullsGlBack, va( "cull type %d, mirror %d, culling %d: counter-clockwise %s, "
-					"clockwise %s", cullType, mirror ? 1 : 0, enabled ? 1 : 0, leftDrawn ? "drawn" : "culled", rightDrawn ? "drawn" : "culled" ) );
+																					 "clockwise %s",
+																					 cullType, mirror ? 1 : 0, enabled ? 1 : 0, leftDrawn ? "drawn" : "culled", rightDrawn ? "drawn" : "culled" ) );
 			}
 		}
 	}
@@ -3312,8 +3342,7 @@ void RasterCull( idTestGpu & gpu ) {
 	raster.Draw( *program, volume, right, QUAD_CW );
 	const idTestRaster::pixels_t pixels = raster.Read();
 	if ( !pixels.stencil.empty() ) {
-		Check( pixels.stencil[leftPixel] == 129 && pixels.stencil[rightPixel] == 127, va( "shadow volume: front face %d (GL 129), back face %d (GL 127)",
-			pixels.stencil[leftPixel], pixels.stencil[rightPixel] ) );
+		Check( pixels.stencil[leftPixel] == 129 && pixels.stencil[rightPixel] == 127, va( "shadow volume: front face %d (GL 129), back face %d (GL 127)", pixels.stencil[leftPixel], pixels.stencil[rightPixel] ) );
 	}
 	CheckNoLayerErrors( gpu );
 }
@@ -3410,8 +3439,7 @@ void RasterDepthOrder( idTestGpu & gpu ) {
 			if ( !Check( !pixels.color.empty(), "the read back" ) ) {
 				return;
 			}
-			Check( pixels.color[centre] == RGBA_RED && pixels.stencil[centre] == 0, va( "strict %d, near quad %s: 0x%08x, stencil %d (GL red, 0)",
-				strict != 0 ? 1 : 0, nearFirst ? "first" : "second", pixels.color[centre], pixels.stencil[centre] ) );
+			Check( pixels.color[centre] == RGBA_RED && pixels.stencil[centre] == 0, va( "strict %d, near quad %s: 0x%08x, stencil %d (GL red, 0)", strict != 0 ? 1 : 0, nearFirst ? "first" : "second", pixels.color[centre], pixels.stencil[centre] ) );
 		}
 	}
 	CheckNoLayerErrors( gpu );
@@ -3455,11 +3483,11 @@ void RasterStencilOps( idTestGpu & gpu ) {
 		return;
 	}
 	struct row_t {
-		const char *				name;
-		uint64						op;
-		uint8						start;
-		int							times;
-		byte						gl;
+		const char * name;
+		uint64 op;
+		uint8 start;
+		int times;
+		byte gl;
 	};
 	const row_t rows[] = {
 		{ "INCR", GLS_STENCIL_OP_PASS_INCR, 0, 300, 255 },
@@ -3473,8 +3501,7 @@ void RasterStencilOps( idTestGpu & gpu ) {
 			Quad( -1.0f, -1.0f, 1.0f, 1.0f ), QUAD_CCW );
 		const idTestRaster::pixels_t pixels = raster.Read();
 		const auto wrong = std::ranges::count_if( pixels.stencil, [&row]( byte s ) { return s != row.gl; } );
-		Check( !pixels.stencil.empty() && wrong == 0, va( "%s %d times from %d: %d, GL %d (%d pixels off)", row.name, row.times, row.start,
-			pixels.stencil.empty() ? -1 : pixels.stencil[0], row.gl, static_cast<int>( wrong ) ) );
+		Check( !pixels.stencil.empty() && wrong == 0, va( "%s %d times from %d: %d, GL %d (%d pixels off)", row.name, row.times, row.start, pixels.stencil.empty() ? -1 : pixels.stencil[0], row.gl, static_cast<int>( wrong ) ) );
 	}
 	CheckNoLayerErrors( gpu );
 }
@@ -3491,8 +3518,8 @@ void RasterDepthBounds( idTestGpu & gpu ) {
 		return;
 	}
 	struct row_t {
-		float						min, max;
-		bool						left, right;	// stored 0.25 and 0.75
+		float min, max;
+		bool left, right; // stored 0.25 and 0.75
 	};
 	const row_t rows[] = {
 		{ 0.5f, 1.0f, false, true },
@@ -3602,7 +3629,8 @@ void Test_WarpCopyTargets() {
 
 	const ID3D12Resource * bigResource = texture.surface.resource.Get();
 	Check( store.PrepareCopyTarget( color, d3d12CopyKind_t::COLOR, 960, 540 ) != nullptr && texture.spare.resource.Get() == bigResource
-		&& store.CopySurfacesThisFrame() == 2, "a third size: a new surface, the last one is the spare and the created one is buried" );
+			&& store.CopySurfacesThisFrame() == 2,
+		"a third size: a new surface, the last one is the spare and the created one is buried" );
 	const ID3D12Resource * smallResource = texture.surface.resource.Get();
 	for ( int i = 0; i < 3; i++ ) {
 		static_cast<void>( store.PrepareCopyTarget( color, d3d12CopyKind_t::COLOR, 1280, 720 ) );
@@ -3642,53 +3670,52 @@ void Test_WarpCopyTargets() {
 // copies. The context's List() gives a new list the heaps and the root signature; here Bind() does, before a pass.
 class idTestCopies {
 public:
-	static constexpr int			SIZE = 64;
+	static constexpr int SIZE = 64;
 	struct box_t {
-		int							x, y, width, height;
+		int x, y, width, height;
 	};
 	// inside, the whole scene, past the right and top, past the left and bottom (GL's coordinates)
-	static constexpr std::array<box_t, 4>	BOXES = { { { 5, 3, 20, 11 }, { 0, 0, SIZE, SIZE }, { 50, 40, 30, 30 }, { -6, -2, 16, 12 } } };
+	static constexpr std::array<box_t, 4> BOXES = { { { 5, 3, 20, 11 }, { 0, 0, SIZE, SIZE }, { 50, 40, 30, 30 }, { -6, -2, 16, 12 } } };
 
-	explicit						idTestCopies( idTestGpu & gpu );
-									~idTestCopies();
-									idTestCopies( const idTestCopies & ) = delete;
-	idTestCopies &					operator=( const idTestCopies & ) = delete;
-	[[nodiscard]] bool				Ready() const { return ready; }
-	void							Bind();
+	explicit idTestCopies( idTestGpu & gpu );
+	~idTestCopies();
+	idTestCopies( const idTestCopies & ) = delete;
+	idTestCopies & operator=( const idTestCopies & ) = delete;
+	[[nodiscard]] bool Ready() const { return ready; }
+	void Bind();
 	// The scene colour: a different RGBA per pixel (an upload).
-	void							FillColor();
-	[[nodiscard]] uint32			ColorAt( int column, int row ) const;	// what FillColor wrote, R | G << 8 | B << 16 | A << 24
+	void FillColor();
+	[[nodiscard]] uint32 ColorAt( int column, int row ) const; // what FillColor wrote, R | G << 8 | B << 16 | A << 24
 	// The scene depth: a different value per 4 x 4 block (clears).
-	void							FillDepth();
-	[[nodiscard]] static float		DepthAt( int column, int row );
+	void FillDepth();
+	[[nodiscard]] static float DepthAt( int column, int row );
 	// Level 0 of a single-sample texture as 32-bit texels, rows in memory order.
-	[[nodiscard]] std::vector<uint32>	Read( ID3D12Resource & resource, d3d12ResourceState_t & state );
-	[[nodiscard]] static bool		InScene( int column, int row ) { return column >= 0 && row >= 0 && column < SIZE && row < SIZE; }
+	[[nodiscard]] std::vector<uint32> Read( ID3D12Resource & resource, d3d12ResourceState_t & state );
+	[[nodiscard]] static bool InScene( int column, int row ) { return column >= 0 && row >= 0 && column < SIZE && row < SIZE; }
 
-	idTestGpu &						gpu;
-	idD3D12HlslCompiler				hlslCompiler;
-	idD3D12RootSignature			root;
-	idD3D12DescriptorPool			dsvPool;
-	idD3D12UploadRing				constants;
-	idD3D12SceneTarget				scene;
-	idD3D12InternalPasses			passes;
-	idD3D12ScreenCopies				copies;
-	idD3D12Readback					readback;
+	idTestGpu & gpu;
+	idD3D12HlslCompiler hlslCompiler;
+	idD3D12RootSignature root;
+	idD3D12DescriptorPool dsvPool;
+	idD3D12UploadRing constants;
+	idD3D12SceneTarget scene;
+	idD3D12InternalPasses passes;
+	idD3D12ScreenCopies copies;
+	idD3D12Readback readback;
 
 private:
-	bool							ready = false;
+	bool ready = false;
 };
 
-idTestCopies::idTestCopies( idTestGpu & owner ) :
-	gpu( owner ),
-	hlslCompiler( owner.library, RepoReader(), false ),
-	root( owner.device, owner.library ),
-	dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
-	constants( owner.device, 1 << 20, L"test constants ring" ),
-	scene( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool, dsvPool ),
-	passes( owner.device, root, hlslCompiler, owner, owner.barriers, owner.uploader, constants, owner.samplers, owner.srvPool ),
-	copies( owner, owner.barriers, scene, owner.textures, passes, owner.rtvPool ),
-	readback( owner.device, owner, owner.barriers, owner.graveyard ) {
+idTestCopies::idTestCopies( idTestGpu & owner ) : gpu( owner ),
+												  hlslCompiler( owner.library, RepoReader(), false ),
+												  root( owner.device, owner.library ),
+												  dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
+												  constants( owner.device, 1 << 20, L"test constants ring" ),
+												  scene( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool, dsvPool ),
+												  passes( owner.device, root, hlslCompiler, owner, owner.barriers, owner.uploader, constants, owner.samplers, owner.srvPool ),
+												  copies( owner, owner.barriers, scene, owner.textures, passes, owner.rtvPool ),
+												  readback( owner.device, owner, owner.barriers, owner.graveyard ) {
 	if ( !gpu.textures.Fallback( textureKind_t::TEX_2D ).IsValid() ) {
 		gpu.textures.CreateDefaults();
 	}
@@ -3832,7 +3859,7 @@ void CopyColorBoxes( idTestGpu & gpu ) {
 		idD3D12SceneTarget::surface_t & color = fixture.scene.Color();
 		fixture.readback.Read( *color.resource.Get(), color.state, box.x, box.y, box.width, box.height, rgb.data(), false );
 		if ( !Check( surface.width == box.width && surface.height == box.height && texels.size() == rgb.size() / 3,
-				va( "the texture is the box's %d x %d", box.width, box.height ) ) ) {
+				 va( "the texture is the box's %d x %d", box.width, box.height ) ) ) {
 			continue;
 		}
 		int wrong = 0;
@@ -3851,8 +3878,7 @@ void CopyColorBoxes( idTestGpu & gpu ) {
 				compared++;
 			}
 		}
-		Check( compared > 0 && wrong == 0, va( "box %d %d %d x %d: %d of %d texels are not the scene pixel of their GL row", box.x, box.y, box.width,
-			box.height, wrong, compared ) );
+		Check( compared > 0 && wrong == 0, va( "box %d %d %d x %d: %d of %d texels are not the scene pixel of their GL row", box.x, box.y, box.width, box.height, wrong, compared ) );
 		Check( unlikeReadback == 0, va( "box %d %d %d x %d: %d texels unlike the readback", box.x, box.y, box.width, box.height, unlikeReadback ) );
 	}
 	const idD3D12ScreenCopies::stats_t stats = fixture.copies.TakeStats();
@@ -3887,7 +3913,7 @@ void CopyDepthBoxes( idTestGpu & gpu ) {
 		d3d12TextureSurface_t & surface = gpu.textures.Get( handle ).surface;
 		const std::vector<uint32> texels = fixture.Read( *surface.resource.Get(), surface.state );
 		if ( !Check( surface.width == box.width && surface.height == box.height && texels.size() == static_cast<size_t>( box.width ) * box.height,
-				va( "the texture is the box's %d x %d", box.width, box.height ) ) ) {
+				 va( "the texture is the box's %d x %d", box.width, box.height ) ) ) {
 			continue;
 		}
 		int wrong = 0;
@@ -3961,7 +3987,7 @@ void Test_DeviceLoss() {
 	const uint64 fence = gpu.SubmitChunk();
 	Check( !gpu.device.IsLost(), "the device works before the removal" );
 	gpu.device.RemoveDevice();
-	gpu.WaitFor( fence );	// returns: a removed device completes every fence
+	gpu.WaitFor( fence ); // returns: a removed device completes every fence
 	Check( gpu.queue.Waited() >= fence, "the wait for the work in flight returned" );
 	Check( !gpu.device.Check( gpu.device.Get().GetDeviceRemovedReason(), "GetDeviceRemovedReason (test)" ), "the removed reason is a failure" );
 	Check( gpu.device.IsLost(), "the device is lost" );
@@ -4038,7 +4064,8 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	idComPtr<ID3D12Resource> back;
 	if ( !Check( SUCCEEDED( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
-			IID_PPV_ARGS( &back ) ) ), "the stand-in back buffer" ) ) {
+					 IID_PPV_ARGS( &back ) ) ),
+			 "the stand-in back buffer" ) ) {
 		return;
 	}
 	d3d12ResourceState_t backState;
@@ -4050,8 +4077,8 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 	const d3d12GammaRamp_t identity = ColorMappings( 1.0f, 1.0f );
 	const d3d12GammaRamp_t gamma = ColorMappings( 1.5f, 1.0f );
 	const struct {
-		const char *				name;
-		const d3d12GammaRamp_t *	ramp;
+		const char * name;
+		const d3d12GammaRamp_t * ramp;
 	} RAMPS[] = { { "identity", &identity }, { "r_gamma 1.5", &gamma }, { "identity again", &identity } };
 	for ( const auto & step : RAMPS ) {
 		fixture.passes.SetGamma( *step.ramp );
@@ -4069,7 +4096,7 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 		int offByOne = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
 			for ( int column = 0; column < SIZE; column++ ) {
-				const uint32 scene = fixture.ColorAt( column, SIZE - 1 - row );	// back buffer row 0 is the top of the screen
+				const uint32 scene = fixture.ColorAt( column, SIZE - 1 - row ); // back buffer row 0 is the top of the screen
 				const uint32 shown = texels[static_cast<size_t>( row ) * SIZE + column];
 				for ( int channel = 0; channel < 4; channel++ ) {
 					const uint32 in = ( scene >> ( channel * 8 ) ) & 0xFF;
@@ -4094,47 +4121,49 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 // under test. The context's List() gives a new list the heaps, the root signature and an empty bound state; here NewList() does.
 class idTestRecorder {
 public:
-	static constexpr int			SIZE = 64;
+	static constexpr int SIZE = 64;
 
-									idTestRecorder( idTestGpu & gpu, d3d12BufferPlacement_t framePlacement );
-									~idTestRecorder();
-									idTestRecorder( const idTestRecorder & ) = delete;
-	idTestRecorder &				operator=( const idTestRecorder & ) = delete;
-	[[nodiscard]] bool				Ready() const { return ready; }
+	idTestRecorder( idTestGpu & gpu, d3d12BufferPlacement_t framePlacement );
+	~idTestRecorder();
+	idTestRecorder( const idTestRecorder & ) = delete;
+	idTestRecorder & operator=( const idTestRecorder & ) = delete;
+	[[nodiscard]] bool Ready() const { return ready; }
 	// Both stages of base/shaders/<name>.hlsl (or its SKINNED variant), linked into the library; NONE when they do not build.
-	[[nodiscard]] programHandle_t	Program( const char * name );
-	void							NewList();
-	void							NextList() { gpu.SubmitChunk(); NewList(); }	// a chunk boundary, as r_d3d12SubmitDraws makes one
-	[[nodiscard]] std::vector<uint32>	ReadColor();	// ends the pass and waits; rows in GL order
+	[[nodiscard]] programHandle_t Program( const char * name );
+	void NewList();
+	void NextList() {
+		gpu.SubmitChunk();
+		NewList();
+	} // a chunk boundary, as r_d3d12SubmitDraws makes one
+	[[nodiscard]] std::vector<uint32> ReadColor(); // ends the pass and waits; rows in GL order
 
-	idTestGpu &						gpu;
-	idD3D12HlslCompiler				hlslCompiler;
-	idD3D12RootSignature			root;
-	idD3D12DescriptorPool			dsvPool;
-	idD3D12UploadRing				constants;
-	idD3D12BufferStore				buffers;
-	idD3D12ShaderLibrary			shaders;
-	idD3D12PipelineFactory			factory;
-	idD3D12SceneTarget				scene;
-	idD3D12InternalPasses			passes;
-	idD3D12DrawRecorder				recorder;
+	idTestGpu & gpu;
+	idD3D12HlslCompiler hlslCompiler;
+	idD3D12RootSignature root;
+	idD3D12DescriptorPool dsvPool;
+	idD3D12UploadRing constants;
+	idD3D12BufferStore buffers;
+	idD3D12ShaderLibrary shaders;
+	idD3D12PipelineFactory factory;
+	idD3D12SceneTarget scene;
+	idD3D12InternalPasses passes;
+	idD3D12DrawRecorder recorder;
 
 private:
-	bool							ready = false;
+	bool ready = false;
 };
 
-idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t framePlacement ) :
-	gpu( owner ),
-	hlslCompiler( owner.library, RepoReader(), false ),
-	root( owner.device, owner.library ),
-	dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
-	constants( owner.device, 1 << 20, L"test constants ring" ),
-	buffers( owner.device, owner.graveyard, owner.uploader, owner.barriers, framePlacement ),
-	shaders( hlslCompiler, owner.graveyard ),
-	factory( owner.device, root, nullptr, nullptr ),
-	scene( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool, dsvPool ),
-	passes( owner.device, root, hlslCompiler, owner, owner.barriers, owner.uploader, constants, owner.samplers, owner.srvPool ),
-	recorder( owner.device, owner, owner.barriers, scene, passes, factory, shaders, buffers, owner.textures, constants, owner.samplers ) {
+idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t framePlacement ) : gpu( owner ),
+																							 hlslCompiler( owner.library, RepoReader(), false ),
+																							 root( owner.device, owner.library ),
+																							 dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
+																							 constants( owner.device, 1 << 20, L"test constants ring" ),
+																							 buffers( owner.device, owner.graveyard, owner.uploader, owner.barriers, framePlacement ),
+																							 shaders( hlslCompiler, owner.graveyard ),
+																							 factory( owner.device, root, nullptr, nullptr ),
+																							 scene( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool, dsvPool ),
+																							 passes( owner.device, root, hlslCompiler, owner, owner.barriers, owner.uploader, constants, owner.samplers, owner.srvPool ),
+																							 recorder( owner.device, owner, owner.barriers, scene, passes, factory, shaders, buffers, owner.textures, constants, owner.samplers ) {
 	if ( !gpu.textures.Fallback( textureKind_t::TEX_2D ).IsValid() ) {
 		gpu.textures.CreateDefaults();
 	}
@@ -4191,7 +4220,7 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	constexpr float HALF_WIDTH = 0.45f;
 	constexpr float HALF_HEIGHT = 0.9f;
 	constexpr std::array<float, 2> SHIFT = { -0.5f, 0.5f };
-	constexpr int SET_BYTES = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;	// jointOffset steps
+	constexpr int SET_BYTES = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT; // jointOffset steps
 	constexpr int SET_VECTORS = SET_BYTES / static_cast<int>( sizeof( idVec4 ) );
 
 	idTestRecorder fixture( gpu, placement );
@@ -4209,11 +4238,11 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	for ( size_t i = 0; i < verts.size(); i++ ) {
 		verts[i].Clear();
 		verts[i].xyz.Set( CORNERS[i][0], CORNERS[i][1], 0.0f );
-		verts[i].color2[0] = 255;		// joint 0 (color) with weight 1
+		verts[i].color2[0] = 255; // joint 0 (color) with weight 1
 	}
 	constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
 	// idVec4's constructor leaves it uninitialized, so "= {}" would zero nothing
-	std::array<idVec4, 2 * SET_VECTORS> joints;		// one 3 x 4 joint per set: rows X, Y, Z
+	std::array<idVec4, 2 * SET_VECTORS> joints; // one 3 x 4 joint per set: rows X, Y, Z
 	joints.fill( vec4_zero );
 	for ( size_t set = 0; set < SHIFT.size(); set++ ) {
 		idVec4 * rows = &joints[set * SET_VECTORS];
@@ -4237,14 +4266,14 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
 	parms.fill( vec4_zero );
 	for ( int row = 0; row < 4; row++ ) {
-		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;	// the identity: the joints' positions are GL clip space
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the joints' positions are GL clip space
 	}
 	renderLatch_t latch;
 	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
 	latch.viewport = { 0, 0, SIZE, SIZE };
 	latch.scissor = latch.viewport;
 	latch.program = program;
-	renderLatch_t clearLatch = latch;	// glClear obeys glDepthMask: this one writes depth
+	renderLatch_t clearLatch = latch; // glClear obeys glDepthMask: this one writes depth
 	clearLatch.stateBits = 0;
 	clearDesc_t clear = {};
 	clear.rect = latch.viewport;
@@ -4336,7 +4365,8 @@ void DrawBindless( idTestGpu & gpu ) {
 	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( indexes ) ), indexes.data() );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && red != textureHandle_t::NONE
-			&& green != textureHandle_t::NONE, "the buffers and the textures" ) ) {
+				 && green != textureHandle_t::NONE,
+			 "the buffers and the textures" ) ) {
 		return;
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
@@ -4398,7 +4428,7 @@ void DrawBindless( idTestGpu & gpu ) {
 // the window's top (GL's y up), and in a crop off both edges. Without a deform each pixel takes its own back.
 void HeatHazeViewports( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
-	constexpr uint32 CLEARED = 0xFF00FF00u;	// green: no texel of ScenePattern
+	constexpr uint32 CLEARED = 0xFF00FF00u; // green: no texel of ScenePattern
 	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
 	if ( !fixture.Ready() ) {
 		return;
@@ -4420,14 +4450,13 @@ void HeatHazeViewports( idTestGpu & gpu ) {
 		return r;
 	};
 	// CropRenderSize( 32, 40 ) of the window: x1 kept, y1 = y2 - 40 + 1
-	const std::array<std::pair<idScreenRect, const char *>, 3> views = { {
-		{ rect( 0, 0, SIZE - 1, SIZE - 1 ), "the window" },
+	const std::array<std::pair<idScreenRect, const char *>, 3> views = { { { rect( 0, 0, SIZE - 1, SIZE - 1 ), "the window" },
 		{ rect( 0, SIZE - 40, 31, SIZE - 1 ), "the resolution scale's crop" },
 		{ rect( 8, 4, 47, 39 ), "a crop off both edges" } } };
 
 	const textureHandle_t copy = gpu.textures.Create( Opts( FMT_RGBA8, 16, 16, 1 ), textureRole_t::COLOR_COPY, POINT_CLAMP, "_currentRender" );
 	const textureHandle_t flat = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test flat bump and mask" );
-	const byte flatTexel[4] = { 255, 128, 255, 128 };	// mask xy 1, bump wy 0
+	const byte flatTexel[4] = { 255, 128, 255, 128 }; // mask xy 1, bump wy 0
 	gpu.textures.Upload( flat, 0, 0, 1, 1, flatTexel, 0 );
 	std::array<idDrawVert, 4> verts;
 	const float corners[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
@@ -4435,19 +4464,20 @@ void HeatHazeViewports( idTestGpu & gpu ) {
 		verts[i].Clear();
 		verts[i].xyz.Set( corners[i][0], corners[i][1], 0.0f );
 		verts[i].SetTexCoord( 0.5f, 0.5f );
-		verts[i].color[0] = verts[i].color[1] = verts[i].color[2] = verts[i].color[3] = 255;	// the vertex mask
+		verts[i].color[0] = verts[i].color[1] = verts[i].color[2] = verts[i].color[3] = 255; // the vertex mask
 	}
 	constexpr std::array<triIndex_t, 6> QUAD = { 0, 1, 2, 0, 2, 3 };
 	fixture.NewList();
 	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( QUAD ) ), QUAD.data() );
 	if ( !Check( copy != textureHandle_t::NONE && flat != textureHandle_t::NONE && vertexBuffer != bufferHandle_t::NONE
-			&& indexBuffer != bufferHandle_t::NONE, "the textures and the buffers" ) ) {
+				 && indexBuffer != bufferHandle_t::NONE,
+			 "the textures and the buffers" ) ) {
 		return;
 	}
 	idD3D12ScreenCopies copies( gpu, gpu.barriers, fixture.scene, gpu.textures, fixture.passes, gpu.rtvPool );
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
-	parms.fill( vec4_zero );	// no scroll, no deform
+	parms.fill( vec4_zero ); // no scroll, no deform
 	for ( int row = 0; row < 4; row++ ) {
 		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
 	}
@@ -4504,8 +4534,7 @@ void HeatHazeViewports( idTestGpu & gpu ) {
 					}
 				}
 			}
-			Check( wrong == 0, va( "%s, %s: %d pixels unlike their own scene pixel inside the viewport, cleared outside; first %s",
-				NAMES[p], what, wrong, first.c_str() ) );
+			Check( wrong == 0, va( "%s, %s: %d pixels unlike their own scene pixel inside the viewport, cleared outside; first %s", NAMES[p], what, wrong, first.c_str() ) );
 		}
 	}
 	fixture.recorder.EndPass();
@@ -4568,8 +4597,8 @@ void Test_DxcCompile() {
 
 // Feature level 12_2 and SM 6.6: a root signature with the heap directly indexed, values read through ResourceDescriptorHeap.
 void DxcBindless( idTestGpu & gpu ) {
-	constexpr UINT POINTS = 16;			// a row of 16 float4 is the 256-byte pitch a texture copy needs
-	constexpr UINT VALUES_SLOT = 5;		// not 0: the index must reach the shader
+	constexpr UINT POINTS = 16;		// a row of 16 float4 is the 256-byte pitch a texture copy needs
+	constexpr UINT VALUES_SLOT = 5; // not 0: the index must reach the shader
 	ID3D12Device5 & device = gpu.device.Get();
 	Check( gpu.device.Features().shaderModel >= D3D_SHADER_MODEL_6_6, "the device runs shader model 6.6" );
 	printf( "  %s\n", gpu.device.Features().versionString.c_str() );
@@ -4661,7 +4690,8 @@ void DxcBindless( idTestGpu & gpu ) {
 	targetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 	idComPtr<ID3D12Resource> target;
 	if ( !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &targetDesc, D3D12_RESOURCE_STATE_RENDER_TARGET,
-			nullptr, IID_PPV_ARGS( &target ) ), "CreateCommittedResource (bindless test target)" ) ) {
+								nullptr, IID_PPV_ARGS( &target ) ),
+			 "CreateCommittedResource (bindless test target)" ) ) {
 		return;
 	}
 	d3d12ResourceState_t targetState;
@@ -4671,7 +4701,7 @@ void DxcBindless( idTestGpu & gpu ) {
 
 	ID3D12GraphicsCommandList4 & list = gpu.List();
 	ID3D12DescriptorHeap * heaps[] = { viewHeap.Get() };
-	list.SetDescriptorHeaps( 1, heaps );	// before the root signature: it indexes the heap set at that moment
+	list.SetDescriptorHeaps( 1, heaps ); // before the root signature: it indexes the heap set at that moment
 	list.SetGraphicsRootSignature( root.Get() );
 	list.SetPipelineState( pipeline.Get() );
 	list.SetGraphicsRoot32BitConstant( 0, VALUES_SLOT, 0 );
@@ -4776,7 +4806,8 @@ constexpr const char * GRAPH_PIXEL =
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	idComPtr<ID3D12Resource> resource;
 	gpu.device.Check( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
-		IID_PPV_ARGS( &resource ) ), "CreateCommittedResource (test graph target)" );
+						  IID_PPV_ARGS( &resource ) ),
+		"CreateCommittedResource (test graph target)" );
 	return resource;
 }
 
@@ -4859,7 +4890,7 @@ void RenderGraph( idTestGpu & gpu ) {
 		const d3d12GraphResource_t results = graph.Import( "test result", { result.Get(), &resultState, {}, {}, {}, 16, 1 } );
 		const d3d12GraphResource_t adds = graph.Import( "test added", { added.Get(), &addedState, {}, addedUav, {}, 16, 16 } );
 		const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source,
-			uint16 targetMip, uint16 sourceMip ) {
+								  uint16 targetMip, uint16 sourceMip ) {
 			return [&pipeline, target, source, targetMip, sourceMip]( idD3D12GraphContext & context ) {
 				const uint32 size = context.Width( target, targetMip );
 				const std::array<uint32, 4> parms = { context.Uav( target, targetMip ), source ? context.Srv( *source, sourceMip ) : 0, size, size };
@@ -4896,8 +4927,7 @@ void RenderGraph( idTestGpu & gpu ) {
 
 	const auto checkFrame = [&]( const char * frame ) {
 		const idD3D12RenderGraph::stats_t & stats = graph.LastStats();
-		Check( stats.passes == 9 && stats.culled == 1 && stats.transients == 5, va( "%s: %d passes, %d culled, %d transients: not 9, 1, 5", frame,
-			stats.passes, stats.culled, stats.transients ) );
+		Check( stats.passes == 9 && stats.culled == 1 && stats.transients == 5, va( "%s: %d passes, %d culled, %d transients: not 9, 1, 5", frame, stats.passes, stats.culled, stats.transients ) );
 		Check( !unusedRecorded, va( "%s: the culled pass was recorded", frame ) );
 		const std::vector<idVec4> drawn = ReadTexels<idVec4>( gpu, *output.Get(), outputState );
 		const std::vector<idVec4> chained = ReadTexels<idVec4>( gpu, *added.Get(), addedState );
@@ -4961,8 +4991,7 @@ void RenderGraph( idTestGpu & gpu ) {
 				texel = multiply ? idVec4( texel.x * by.x, texel.y * by.y, texel.z * by.z, texel.w * by.w ) : texel + by;
 			}
 			const std::vector<idVec4> blended = ReadTexels<idVec4>( gpu, *output.Get(), outputState );
-			Check( pso && blended == expected && blended != before, va( "%s: ( 1, 1 ) is %s, not %s", multiply ? "a pipeline that multiplies" : "one that adds",
-				blended.empty() ? "" : blended[9].ToString(), expected[9].ToString() ) );
+			Check( pso && blended == expected && blended != before, va( "%s: ( 1, 1 ) is %s, not %s", multiply ? "a pipeline that multiplies" : "one that adds", blended.empty() ? "" : blended[9].ToString(), expected[9].ToString() ) );
 		}
 	}
 
@@ -5028,7 +5057,8 @@ void RenderGraphExternal( idTestGpu & gpu ) {
 	idComPtr<ID3D12RootSignature> foreignRoot;
 	if ( !Check( foreignHeap && SUCCEEDED( gpu.library.serializeRootSignature( &rootDesc, &blob, &error ) ), "the foreign heap and root signature" )
 		|| !gpu.device.Check( device.CreateRootSignature( 0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS( &foreignRoot ) ),
-			"CreateRootSignature (foreign)" ) || !Check( factorPso != nullptr, "the factor PSO" ) ) {
+			"CreateRootSignature (foreign)" )
+		|| !Check( factorPso != nullptr, "the factor PSO" ) ) {
 		return;
 	}
 	D3D12_UNORDERED_ACCESS_VIEW_DESC nullUav = {};
@@ -5074,17 +5104,15 @@ void RenderGraphExternal( idTestGpu & gpu ) {
 		const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 4>{ context.Uav( a ), 0, 16, 16 } );
 		context.Dispatch( fill, &span, 16, 16 );
 	} );
-	graph.AddPass( "foreign", pass::COMPUTE, { { a, access::SRV } }, [&]( idD3D12GraphContext & context ) {
-		context.External( [&]( ID3D12GraphicsCommandList4 & list ) {
-			ID3D12DescriptorHeap * heaps[] = { foreignHeap.Get() };
-			list.SetDescriptorHeaps( 1, heaps );
-			list.SetComputeRootSignature( foreignRoot.Get() );
-			list.SetComputeRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
-			list.SetGraphicsRootSignature( foreignRoot.Get() );
-			list.SetGraphicsRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
-			foreignRecorded = true;
-		} );
-	}, true );
+	graph.AddPass( "foreign", pass::COMPUTE, { { a, access::SRV } }, [&]( idD3D12GraphContext & context ) { context.External( [&]( ID3D12GraphicsCommandList4 & list ) {
+																												ID3D12DescriptorHeap * heaps[] = { foreignHeap.Get() };
+																												list.SetDescriptorHeaps( 1, heaps );
+																												list.SetComputeRootSignature( foreignRoot.Get() );
+																												list.SetComputeRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
+																												list.SetGraphicsRootSignature( foreignRoot.Get() );
+																												list.SetGraphicsRootDescriptorTable( 0, foreignHeap->GetGPUDescriptorHandleForHeapStart() );
+																												foreignRecorded = true;
+																											} ); }, true );
 	graph.AddPass( "add", pass::COMPUTE, { { a, access::SRV }, { adds, access::UAV } }, [&add, a, adds]( idD3D12GraphContext & context ) {
 		const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 4>{ context.Uav( adds ), context.Srv( a ), 16, 16 } );
 		context.Dispatch( add, &span, 16, 16 );
@@ -5135,8 +5163,7 @@ void FsrVersions( idTestGpu & gpu ) {
 	const idD3D12Fsr::version_t * newest = fsr.Newest();
 	for ( const idD3D12Fsr::version_t & version : fsr.Versions() ) {
 		Check( version.number[0] > 0 && !version.name.IsEmpty(), va( "a version with a name and a number: '%s'", version.name.c_str() ) );
-		Check( newest != nullptr && version.number <= newest->number, va( "%s is newer than Newest() %s", version.name.c_str(),
-			newest != nullptr ? newest->name.c_str() : "nullptr" ) );
+		Check( newest != nullptr && version.number <= newest->number, va( "%s is newer than Newest() %s", version.name.c_str(), newest != nullptr ? newest->name.c_str() : "nullptr" ) );
 	}
 	// by the id, so that Auto and the version it names share a context
 	Check( fsr.Pick( fsrVersion_t::AUTO ) == newest, "Auto picks Newest()" );
@@ -5178,14 +5205,16 @@ void FsrQueries( idTestGpu & gpu ) {
 				const auto theirs = fsr.QueryRenderSize( 0, static_cast<uint32>( output[0] ), static_cast<uint32>( output[1] ), quality );
 				if ( !theirs || static_cast<int>( ( *theirs )[0] ) != ours[0] || static_cast<int>( ( *theirs )[1] ) != ours[1] ) {
 					first = first.IsEmpty() ? idStr( va( "preset %d at %d x %d: ours %d x %d, FFX's %d x %d", q, output[0], output[1], ours[0], ours[1],
-						theirs ? static_cast<int>( ( *theirs )[0] ) : -1, theirs ? static_cast<int>( ( *theirs )[1] ) : -1 ) ) : first;
+												  theirs ? static_cast<int>( ( *theirs )[0] ) : -1, theirs ? static_cast<int>( ( *theirs )[1] ) : -1 ) )
+											: first;
 					sizes++;
 				}
 				const uint32 phases = R_FsrJitterPhases( ours[0], output[0] );
 				const std::optional<uint32> theirPhases = fsr.QueryJitterPhases( 0, static_cast<uint32>( ours[0] ), static_cast<uint32>( output[0] ) );
 				if ( theirPhases != phases ) {
 					first = first.IsEmpty() ? idStr( va( "%d wide to %d: %u phases, FFX's %d", ours[0], output[0], phases,
-						theirPhases ? static_cast<int>( *theirPhases ) : -1 ) ) : first;
+												  theirPhases ? static_cast<int>( *theirPhases ) : -1 ) )
+											: first;
 					phaseCounts++;
 				}
 				for ( uint32 index = 0; index < phases; index++ ) {
@@ -5193,14 +5222,14 @@ void FsrQueries( idTestGpu & gpu ) {
 					const std::optional<std::array<float, 2>> their = fsr.QueryJitter( 0, index, phases );
 					if ( !their || idMath::Fabs( jitter[0] - ( *their )[0] ) > 1e-6f || idMath::Fabs( jitter[1] + ( *their )[1] ) > 1e-6f ) {
 						first = first.IsEmpty() ? idStr( va( "phase %u of %u: ours %g %g, FFX's %g %g", index, phases, jitter[0], jitter[1],
-							their ? ( *their )[0] : 0.0f, their ? ( *their )[1] : 0.0f ) ) : first;
+													  their ? ( *their )[0] : 0.0f, their ? ( *their )[1] : 0.0f ) )
+												: first;
 						offsets++;
 					}
 				}
 			}
 		}
-		Check( sizes == 0 && phaseCounts == 0 && offsets == 0, va( "%s: %d render sizes, %d phase counts and %d offsets are not FFX's (%s)",
-			fsr.Running( 0 ).c_str(), sizes, phaseCounts, offsets, first.c_str() ) );
+		Check( sizes == 0 && phaseCounts == 0 && offsets == 0, va( "%s: %d render sizes, %d phase counts and %d offsets are not FFX's (%s)", fsr.Running( 0 ).c_str(), sizes, phaseCounts, offsets, first.c_str() ) );
 		printf( "  %s: render sizes, phases and offsets of 5 presets at 4 sizes\n", fsr.Running( 0 ).c_str() );
 	}
 	Check( idD3D12Fsr::Messages() == messagesBefore, "FFX's checks say nothing" );
@@ -5329,9 +5358,9 @@ template<typename T, size_t N>
 }
 
 struct testAccelerationStructure_t {
-	idComPtr<ID3D12Resource>		data;		// always in RAYTRACING_ACCELERATION_STRUCTURE
-	idComPtr<ID3D12Resource>		scratch;
-	d3d12ResourceState_t			scratchState;
+	idComPtr<ID3D12Resource> data; // always in RAYTRACING_ACCELERATION_STRUCTURE
+	idComPtr<ID3D12Resource> scratch;
+	d3d12ResourceState_t scratchState;
 };
 
 // Records the build into the open list, then the UAV barrier the next build or query waits on.
@@ -5402,48 +5431,47 @@ constexpr const char * RAY_QUERY_COMPUTE =
 */
 class idTestRayScene {
 public:
-	static constexpr uint32			WIDTH = 16;
-	static constexpr uint32			HEIGHT = 8;
-	static constexpr uint32			BYTES = WIDTH * HEIGHT * 32;
-	static constexpr std::array<triIndex_t, 6>	INDEXES = { 0, 1, 2, 0, 2, 3 };
+	static constexpr uint32 WIDTH = 16;
+	static constexpr uint32 HEIGHT = 8;
+	static constexpr uint32 BYTES = WIDTH * HEIGHT * 32;
+	static constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
 
-	explicit						idTestRayScene( idTestGpu & gpu );
-									~idTestRayScene();
-									idTestRayScene( const idTestRayScene & ) = delete;
-	idTestRayScene &				operator=( const idTestRayScene & ) = delete;
-	[[nodiscard]] bool				Ready() const { return ready; }
+	explicit idTestRayScene( idTestGpu & gpu );
+	~idTestRayScene();
+	idTestRayScene( const idTestRayScene & ) = delete;
+	idTestRayScene & operator=( const idTestRayScene & ) = delete;
+	[[nodiscard]] bool Ready() const { return ready; }
 	// Point at this object's geometry.
-	[[nodiscard]] D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS	BottomInputs() const;
-	[[nodiscard]] static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS	TopInputs( D3D12_GPU_VIRTUAL_ADDRESS instances );
-	[[nodiscard]] static std::array<D3D12_RAYTRACING_INSTANCE_DESC, 2>	Instances( D3D12_GPU_VIRTUAL_ADDRESS bottom );
+	[[nodiscard]] D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS BottomInputs() const;
+	[[nodiscard]] static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS TopInputs( D3D12_GPU_VIRTUAL_ADDRESS instances );
+	[[nodiscard]] static std::array<D3D12_RAYTRACING_INSTANCE_DESC, 2> Instances( D3D12_GPU_VIRTUAL_ADDRESS bottom );
 	// The trace pass into the results, the TLAS's heap index from the pass's context.
-	void							AddTrace( std::function<uint32( idD3D12GraphContext & )> scene, std::initializer_list<d3d12GraphUse_t> reads );
-	void							CheckResults( const char * label );
-	[[nodiscard]] int				Hits();		// of the last trace; -1 when the results cannot be read
+	void AddTrace( std::function<uint32( idD3D12GraphContext & )> scene, std::initializer_list<d3d12GraphUse_t> reads );
+	void CheckResults( const char * label );
+	[[nodiscard]] int Hits(); // of the last trace; -1 when the results cannot be read
 
-	idTestGpu &						gpu;
-	idTestCopies					fixture;
-	idD3D12ComputeRootSignature		computeRoot;
-	idD3D12ResourcePool				pool;
-	idD3D12RenderGraph				graph;
-	d3d12ComputePipeline_t			pipeline;
-	idComPtr<ID3D12Resource>		vertexBuffer;
-	idComPtr<ID3D12Resource>		indexBuffer;
-	idComPtr<ID3D12Resource>		results;
-	d3d12ResourceState_t			resultsState;
-	d3d12Descriptor_t				resultsUav;
-	D3D12_RAYTRACING_GEOMETRY_DESC	geometry = {};
+	idTestGpu & gpu;
+	idTestCopies fixture;
+	idD3D12ComputeRootSignature computeRoot;
+	idD3D12ResourcePool pool;
+	idD3D12RenderGraph graph;
+	d3d12ComputePipeline_t pipeline;
+	idComPtr<ID3D12Resource> vertexBuffer;
+	idComPtr<ID3D12Resource> indexBuffer;
+	idComPtr<ID3D12Resource> results;
+	d3d12ResourceState_t resultsState;
+	d3d12Descriptor_t resultsUav;
+	D3D12_RAYTRACING_GEOMETRY_DESC geometry = {};
 
 private:
-	bool							ready = false;
+	bool ready = false;
 };
 
-idTestRayScene::idTestRayScene( idTestGpu & owner ) :
-	gpu( owner ),
-	fixture( owner ),
-	computeRoot( owner.device, owner.library ),
-	pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
-	graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ) {
+idTestRayScene::idTestRayScene( idTestGpu & owner ) : gpu( owner ),
+													  fixture( owner ),
+													  computeRoot( owner.device, owner.library ),
+													  pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
+													  graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ) {
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -5566,9 +5594,9 @@ void idTestRayScene::CheckResults( const char * label ) {
 		return;
 	}
 	struct hit_t {
-		uint32	instanceId, instanceIndex, primitive;
-		float	t, u, v;
-		uint32	frontFace, hit;
+		uint32 instanceId, instanceIndex, primitive;
+		float t, u, v;
+		uint32 frontFace, hit;
 	};
 	static_assert( sizeof( hit_t ) == 32 );
 	int wrong = 0;
@@ -5672,7 +5700,8 @@ void RenderGraphAs( idTestGpu & gpu ) {
 	const d3d12PoolDesc_t topDesc = { .kind = d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE, .width = aligned( topInfo.ResultDataMaxSizeInBytes ) };
 	// one scratch description for both builds, so the second takes the first's resource
 	const d3d12PoolDesc_t scratchDesc = { .kind = d3d12PoolDesc_t::kind_t::BUFFER,
-		.width = aligned( Max( Max( bottomInfo.ScratchDataSizeInBytes, topInfo.ScratchDataSizeInBytes ), 256ull ) ), .unorderedAccess = true };
+		.width = aligned( Max( Max( bottomInfo.ScratchDataSizeInBytes, topInfo.ScratchDataSizeInBytes ), 256ull ) ),
+		.unorderedAccess = true };
 	bool unusedRecorded = false;
 
 	const auto build = [&]() {
@@ -5713,12 +5742,10 @@ void RenderGraphAs( idTestGpu & gpu ) {
 		build();
 		scene.graph.Execute();
 		const idD3D12RenderGraph::stats_t & stats = scene.graph.LastStats();
-		Check( stats.passes == 3 && stats.culled == 1 && stats.transients == 3, va( "frame %d: %d passes, %d culled, %d transients: not 3, 1, 3",
-			frame, stats.passes, stats.culled, stats.transients ) );
+		Check( stats.passes == 3 && stats.culled == 1 && stats.transients == 3, va( "frame %d: %d passes, %d culled, %d transients: not 3, 1, 3", frame, stats.passes, stats.culled, stats.transients ) );
 		Check( !unusedRecorded, va( "frame %d: the culled build was recorded", frame ) );
 		scene.CheckResults( va( "frame %d", frame ) );
-		Check( scene.pool.Num() == 2 && scene.pool.CreatedThisFrame() == ( ( frame == 1 ) ? 2 : 0 ), va( "frame %d: %d pooled, %d created: not 2 and %d",
-			frame, scene.pool.Num(), scene.pool.CreatedThisFrame(), ( frame == 1 ) ? 2 : 0 ) );
+		Check( scene.pool.Num() == 2 && scene.pool.CreatedThisFrame() == ( ( frame == 1 ) ? 2 : 0 ), va( "frame %d: %d pooled, %d created: not 2 and %d", frame, scene.pool.Num(), scene.pool.CreatedThisFrame(), ( frame == 1 ) ? 2 : 0 ) );
 		scene.pool.EndFrame();
 	}
 	CheckNoLayerErrors( gpu );
@@ -5832,7 +5859,7 @@ void HdrScene( idTestGpu & gpu ) {
 	const programHandle_t texture = fixture.Program( "texture" );
 	const d3d12Program_t * colorProgram = fixture.shaders.FindProgram( color );
 	if ( !Check( colorProgram != nullptr && fixture.shaders.FindProgram( texture ) != nullptr, "color and texture" )
-			|| !Check( colorProgram->colorConstants && colorProgram->info.samplerMask == 0, "color reads the colour constants of b3, no slot" ) ) {
+		|| !Check( colorProgram->colorConstants && colorProgram->info.samplerMask == 0, "color reads the colour constants of b3, no slot" ) ) {
 		return;
 	}
 	std::array<idDrawVert, 4 * STRIPES> verts;
@@ -5977,10 +6004,10 @@ void HdrScene( idTestGpu & gpu ) {
 
 // The G-buffer of a test scene, level 0 of each target as 32-bit texels; ends the pass and opens a new list.
 struct gbufferTexels_t {
-	std::vector<uint32>			normal;		// two SNORM16
-	std::vector<uint32>			material;	// RGBA8, rgb sRGB
-	std::vector<uint32>			motion;		// two halfs
-	std::vector<uint32>			albedo;		// RGBA8, rgb sRGB; a what was drawn
+	std::vector<uint32> normal;	  // two SNORM16
+	std::vector<uint32> material; // RGBA8, rgb sRGB
+	std::vector<uint32> motion;	  // two halfs
+	std::vector<uint32> albedo;	  // RGBA8, rgb sRGB; a what was drawn
 };
 
 [[nodiscard]] gbufferTexels_t ReadGBuffer( idTestGpu & gpu, idTestRecorder & fixture ) {
@@ -6031,9 +6058,9 @@ struct gbufferTexels_t {
 
 // Quads over stripes of a quarter of the scene each, at z = 0, with a normal, a tangent and a joint (0, weight 1).
 struct gbufferQuads_t {
-	static constexpr int		STRIPES = 4;
-	std::array<idDrawVert, 4 * STRIPES>	verts;
-	std::array<triIndex_t, 6 * STRIPES>	indexes;
+	static constexpr int STRIPES = 4;
+	std::array<idDrawVert, 4 * STRIPES> verts;
+	std::array<triIndex_t, 6 * STRIPES> indexes;
 
 	gbufferQuads_t() {
 		for ( int stripe = 0; stripe < STRIPES; stripe++ ) {
@@ -6073,9 +6100,9 @@ void GBuffer( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
 	constexpr float GLOSS = 1.2f;
-	constexpr byte BUMP[4] = { 0, 128, 0, 204 };		// wy: x 0.3 and y about 0 in tangent space
+	constexpr byte BUMP[4] = { 0, 128, 0, 204 }; // wy: x 0.3 and y about 0 in tangent space
 	constexpr byte SPECULAR[4] = { 128, 128, 128, 255 };
-	constexpr byte DIFFUSE[4] = { 160, 112, 0, 200 };	// Co, Cg, the scale, Y: a light red
+	constexpr byte DIFFUSE[4] = { 160, 112, 0, 200 }; // Co, Cg, the scale, Y: a light red
 	const idVec4 specularModifier( 1.0f, 0.5f, 0.25f, 1.0f );
 	const idVec4 diffuseModifier( 0.5f, 1.0f, 0.25f, 1.0f );
 	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
@@ -6086,7 +6113,7 @@ void GBuffer( idTestGpu & gpu ) {
 	const programHandle_t gbuffer = fixture.Program( "gbuffer" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( gbuffer );
 	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth and gbuffer" )
-			|| !Check( linked->info.samplerMask == 7 && !linked->info.usesJoints, "gbuffer samples slots 0, 1 and 2, no joints" ) ) {
+		|| !Check( linked->info.samplerMask == 7 && !linked->info.usesJoints, "gbuffer samples slots 0, 1 and 2, no joints" ) ) {
 		return;
 	}
 	const auto texture = [&]( const byte texel[4], const char * name ) {
@@ -6106,7 +6133,7 @@ void GBuffer( idTestGpu & gpu ) {
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
 		quads.indexes.data() );
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE,
-			"the HDR scene and the quads" ) ) {
+			 "the HDR scene and the quads" ) ) {
 		return;
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
@@ -6115,7 +6142,7 @@ void GBuffer( idTestGpu & gpu ) {
 		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
 		parms[RENDERPARM_PREVMVPMATRIX_X + row][row] = 1.0f;
 	}
-	parms[RENDERPARM_MODELMATRIX_X].Set( 0.0f, -1.0f, 0.0f, 0.0f );	// 90 degrees about z
+	parms[RENDERPARM_MODELMATRIX_X].Set( 0.0f, -1.0f, 0.0f, 0.0f ); // 90 degrees about z
 	parms[RENDERPARM_MODELMATRIX_Y].Set( 1.0f, 0.0f, 0.0f, 0.0f );
 	parms[RENDERPARM_MODELMATRIX_Z].Set( 0.0f, 0.0f, 1.0f, 0.0f );
 	parms[RENDERPARM_BUMPMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
@@ -6173,8 +6200,7 @@ void GBuffer( idTestGpu & gpu ) {
 	draw( 2, gbuffer, EQUAL );
 	fixture.recorder.SetGBuffer( false );
 	const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
-	Check( stats.draws == 5 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped,
-		stats.unboundSlots ) );
+	Check( stats.draws == 5 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
 
 	// the expected values, as the program computes them
 	const idVec4 vNormal = VertexDirection( quads.verts[0].normal );
@@ -6208,7 +6234,8 @@ void GBuffer( idTestGpu & gpu ) {
 
 	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
 	if ( !Check( texels.normal.size() == static_cast<size_t>( SIZE ) * SIZE && texels.material.size() == texels.normal.size()
-			&& texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size(), "the G-buffer is read" ) ) {
+				 && texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size(),
+			 "the G-buffer is read" ) ) {
 		return;
 	}
 	const auto byteNear = []( uint32 texel, const std::array<int, 4> & expected ) {
@@ -6220,11 +6247,11 @@ void GBuffer( idTestGpu & gpu ) {
 		return true;
 	};
 	struct stripe_t {
-		const char *			what;
-		bool					surface;
-		std::array<int, 4>		material;
-		idVec2					motion;
-		std::array<int, 4>		albedo;
+		const char * what;
+		bool surface;
+		std::array<int, 4> material;
+		idVec2 motion;
+		std::array<int, 4> albedo;
 	};
 	const std::array<stripe_t, gbufferQuads_t::STRIPES> expected = { {
 		{ "a still reflecting surface", true, material, idVec2( 0.0f, 0.0f ), albedo },
@@ -6250,14 +6277,10 @@ void GBuffer( idTestGpu & gpu ) {
 			}
 		}
 		const size_t first = static_cast<size_t>( stripe ) * STRIPE;
-		Check( wrongNormal == 0, va( "stripe %d, %s: %d normals wrong (%s, not %s)", stripe, want.what, wrongNormal,
-			Snorm16Pair( texels.normal[first] ).ToString( 4 ), want.surface ? normal.ToString( 4 ) : "zero" ) );
-		Check( wrongMaterial == 0, va( "stripe %d, %s: %d F0 and roughness wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongMaterial,
-			texels.material[first], want.material[3], want.material[2], want.material[1], want.material[0] ) );
-		Check( wrongMotion == 0, va( "stripe %d, %s: %d motions wrong (%s, not %s)", stripe, want.what, wrongMotion,
-			HalfPair( texels.motion[first] ).ToString( 3 ), want.motion.ToString( 3 ) ) );
-		Check( wrongAlbedo == 0, va( "stripe %d, %s: %d albedos wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongAlbedo,
-			texels.albedo[first], want.albedo[3], want.albedo[2], want.albedo[1], want.albedo[0] ) );
+		Check( wrongNormal == 0, va( "stripe %d, %s: %d normals wrong (%s, not %s)", stripe, want.what, wrongNormal, Snorm16Pair( texels.normal[first] ).ToString( 4 ), want.surface ? normal.ToString( 4 ) : "zero" ) );
+		Check( wrongMaterial == 0, va( "stripe %d, %s: %d F0 and roughness wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongMaterial, texels.material[first], want.material[3], want.material[2], want.material[1], want.material[0] ) );
+		Check( wrongMotion == 0, va( "stripe %d, %s: %d motions wrong (%s, not %s)", stripe, want.what, wrongMotion, HalfPair( texels.motion[first] ).ToString( 3 ), want.motion.ToString( 3 ) ) );
+		Check( wrongAlbedo == 0, va( "stripe %d, %s: %d albedos wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongAlbedo, texels.albedo[first], want.albedo[3], want.albedo[2], want.albedo[1], want.albedo[0] ) );
 	}
 	fixture.recorder.SetHdr( false, 1.0f );
 	fixture.recorder.EndPass();
@@ -6292,7 +6315,7 @@ void MotionVectors( idTestGpu & gpu ) {
 	const programHandle_t gbuffer = fixture.Program( "gbuffer_skinned" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( gbuffer );
 	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth_skinned and gbuffer_skinned" )
-			|| !Check( linked->info.usesJoints, "gbuffer_skinned reads joints" ) ) {
+		|| !Check( linked->info.usesJoints, "gbuffer_skinned reads joints" ) ) {
 		return;
 	}
 	gbufferQuads_t quads;
@@ -6388,10 +6411,8 @@ void MotionVectors( idTestGpu & gpu ) {
 					}
 				}
 				const size_t first = static_cast<size_t>( stripe ) * STRIPE;
-				Check( uncovered == 0, va( "jitter %g %g, stripe %d: %d texels failed depth-equal against depth_skinned", jitter[0], jitter[1], stripe,
-					uncovered ) );
-				Check( wrong == 0, va( "jitter %g %g, stripe %d: %d motions wrong (%s, not %s)", jitter[0], jitter[1], stripe, wrong,
-					HalfPair( texels.motion[first] ).ToString( 3 ), expected[stripe].ToString( 3 ) ) );
+				Check( uncovered == 0, va( "jitter %g %g, stripe %d: %d texels failed depth-equal against depth_skinned", jitter[0], jitter[1], stripe, uncovered ) );
+				Check( wrong == 0, va( "jitter %g %g, stripe %d: %d motions wrong (%s, not %s)", jitter[0], jitter[1], stripe, wrong, HalfPair( texels.motion[first] ).ToString( 3 ), expected[stripe].ToString( 3 ) ) );
 			}
 		}
 		fixture.recorder.SetHdr( false, 1.0f );
@@ -6445,8 +6466,8 @@ void Test_GpuSceneSides() {
 	constexpr uint32 OPAQUE_BIT = gpuSceneGeometry_t::GEO_OPAQUE;
 	constexpr uint32 LOCAL = gpuSceneGeometry_t::GEO_NO_SELF_SHADOW;
 	struct surface_t {
-		uint32	flags;
-		uint32	numVerts;
+		uint32 flags;
+		uint32 numVerts;
 	};
 	const std::array<surface_t, 8> surfaces = { { { SKINNED, 10 }, { SKINNED | TWO_SIDED, 7 }, { SKINNED | LOCAL, 3 }, { SKINNED, 5 },
 		{ TWO_SIDED | OPAQUE_BIT, 100 }, { OPAQUE_BIT, 40 }, { SKINNED | TWO_SIDED | LOCAL, 9 }, { SKINNED | LOCAL, 6 } } };
@@ -6488,7 +6509,7 @@ void Test_GpuSceneSides() {
 	Check( distinct, "a key per group, none 0" );
 	std::array<gpuSceneWrite_t, 2> other = { writes[5], writes[6] };
 	other[0].record.colors[0].Set( 1.0f, 2.0f, 3.0f, 4.0f );
-	other[0].record.flags ^= TWO_SIDED | LOCAL;		// how an instance culls and whose rays meet it is not the BLAS's
+	other[0].record.flags ^= TWO_SIDED | LOCAL; // how an instance culls and whose rays meet it is not the BLAS's
 	Check( GpuScene_BlasKey( std::span<const gpuSceneWrite_t>( other ).first( 1 ) ) == GpuScene_BlasKey( all.subspan( 5, 1 ) ), "the key is of the geometry alone" );
 	other[0].record.flags ^= OPAQUE_BIT;
 	Check( GpuScene_BlasKey( std::span<const gpuSceneWrite_t>( other ).first( 1 ) ) != GpuScene_BlasKey( all.subspan( 5, 1 ) ), "and of what the BLAS holds opaque" );
@@ -6498,7 +6519,8 @@ void Test_GpuSceneSides() {
 	// nothing two-sided or local: one instance, the order as it was
 	const gpuSceneGroups_t plain = GpuScene_OrderByGroup( std::span( writes ).first( 3 ) );
 	Check( plain.count[0] == 3 && plain.count[1] == 0 && plain.count[2] == 0 && plain.count[3] == 0 && plain.skinnedVerts[0] == 15
-		&& writes[0].record.vertexOffset == 0 && writes[1].record.vertexOffset == 3000 && writes[2].record.vertexOffset == 5000, "a slot of one group" );
+			&& writes[0].record.vertexOffset == 0 && writes[1].record.vertexOffset == 3000 && writes[2].record.vertexOffset == 5000,
+		"a slot of one group" );
 
 	// what only casts (a hull) comes after what is drawn, in groups of its own by side and MF_NOSELFSHADOW
 	constexpr uint32 HULL = gpuSceneGeometry_t::GEO_SHADOW_ONLY;
@@ -6512,11 +6534,10 @@ void Test_GpuSceneSides() {
 		casting[i].record.flags = castingFlags[i];
 	}
 	const gpuSceneGroups_t hulls = GpuScene_OrderByGroup( casting );
-	Check( hulls.count[0] == 1 && hulls.count[2] == 1 && hulls.count[4] == 1 && hulls.count[5] == 1 && hulls.count[1] + hulls.count[3] + hulls.count[6]
-		+ hulls.count[7] == 0, va( "a drawn one-sided, a drawn two-sided, a hull and a local hull: %d, %d, %d, %d", hulls.count[0], hulls.count[2],
-			hulls.count[4], hulls.count[5] ) );
+	Check( hulls.count[0] == 1 && hulls.count[2] == 1 && hulls.count[4] == 1 && hulls.count[5] == 1 && hulls.count[1] + hulls.count[3] + hulls.count[6] + hulls.count[7] == 0, va( "a drawn one-sided, a drawn two-sided, a hull and a local hull: %d, %d, %d, %d", hulls.count[0], hulls.count[2], hulls.count[4], hulls.count[5] ) );
 	Check( casting[0].record.vertexOffset == 1000 && casting[1].record.vertexOffset == 3000 && casting[2].record.vertexOffset == 2000
-		&& casting[3].record.vertexOffset == 0, "the hulls last, the local one after the other" );
+			&& casting[3].record.vertexOffset == 0,
+		"the hulls last, the local one after the other" );
 	std::array<gpuSceneWrite_t, 1> drawn = { casting[2] };
 	drawn[0].record.flags ^= HULL;
 	Check( GpuScene_BlasKey( drawn ) == GpuScene_BlasKey( std::span<const gpuSceneWrite_t>( casting ).subspan( 2, 1 ) ), "a hull's BLAS is its geometry's" );
@@ -6532,9 +6553,11 @@ void Test_GpuSceneSides() {
 	Check( GpuScene_InstanceMask( 0, false, true ) == VISIBLE && GpuScene_InstanceMask( 3, false, true ) == VISIBLE, "a noShadow entity no shadow ray" );
 	// what only casts meets shadow rays alone, and so does all of an entity the view does not draw (the player's body)
 	Check( GpuScene_InstanceMask( 4, true, true ) == ( SHADOW | GLOBAL ) && GpuScene_InstanceMask( 6, true, true ) == ( SHADOW | GLOBAL )
-		&& GpuScene_InstanceMask( 5, true, true ) == SHADOW && GpuScene_InstanceMask( 7, true, true ) == SHADOW, "a hull no ray but a shadow ray" );
+			&& GpuScene_InstanceMask( 5, true, true ) == SHADOW && GpuScene_InstanceMask( 7, true, true ) == SHADOW,
+		"a hull no ray but a shadow ray" );
 	Check( GpuScene_InstanceMask( 0, true, false ) == ( SHADOW | GLOBAL ) && GpuScene_InstanceMask( 1, true, false ) == SHADOW
-		&& GpuScene_InstanceMask( 4, true, false ) == ( SHADOW | GLOBAL ), "an entity the view does not draw casts" );
+			&& GpuScene_InstanceMask( 4, true, false ) == ( SHADOW | GLOBAL ),
+		"an entity the view does not draw casts" );
 	Check( GpuScene_InstanceMask( 4, false, true ) == 0 && GpuScene_InstanceMask( 0, false, false ) == 0 && GpuScene_InstanceMask( 7, false, false ) == 0,
 		"what neither is seen nor casts is no instance" );
 }
@@ -6580,7 +6603,7 @@ void Test_GpuSceneShadowLatch() {
 
 	// the frame's main view as the front end marks it (R13): not a second view of a world, none after a GUI view that drew
 	rtMainViewForecast_t forecast;
-	const int worldA = 0, worldB = 0;	// two worlds, by address
+	const int worldA = 0, worldB = 0; // two worlds, by address
 	Check( forecast.MayBeMain( 0, &worldA ), "the first view of a frame may be the main one" );
 	forecast.AddView( 0, false, true, &worldA );
 	Check( !forecast.MayBeMain( 0, &worldA ), "not a second view of its world: the wipe's second Draw" );
@@ -6650,7 +6673,7 @@ void Test_GpuSceneSettle() {
 	Check( settle.After( 30 + gpuSceneSettle_t::LIMIT + 1, false, 1 ) == state_t::GIVES_UP, "the first past them gives up" );
 	Check( settle.After( 30 + gpuSceneSettle_t::LIMIT + 2, false, 1 ) == state_t::TRACES, "once" );
 	Check( settle.After( 0xFFFFFFF0u, true, 1 ) == state_t::WAITS && settle.After( 4, false, 1 ) == state_t::WAITS, "a new full update, across the wrap" );
-	Check( settle.After( gpuSceneSettle_t::LIMIT - 16, false, 1 ) == state_t::GIVES_UP, "gives up again" );	// 0xFFFFFFF0 + LIMIT
+	Check( settle.After( gpuSceneSettle_t::LIMIT - 16, false, 1 ) == state_t::GIVES_UP, "gives up again" ); // 0xFFFFFFF0 + LIMIT
 }
 
 // The joint block of the G-buffer's motion: the previous joints right after the drawn ones, so that the most joints
@@ -6674,8 +6697,10 @@ void Test_JointMotionLayout() {
 		for ( int joints = 1; joints <= maxJoints; joints++ ) {
 			const jointMotionLayout_t layout = R_JointMotionLayout( joints, alignment );
 			wrong += ( layout.jointBytes == joints * static_cast<int>( sizeof( idJointMat ) ) && layout.bytes >= layout.jointBytes * 2
-				&& layout.bytes % alignment == 0 && layout.bytes - layout.jointBytes * 2 < alignment
-				&& layout.motionRow * static_cast<int>( sizeof( idVec4 ) ) == layout.jointBytes ) ? 0 : 1;
+						 && layout.bytes % alignment == 0 && layout.bytes - layout.jointBytes * 2 < alignment
+						 && layout.motionRow * static_cast<int>( sizeof( idVec4 ) ) == layout.jointBytes )
+				? 0
+				: 1;
 			beyond += ( layout.motionRow + joints * 3 <= gbufferRows ) ? 0 : 1;
 		}
 	}
@@ -6684,9 +6709,9 @@ void Test_JointMotionLayout() {
 }
 
 struct gpuSceneTestFrame_t {
-	std::vector<gpuSceneWrite_t>	writes;
-	std::vector<gpuSceneInstance_t>	instances;
-	gpuSceneFrame_t					frame = {};
+	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneInstance_t> instances;
+	gpuSceneFrame_t frame = {};
 
 	// One gather a frame: its writes follow the update before.
 	gpuSceneTestFrame_t( uint32 sceneId, uint32 sequence, bool full, int capacity ) {
@@ -6749,8 +6774,7 @@ void GpuScene( idTestGpu & gpu ) {
 		const bool ok = record.vertexOffset == static_cast<uint32>( index * 32 ) && record.numIndexes == sequence
 			&& record.colors[0].x == static_cast<float>( index ) && record.textures[DIFFUSE] == diffuseView && record.textures[BUMP] == bumpView
 			&& memcmp( &record, &scene.Geometries()[static_cast<size_t>( index )], sizeof( record ) ) == 0;
-		return Check( ok, va( "record %d: offset %u, sequence %u, views %u %u (want %u %u)", index, record.vertexOffset, record.numIndexes,
-			record.textures[DIFFUSE], record.textures[BUMP], diffuseView, bumpView ) );
+		return Check( ok, va( "record %d: offset %u, sequence %u, views %u %u (want %u %u)", index, record.vertexOffset, record.numIndexes, record.textures[DIFFUSE], record.textures[BUMP], diffuseView, bumpView ) );
 	};
 
 	gpuSceneTestFrame_t first( 7, 1, true, 4 );
@@ -6873,7 +6897,8 @@ constexpr const char * LIGHT_PAIR_PROGRAM =
 	source.text = LIGHT_PAIR_PROGRAM;
 	const auto vertex = D3D12_BuildHlslStage( fixture.hlslCompiler, shaderStageType_t::VERTEX, source.name.c_str(), source );
 	const auto fragment = D3D12_BuildHlslStage( fixture.hlslCompiler, shaderStageType_t::FRAGMENT, source.name.c_str(), source );
-	if ( !Check( vertex && fragment, va( "the program with two outputs builds: %s", !vertex ? vertex.error().c_str() : !fragment ? fragment.error().c_str() : "" ) ) ) {
+	if ( !Check( vertex && fragment, va( "the program with two outputs builds: %s", !vertex ? vertex.error().c_str() : !fragment ? fragment.error().c_str()
+																																 : "" ) ) ) {
 		return programHandle_t::NONE;
 	}
 	auto program = D3D12_LinkProgram( *vertex, &*fragment );
@@ -6928,7 +6953,7 @@ void LightTarget( idTestGpu & gpu ) {
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
 		quads.indexes.data() );
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE,
-			va( "the HDR scene and the quads" ) ) ) {
+			 va( "the HDR scene and the quads" ) ) ) {
 		return;
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
@@ -6966,7 +6991,7 @@ void LightTarget( idTestGpu & gpu ) {
 		return true;
 	};
 	struct pair_t {
-		std::vector<idVec4>		scene, lights;
+		std::vector<idVec4> scene, lights;
 	};
 	const auto read = [&]() {
 		fixture.recorder.EndPass();
@@ -7051,13 +7076,13 @@ void LightTarget( idTestGpu & gpu ) {
 // A frame over idTestRtScene's static buffers: the quad of idTestRayScene (vertices 0-3), a skinned quad (4-7), a
 // grid whose BLAS compaction makes smaller (from 8, its indexes after the quad's) and a quad whose st are xy / 4.
 struct rtTestFrame_t {
-	static constexpr uint32			GRID = 32;
-	static constexpr uint32			GRID_FIRST = 8;
-	static constexpr uint32			QUAD_FIRST = GRID_FIRST + ( GRID + 1 ) * ( GRID + 1 );
-	static constexpr uint32			QUAD_INDEX = 6 + GRID * GRID * 6;
-	std::vector<gpuSceneWrite_t>	writes;
-	std::vector<gpuSceneInstance_t>	instances;
-	gpuSceneFrame_t					frame = {};
+	static constexpr uint32 GRID = 32;
+	static constexpr uint32 GRID_FIRST = 8;
+	static constexpr uint32 QUAD_FIRST = GRID_FIRST + ( GRID + 1 ) * ( GRID + 1 );
+	static constexpr uint32 QUAD_INDEX = 6 + GRID * GRID * 6;
+	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneInstance_t> instances;
+	gpuSceneFrame_t frame = {};
 
 	rtTestFrame_t( uint32 sequence, bool full, int generation = 1 ) {
 		frame.sceneId = 3;
@@ -7075,7 +7100,7 @@ struct rtTestFrame_t {
 		write.record.indexOffset = firstIndex * static_cast<uint32>( sizeof( triIndex_t ) );
 		write.record.numIndexes = numIndexes;
 		write.record.numVerts = numVerts;
-		write.record.flags = flags | gpuSceneGeometry_t::GEO_CASTS_SHADOW;	// else the BLAS holds it not opaque
+		write.record.flags = flags | gpuSceneGeometry_t::GEO_CASTS_SHADOW; // else the BLAS holds it not opaque
 	}
 	// 10 and 11 the opaque quad (two entities of one model), 20 the quad not opaque, 30 the skinned quad, 40 the grid.
 	void WriteQuads() {
@@ -7119,35 +7144,34 @@ struct rtTestFrame_t {
 
 class idTestRtScene {
 public:
-	explicit						idTestRtScene( idTestGpu & gpu, uint64 unusedBuilds = idD3D12RayTracing::UNUSED_BUILDS,
-										uint64 scratchBudget = idD3D12RayTracing::SCRATCH_BUDGET );
-									~idTestRtScene();
-									idTestRtScene( const idTestRtScene & ) = delete;
-	idTestRtScene &					operator=( const idTestRtScene & ) = delete;
-	[[nodiscard]] bool				Ready() const { return ready; }
+	explicit idTestRtScene( idTestGpu & gpu, uint64 unusedBuilds = idD3D12RayTracing::UNUSED_BUILDS,
+		uint64 scratchBudget = idD3D12RayTracing::SCRATCH_BUDGET );
+	~idTestRtScene();
+	idTestRtScene( const idTestRtScene & ) = delete;
+	idTestRtScene & operator=( const idTestRtScene & ) = delete;
+	[[nodiscard]] bool Ready() const { return ready; }
 	// The update, then the build, as UpdateGpuScene runs them.
-	[[nodiscard]] bool				Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats );
-	void							Trace();	// idTestRayScene's rays against the last build's TLAS, executed
+	[[nodiscard]] bool Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats );
+	void Trace(); // idTestRayScene's rays against the last build's TLAS, executed
 
-	idTestGpu &						gpu;
-	idTestRayScene					rays;
-	idD3D12GpuScene					gpuScene;
-	idD3D12RayTracing				rt;
-	static constexpr uint32			GRID = rtTestFrame_t::GRID;
-	static constexpr uint32			GRID_FIRST = rtTestFrame_t::GRID_FIRST;
-	std::vector<idDrawVert>			vertices;
-	bufferHandle_t					vertexBuffer = bufferHandle_t::NONE;
-	bufferHandle_t					indexBuffer = bufferHandle_t::NONE;
+	idTestGpu & gpu;
+	idTestRayScene rays;
+	idD3D12GpuScene gpuScene;
+	idD3D12RayTracing rt;
+	static constexpr uint32 GRID = rtTestFrame_t::GRID;
+	static constexpr uint32 GRID_FIRST = rtTestFrame_t::GRID_FIRST;
+	std::vector<idDrawVert> vertices;
+	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
 
 private:
-	bool							ready = false;
+	bool ready = false;
 };
 
-idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) :
-	gpu( owner ),
-	rays( owner ),
-	gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
-	rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
+idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) : gpu( owner ),
+																							   rays( owner ),
+																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+																							   rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
 	if ( !rays.Ready() ) {
 		return;
 	}
@@ -7165,8 +7189,7 @@ idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scr
 			vertex.xyz = corners[i - QUAD_FIRST];
 			vertex.SetTexCoord( vertex.xyz.x * 0.25f, vertex.xyz.y * 0.25f );
 		} else {
-			vertex.xyz = ( i < GRID_FIRST ) ? corners[i % 4] : idVec3( static_cast<float>( ( i - GRID_FIRST ) % ( GRID + 1 ) ),
-				static_cast<float>( ( i - GRID_FIRST ) / ( GRID + 1 ) ), 0.0f );
+			vertex.xyz = ( i < GRID_FIRST ) ? corners[i % 4] : idVec3( static_cast<float>( ( i - GRID_FIRST ) % ( GRID + 1 ) ), static_cast<float>( ( i - GRID_FIRST ) / ( GRID + 1 ) ), 0.0f );
 			vertex.SetTexCoord( 0.25f * static_cast<float>( i & 7 ), 0.75f );
 		}
 		vertex.SetNormal( idVec3( 0.0f, 0.0f, 1.0f ) );
@@ -7336,7 +7359,7 @@ void RtBlasArena( idTestGpu & gpu ) {
 
 	// every range of the first buffer back: merged into one, it holds CHUNK again
 	for ( const idD3D12BlasArena::range_t & back : { *second, idD3D12BlasArena::range_t{ 0, 1536, 1024 }, idD3D12BlasArena::range_t{ 0, 0, 1024 },
-			idD3D12BlasArena::range_t{ 0, 2560, 4096 } } ) {
+			  idD3D12BlasArena::range_t{ 0, 2560, 4096 } } ) {
 		arena.Free( back );
 	}
 	gpu.WaitIdle();
@@ -7378,7 +7401,7 @@ void RtBlasCache( idTestGpu & gpu ) {
 	// WARP's compacted sizes are its built ones: nothing to copy there
 	const bool warp = gpu.device.Features().warp;
 	Check( apply( false, 1, true ) && stats.built == 0 && scene.rt.NumUncompacted() == 0
-		&& ( warp ? stats.blasBytes == builtBytes : ( stats.compacted >= 1 && stats.blasBytes < builtBytes ) ),
+			&& ( warp ? stats.blasBytes == builtBytes : ( stats.compacted >= 1 && stats.blasBytes < builtBytes ) ),
 		va( "compacted after the wait: %s; %llu bytes built", RtStats( stats ).c_str(), builtBytes ) );
 	Check( scene.rt.NumBlasBuffers() == ( warp ? 1 : 2 ), va( "the built and the compacted arena: %d buffers", scene.rt.NumBlasBuffers() ) );
 	scene.Trace();
@@ -7506,9 +7529,7 @@ void RtSkin( idTestGpu & gpu ) {
 			}
 			const bool same = got.xyz.Compare( want.xyz, 1e-5f ) && memcmp( got.st, want.st, sizeof( got.st ) ) == 0 && directions
 				&& got.tangent[3] == source.tangent[3] && memcmp( got.color, source.color, 4 ) == 0 && memcmp( got.color2, source.color2, 4 ) == 0;
-			Check( same, va( "%s, vertex %d: ( %g %g %g ), normal %d %d %d; the CPU's ( %g %g %g ), %d %d %d", label, i, got.xyz.x, got.xyz.y, got.xyz.z,
-				got.normal[0], got.normal[1], got.normal[2], want.xyz.x, want.xyz.y, want.xyz.z, VERTEX_FLOAT_TO_BYTE( normal[0] ),
-				VERTEX_FLOAT_TO_BYTE( normal[1] ), VERTEX_FLOAT_TO_BYTE( normal[2] ) ) );
+			Check( same, va( "%s, vertex %d: ( %g %g %g ), normal %d %d %d; the CPU's ( %g %g %g ), %d %d %d", label, i, got.xyz.x, got.xyz.y, got.xyz.z, got.normal[0], got.normal[1], got.normal[2], want.xyz.x, want.xyz.y, want.xyz.z, VERTEX_FLOAT_TO_BYTE( normal[0] ), VERTEX_FLOAT_TO_BYTE( normal[1] ), VERTEX_FLOAT_TO_BYTE( normal[2] ) ) );
 		}
 	};
 
@@ -7539,8 +7560,7 @@ void RtSkin( idTestGpu & gpu ) {
 				const bool hit = x >= 12;
 				float t;
 				memcpy( &t, &got[3], sizeof( t ) );
-				const bool right = ( got[7] != 0 ) == hit && ( !hit || ( got[0] == 30 && got[1] == 0 && got[2] == ( ( oy < lx ) ? 0u : 1u )
-					&& idMath::Fabs( t - 9.0f ) < 1e-4f ) );
+				const bool right = ( got[7] != 0 ) == hit && ( !hit || ( got[0] == 30 && got[1] == 0 && got[2] == ( ( oy < lx ) ? 0u : 1u ) && idMath::Fabs( t - 9.0f ) < 1e-4f ) );
 				wrong += right ? 0 : 1;
 				hits += ( got[7] != 0 ) ? 1 : 0;
 			}
@@ -7635,15 +7655,15 @@ void RtHit( idTestGpu & gpu ) {
 		return;
 	}
 	struct ray_t {
-		idVec3	origin;
-		idVec3	direction;
-		float	spread;
-		int		instance;	// -1: a miss
-		uint32	record;
-		float	t;
-		float	tMin = 0.0f;
-		bool	shadowed = false;		// RtOccluded for a surface that is not local
-		bool	shadowedLocal = false;	// and for a local one
+		idVec3 origin;
+		idVec3 direction;
+		float spread;
+		int instance; // -1: a miss
+		uint32 record;
+		float t;
+		float tMin = 0.0f;
+		bool shadowed = false;		// RtOccluded for a surface that is not local
+		bool shadowedLocal = false; // and for a local one
 	};
 	const idVec3 down( 0.0f, 0.0f, -1.0f );
 	const idVec3 up( 0.0f, 0.0f, 1.0f );
@@ -7652,16 +7672,16 @@ void RtHit( idTestGpu & gpu ) {
 		{ idVec3( 13.25f, 0.75f, 10.0f ), down, 0.001f, 1, 30, 9.0f },
 		{ idVec3( 51.25f, -5.0f, 0.75f ), idVec3( 0.0f, 1.0f, 0.0f ), 0.001f, 2, 11, 10.0f },
 		{ idVec3( 51.25f, 15.0f, 0.75f ), idVec3( 0.0f, -1.0f, 0.0f ), 0.001f, 2, 11, 10.0f },
-		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.001f, 3, 50, 10.0f },		// level 0: texel ( 2, 1 ), the specular's red
-		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.2f, 3, 50, 10.0f },			// a footprint of 2 texels: green
-		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.4f, 3, 50, 10.0f },			// 4 texels: blue
-		{ idVec3( 31.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },		// alpha 0
-		{ idVec3( 33.0f, 0.5f, 10.0f ), down, 0.001f, 4, 51, 10.0f },		// alpha 1
-		{ idVec3( 43.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },		// alpha 1 × 0.25
+		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.001f, 3, 50, 10.0f }, // level 0: texel ( 2, 1 ), the specular's red
+		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.2f, 3, 50, 10.0f },	  // a footprint of 2 texels: green
+		{ idVec3( 22.5f, 1.5f, 10.0f ), down, 0.4f, 3, 50, 10.0f },	  // 4 texels: blue
+		{ idVec3( 31.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },  // alpha 0
+		{ idVec3( 33.0f, 0.5f, 10.0f ), down, 0.001f, 4, 51, 10.0f }, // alpha 1
+		{ idVec3( 43.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },  // alpha 1 × 0.25
 		{ idVec3( -50.0f, -50.0f, 10.0f ), down, 0.001f, -1, 0, 0.0f },
 		// from a TMin on, as the primary rays start at the near plane: t counts from the origin all the same
 		{ idVec3( 1.25f, 0.75f, 10.0f ), down, 0.001f, 0, 10, 10.0f, 2.0f },
-		{ idVec3( 33.0f, 0.5f, 10.0f ), down, 0.001f, 4, 51, 10.0f, 2.0f },	// a committed non-opaque hit
+		{ idVec3( 33.0f, 0.5f, 10.0f ), down, 0.001f, 4, 51, 10.0f, 2.0f }, // a committed non-opaque hit
 		// the back faces of one-sided quads are missed, as the raster culls them
 		{ idVec3( 63.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },
 		{ idVec3( 63.0f, 0.5f, -10.0f ), up, 0.001f, 6, 53, 10.0f },
@@ -7722,7 +7742,7 @@ void RtHit( idTestGpu & gpu ) {
 	const textureHandle_t alpha = gpu.textures.Create( Opts( FMT_RGBA8, 2, 2, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test rt alpha" );
 	const uint32 linearSampler = gpu.samplers.Acquire( D3D12_PackSampler( { samplerFilter_t::LINEAR_MIP_LINEAR, samplerAddress_t::REPEAT, 1.0f, 0.0f } ) );
 	if ( !Check( pipeline && diffuse != textureHandle_t::NONE && specular != textureHandle_t::NONE && alpha != textureHandle_t::NONE,
-		"the pipeline and the textures" ) ) {
+			 "the pipeline and the textures" ) ) {
 		return;
 	}
 	std::array<byte, 4 * 4 * 4> texels;
@@ -7774,7 +7794,7 @@ void RtHit( idTestGpu & gpu ) {
 		write.record.colors[0] = idVec4( 0.5f, 1.0f, 0.25f, 1.0f );
 		write.record.colors[1] = idVec4( 2.0f, 3.0f, 4.0f, 5.0f );
 		write.record.colors[2] = idVec4( 6.0f, 7.0f, 8.0f, 9.0f );
-		write.record.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f );	// u = t + 1/4, v = s - 1/4
+		write.record.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f ); // u = t + 1/4, v = s - 1/4
 		write.record.matrices[DIFFUSE][1] = idVec4( 1.0f, 0.0f, 0.0f, -0.25f );
 		write.record.matrices[ALPHA][0] = idVec4( 10.0f, 11.0f, 12.0f, 13.0f );
 		write.record.alphaTest = idVec4( 0.125f, 0.75f, 14.0f, 15.0f );
@@ -7819,7 +7839,7 @@ void RtHit( idTestGpu & gpu ) {
 
 	gpuSceneStats_t stats;
 	if ( !Check( joints != bufferHandle_t::NONE && scene.Apply( frame, stats ) && stats.tlasInstances == static_cast<int>( INSTANCES ) && stats.waiting == 0,
-		va( "the build: %s", RtStats( stats ).c_str() ) ) ) {
+			 va( "the build: %s", RtStats( stats ).c_str() ) ) ) {
 		return;
 	}
 	scene.gpuScene.MakeTexturesReadable();
@@ -7854,8 +7874,7 @@ void RtHit( idTestGpu & gpu ) {
 		const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
 		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
 		const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
-		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV },
-			{ instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, instances, skinned]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, instances, skinned]( idD3D12GraphContext & context ) {
 			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
 				context.Srv( skinned ), fixed[3], DUMP_RECORD, 0, 0, 0 };
 			const d3d12UploadSpan_t span = context.Parms( parms );
@@ -7877,7 +7896,7 @@ void RtHit( idTestGpu & gpu ) {
 			uint32 shadow[4];
 			memcpy( shadow, &read[i * 128 + 112], sizeof( shadow ) );
 			Check( ( shadow[0] != 0 ) == ray.shadowed && ( shadow[1] != 0 ) == ray.shadowedLocal && shadow[2] == gpuSceneInstance_t::MASK_SHADOW
-				&& shadow[3] == gpuSceneInstance_t::MASK_SHADOW_GLOBAL,
+					&& shadow[3] == gpuSceneInstance_t::MASK_SHADOW_GLOBAL,
 				va( "ray %d: occluded %u, for a local surface %u (want %d, %d); the masks %u, %u", static_cast<int>( i ), shadow[0], shadow[1],
 					ray.shadowed ? 1 : 0, ray.shadowedLocal ? 1 : 0, shadow[2], shadow[3] ) );
 			if ( !Check( ( head[0] != 0 ) == hit, va( "ray %d: %s, not %s", static_cast<int>( i ), head[0] ? "a hit" : "a miss", hit ? "a hit" : "a miss" ) ) || !hit ) {
@@ -7898,9 +7917,7 @@ void RtHit( idTestGpu & gpu ) {
 				&& position.Compare( ray.origin + ray.direction * ray.t, 1e-4f ) && normal.Compare( wantNormal, 0.01f )
 				&& face.Compare( plane.Normal(), 1e-5f ) && idMath::Fabs( got[15] - 8.0f ) < 1e-4f
 				&& instanceIndex < scene.rt.Instances().size() && scene.rt.Instances()[instanceIndex].sceneInstance == static_cast<uint32>( ray.instance );
-			Check( right, va( "ray %d: record %u, t %g, front %u (want %d), at ( %g %g %g ), normal ( %g %g %g ), face ( %g %g %g ) (want %s), area %g",
-				static_cast<int>( i ), head[1], got[2], head[3], front ? 1 : 0, position.x, position.y, position.z, normal.x, normal.y, normal.z,
-				face.x, face.y, face.z, plane.Normal().ToString(), got[15] ) );
+			Check( right, va( "ray %d: record %u, t %g, front %u (want %d), at ( %g %g %g ), normal ( %g %g %g ), face ( %g %g %g ) (want %s), area %g", static_cast<int>( i ), head[1], got[2], head[3], front ? 1 : 0, position.x, position.y, position.z, normal.x, normal.y, normal.z, face.x, face.y, face.z, plane.Normal().ToString(), got[15] ) );
 		}
 		const auto rayFloats = [&]( int ray, int first ) {
 			idVec4 v;
@@ -8014,10 +8031,11 @@ void RtReflection( idTestGpu & gpu ) {
 	const textureHandle_t bump = texture( { 128, 128, 128, 128 }, "test reflection bump" );
 	const textureHandle_t white = texture( { 255, 255, 255, 255 }, "test reflection white" );
 	idD3D12RtPasses rtPasses( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.samplers, gpu.buffers, gpu.textures, gpu.barriers );
-	idD3D12RtHistory history( gpu.device, gpu.graveyard, gpu.srvPool );	// mirrors keep none
+	idD3D12RtHistory history( gpu.device, gpu.graveyard, gpu.srvPool ); // mirrors keep none
 	rtPasses.CreateDefaults();
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && diffuse != textureHandle_t::NONE
-			&& bump != textureHandle_t::NONE && white != textureHandle_t::NONE, "the geometry and the textures" ) ) {
+				 && bump != textureHandle_t::NONE && white != textureHandle_t::NONE,
+			 "the geometry and the textures" ) ) {
 		return;
 	}
 
@@ -8077,7 +8095,7 @@ void RtReflection( idTestGpu & gpu ) {
 		gpuSceneStats_t stats;
 		fixture.Bind();
 		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == 1
-			&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == 4 && stats.waiting == 0,
+				&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == 4 && stats.waiting == 0,
 			va( "update %u and its build: %s", sequence, RtStats( stats ).c_str() ) );
 	};
 	if ( !apply( 1, false, false ) ) {
@@ -8133,7 +8151,7 @@ void RtReflection( idTestGpu & gpu ) {
 		const idVec3 from = position + idVec3( 0.0f, 0.0f, 0.02f + 0.001f * eyeDistance );
 		const idVec3 hit = from + direction * ( ( 10.0f - from.z ) / direction.z );
 		if ( hit.y <= -15.0f ) {
-			return idVec3( 1.0f, R_SRGBToLinear( 0.25f ), 0.0f );	// the panel
+			return idVec3( 1.0f, R_SRGBToLinear( 0.25f ), 0.0f ); // the panel
 		}
 		if ( shadowed ) {
 			return vec3_zero;
@@ -8147,10 +8165,10 @@ void RtReflection( idTestGpu & gpu ) {
 		return idVec3( lit, lit, lit );
 	};
 	struct region_t {
-		const char *	name;
-		int				column0, column1, row0, row1;	// inclusive
-		bool			reflects;
-		bool			shadowed;					// by S, while shadows are on
+		const char * name;
+		int column0, column1, row0, row1; // inclusive
+		bool reflects;
+		bool shadowed; // by S, while shadows are on
 	};
 	// floor x = column - 31.5, y = row - 31.5; one unit clear of every edge the rays could reach
 	const std::array<region_t, 7> regions = { {
@@ -8198,7 +8216,7 @@ void RtReflection( idTestGpu & gpu ) {
 				for ( int column = region.column0; column <= region.column1; column++ ) {
 					const idVec3 added = region.reflects ? reflected( column, row, shadows && casts && region.shadowed ) * PRE_EXPOSURE : vec3_zero;
 					const idVec4 want = alone ? idVec4( added.x, added.y, added.z, base.w )
-						: idVec4( base.x + added.x, base.y + added.y, base.z + added.z, base.w );
+											  : idVec4( base.x + added.x, base.y + added.y, base.z + added.z, base.w );
 					const idVec4 & got = texels[static_cast<size_t>( row ) * SIZE + column];
 					for ( int c = 0; c < 4; c++ ) {
 						const float error = idMath::Fabs( got[c] - want[c] ) / Max( 0.25f, idMath::Fabs( want[c] ) );
@@ -8258,9 +8276,9 @@ void RtIndirect( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestCopies::SIZE;
 	constexpr float PRE_EXPOSURE = 2.0f;
 	constexpr float WALL_X = 20.0f;
-	constexpr float WALL_Y = 30.0f;				// half its length
+	constexpr float WALL_Y = 30.0f; // half its length
 	constexpr float WALL_Z = 24.0f;
-	constexpr float SCALE_Y = WALL_Y * 0.5f;	// of the quad's 4 units
+	constexpr float SCALE_Y = WALL_Y * 0.5f; // of the quad's 4 units
 	constexpr float SCALE_Z = WALL_Z * 0.25f;
 	// columns [first, end) of the G-buffer
 	constexpr int UNDRAWN[2] = { 8, 12 };
@@ -8318,15 +8336,15 @@ void RtIndirect( idTestGpu & gpu ) {
 	idD3D12SceneTarget & target = fixture.scene;
 	target.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && diffuse != textureHandle_t::NONE
-			&& bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
-			va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
+				 && bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
+			 va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
 		release();
 		return;
 	}
 
 	struct lamp_t {
-		idVec3	origin;
-		idVec3	color;		// gamma, as a light's stage holds it
+		idVec3 origin;
+		idVec3 color; // gamma, as a light's stage holds it
 	};
 	constexpr int DIFFUSE = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
 	constexpr int BUMP = static_cast<int>( gpuSceneTexture_t::BUMP );
@@ -8339,7 +8357,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model: where the world has its corner and its three axes
 		const auto quad = [&]( int record, uint32 flags, const idVec3 & origin, const idVec3 & x, const idVec3 & y, const idVec3 & z,
-				uint64 blasKey ) -> gpuSceneWrite_t & {
+							  uint64 blasKey ) -> gpuSceneWrite_t & {
 			frame.Write( record, 0, 6, flags );
 			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( flags ), true, true ),
 				blasKey, origin );
@@ -8371,11 +8389,14 @@ void RtIndirect( idTestGpu & gpu ) {
 		} else {
 			// the drawn side, -z of the model, toward the floor's middle
 			surface( quad( 0, CASTER, idVec3( WALL_X, -WALL_Y, 0.0f ), idVec3( 0.0f, SCALE_Y, 0.0f ), idVec3( 0.0f, 0.0f, SCALE_Z ),
-				idVec3( 1.0f, 0.0f, 0.0f ), 0x700 ), wallColor );
+						 idVec3( 1.0f, 0.0f, 0.0f ), 0x700 ),
+				wallColor );
 			surface( quad( 1, CASTER, idVec3( -WALL_X, WALL_Y, 0.0f ), idVec3( 0.0f, -SCALE_Y, 0.0f ), idVec3( 0.0f, 0.0f, SCALE_Z ),
-				idVec3( -1.0f, 0.0f, 0.0f ), 0x700 ), idVec3( 1.0f, 1.0f, 1.0f ) );
+						 idVec3( -1.0f, 0.0f, 0.0f ), 0x700 ),
+				idVec3( 1.0f, 1.0f, 1.0f ) );
 			surface( quad( 2, CASTER | gpuSceneGeometry_t::GEO_TWO_SIDED, idVec3( -10.0f, -40.0f, -2.0f ), idVec3( 0.0f, 20.0f, 0.0f ),
-				idVec3( 0.0f, 0.0f, 11.0f ), idVec3( 1.0f, 0.0f, 0.0f ), 0x720 ), vec3_zero );
+						 idVec3( 0.0f, 0.0f, 11.0f ), idVec3( 1.0f, 0.0f, 0.0f ), 0x720 ),
+				vec3_zero );
 		}
 		for ( size_t i = 0; i < lamps.size(); i++ ) {
 			// a point light of radius 80: its projection and falloff map its bounds onto [0, 1]
@@ -8391,7 +8412,7 @@ void RtIndirect( idTestGpu & gpu ) {
 			light.light.color.Set( lamps[i].color.x, lamps[i].color.y, lamps[i].color.z, 1.0f );
 			light.light.boundsMin.Set( origin.x - RADIUS, origin.y - RADIUS, origin.z - RADIUS, 0.0f );
 			light.light.boundsMax.Set( origin.x + RADIUS, origin.y + RADIUS, origin.z + RADIUS, 0.0f );
-			light.light.flags = 0;		// no shadow in the raster: a bounce traces one all the same
+			light.light.flags = 0; // no shadow in the raster: a bounce traces one all the same
 			light.textures[0] = white;
 			light.textures[1] = white;
 		}
@@ -8402,7 +8423,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		fixture.Bind();
 		const int instances = static_cast<int>( frame.instances.size() );
 		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == static_cast<int>( lamps.size() )
-			&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
+				&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
 			va( "update %u and its build: %s", sceneSequence, RtStats( stats ).c_str() ) );
 	};
 
@@ -8497,14 +8518,14 @@ void RtIndirect( idTestGpu & gpu ) {
 	};
 
 	struct region_t {
-		const char *	name;
-		int				column0, column1, row0, row1;	// inclusive
+		const char * name;
+		int column0, column1, row0, row1; // inclusive
 	};
 	struct error_t {
-		float			worst = 0.0f;		// of a pixel's channel, as a part of what is wanted or of least
-		float			mean = 0.0f;		// of the region's mean
-		idVec4			got = vec4_zero;	// the worst pixel
-		idVec3			want = vec3_zero;
+		float worst = 0.0f;		// of a pixel's channel, as a part of what is wanted or of least
+		float mean = 0.0f;		// of the region's mean
+		idVec4 got = vec4_zero; // the worst pixel
+		idVec3 want = vec3_zero;
 	};
 	const auto compare = [&]( const std::vector<idVec4> & texels, const region_t & region, float least, auto && want ) {
 		error_t result;
@@ -8539,8 +8560,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		return result;
 	};
 	const auto report = [&]( const char * label, const region_t & region, const error_t & error, float worst, float mean ) {
-		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label,
-			region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
+		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label, region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
 	};
 	const auto inBand = []( int column, const int * columns ) { return column >= columns[0] && column < columns[1]; };
 
@@ -8580,8 +8600,7 @@ void RtIndirect( idTestGpu & gpu ) {
 			const std::vector<idVec4> texels = run( settings, 0, base );
 			const idStr label = va( "the sky, a texel %d pixels, %s", stride, what );
 			for ( const region_t & region : flat ) {
-				report( label.c_str(), region, compare( texels, region, 0.25f,
-					[&]( int column, int ) { return skyAt( column, part, settings.alone, base ); } ), 2e-3f, 2e-3f );
+				report( label.c_str(), region, compare( texels, region, 0.25f, [&]( int column, int ) { return skyAt( column, part, settings.alone, base ); } ), 2e-3f, 2e-3f );
 			}
 			bool alpha = !texels.empty();
 			for ( const idVec4 & texel : texels ) {
@@ -8729,7 +8748,8 @@ void RtIndirect( idTestGpu & gpu ) {
 					}
 					const double ratio = got / flatWant;
 					Check( toward ? ( ratio > 1.3 && ratio < 3.0 ) : ( ratio > 0.05 && ratio < 0.7 ), va( "%s: a floor leaning %s the wall takes "
-						"%g of a flat one's", label.c_str(), toward ? "toward" : "away from", ratio ) );
+																										  "%g of a flat one's",
+																										  label.c_str(), toward ? "toward" : "away from", ratio ) );
 				}
 			}
 		}
@@ -8738,11 +8758,11 @@ void RtIndirect( idTestGpu & gpu ) {
 		whiteReference.stride = 2;
 		const std::vector<idVec4> texels = runFrames( whiteReference, 16, dark );
 		Check( sameBytes( texels, runFrames( whiteReference, 16, dark ) ), va( "the reference: the same frames of another epoch give "
-			"the same bytes" ) );
+																			   "the same bytes" ) );
 		const std::vector<idVec4> shot = run( whiteReference, 16, dark, false );
 		const std::vector<idVec4> stored = run( whiteReference, 16, dark );
 		Check( !sameBytes( shot, texels ) && sameBytes( shot, stored ), va( "the reference: the frame after a screenshot is the one "
-			"without it" ) );
+																			"without it" ) );
 		scene.rt.Invalidate();
 		Check( sameBytes( run( whiteReference, 17, dark ), stored ), va( "the reference: a frame that cannot trace shows the means" ) );
 		epoch++;
@@ -8786,7 +8806,8 @@ void RtIndirect( idTestGpu & gpu ) {
 			const double sum = floorSum( texels ) / referenceSum;
 			const double ratio = regionMean( texels, lit ) / Max( Max( regionMean( texels, shadowed ), regionMean( texels, behind ) ), 1e-9 );
 			Check( idMath::Fabs( static_cast<float>( sum - 1.0 ) ) <= sumError && ratio >= contrast, va( "%s: the floor's sum %g of the "
-				"reference's (%g off allowed), before the wall %g times beside or behind it (%g at least)", label, sum, sumError, ratio, contrast ) );
+																										 "reference's (%g off allowed), before the wall %g times beside or behind it (%g at least)",
+																										 label, sum, sumError, ratio, contrast ) );
 		};
 		// a first frame is NRD's spatial passes alone: 0.99 of the sum, as bright beside the wall as before it
 		// right after the sky at the same stride: a cut keeps nothing of it (NRD's RESTART left 4.3 times the light)
@@ -8802,7 +8823,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		const std::vector<idVec4> nextStored = run( whiteNrd, 32, dark );
 		runFrames( whiteNrd, 32, dark );
 		Check( !shot.empty() && sameBytes( nextStored, run( whiteNrd, 32, dark ) ), va( "NRD: the frame after a screenshot is the one "
-			"without it" ) );
+																						"without it" ) );
 		// NRD's last output stands while nothing can be traced, and with none of the epoch nothing is added
 		scene.rt.Invalidate();
 		const std::vector<idVec4> held = run( whiteNrd, 33, dark );
@@ -8821,8 +8842,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		whiteReference.stride = 2;
 		const std::vector<idVec4> texels = runFrames( whiteReference, 128, dark );
 		// the blue comes with the lamp picked less often, a few rays per pixel: only the mean tells
-		report( "two lamps, 128 frames of the reference", lit, compare( texels, lit, 1e-3f,
-			[&]( int column, int row ) { return roomAt( column, row, twoLamps, whiteWall ); } ), 1.0f, 0.03f );
+		report( "two lamps, 128 frames of the reference", lit, compare( texels, lit, 1e-3f, [&]( int column, int row ) { return roomAt( column, row, twoLamps, whiteWall ); } ), 1.0f, 0.03f );
 		report( "two lamps, 128 frames of the reference", shadowed, compare( texels, shadowed, 1.0f, nothing ), 1e-5f, 1e-5f );
 	}
 
@@ -8858,7 +8878,7 @@ void RtGlossy( idTestGpu & gpu ) {
 	constexpr float DEPTH_B = -2.0f * FAR_PLANE * NEAR_PLANE / ( FAR_PLANE - NEAR_PLANE );
 	constexpr float FLOOR_DEPTH = 0.5f * ( DEPTH_A + DEPTH_B / EYE ) + 0.5f;
 	constexpr float CEILING = 16.0f;
-	constexpr float EXTENT = 1024.0f;		// of the ceiling's halves
+	constexpr float EXTENT = 1024.0f; // of the ceiling's halves
 	// rtReflectionSettings_t's defaults and the backend's fade
 	constexpr float MAX_ROUGHNESS = 0.6f;
 	constexpr float FADE = 0.15f;
@@ -8915,8 +8935,8 @@ void RtGlossy( idTestGpu & gpu ) {
 	idD3D12SceneTarget & target = fixture.scene;
 	target.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && diffuse != textureHandle_t::NONE
-			&& bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
-			va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
+				 && bump != textureHandle_t::NONE && white != textureHandle_t::NONE && target.Color( true ).resource != nullptr && target.EnsureGBuffer(),
+			 va( "the geometry, the textures, the HDR scene and the G-buffer" ) ) ) {
 		release();
 		return;
 	}
@@ -8991,16 +9011,16 @@ void RtGlossy( idTestGpu & gpu ) {
 		fixture.Bind();
 		const int instances = static_cast<int>( frame.instances.size() );
 		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == numLamps
-			&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
+				&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == instances && stats.waiting == 0,
 			va( "update %u and its build: %s", sceneSequence, RtStats( stats ).c_str() ) );
 	};
 
 	// columns or rows [first, end) of the G-buffer's material
 	struct band_t {
-		int		first, end;
-		idVec3	f0;
-		float	roughness;
-		bool	lean;		// the normal 60 degrees toward +x
+		int first, end;
+		idVec3 f0;
+		float roughness;
+		bool lean; // the normal 60 degrees toward +x
 	};
 	// the floor: its depth, the G-buffer's bands, its motion against the frame before, the scene's colour
 	const float leanCode = OctahedralRef( leaning ).x;
@@ -9028,7 +9048,7 @@ void RtGlossy( idTestGpu & gpu ) {
 		list.ClearRenderTargetView( rtvs[2], moved, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
 		for ( const band_t & band : bands ) {
-			const D3D12_RECT rect = rows ? D3D12_RECT { 0, band.first, SIZE, band.end } : D3D12_RECT { band.first, 0, band.end, SIZE };
+			const D3D12_RECT rect = rows ? D3D12_RECT{ 0, band.first, SIZE, band.end } : D3D12_RECT{ band.first, 0, band.end, SIZE };
 			const float material[4] = { band.f0.x, band.f0.y, band.f0.z, band.roughness };
 			list.ClearRenderTargetView( rtvs[1], material, 1, &rect );
 			if ( band.lean ) {
@@ -9086,14 +9106,14 @@ void RtGlossy( idTestGpu & gpu ) {
 		return view;
 	};
 	struct shot_t {
-		std::span<const band_t>	bands;
-		bool					rows = false;
-		uint32					sequence = 0;
-		idVec4					color = vec4_zero;
-		bool					store = true;
-		float					shift = 0.0f;		// of the eye along x
-		float					before = 0.0f;		// its shift the frame before
-		int						width = SIZE;		// of the viewport, a part of the scene from its left
+		std::span<const band_t> bands;
+		bool rows = false;
+		uint32 sequence = 0;
+		idVec4 color = vec4_zero;
+		bool store = true;
+		float shift = 0.0f;	 // of the eye along x
+		float before = 0.0f; // its shift the frame before
+		int width = SIZE;	 // of the viewport, a part of the scene from its left
 	};
 	uint32 epoch = 0;
 	const auto run = [&]( const rtReflectionSettings_t & settings, const shot_t & shot ) {
@@ -9123,14 +9143,14 @@ void RtGlossy( idTestGpu & gpu ) {
 	};
 
 	struct region_t {
-		const char *	name;
-		int				column0, column1, row0, row1;	// inclusive
+		const char * name;
+		int column0, column1, row0, row1; // inclusive
 	};
 	struct error_t {
-		float			worst = 0.0f;		// of a pixel's channel, as a part of what is wanted or of least
-		float			mean = 0.0f;		// of the region's mean
-		idVec4			got = vec4_zero;	// the worst pixel
-		idVec3			want = vec3_zero;
+		float worst = 0.0f;		// of a pixel's channel, as a part of what is wanted or of least
+		float mean = 0.0f;		// of the region's mean
+		idVec4 got = vec4_zero; // the worst pixel
+		idVec3 want = vec3_zero;
 	};
 	const auto compare = [&]( const std::vector<idVec4> & texels, const region_t & region, float least, auto && want ) {
 		error_t result;
@@ -9165,8 +9185,7 @@ void RtGlossy( idTestGpu & gpu ) {
 		return result;
 	};
 	const auto report = [&]( const char * label, const region_t & region, const error_t & error, float worst, float mean ) {
-		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label,
-			region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
+		Check( error.worst <= worst && error.mean <= mean, va( "%s, %s: worst %g (%g allowed), mean %g (%g), %s for %s", label, region.name, error.worst, worst, error.mean, mean, error.got.ToString(), error.want.ToString() ) );
 	};
 	const auto bandAt = []( std::span<const band_t> bands, int at ) -> const band_t & {
 		for ( const band_t & band : bands ) {
@@ -9235,7 +9254,8 @@ void RtGlossy( idTestGpu & gpu ) {
 				const idVec3 part = surfacePart( bandAt( skyBands, column ), column, row ) * ( settings.scale * PRE_EXPOSURE );
 				const idVec3 added( sky.x * part.x, sky.y * part.y, sky.z * part.z );
 				return settings.alone ? added : base.ToVec3() + added;
-			} ), lost, mean );
+			} ),
+				lost, mean );
 		}
 		bool alpha = !texels.empty();
 		for ( const idVec4 & texel : texels ) {
@@ -9273,8 +9293,7 @@ void RtGlossy( idTestGpu & gpu ) {
 		shot_t part = skyShot;
 		part.width = SIZE - 8;
 		runFrames( throughNrd, part, 4 );
-		Check( nrd.Made() == made, va( "NRD keeps its textures for a part of the scene (%u made, %u before)", nrd.Made(),
-			made ) );
+		Check( nrd.Made() == made, va( "NRD keeps its textures for a part of the scene (%u made, %u before)", nrd.Made(), made ) );
 		checkSky( "8 frames through NRD after a part of the scene", throughNrd, 8, 0.01f, 0.006f );
 	}
 	changed = single;
@@ -9288,15 +9307,15 @@ void RtGlossy( idTestGpu & gpu ) {
 		{ 48, 64, whole, 128.0f / 255.0f, false },
 	} };
 	const std::array<const char *, 4> ceilingNames = { "the mirror", "roughness 0.1", "roughness 0.3", "roughness 0.5" };
-	constexpr int MARGIN = 2;				// rows of a band beside another one
-	constexpr int PROFILE[2] = { 16, 48 };	// columns [first, end) about the line
+	constexpr int MARGIN = 2;			   // rows of a band beside another one
+	constexpr int PROFILE[2] = { 16, 48 }; // columns [first, end) about the line
 	// The part of a pixel's rays that meets the emissive half, over the facets of its GGX lobe, reflected as
 	// internal/rtReflect.hlsl does. Two ways: the facets drawn as the shader draws them (include/rtReflection.hlsli's
 	// RtGgxVisibleNormal, the first `kept` of the lobe), and drawn by the lobe's own density, each as the eye sees
 	// it (its cosine toward the eye over the one toward the normal). Of the whole lobe the two must agree.
 	constexpr int FACETS = 192;
 	constexpr int TURNS = 96;
-	constexpr float LOBE_KEPT = 0.9f;		// RT_REFLECT_LOBE
+	constexpr float LOBE_KEPT = 0.9f; // RT_REFLECT_LOBE
 	std::array<float, TURNS> turnCos, turnSin;
 	for ( int j = 0; j < TURNS; j++ ) {
 		idMath::SinCos( idMath::TWO_PI * ( j + 0.5f ) / TURNS, turnSin[j], turnCos[j] );
@@ -9362,8 +9381,7 @@ void RtGlossy( idTestGpu & gpu ) {
 				parts[static_cast<size_t>( row ) * SIZE + column] = brightPart( column, row, band.roughness, LOBE_KEPT, false );
 				// a row of each band: the shader's facets are the lobe's as the eye sees it
 				if ( row == band.first + MARGIN ) {
-					apart = Max( apart, idMath::Fabs( brightPart( column, row, band.roughness, 1.0f, false )
-						- brightPart( column, row, band.roughness, 1.0f, true ) ) );
+					apart = Max( apart, idMath::Fabs( brightPart( column, row, band.roughness, 1.0f, false ) - brightPart( column, row, band.roughness, 1.0f, true ) ) );
 				}
 			}
 		}
@@ -9375,10 +9393,10 @@ void RtGlossy( idTestGpu & gpu ) {
 		Check( beside > 0.05f && beside < 0.45f, va( "the roughest band's lobe meets %g of the emissive half 2.5 units beside the line", beside ) );
 	}
 	struct profile_t {
-		float	mean = 0.0f;		// the worst column's mean over the band's rows, as a part of the emissive half's
-		float	worst = 0.0f;		// the worst pixel
-		int		meanAt = 0;
-		int		worstAt = 0;
+		float mean = 0.0f;	// the worst column's mean over the band's rows, as a part of the emissive half's
+		float worst = 0.0f; // the worst pixel
+		int meanAt = 0;
+		int worstAt = 0;
 	};
 	// A band's rows clear of its neighbours, per column: the red they show (alone, F0 1) against the CPU's part.
 	// gap: the columns that near the line are left out.
@@ -9422,8 +9440,8 @@ void RtGlossy( idTestGpu & gpu ) {
 			// a mirror's image is one ray's: exact
 			const bool mirror = ceilingBands[i].roughness < MIRROR;
 			Check( got.mean <= ( mirror ? 2e-3f : mean ) && got.worst <= ( mirror ? 2e-3f : worst ), va( "%s, %s: a column's mean %g off at column %d "
-				"(%g allowed), a pixel %g at column %d (%g)", label, ceilingNames[i], got.mean, got.meanAt, mirror ? 2e-3f : mean, got.worst, got.worstAt,
-				mirror ? 2e-3f : worst ) );
+																										 "(%g allowed), a pixel %g at column %d (%g)",
+																										 label, ceilingNames[i], got.mean, got.meanAt, mirror ? 2e-3f : mean, got.worst, got.worstAt, mirror ? 2e-3f : worst ) );
 		}
 	};
 	if ( !apply( true ) ) {
@@ -9500,7 +9518,8 @@ void RtGlossy( idTestGpu & gpu ) {
 			}
 		}
 		Check( least >= 1.0f - off && most <= off, va( "%s: beside the line the emissive half shows at least %g of itself, the black one at most %g "
-			"(%g allowed off)", label, least, most, off ) );
+													   "(%g allowed off)",
+													   label, least, most, off ) );
 	};
 	if ( idD3D12Nrd::Available() ) {
 		// measured 0.78: NRD's reflection trails the moving eye
@@ -9579,7 +9598,8 @@ void RtGlossy( idTestGpu & gpu ) {
 			// measured 0.40 and 0.038 (a pixel has as few as 32 rays that count); with one step for all pairs 1 and 0.125
 			Check( count > 0 && shown / count > 0.01 && worst <= 0.6f && apart / count <= 0.07,
 				va( "two lamps, %d frames of the reference: a pixel's red and blue %g of their sum apart at most, %g on average, over %d pixels "
-					"that show %g", FRAMES, worst, apart / Max( count, 1 ), count, shown / Max( count, 1 ) ) );
+					"that show %g",
+					FRAMES, worst, apart / Max( count, 1 ), count, shown / Max( count, 1 ) ) );
 		}
 	}
 
@@ -9604,91 +9624,90 @@ void RtGlossy( idTestGpu & gpu ) {
 */
 class idTestTracedFloor {
 public:
-	static constexpr int			SIZE = idTestRecorder::SIZE;
-	static constexpr float			PRE_EXPOSURE = 0.5f;
-	static constexpr float			CASTER_Z = -4.0f;
-	static constexpr float			START = 0.02f + 0.1f;
+	static constexpr int SIZE = idTestRecorder::SIZE;
+	static constexpr float PRE_EXPOSURE = 0.5f;
+	static constexpr float CASTER_Z = -4.0f;
+	static constexpr float START = 0.02f + 0.1f;
 	struct rect_t {
-		float	x0, x1, y0, y1;
+		float x0, x1, y0, y1;
 	};
-	static constexpr rect_t			FLOOR = { -32.0f, 32.0f, -32.0f, 32.0f };
-	static constexpr rect_t			LOCAL_CASTER = { -22.0f, -10.0f, -6.0f, 6.0f };
-	static constexpr rect_t			GLOBAL_CASTER = { 8.0f, 20.0f, 4.0f, 14.0f };
-	static constexpr rect_t			NO_SHADOWS = { -4.0f, 6.0f, -24.0f, -14.0f };
-	static constexpr rect_t			FACES_LIGHT = { -4.0f, 6.0f, 16.0f, 26.0f };
+	static constexpr rect_t FLOOR = { -32.0f, 32.0f, -32.0f, 32.0f };
+	static constexpr rect_t LOCAL_CASTER = { -22.0f, -10.0f, -6.0f, 6.0f };
+	static constexpr rect_t GLOBAL_CASTER = { 8.0f, 20.0f, 4.0f, 14.0f };
+	static constexpr rect_t NO_SHADOWS = { -4.0f, 6.0f, -24.0f, -14.0f };
+	static constexpr rect_t FACES_LIGHT = { -4.0f, 6.0f, 16.0f, 26.0f };
 	struct pair_t {
-		std::vector<idVec4>			scene, lights;
+		std::vector<idVec4> scene, lights;
 	};
 	struct light_t {
-		idVec3						origin;
-		idVec3						color;		// the diffuse modifier; the light's images are white all over
-		float						radius;
+		idVec3 origin;
+		idVec3 color; // the diffuse modifier; the light's images are white all over
+		float radius;
 	};
 
-	explicit						idTestTracedFloor( idTestGpu & gpu );
-									~idTestTracedFloor();
-									idTestTracedFloor( const idTestTracedFloor & ) = delete;
-	idTestTracedFloor &				operator=( const idTestTracedFloor & ) = delete;
-	[[nodiscard]] bool				Ready() const { return ready; }
+	explicit idTestTracedFloor( idTestGpu & gpu );
+	~idTestTracedFloor();
+	idTestTracedFloor( const idTestTracedFloor & ) = delete;
+	idTestTracedFloor & operator=( const idTestTracedFloor & ) = delete;
+	[[nodiscard]] bool Ready() const { return ready; }
 	// A and G shift units along x from where they are named: the scene's next update, built. Between two frames.
-	[[nodiscard]] bool				MoveCasters( float shift );
+	[[nodiscard]] bool MoveCasters( float shift );
 	// The scene at zero; bracket: the light target at zero too, and open.
-	[[nodiscard]] bool				Begin( bool bracket );
+	[[nodiscard]] bool Begin( bool bracket );
 	// The floor under one light, added to what the targets hold.
-	void							Draw( programHandle_t program, const light_t & light, uint32 mask, uint32 noiseIndex,
-										uint64 depthFunc = GLS_DEPTHFUNC_ALWAYS );
+	void Draw( programHandle_t program, const light_t & light, uint32 mask, uint32 noiseIndex,
+		uint64 depthFunc = GLS_DEPTHFUNC_ALWAYS );
 	// The quad with the parms and textures as they are.
-	void							DrawQuad( programHandle_t program, uint64 stateBits );
-	[[nodiscard]] pair_t			Read( bool lights );
+	void DrawQuad( programHandle_t program, uint64 stateBits );
+	[[nodiscard]] pair_t Read( bool lights );
 	// How deep ( x, y ) of the floor lies in the hard shadows casters throw from origin, in units of the floor;
 	// negative outside.
-	[[nodiscard]] static float		DepthIn( float x, float y, const idVec3 & origin, std::span<const rect_t> casters );
+	[[nodiscard]] static float DepthIn( float x, float y, const idVec3 & origin, std::span<const rect_t> casters );
 	// The part of the light's disk, which faces ( x, y ) of the floor, that casters hide from it.
-	[[nodiscard]] static float		Hidden( float x, float y, const light_t & light, std::span<const rect_t> casters );
-	[[nodiscard]] static bool		Same( const idVec4 & a, const idVec3 & b, float tolerance );
+	[[nodiscard]] static float Hidden( float x, float y, const light_t & light, std::span<const rect_t> casters );
+	[[nodiscard]] static bool Same( const idVec4 & a, const idVec3 & b, float tolerance );
 
-	idTestGpu &						gpu;
-	idTestRecorder					fixture;
-	idD3D12ComputeRootSignature		computeRoot;
-	idD3D12ResourcePool				pool;
-	idD3D12RenderGraph				graph;
-	idD3D12GpuScene					gpuScene;
-	idD3D12RayTracing				rt;
-	idD3D12RtPasses					rtPasses;
-	idD3D12RtHistory				history;
-	programHandle_t					traced = programHandle_t::NONE;		// interaction_rt
-	programHandle_t					plain = programHandle_t::NONE;		// interaction
-	bool							traceable = true;	// false: the recorder is told that nothing may be traced
-	float							least = 0.0f;		// rpRtShadow.w: no ray where the light adds less to every channel
-	int								asked = 0;			// how often it asked
-	bool							leans = false;		// the bump leans toward +x: a light above the floor lights it
-	float							penumbraScale = 0.0f;	// rpRtShadow.z: NRD's penumbrae into the light target's alpha
-	std::array<idVec4, MAX_RENDER_PARMS>	parms;
-	renderLatch_t					latch;
+	idTestGpu & gpu;
+	idTestRecorder fixture;
+	idD3D12ComputeRootSignature computeRoot;
+	idD3D12ResourcePool pool;
+	idD3D12RenderGraph graph;
+	idD3D12GpuScene gpuScene;
+	idD3D12RayTracing rt;
+	idD3D12RtPasses rtPasses;
+	idD3D12RtHistory history;
+	programHandle_t traced = programHandle_t::NONE; // interaction_rt
+	programHandle_t plain = programHandle_t::NONE;	// interaction
+	bool traceable = true;							// false: the recorder is told that nothing may be traced
+	float least = 0.0f;								// rpRtShadow.w: no ray where the light adds less to every channel
+	int asked = 0;									// how often it asked
+	bool leans = false;								// the bump leans toward +x: a light above the floor lights it
+	float penumbraScale = 0.0f;						// rpRtShadow.z: NRD's penumbrae into the light target's alpha
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	renderLatch_t latch;
 
 private:
-	bufferHandle_t					vertexBuffer = bufferHandle_t::NONE;
-	bufferHandle_t					indexBuffer = bufferHandle_t::NONE;
-	textureHandle_t					diffuse = textureHandle_t::NONE;
-	textureHandle_t					bump = textureHandle_t::NONE;
-	textureHandle_t					leaning = textureHandle_t::NONE;
-	textureHandle_t					white = textureHandle_t::NONE;
-	drawCall_t						dc = {};
-	uint32							sceneSequence = 0;	// of the GPU scene's last update
-	bool							defaults = false;	// rtPasses holds its noise texture
-	bool							ready = false;
+	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
+	textureHandle_t diffuse = textureHandle_t::NONE;
+	textureHandle_t bump = textureHandle_t::NONE;
+	textureHandle_t leaning = textureHandle_t::NONE;
+	textureHandle_t white = textureHandle_t::NONE;
+	drawCall_t dc = {};
+	uint32 sceneSequence = 0; // of the GPU scene's last update
+	bool defaults = false;	  // rtPasses holds its noise texture
+	bool ready = false;
 };
 
-idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) :
-	gpu( owner ),
-	fixture( owner, d3d12BufferPlacement_t::UPLOAD ),
-	computeRoot( owner.device, owner.library ),
-	pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
-	graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
-	gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
-	rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, fixture.buffers ),
-	rtPasses( owner.device, computeRoot, fixture.passes, owner.samplers, fixture.buffers, owner.textures, owner.barriers ),
-	history( owner.device, owner.graveyard, owner.srvPool ) {
+idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
+															fixture( owner, d3d12BufferPlacement_t::UPLOAD ),
+															computeRoot( owner.device, owner.library ),
+															pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
+															graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
+															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+															rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, fixture.buffers ),
+															rtPasses( owner.device, computeRoot, fixture.passes, owner.samplers, fixture.buffers, owner.textures, owner.barriers ),
+															history( owner.device, owner.graveyard, owner.srvPool ) {
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -9729,8 +9748,9 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) :
 	rtPasses.CreateDefaults();
 	defaults = true;
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE
-			&& diffuse != textureHandle_t::NONE && bump != textureHandle_t::NONE && leaning != textureHandle_t::NONE
-			&& white != textureHandle_t::NONE, va( "the HDR scene, the quad and the textures" ) ) ) {
+				 && diffuse != textureHandle_t::NONE && bump != textureHandle_t::NONE && leaning != textureHandle_t::NONE
+				 && white != textureHandle_t::NONE,
+			 va( "the HDR scene, the quad and the textures" ) ) ) {
 		return;
 	}
 
@@ -9984,9 +10004,9 @@ void RtDraw( idTestGpu & gpu ) {
 	// The light target is the scene inside the shadows of casters and zero outside, a quarter unit clear of their
 	// edges; the scene is times what interaction.vfp drew, and lit everywhere.
 	const auto checkHard = [&]( const char * label, const pair_t & texels, std::span<const rect_t> casters, const std::vector<idVec4> & reference,
-		float times, float least = 0.0f ) {
+							   float times, float least = 0.0f ) {
 		if ( !Check( texels.scene.size() == numTexels && texels.lights.size() == numTexels && reference.size() == numTexels,
-				va( "%s: read", label ) ) ) {
+				 va( "%s: read", label ) ) ) {
 			return;
 		}
 		int wrongLights = 0, wrongScene = 0, dark = 0, shadowed = 0, unsent = 0;
@@ -10012,8 +10032,7 @@ void RtDraw( idTestGpu & gpu ) {
 		}
 		Check( wrongLights == 0, va( "%s: %d pixels of the light target are wrong; %s", label, wrongLights, first.c_str() ) );
 		Check( wrongScene == 0 && dark == 0, va( "%s: %d pixels of the scene unlike interaction.vfp's, %d dark", label, wrongScene, dark ) );
-		Check( casters.empty() == ( shadowed + unsent == 0 ), va( "%s: %d pixels in shadow, %d of them under the least light",
-			label, shadowed + unsent, unsent ) );
+		Check( casters.empty() == ( shadowed + unsent == 0 ), va( "%s: %d pixels in shadow, %d of them under the least light", label, shadowed + unsent, unsent ) );
 	};
 
 	constexpr rect_t BOTH[] = { LOCAL_CASTER, GLOBAL_CASTER };
@@ -10100,7 +10119,8 @@ void RtDraw( idTestGpu & gpu ) {
 				passed += ( deepest < -MARGIN ) ? 1 : 0;
 			}
 		}
-		return ( stopped == rays ) ? 1 : ( passed == rays ) ? -1 : 0;
+		return ( stopped == rays ) ? 1 : ( passed == rays ) ? -1
+															: 0;
 	};
 	// In the penumbra about half of the pixels are shadowed, and another noise index moves the pattern there only.
 	const auto soft = [&]( uint32 noiseIndex ) {
@@ -10136,12 +10156,9 @@ void RtDraw( idTestGpu & gpu ) {
 				wrong += whole ? 0 : 1;
 			}
 		}
-		Check( wrong == 0 && umbra > 50, va( "radius %g: %d pixels wrong outside the penumbra, %d in the umbra", LIGHT_RADIUS, wrong,
-			umbra ) );
-		Check( edgeShadowed * 5 > edge && edgeShadowed * 5 < edge * 4, va( "radius %g: %d of %d penumbra pixels in shadow",
-			LIGHT_RADIUS, edgeShadowed, edge ) );
-		Check( moved * 10 > edge && movedOutside == 0, va( "noise index 1 moves %d of %d penumbra pixels and %d others", moved, edge,
-			movedOutside ) );
+		Check( wrong == 0 && umbra > 50, va( "radius %g: %d pixels wrong outside the penumbra, %d in the umbra", LIGHT_RADIUS, wrong, umbra ) );
+		Check( edgeShadowed * 5 > edge && edgeShadowed * 5 < edge * 4, va( "radius %g: %d of %d penumbra pixels in shadow", LIGHT_RADIUS, edgeShadowed, edge ) );
+		Check( moved * 10 > edge && movedOutside == 0, va( "noise index 1 moves %d of %d penumbra pixels and %d others", moved, edge, movedOutside ) );
 		Check( first.lights == again.lights && first.scene == again.scene, va( "the same noise index gives the same frame" ) );
 	}
 }
@@ -10197,11 +10214,11 @@ void RtShadows( idTestGpu & gpu ) {
 	}
 
 	struct drawn_t {
-		const light_t *				light;
-		const std::vector<idVec4> *	alone;
-		std::span<const rect_t>		casters;	// whose shadows the floor takes of it
-		uint32						mask;
-		bool						above = false;	// the light stands above the floor, which then shadows all of itself
+		const light_t * light;
+		const std::vector<idVec4> * alone;
+		std::span<const rect_t> casters; // whose shadows the floor takes of it
+		uint32 mask;
+		bool above = false; // the light stands above the floor, which then shadows all of itself
 	};
 	// A quarter unit clear of the shadows' edges, the scene is the sum of the lights that no caster hides.
 	const auto checkHard = [&]( const char * label, std::span<const drawn_t> lights ) {
@@ -10337,7 +10354,8 @@ void RtShadows( idTestGpu & gpu ) {
 		}
 		const float mean = total / static_cast<float>( numTexels );
 		Check( worst < 0.12f && mean < 0.006f && penumbra > 200, va( "radius %g over %u noise indices: the shadow is off the hidden part of "
-			"the light by %.3f at most and %.4f on average, %d pixels of penumbra", wide.radius, ROUNDS, worst, mean, penumbra ) );
+																	 "the light by %.3f at most and %.4f on average, %d pixels of penumbra",
+																	 wide.radius, ROUNDS, worst, mean, penumbra ) );
 	}
 
 	// NRD's penumbrae: where a caster takes the light, the light target's alpha holds the luminance taken times the
@@ -10385,7 +10403,8 @@ void RtShadows( idTestGpu & gpu ) {
 			}
 		}
 		Check( nonzero == 0 && taken > 300 && wrong == 0, va( "without the penumbrae %d pixels of the light target's alpha are not 0; "
-			"with them %d of %d taken pixels hold another radius; %s", nonzero, wrong, taken, firstWrong.c_str() ) );
+															  "with them %d of %d taken pixels hold another radius; %s",
+															  nonzero, wrong, taken, firstWrong.c_str() ) );
 	}
 }
 
@@ -10486,15 +10505,15 @@ void RtHistory( idTestGpu & gpu ) {
 	};
 
 	struct shot_t {
-		float						shift = 0.0f;
-		float						before = 0.0f;		// the shift of the frame before
-		light_t						light;
-		uint32						noise = 0;
-		uint32						epoch = 1;
-		uint32						sequence = 0;
-		bool						store = true;
-		bool						held = false;		// the frame traces nothing: no ray meets a caster (rtView_t::held)
-		rtShadowSettings_t			settings;
+		float shift = 0.0f;
+		float before = 0.0f; // the shift of the frame before
+		light_t light;
+		uint32 noise = 0;
+		uint32 epoch = 1;
+		uint32 sequence = 0;
+		bool store = true;
+		bool held = false; // the frame traces nothing: no ray meets a caster (rtView_t::held)
+		rtShadowSettings_t settings;
 	};
 	const auto frame = [&]( const shot_t & shot ) -> std::vector<idVec4> {
 		bed.fixture.recorder.SetLights( false );
@@ -10553,7 +10572,7 @@ void RtHistory( idTestGpu & gpu ) {
 	}
 	// what a frame left of the light, against the part of its disk no caster hides: the root mean square over the penumbra
 	const auto penumbraErrorOf = [&]( const std::vector<idVec4> & scene, const std::vector<idVec4> & whole, float shift, std::span<const rect_t> casters,
-			int * pixels = nullptr ) {
+									 int * pixels = nullptr ) {
 		double squares = 0.0;
 		int count = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
@@ -10613,8 +10632,8 @@ void RtHistory( idTestGpu & gpu ) {
 	const float after16 = penumbraError( run( reference, 4, 15 ), softAlone, 0.0f );
 	const float after32 = penumbraError( run( reference, 16, 31 ), softAlone, 0.0f );
 	Check( penumbra > 200 && after4 < after1 * 0.75f && after16 < after4 * 0.75f && after16 < 0.12f && after32 < after16, va( "over 1, "
-		"4, 16 and 32 frames of the reference the penumbra's %d pixels are off by %.3f, %.3f, %.3f and %.3f", penumbra, after1, after4,
-		after16, after32 ) );
+																															  "4, 16 and 32 frames of the reference the penumbra's %d pixels are off by %.3f, %.3f, %.3f and %.3f",
+																															  penumbra, after1, after4, after16, after32 ) );
 	// the hard shadow of a frame alone, for NRD's below
 	shot_t raw = base;
 	raw.light = hard;
@@ -10629,7 +10648,7 @@ void RtHistory( idTestGpu & gpu ) {
 	screenshot.store = false;
 	const std::vector<idVec4> captured = run( screenshot, 4, 4 );
 	Check( sameBytes( captured, run( reference, 4, 4 ) ), va( "the reference: a screenshot's frame and the frame after it are the "
-		"same bytes" ) );
+															  "same bytes" ) );
 	// an eye that moved starts the mean again: that frame alone
 	static_cast<void>( run( reference, 0, 7 ) );
 	shot_t moved = reference;
@@ -10650,7 +10669,8 @@ void RtHistory( idTestGpu & gpu ) {
 	const std::vector<idVec4> held16 = run( heldShot, 16, 16 );
 	const float afterHeld = penumbraError( run( reference, 17, 17 ), softAlone, 0.0f );
 	Check( sameBytes( traced16, held16 ) && afterHeld < after16 * 1.1f, va( "the reference: a frame that traces nothing keeps the "
-		"shadows of the frame before; the one after is off by %.3f (%.3f after 16)", afterHeld, after16 ) );
+																			"shadows of the frame before; the one after is off by %.3f (%.3f after 16)",
+																			afterHeld, after16 ) );
 	const std::vector<idVec4> heldFirst = run( heldShot, 0, 0 );
 	const std::vector<idVec4> afterHeldFirst = run( reference, 1, 1 );
 	shot_t lone = reference;
@@ -10663,7 +10683,8 @@ void RtHistory( idTestGpu & gpu ) {
 			shadowed += ( idMath::Fabs( heldFirst[at].x - softAlone[at].x ) > 0.002f * Max( softAlone[at].x, 1e-5f ) ) ? 1 : 0;
 		}
 		Check( shadowed == 0 && sameBytes( afterHeldFirst, secondAlone ), va( "held without a mean %d pixels are not the light alone; "
-			"the frame after it is a first frame", shadowed ) );
+																			  "the frame after it is a first frame",
+																			  shadowed ) );
 	}
 
 	// NRD (r_rtDenoiser 1): SIGMA_SHADOW_TRANSLUCENCY over the same frames, from the light target's penumbrae
@@ -10679,7 +10700,8 @@ void RtHistory( idTestGpu & gpu ) {
 		const std::vector<idVec4> sigma16 = run( sigma, 1, 15 );
 		const float sigmaAfter16 = penumbraError( sigma16, softAlone, 0.0f );
 		Check( sigma1 < after1 * 0.9f && sigmaAfter16 < after16 * 1.4f, va( "NRD leaves one frame off by %.3f (%.3f unfiltered) and 16 by "
-			"%.3f (%.3f the reference)", sigma1, after1, sigmaAfter16, after16 ) );
+																			"%.3f (%.3f the reference)",
+																			sigma1, after1, sigmaAfter16, after16 ) );
 		// A hard shadow is a penumbra of no width, but a lit pixel has none of its own: SIGMA's first 5x5 mixes its
 		// neighbours in, and the edge softens by a pixel or two. Further off it nothing changes.
 		shot_t sigmaSharp = sigma;
@@ -10696,8 +10718,7 @@ void RtHistory( idTestGpu & gpu ) {
 					away += ( differs && idMath::Fabs( depth ) > 2.5f ) ? 1 : 0;
 				}
 			}
-			Check( away == 0 && blurred < 160, va( "NRD softens a hard shadow in %d pixels, %d of them over 2.5 pixels off its edges",
-				blurred, away ) );
+			Check( away == 0 && blurred < 160, va( "NRD softens a hard shadow in %d pixels, %d of them over 2.5 pixels off its edges", blurred, away ) );
 		}
 		// the same bytes for another epoch; a held frame shows NRD's last output; a screenshot leaves the history
 		const std::vector<idVec4> again16 = run( sigma, 0, 15 );
@@ -10711,8 +10732,8 @@ void RtHistory( idTestGpu & gpu ) {
 		static_cast<void>( run( sigmaShot, 17, 17 ) );
 		const std::vector<idVec4> after17 = run( sigma, 17, 17 );
 		Check( sameBytes( sigma16, again16 ) && sameBytes( again16, heldSigma ) && sameBytes( stored17, after17 ), va( "through NRD another "
-			"epoch gives the same bytes %s, a held frame %s, a screenshot leaves the history %s", sameBytes( sigma16, again16 ) ? "yes" : "no",
-			sameBytes( again16, heldSigma ) ? "yes" : "no", sameBytes( stored17, after17 ) ? "yes" : "no" ) );
+																													   "epoch gives the same bytes %s, a held frame %s, a screenshot leaves the history %s",
+																													   sameBytes( sigma16, again16 ) ? "yes" : "no", sameBytes( again16, heldSigma ) ? "yes" : "no", sameBytes( stored17, after17 ) ? "yes" : "no" ) );
 		// a level load keeps the instances (Restart): their first frames are those of new ones
 		nrd.Restart();
 		Check( sameBytes( sigma16, run( sigma, 0, 15 ) ), va( "after a level load NRD gives the bytes of new instances" ) );
@@ -10920,9 +10941,9 @@ void CombineLut( idTestGpu & gpu ) {
 	for ( int i = 0; i < BLOCKS * BLOCKS; i++ ) {
 		if ( i < 32 ) {
 			colors[i] = ( i < 16 ) ? idVec3( onTexel( i * 2 ), onTexel( i * 2 ), onTexel( i * 2 ) )
-				: idVec3( onTexel( ( i * 7 ) % 32 ), onTexel( ( i * 13 ) % 32 ), onTexel( ( i * 3 ) % 32 ) );
+								   : idVec3( onTexel( ( i * 7 ) % 32 ), onTexel( ( i * 13 ) % 32 ), onTexel( ( i * 3 ) % 32 ) );
 		} else {
-			const float v = 0.0005f * std::pow( 1.25f, static_cast<float>( i - 32 ) );	// 0.0005 to 600, between texels
+			const float v = 0.0005f * std::pow( 1.25f, static_cast<float>( i - 32 ) ); // 0.0005 to 600, between texels
 			colors[i] = idVec3( v, v * 0.6f, v * 1.3f );
 		}
 	}
@@ -11052,7 +11073,7 @@ void HdrEncode( idTestGpu & gpu ) {
 	const auto value = []( int column, int row ) {
 		const float bx = static_cast<float>( column / BLOCK );
 		const float by = static_cast<float>( row / BLOCK );
-		return idVec4( bx / 1024.0f, by * 0.25f, 0.25f + bx * by * 0.5f, 0.25f );	// exact in fp16: the toe, 0..1.75, to 24.75
+		return idVec4( bx / 1024.0f, by * 0.25f, 0.25f + bx * by * 0.5f, 0.25f ); // exact in fp16: the toe, 0..1.75, to 24.75
 	};
 	gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	gpu.barriers.Flush();
@@ -11098,8 +11119,7 @@ void HdrEncode( idTestGpu & gpu ) {
 				}
 			}
 		}
-		Check( !texels.empty() && worst < 2e-3f && outside == 0, va( "%s: worst %g (row %d, column %d, channel %d), %d changed outside",
-			what, worst, worstAt / ( SIZE * 4 ), ( worstAt / 4 ) % SIZE, worstAt % 4, outside ) );
+		Check( !texels.empty() && worst < 2e-3f && outside == 0, va( "%s: worst %g (row %d, column %d, channel %d), %d changed outside", what, worst, worstAt / ( SIZE * 4 ), ( worstAt / 4 ) % SIZE, worstAt % 4, outside ) );
 	};
 	// as idD3D12Context::SetHdrSceneGamma does
 	const auto encode = [&]( bool toGamma ) {
@@ -11248,13 +11268,11 @@ void Exposure( idTestGpu & gpu ) {
 	d3d12ExposureReadback_t read = run( settings, whole, reset );
 	Check( hdr.LastExposure().has_value() && read.exposure.preExposure == PRE_EXPOSURE, "the EyeAdaptation is read back with its preExposure" );
 	const std::array<double, d3d12Exposure::BINS> counts = expectedCounts( whole, 0.0f );
-	Check( wrongBins( read, counts ) == 0, va( "%d bins differ from the CPU's (the last %u, want %.0f)", wrongBins( read, counts ),
-		read.histogram[63], counts[63] ) );
+	Check( wrongBins( read, counts ) == 0, va( "%d bins differ from the CPU's (the last %u, want %.0f)", wrongBins( read, counts ), read.histogram[63], counts[63] ) );
 	const double mean = ExposureMeanRef( counts, 0.0, 1.0 );
 	Check( within( read.exposure.measuredEV100, mean, 1e-3 ), va( "measured %.4f EV100, the CPU's %.4f", read.exposure.measuredEV100, mean ) );
 	const float stepped = std::nearbyint( read.exposure.measuredEV100 * d3d12Exposure::TARGET_STEPS ) / d3d12Exposure::TARGET_STEPS;
-	Check( read.exposure.targetEV100 == stepped && read.exposure.adaptedEV100 == stepped, va( "a reset adapts at once to the target in steps: %.5f, want %.5f",
-		read.exposure.adaptedEV100, stepped ) );
+	Check( read.exposure.targetEV100 == stepped && read.exposure.adaptedEV100 == stepped, va( "a reset adapts at once to the target in steps: %.5f, want %.5f", read.exposure.adaptedEV100, stepped ) );
 	const float autoExposure = std::exp2( -read.exposure.adaptedEV100 ) / 1.2f;
 	Check( within( read.exposure.exposure, autoExposure, 1e-4 ), va( "exposure %g, want %g", read.exposure.exposure, autoExposure ) );
 	const std::vector<uint32> plain = readOutput();
@@ -11287,8 +11305,7 @@ void Exposure( idTestGpu & gpu ) {
 	gpu.WaitFor( resolveFrame( 5.0f ) );
 	const float newestRead = polled();
 	const float againRead = polled();
-	Check( firstRead == 1.0f && secondRead == 3.0f && newestRead == 5.0f && againRead == 5.0f, va( "the readback ring gives %g %g %g %g, want 1 3 5 5",
-		firstRead, secondRead, newestRead, againRead ) );
+	Check( firstRead == 1.0f && secondRead == 3.0f && newestRead == 5.0f && againRead == 5.0f, va( "the readback ring gives %g %g %g %g, want 1 3 5 5", firstRead, secondRead, newestRead, againRead ) );
 
 	settings.lowPercent = 0.25f;
 	settings.highPercent = 0.75f;
@@ -11326,8 +11343,7 @@ void Exposure( idTestGpu & gpu ) {
 	settings.meteringMask = 1.0f;
 	read = run( settings, whole, reset );
 	const double masked = ExposureMeanRef( expectedCounts( whole, 1.0f ), 0.0, 1.0 );
-	Check( within( read.exposure.measuredEV100, masked, 0.01 ), va( "a centre-weighted mask: %.4f EV100, the CPU's %.4f (%.4f without)", read.exposure.measuredEV100,
-		masked, mean ) );
+	Check( within( read.exposure.measuredEV100, masked, 0.01 ), va( "a centre-weighted mask: %.4f EV100, the CPU's %.4f (%.4f without)", read.exposure.measuredEV100, masked, mean ) );
 	settings.meteringMask = 0.0f;
 	const renderRect_t inner = { 16, 8, 32, 40 };
 	read = run( settings, inner, reset );
@@ -11510,7 +11526,8 @@ void Bloom( idTestGpu & gpu ) {
 	}
 	const int smallest = ToByte( SrgbEncodeRef( level[0] * EXPOSURE ) );
 	Check( !flat.empty() && highest - lowest <= 0 && std::abs( highest - smallest ) <= 1, va( "only the last level: one value %d .. %d, the CPU's %d (the mean %.5f, "
-		"the 1 x 1 level %.5f)", lowest, highest, smallest, blockEnergy / EXPOSURE / ( SIZE * SIZE ), level[0] ) );
+																							  "the 1 x 1 level %.5f)",
+																							  lowest, highest, smallest, blockEnergy / EXPOSURE / ( SIZE * SIZE ), level[0] ) );
 	postProcessSettings_t first = alone;
 	first.bloomTints.fill( vec3_zero );
 	first.bloomTints[0] = idVec3( 1.0f, 1.0f, 1.0f );
@@ -11527,8 +11544,7 @@ void Bloom( idTestGpu & gpu ) {
 			leaked = Max( leaked, channel( confined, x, y, 0 ) );
 		}
 	}
-	Check( !confined.empty() && leaked == 0, va( "the scene outside the viewport stays out of its bloom (%d)",
-		leaked ) );
+	Check( !confined.empty() && leaked == 0, va( "the scene outside the viewport stays out of its bloom (%d)", leaked ) );
 
 	postProcessSettings_t zero = base;
 	zero.bloomIntensity = 0.0f;
@@ -11720,7 +11736,7 @@ void Taa( idTestGpu & gpu ) {
 	fixture.Bind();
 	fixture.scene.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && hdr.TaaReady(), "the compute root signature, the HDR scene and TAA" )
-			|| !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
+		|| !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
 		return;
 	}
 	using color_t = std::function<idVec3( int column, int row )>;
@@ -11758,8 +11774,8 @@ void Taa( idTestGpu & gpu ) {
 	};
 	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
 	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, const rtView_t & view,
-			const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt, bool responsive = false,
-			bool responsiveBase = false, std::optional<renderRect_t> upscaled = std::nullopt, bool nativeWeight = false ) {
+							 const renderRect_t & viewport, float preExposure = 1.0f, std::optional<renderRect_t> encoded = std::nullopt, bool responsive = false,
+							 bool responsiveBase = false, std::optional<renderRect_t> upscaled = std::nullopt, bool nativeWeight = false ) {
 		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
@@ -11985,8 +12001,7 @@ void Taa( idTestGpu & gpu ) {
 		columns( ramp( SMALLER ) );
 		resolve( *history, visualize, view( 1, 4, 1 ), { 0, 0, SMALLER, SMALLER } );
 		const std::array<int, 3> counts = tints( shown(), { 3, 3, SMALLER - 6, SMALLER - 6 } );
-		Check( counts[1] == 0 && counts[2] == 0, va( "size: a smaller viewport resamples the history, %d rejected and %d clipped", counts[1],
-			counts[2] ) );
+		Check( counts[1] == 0 && counts[2] == 0, va( "size: a smaller viewport resamples the history, %d rejected and %d clipped", counts[1], counts[2] ) );
 	}
 
 	// TAAU: a view drawn at half the size in both axes, brought to the whole output
@@ -11999,7 +12014,7 @@ void Taa( idTestGpu & gpu ) {
 		int flatWrong = 0;
 		int outside = 0;
 		float moved = 0.0f;
-		float error = 0.0f;		// of the edge's four columns from the step, in steps: the mean over the rows, summed
+		float error = 0.0f; // of the edge's four columns from the step, in steps: the mean over the rows, summed
 		std::vector<uint64> before;
 		for ( uint32 sequence = 0; sequence < 3 * samples; sequence++ ) {
 			columns( halfEdge );
@@ -12111,8 +12126,7 @@ void Taa( idTestGpu & gpu ) {
 		columns( ramp( HALF ) );
 		resolve( *moving, visualize, view( 1, sequence++, samples ), input, 1.0f, std::nullopt, false, false, whole );
 		const std::array<int, 3> toHalf = tints( shown(), { 3, 3, SIZE - 6, SIZE - 6 } );
-		Check( wholeRect && toWhole[1] == 0 && toHalf[1] == 0, va( "TAAU: across a scale change the history is read, %d and %d rejected",
-			toWhole[1], toHalf[1] ) );
+		Check( wholeRect && toWhole[1] == 0 && toHalf[1] == 0, va( "TAAU: across a scale change the history is read, %d and %d rejected", toWhole[1], toHalf[1] ) );
 		printf( "  TAAU scale change: %d and %d of %d clipped\n", toWhole[2], toHalf[2], ( SIZE - 6 ) * ( SIZE - 6 ) );
 	}
 
@@ -12125,8 +12139,8 @@ void Taa( idTestGpu & gpu ) {
 		constexpr int FIRST_ROW = 4;
 		constexpr int ROWS = SIZE - 2 * FIRST_ROW;
 		struct strip_t {
-			float	left;		// output pixels
-			float	width;
+			float left; // output pixels
+			float width;
 		};
 		// a strip of 1 output pixel and one of 1.5, so far apart that no 3 x 3 sees both
 		static constexpr std::array<strip_t, 2> STRIPS = { { { 16.25f, 1.0f }, { 40.5f, 1.5f } } };
@@ -12155,9 +12169,9 @@ void Taa( idTestGpu & gpu ) {
 			}
 		};
 		struct stripStats_t {
-			float	energy = 0.0f;		// per row and frame
-			float	dots = 0.0f;		// the rows of one drawn row apart, against the energy
-			float	weakestRow = 0.0f;	// the dimmest row over the frames, against the energy
+			float energy = 0.0f;	 // per row and frame
+			float dots = 0.0f;		 // the rows of one drawn row apart, against the energy
+			float weakestRow = 0.0f; // the dimmest row over the frames, against the energy
 		};
 		const auto stats = []( const std::vector<float> & rows ) {
 			stripStats_t s;
@@ -12230,9 +12244,11 @@ void Taa( idTestGpu & gpu ) {
 			const stripStats_t n = stats( nativeRows[i] );
 			const float brightness = t.energy / Max( n.energy, 1e-20f );
 			Check( brightness > TAAU_STRIP_ENERGY && brightness < 1.0f / TAAU_STRIP_ENERGY, va( "TAAU weight: a %g pixel strip keeps %g of its native "
-				"energy", STRIPS[i].width, brightness ) );
+																								"energy",
+																								STRIPS[i].width, brightness ) );
 			Check( t.dots < TAAU_STRIP_DOTS && t.weakestRow > TAAU_STRIP_WEAKEST_ROW, va( "TAAU weight: a %g pixel strip is an even line: its rows "
-				"one drawn row apart differ by %g of its energy, its dimmest row has %g", STRIPS[i].width, t.dots, t.weakestRow ) );
+																						  "one drawn row apart differ by %g of its energy, its dimmest row has %g",
+																						  STRIPS[i].width, t.dots, t.weakestRow ) );
 			printf( "  TAAU strip %g px: %g of the native energy, dots %g (native %g), dimmest row %g\n", STRIPS[i].width, brightness, t.dots, n.dots,
 				t.weakestRow );
 		}
@@ -12257,7 +12273,7 @@ void Taa( idTestGpu & gpu ) {
 		columns( strips( 2.0f, R_TaaJitter( 0, samples )[0] ) );
 		resolve( *fresh, settings, view( 9, 0, samples ), input, 1.0f, std::nullopt, false, false, whole );
 		Check( !restarted.empty() && restarted == read( *fresh ) && restartedWeights == weights( *fresh ), "TAAU weight: a new epoch reads "
-			"nothing, the frame and the weight of a fresh history to the bit" );
+																										   "nothing, the frame and the weight of a fresh history to the bit" );
 		float most = 0.0f;
 		float least = 65504.0f;
 		for ( int row = 0; row < SIZE && !restartedWeights.empty(); row++ ) {
@@ -12266,8 +12282,7 @@ void Taa( idTestGpu & gpu ) {
 				least = Min( least, weightAt( restartedWeights, column, row ) );
 			}
 		}
-		Check( !restartedWeights.empty() && least > 0.0f && most < 2.0f, va( "TAAU weight: a new epoch's weight is the frame's coverage, %g .. %g",
-			least, most ) );
+		Check( !restartedWeights.empty() && least > 0.0f && most < 2.0f, va( "TAAU weight: a new epoch's weight is the frame's coverage, %g .. %g", least, most ) );
 
 		// natively with the weight: once converged a still pixel blends at the current frame's weight, as without
 		const auto plain = newHistory();
@@ -12292,7 +12307,8 @@ void Taa( idTestGpu & gpu ) {
 			}
 		}
 		Check( differ == 0 && notCapped == 0, va( "TAAU weight: native, a converged history blends at the frame's weight: %d of 16 frames differ, %d "
-			"texels below the cap", differ, notCapped ) );
+												  "texels below the cap",
+												  differ, notCapped ) );
 
 		// natively without it (d3d12Taa::NATIVE_WEIGHT off): the frames of before the weight, to the bit on WARP
 		const auto before = newHistory();
@@ -12300,7 +12316,7 @@ void Taa( idTestGpu & gpu ) {
 		for ( uint32 sequence = 0; sequence < 24; sequence++ ) {
 			rtView_t v = view( 1, sequence, 8 );
 			if ( sequence >= 16 ) {
-				v.prevWorldToClip[0][3] = 6.0f / SIZE;		// the camera moved: the history 3 pixels right, Catmull-Rom
+				v.prevWorldToClip[0][3] = 6.0f / SIZE; // the camera moved: the history 3 pixels right, Catmull-Rom
 			}
 			columns( ( sequence < 16 ) ? edge : ramp( SIZE ) );
 			resolve( *before, settings, v, whole );
@@ -12375,7 +12391,7 @@ void Taa( idTestGpu & gpu ) {
 				return idVec3( v, v, v );
 			} );
 		};
-		constexpr float TURN = 0.06f;	// about 2 pixels at the centre
+		constexpr float TURN = 0.06f; // about 2 pixels at the centre
 		const idVec3 moved( 50.0f, 0.0f, 30.0f );
 		std::array<std::array<int, 3>, 2> counts = {};
 		for ( int reproject = 0; reproject < 2; reproject++ ) {
@@ -12401,10 +12417,10 @@ void Taa( idTestGpu & gpu ) {
 	// motion
 	{
 		struct motionCase_t {
-			float					motion;
-			float					drawn;
-			bool					kept;
-			const char *			what;
+			float motion;
+			float drawn;
+			bool kept;
+			const char * what;
 		};
 		constexpr motionCase_t CASES[] = {
 			{ 3.0f, 1.0f, true, "3 pixels right read the history 3 pixels left" },
@@ -12426,8 +12442,7 @@ void Taa( idTestGpu & gpu ) {
 			v.gbuffer = true;
 			resolve( *history, visualize, v, whole );
 			const std::array<int, 3> counts = tints( shown(), interior );
-			Check( test.kept ? ( counts[1] == 0 && counts[2] == 0 ) : counts[2] > interiorPixels / 2, va( "motion: %s (%d rejected, %d clipped of %d)",
-				test.what, counts[1], counts[2], interiorPixels ) );
+			Check( test.kept ? ( counts[1] == 0 && counts[2] == 0 ) : counts[2] > interiorPixels / 2, va( "motion: %s (%d rejected, %d clipped of %d)", test.what, counts[1], counts[2], interiorPixels ) );
 		}
 	}
 
@@ -12475,7 +12490,7 @@ void Taa( idTestGpu & gpu ) {
 		// mask 0: every bit but the mask's; 1: the left half has it too, by clears; 2: the same by ClearStencilBits.
 		// base 1: the scene before the marked draws is black, they made all of it; 2: it is the scene, they changed nothing
 		const auto frame = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & s, const color_t & color, uint32 sequence, int mask,
-				int base = 0 ) {
+							   int base = 0 ) {
 			columns( color );
 			idD3D12SceneTarget::surface_t * other = ( base != 0 ) ? fixture.scene.OtherHdr() : nullptr;
 			if ( other != nullptr && base == 1 ) {
@@ -12536,7 +12551,7 @@ void Taa( idTestGpu & gpu ) {
 		frame( *unchanged, settings, brighter, 4, 1, 2 );
 		const std::vector<uint64> unchangedStep = read( *unchanged );
 		if ( !Check( !before.empty() && !maskedBefore.empty() && !current.empty() && !plainStep.empty() && !maskedStep.empty(),
-				"responsive: the histories are read" ) ) {
+				 "responsive: the histories are read" ) ) {
 			return;
 		}
 		int rightDiffers = 0;
@@ -12596,7 +12611,7 @@ void Taa( idTestGpu & gpu ) {
 		const int halfPixels = HALF * SIZE;
 		Check( greens( maskShown, left ) == halfPixels && greens( maskShown, right ) == 0 && unmasked == 0,
 			va( "responsive: visualize 2 tints %d of %d masked pixels, %d unmasked, %d without the mask", greens( maskShown, left ), halfPixels,
-			greens( maskShown, right ), unmasked ) );
+				greens( maskShown, right ), unmasked ) );
 	}
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
@@ -12779,8 +12794,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 				}
 			}
 		}
-		Check( after[0] < before && after[1] < after[0] && after[2] < after[1], va( "edge: steeper as the sharpness grows, %g of a step soft, then %g, %g and %g",
-			before, after[0], after[1], after[2] ) );
+		Check( after[0] < before && after[1] < after[0] && after[2] < after[1], va( "edge: steeper as the sharpness grows, %g of a step soft, then %g, %g and %g", before, after[0], after[1], after[2] ) );
 		Check( outside == 0, va( "edge: %d channels outside their cross's min and max", outside ) );
 		Check( flatWrong == 0, va( "edge: %d texels of the flat sides changed", flatWrong ) );
 		printf( "  sharpen edge: %g of a step soft, %g at 0.25, %g at 0.5, %g at 1\n", before, after[0], after[1], after[2] );
@@ -12874,7 +12888,8 @@ void TaaSharpen( idTestGpu & gpu ) {
 			}
 		}
 		Check( !result.empty() && written == 0 && border == 0 && ranged == 0, va( "rect: %d texels written outside it, %d of its border changed, %d "
-			"channels inside it off their cross", written, border, ranged ) );
+																				  "channels inside it off their cross",
+																				  written, border, ranged ) );
 	}
 	gpu.srvPool.Free( srv );
 	gpu.srvPool.Free( uav );
@@ -12905,7 +12920,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 	};
 	idD3D12SceneTarget::surface_t & output = fixture.scene.Color();
 	const auto resolve = [&]( idD3D12TaaHistory & history, const postProcessSettings_t & settings, uint32 sequence, uint32 samples,
-			const renderRect_t & viewport, std::optional<renderRect_t> upscaled = std::nullopt ) {
+							 const renderRect_t & viewport, std::optional<renderRect_t> upscaled = std::nullopt ) {
 		gpu.barriers.Transition( *output.resource.Get(), output.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		gpu.barriers.Flush();
 		const float grey[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
@@ -12947,7 +12962,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 	{
 		const auto history = newHistory();
 		columns( HALF );
-		resolve( *history, none, 0, 8, whole );		// the first resolve builds the combine LUT
+		resolve( *history, none, 0, 8, whole ); // the first resolve builds the combine LUT
 		std::array<idD3D12RenderGraph::stats_t, 4> stats;
 		uint32 sequence = 1;
 		for ( const postProcessSettings_t * settings : { &none, &half } ) {
@@ -12959,7 +12974,8 @@ void TaaSharpen( idTestGpu & gpu ) {
 			}
 		}
 		Check( stats[2].passes == stats[0].passes + 1 && stats[2].transients == stats[0].transients + 1, va( "resolve: 0.5 adds one pass and "
-			"one transient (%d and %d passes, %d and %d transients)", stats[0].passes, stats[2].passes, stats[0].transients, stats[2].transients ) );
+																											 "one transient (%d and %d passes, %d and %d transients)",
+																											 stats[0].passes, stats[2].passes, stats[0].transients, stats[2].transients ) );
 		Check( stats[3].passes == stats[1].passes && stats[3].transients == stats[1].transients, "resolve: under r_taaVisualize nothing is sharpened" );
 		Check( !d3d12Sharpen::Active( none ) && d3d12Sharpen::Active( half ), "resolve: 0 is off" );
 		postProcessSettings_t noTaa = half;
@@ -12997,7 +13013,8 @@ void TaaSharpen( idTestGpu & gpu ) {
 			}
 		}
 		Check( wrong == 0 && changed > 0, va( "resolve: under TAAU the sharpen fills the output's rectangle, %d texels off the edge differ, %d "
-			"about it beyond the drawn rectangle", wrong, changed ) );
+											  "about it beyond the drawn rectangle",
+											  wrong, changed ) );
 	}
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
@@ -13039,7 +13056,8 @@ void Fsr( idTestGpu & gpu ) {
 	fixture.Bind();
 	fixture.scene.EnsureHdr( gpu.barriers, gpu );
 	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && hdr.FsrReady(), "the compute root signature, the HDR scene and FSR's "
-			"passes" ) || !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
+																							  "passes" )
+		|| !Check( fixture.scene.EnsureGBuffer(), "the G-buffer's surfaces" ) ) {
 		return;
 	}
 	idD3D12Fsr fsr( gpu.device );
@@ -13179,8 +13197,7 @@ void Fsr( idTestGpu & gpu ) {
 			break;
 		}
 		const idStr running = fsr.Running( 0 );
-		Check( version == nullptr || running.Icmpn( va( "FSR %d.", version->number[0] ), 6 ) == 0, va( "%s runs %s", ( version != nullptr )
-			? version->name.c_str() : "Auto", running.c_str() ) );
+		Check( version == nullptr || running.Icmpn( va( "FSR %d.", version->number[0] ), 6 ) == 0, va( "%s runs %s", ( version != nullptr ) ? version->name.c_str() : "Auto", running.c_str() ) );
 
 		// upscale and jitter: Performance, the edges at 16.5 drawn pixels, 33 output pixels
 		{
@@ -13282,7 +13299,7 @@ void Fsr( idTestGpu & gpu ) {
 		{
 			const uint32 phases = R_FsrJitterPhases( SIZE, SIZE );
 			constexpr int MOVES = 4;
-			std::array<std::array<float, 2>, 2> errors = {};	// [axis][wrong]
+			std::array<std::array<float, 2>, 2> errors = {}; // [axis][wrong]
 			std::array<float, 2> still = {};
 			for ( int axis = 0; axis < 2; axis++ ) {
 				for ( int wrong = 0; wrong < 2; wrong++ ) {
@@ -13324,8 +13341,7 @@ void Fsr( idTestGpu & gpu ) {
 					}
 					errors[axis][wrong] = error( greys, 3 * MOVES );
 				}
-				Check( errors[axis][0] < 0.5f * errors[axis][1], va( "motion: moved %s, %g off; GB2 the other way %g", axis ? "up" : "right",
-					errors[axis][0], errors[axis][1] ) );
+				Check( errors[axis][0] < 0.5f * errors[axis][1], va( "motion: moved %s, %g off; GB2 the other way %g", axis ? "up" : "right", errors[axis][0], errors[axis][1] ) );
 			}
 			printf( "  %s motion: right %g off (GB2 the other way %g, still %g), up %g (%g, %g)\n", running.c_str(), errors[0][0], errors[0][1],
 				still[0], errors[1][0], errors[1][1], still[1] );
@@ -13352,7 +13368,7 @@ void Fsr( idTestGpu & gpu ) {
 			const std::vector<float> before = shown().second;
 			frame( 0.65f, 2 * phases );
 			const std::vector<float> after = shown().second;
-			std::array<float, 2> taken = {};		// left, right: the mean of the step the middle columns took
+			std::array<float, 2> taken = {}; // left, right: the mean of the step the middle columns took
 			std::array<int, 2> counts = {};
 			for ( int row = 4; row < SIZE - 4 && !before.empty() && !after.empty(); row++ ) {
 				for ( int column = 4; column < SIZE - 4; column++ ) {
@@ -13370,7 +13386,8 @@ void Fsr( idTestGpu & gpu ) {
 			}
 			// FSR 4 needs no reactive mask (AMD): 4.1.2 takes the same step with it
 			Check( counts[0] > 0 && ( running.Icmpn( "FSR 4", 5 ) == 0 || taken[0] > taken[1] + 0.1f ), va( "reactive: the masked middle columns "
-				"take %g of their step, the others %g", taken[0], taken[1] ) );
+																											"take %g of their step, the others %g",
+																											taken[0], taken[1] ) );
 			printf( "  %s reactive: masked %g of the step, unmasked %g\n", running.c_str(), taken[0], taken[1] );
 		}
 		gpu.WaitIdle();
@@ -13389,7 +13406,8 @@ void Fsr( idTestGpu & gpu ) {
 */
 void Test_TaaJitter() {
 	Check( R_Halton( 1, 2 ) == 0.5f && R_Halton( 2, 2 ) == 0.25f && R_Halton( 3, 2 ) == 0.75f && idMath::Fabs( R_Halton( 1, 3 ) - 1.0f / 3.0f ) < 1e-7f
-		&& idMath::Fabs( R_Halton( 5, 3 ) - 7.0f / 9.0f ) < 1e-6f, "Halton(2,3)" );
+			&& idMath::Fabs( R_Halton( 5, 3 ) - 7.0f / 9.0f ) < 1e-6f,
+		"Halton(2,3)" );
 	const std::array<float, 2> first = R_TaaJitter( 0, 8 );
 	Check( first[0] == 0.0f && idMath::Fabs( first[1] + 1.0f / 6.0f ) < 1e-6f, "the first sample is Halton's index 1" );
 	Check( R_TaaJitter( 8, 8 ) == first && R_TaaJitter( 5, 1 ) == first, "8 samples repeat, 1 is fixed" );
@@ -13402,8 +13420,7 @@ void Test_TaaJitter() {
 			inside = inside && jitter[axis] >= -0.5f && jitter[axis] < 0.5f;
 		}
 	}
-	Check( inside && idMath::Fabs( mean[0] ) < 0.1f && idMath::Fabs( mean[1] ) < 0.1f, va( "a cycle lies in the pixel about its centre (mean %g %g)",
-		mean[0], mean[1] ) );
+	Check( inside && idMath::Fabs( mean[0] ) < 0.1f && idMath::Fabs( mean[1] ) < 0.1f, va( "a cycle lies in the pixel about its centre (mean %g %g)", mean[0], mean[1] ) );
 
 	constexpr int WIDTH = 1280;
 	constexpr int HEIGHT = 720;
@@ -13429,13 +13446,13 @@ void Test_TaaJitter() {
 		const std::array<float, 2> nrd = D3D12_NrdCameraJitter( jitter.data(), stride );
 		Check( idMath::Fabs( nrd[0] - seen.x / stride ) < 2e-3f && idMath::Fabs( nrd[1] + seen.y / stride ) < 2e-3f,
 			va( "NRD's cameraJitter of stride %u (%g %g) is the sample's offset in its uv (%g %g)", stride, nrd[0], nrd[1], seen.x / stride,
-			-seen.y / stride ) );
+				-seen.y / stride ) );
 	}
 	Check( R_TaaUpscaleSamples( 8, 1280, 720, 1280, 720 ) == 8 && R_TaaUpscaleSamples( 8, 640, 360, 1280, 720 ) == 32
-		&& R_TaaUpscaleSamples( 8, 960, 720, 1280, 720 ) == 11 && R_TaaUpscaleSamples( 32, 320, 180, 1280, 720 ) == 64,
+			&& R_TaaUpscaleSamples( 8, 960, 720, 1280, 720 ) == 11 && R_TaaUpscaleSamples( 32, 320, 180, 1280, 720 ) == 64,
 		"TAAU's cycle: the samples times the areas' ratio, rounded up, at most 64" );
 	Check( R_TaaLodBias( 1280, 720, 1280, 720 ) == 0.0f && R_TaaLodBias( 640, 360, 1280, 720 ) == -1.0f && R_TaaLodBias( 960, 720, 1280, 720 ) == -0.25f
-		&& R_TaaLodBias( 320, 180, 1280, 720 ) == -2.0f && R_TaaLodBias( 160, 90, 1280, 720 ) == -2.0f,
+			&& R_TaaLodBias( 320, 180, 1280, 720 ) == -2.0f && R_TaaLodBias( 160, 90, 1280, 720 ) == -2.0f,
 		"TAAU's LOD bias: log2 of the scale in quarter mips, 0 to -2" );
 	constexpr float NONE[2] = { 0.0f, 0.0f };
 	const std::array<float, 2> none = D3D12_NrdCameraJitter( NONE, 2 );
@@ -13446,12 +13463,12 @@ void Test_TaaJitter() {
 // phases, 8 times the ratio squared, its cycle about the pixel's centre with y up, and the LOD bias.
 void Test_FsrPresets() {
 	struct preset_t {
-		fsrQuality_t			quality;
-		float					ratio;
-		std::array<int, 2>		at720;
-		std::array<int, 2>		at2160;
-		uint32					phases;		// at 720p
-		float					lodBias;	// at 720p
+		fsrQuality_t quality;
+		float ratio;
+		std::array<int, 2> at720;
+		std::array<int, 2> at2160;
+		uint32 phases; // at 720p
+		float lodBias; // at 720p
 	};
 	constexpr preset_t PRESETS[] = {
 		{ fsrQuality_t::NATIVE_AA, 1.0f, { 1280, 720 }, { 3840, 2160 }, 8, -1.0f },
@@ -13466,8 +13483,9 @@ void Test_FsrPresets() {
 		const uint32 phases = R_FsrJitterPhases( at720[0], 1280 );
 		const float lodBias = R_FsrLodBias( at720[0], 1280 );
 		Check( R_FsrRatio( preset.quality ) == preset.ratio && at720 == preset.at720 && at2160 == preset.at2160 && phases == preset.phases
-			&& lodBias == preset.lodBias, va( "preset %d: ratio %g, %d x %d and %d x %d, %u phases, LOD bias %g", static_cast<int>( preset.quality ),
-			R_FsrRatio( preset.quality ), at720[0], at720[1], at2160[0], at2160[1], phases, lodBias ) );
+				&& lodBias == preset.lodBias,
+			va( "preset %d: ratio %g, %d x %d and %d x %d, %u phases, LOD bias %g", static_cast<int>( preset.quality ),
+				R_FsrRatio( preset.quality ), at720[0], at720[1], at2160[0], at2160[1], phases, lodBias ) );
 	}
 	Check( R_FsrLodBias( 100, 3840 ) == -3.0f, "the LOD bias stops at -3" );
 	const std::array<float, 2> first = R_FsrJitter( 0, 8 );
@@ -13484,7 +13502,8 @@ void Test_FsrPresets() {
 			}
 		}
 		Check( inside && idMath::Fabs( mean[0] ) < 0.1f && idMath::Fabs( mean[1] ) < 0.1f, va( "a cycle of %u lies in the pixel about its centre "
-			"(mean %g %g)", phases, mean[0], mean[1] ) );
+																							   "(mean %g %g)",
+																							   phases, mean[0], mean[1] ) );
 	}
 }
 
@@ -13543,8 +13562,7 @@ void Test_NrdLibrary() {
 		return;
 	}
 	const nrd::InstanceDesc & desc = *nrd::GetInstanceDesc( *instance );
-	Check( desc.resourcesSpaceIndex == 0 && desc.constantBufferAndSamplersSpaceIndex == 1 && desc.constantBufferRegisterIndex == 0 &&
-		desc.samplersBaseRegisterIndex == 0 && desc.resourcesBaseRegisterIndex == 0, "the register layout of NRD.hlsli" );
+	Check( desc.resourcesSpaceIndex == 0 && desc.constantBufferAndSamplersSpaceIndex == 1 && desc.constantBufferRegisterIndex == 0 && desc.samplersBaseRegisterIndex == 0 && desc.resourcesBaseRegisterIndex == 0, "the register layout of NRD.hlsli" );
 	Check( desc.samplersNum == 2, va( "two samplers (%u)", desc.samplersNum ) );
 	Check( desc.pipelinesNum > 0 && desc.permanentPoolSize > 0 && desc.transientPoolSize > 0,
 		va( "pipelines %u, permanent %u, transient %u", desc.pipelinesNum, desc.permanentPoolSize, desc.transientPoolSize ) );
@@ -13552,8 +13570,7 @@ void Test_NrdLibrary() {
 	for ( uint32_t i = 0; i < desc.pipelinesNum; i++ ) {
 		const nrd::PipelineDesc & pipeline = desc.pipelines[i];
 		const nrd::ComputeShaderDesc & dxil = pipeline.computeShaderDXIL;
-		if ( dxil.bytecode == nullptr || dxil.size == 0 ||
-			!D3D12_DxilSigned( std::span<const byte>( static_cast<const byte *>( dxil.bytecode ), static_cast<size_t>( dxil.size ) ) ) ) {
+		if ( dxil.bytecode == nullptr || dxil.size == 0 || !D3D12_DxilSigned( std::span<const byte>( static_cast<const byte *>( dxil.bytecode ), static_cast<size_t>( dxil.size ) ) ) ) {
 			unsigned_++;
 		}
 		Check( pipeline.resourceRangesNum <= 2, va( "%s: at most an SRV and a UAV range", pipeline.shaderIdentifier ) );
@@ -13563,14 +13580,14 @@ void Test_NrdLibrary() {
 }
 #endif
 
-template <void ( *RULE )( idTestGpu & )>
+template<void ( *RULE )( idTestGpu & )>
 void OnWarp() {
 	if ( const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 ) ) {
 		RULE( *gpu );
 	}
 }
 
-template <void ( *RULE )( idTestGpu & )>
+template<void ( *RULE )( idTestGpu & )>
 void OnGpu() {
 	if ( const std::unique_ptr<idTestGpu> gpu = CreateHardware( 16 << 20 ) ) {
 		RULE( *gpu );
@@ -13578,8 +13595,8 @@ void OnGpu() {
 }
 
 struct testCase_t {
-	const char *	name;
-	void			( *run )();
+	const char * name;
+	void ( *run )();
 };
 
 constexpr testCase_t TESTS[] = {
@@ -13754,11 +13771,11 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
 };
 
-}	// namespace
+} // namespace
 
 // d3d12Tests [filter...]: the tests whose names contain any filter, in table order; none or "all" runs every test.
 int main( int argc, char ** argv ) {
-	setvbuf( stdout, nullptr, _IONBF, 0 );	// a test that crashes keeps what it printed
+	setvbuf( stdout, nullptr, _IONBF, 0 ); // a test that crashes keeps what it printed
 	std::vector<std::string_view> filters;
 	for ( int a = 1; a < argc; a++ ) {
 		if ( idStr::Icmp( argv[a], "all" ) != 0 ) {
@@ -13771,7 +13788,7 @@ int main( int argc, char ** argv ) {
 	if ( getenv( "D3D12_TESTS_VERBOSE" ) != nullptr ) {
 		maxFailuresPerTest = 1 << 30;
 	}
-	idLib::common = common;	// idLib's warnings and errors go through it
+	idLib::common = common; // idLib's warnings and errors go through it
 	idLib::Init();
 	printf( "d3d12 tests\n" );
 

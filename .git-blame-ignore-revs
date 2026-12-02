@@ -1,0 +1,7 @@
+# git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub reads this file by itself)
+
+# style: clang-format the new code
+31365f675bf91163b84907a69cb9bb2f0c8b44d7
+
+# style: clang-format the console's new files
+d95f13c20f002db14dd782751c6281a2fdac35f1

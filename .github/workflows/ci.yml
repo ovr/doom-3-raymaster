@@ -1,0 +1,52 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    # a pull request from a branch of this repository already ran on its push
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install clang-format
+        run: pip install -r tools/format/requirements.txt
+      - name: Check the format of the new code
+        run: python tools/format/format.py --check
+
+  build:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    # windows-2022 keeps Visual Studio 2022, which the configure preset names
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Debug and Retail compile code Release does not (assert bodies, #ifndef ID_RETAIL)
+        preset: [release, debug, retail]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/build
+        with:
+          preset: ${{ matrix.preset }}
+
+      # Release only: in Debug idlibTests trips asserts on purpose-made inputs
+      - name: Test
+        if: matrix.preset == 'release'
+        run: ctest --preset release

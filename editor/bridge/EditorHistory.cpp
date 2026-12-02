@@ -74,8 +74,8 @@ bool idEditorHistory::ChangesList( const idList<editorChange_t> & changes ) {
 		const idDict & before = changes[i].before;
 		const idDict & after = changes[i].after;
 		if ( idStr::Cmp( before.GetString( "name" ), after.GetString( "name" ) ) != 0
-				|| idStr::Cmp( before.GetString( "classname" ), after.GetString( "classname" ) ) != 0
-				|| ( before.GetNumKeyVals() == 0 ) != ( after.GetNumKeyVals() == 0 ) ) {
+			|| idStr::Cmp( before.GetString( "classname" ), after.GetString( "classname" ) ) != 0
+			|| ( before.GetNumKeyVals() == 0 ) != ( after.GetNumKeyVals() == 0 ) ) {
 			return true;
 		}
 	}

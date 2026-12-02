@@ -28,7 +28,7 @@ constexpr int KEY_IN_MAP_ROLE = Qt::UserRole + 1;
 constexpr int COLOR_ICON_SIZE = 14;
 constexpr int FACE_COLUMN_FACE = 0;
 constexpr int FACE_COLUMN_MATERIAL = 1;
-constexpr int FACE_COLUMN_VALUES = 2;		// the first of five
+constexpr int FACE_COLUMN_VALUES = 2; // the first of five
 constexpr int NUM_FACE_VALUES = 5;
 constexpr double FACE_VALUE_RANGE = 65536.0;
 
@@ -51,7 +51,7 @@ constexpr double FACE_VALUE_RANGE = 65536.0;
 	return QIcon( pixmap );
 }
 
-}	// namespace
+} // namespace
 
 Inspector::Inspector( idEditorEngine * editorEngine, QWidget * parent ) : QWidget( parent ), engine( editorEngine ) {
 	title = new QLabel( this );
@@ -157,14 +157,14 @@ QWidget * Inspector::CreateBrushPage() {
 
 void Inspector::RefreshBrush() {
 	struct context_t {
-		QTreeWidget *	list;
-		Inspector *		self;
-		double			values[NUM_FACE_VALUES];
-		QString			material;
-		bool			haveValues;
-		bool			isPatch;
-		int				patchWidth;
-		int				patchHeight;
+		QTreeWidget * list;
+		Inspector * self;
+		double values[NUM_FACE_VALUES];
+		QString material;
+		bool haveValues;
+		bool isPatch;
+		int patchWidth;
+		int patchHeight;
 	} context = { faceList, this, {}, {}, false, false, 0, 0 };
 
 	refreshing = true;
@@ -193,8 +193,7 @@ void Inspector::RefreshBrush() {
 			for ( int i = 0; i < NUM_FACE_VALUES; i++ ) {
 				ctx->values[i] = values[i];
 			}
-		}
-	}, &context );
+		} }, &context );
 
 	if ( brushFace >= 0 && brushFace < faceList->topLevelItemCount() ) {
 		faceList->setCurrentItem( faceList->topLevelItem( brushFace ) );
@@ -220,7 +219,10 @@ void Inspector::RefreshBrush() {
 		title->setText( tr( "%1 brushes or patches; the faces of the first" ).arg( numBrushes ) );
 	} else if ( context.isPatch ) {
 		title->setText( tr( "Patch %1 of entity %2, %3 x %4 control points. The material can be set; the points cannot be edited yet." )
-			.arg( brushPrimitive ).arg( brushEntity ).arg( context.patchWidth ).arg( context.patchHeight ) );
+				.arg( brushPrimitive )
+				.arg( brushEntity )
+				.arg( context.patchWidth )
+				.arg( context.patchHeight ) );
 	} else if ( brushFace >= 0 ) {
 		title->setText( tr( "Brush %1 of entity %2, face %3" ).arg( brushPrimitive ).arg( brushEntity ).arg( brushFace ) );
 	} else {
@@ -265,10 +267,10 @@ void Inspector::ApplyTexture() {
 
 void Inspector::Refresh() {
 	struct brushSelection_t {
-		int		count = 0;
-		int		entity = 0;
-		int		primitive = -1;
-		int		face = -1;
+		int count = 0;
+		int entity = 0;
+		int primitive = -1;
+		int face = -1;
 	} brushSelection;
 	engine->EnumBrushSelection( []( void * context, int entityIndex, int primitive, int face ) {
 		auto * const found = static_cast<brushSelection_t *>( context );
@@ -277,7 +279,8 @@ void Inspector::Refresh() {
 			found->primitive = primitive;
 			found->face = face;
 		}
-	}, &brushSelection );
+	},
+		&brushSelection );
 	numBrushes = brushSelection.count;
 	brushEntity = brushSelection.entity;
 	brushPrimitive = brushSelection.primitive;
@@ -294,7 +297,8 @@ void Inspector::Refresh() {
 	QList<int> selection;
 	engine->EnumSelection( []( void * context, int index ) {
 		static_cast<QList<int> *>( context )->append( index );
-	}, &selection );
+	},
+		&selection );
 
 	const QString currentKey = ( tree->currentItem() != nullptr ) ? tree->currentItem()->text( COLUMN_KEY ) : QString();
 	entity = selection.isEmpty() ? 0 : selection.first();
@@ -302,9 +306,9 @@ void Inspector::Refresh() {
 	refreshing = true;
 	tree->clear();
 	struct context_t {
-		QTreeWidget *	tree;
-		QString			name;
-		QString			classname;
+		QTreeWidget * tree;
+		QString name;
+		QString classname;
 	} context = { tree, {}, {} };
 
 	if ( entity != 0 ) {
@@ -342,8 +346,7 @@ void Inspector::Refresh() {
 				if ( info.type == EDITOR_KEY_COLOR ) {
 					item->setIcon( COLUMN_VALUE, ColorIcon( ColorFromValue( value ) ) );
 				}
-			}
-		}, &context );
+			} }, &context );
 	}
 
 	for ( int i = 0; i < tree->topLevelItemCount(); i++ ) {

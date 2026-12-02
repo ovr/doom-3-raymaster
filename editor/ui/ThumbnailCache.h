@@ -32,29 +32,29 @@ public:
 	explicit ThumbnailCache( EngineClient * client, QObject * parent = nullptr );
 
 	// kind is an editorPreviewKind_t. A null pixmap: the picture is being made, ready() follows.
-	[[nodiscard]] QPixmap	Get( int kind, const QString & name );
+	[[nodiscard]] QPixmap Get( int kind, const QString & name );
 	// the view shows other things now
-	void					DropWanted();
+	void DropWanted();
 	// the asset changed: its picture is made again when asked for
-	void					Invalidate( int kind, const QString & name );
+	void Invalidate( int kind, const QString & name );
 
 signals:
-	void					ready( int kind, const QString & name );
+	void ready( int kind, const QString & name );
 
 private:
 	struct request_t {
-		int					kind = 0;
-		QString				name;
+		int kind = 0;
+		QString name;
 	};
 
-	void					Feed();
-	void					Received( int id, const QImage & image );
-	[[nodiscard]] QString	FilePath( int kind, const QString & name ) const;
+	void Feed();
+	void Received( int id, const QImage & image );
+	[[nodiscard]] QString FilePath( int kind, const QString & name ) const;
 
-	EngineClient *			client;
-	QString					folder;
-	QCache<QString, QPixmap>	memory;
-	QList<request_t>		wanted;			// the newest last
-	QHash<int, request_t>	inFlight;		// by the id given to the engine
-	int						nextId = 1;
+	EngineClient * client;
+	QString folder;
+	QCache<QString, QPixmap> memory;
+	QList<request_t> wanted;		// the newest last
+	QHash<int, request_t> inFlight; // by the id given to the engine
+	int nextId = 1;
 };

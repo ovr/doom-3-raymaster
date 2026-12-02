@@ -11,13 +11,13 @@
 
 namespace {
 
-constexpr int DXBC_HEADER = 32;		// 'DXBC', the checksum, 1, the total size, the chunk count
+constexpr int DXBC_HEADER = 32; // 'DXBC', the checksum, 1, the total size, the chunk count
 
 [[nodiscard]] const char * StageSuffix( shaderStageType_t stage ) {
 	switch ( stage ) {
-		case shaderStageType_t::VERTEX:		return "vs";
-		case shaderStageType_t::FRAGMENT:	return "ps";
-		default:							return "cs";
+		case shaderStageType_t::VERTEX:	  return "vs";
+		case shaderStageType_t::FRAGMENT: return "ps";
+		default:						  return "cs";
 	}
 }
 
@@ -43,7 +43,7 @@ constexpr int DXBC_HEADER = 32;		// 'DXBC', the checksum, 1, the total size, the
 	return size == code.size();
 }
 
-}	// namespace
+} // namespace
 
 // DXIL comes in the same container as DXBC.
 idStr idD3D12BlobCache::Path( const char * name, shaderStageType_t stage, uint64 hash ) const {
@@ -117,7 +117,7 @@ void ReadDrawResources( ID3D12ShaderReflection & reflection, const char * name, 
 	}
 }
 
-}	// namespace
+} // namespace
 
 // The rows of the input signature count whether or not the code reads them: GL's attribMask is a subset.
 d3d12StageReflection_t D3D12_ReflectStage( ID3D12ShaderReflection & reflection, shaderStageType_t stage ) {

@@ -21,33 +21,33 @@
 namespace {
 
 struct checkVert_t {
-	idVec3	xyz;
-	idVec2	st;
-	idVec3	normal;
-	idVec3	tangent;
-	idVec3	bitangent;
+	idVec3 xyz;
+	idVec2 st;
+	idVec3 normal;
+	idVec3 tangent;
+	idVec3 bitangent;
 };
 
 struct surfaceVerts_t {
-	idStr				name;		// model/material
-	idList<checkVert_t>	verts;
+	idStr name; // model/material
+	idList<checkVert_t> verts;
 };
 
 struct worldCounts_t {
-	int		areas = 0;
-	int		portals = 0;
-	int		nodes = 0;
-	int		models = 0;
-	int		surfaces = 0;
-	int		verts = 0;
-	int		triangles = 0;
-	int		zeroArea = 0;		// triangles without an area, their corners on one line
-	int		duplicates = 0;		// triangles a surface holds more than once
-	bool	loaded = false;
-	idStrList	modelNames;
-	idList<int>	modelTriangles;
+	int areas = 0;
+	int portals = 0;
+	int nodes = 0;
+	int models = 0;
+	int surfaces = 0;
+	int verts = 0;
+	int triangles = 0;
+	int zeroArea = 0;	// triangles without an area, their corners on one line
+	int duplicates = 0; // triangles a surface holds more than once
+	bool loaded = false;
+	idStrList modelNames;
+	idList<int> modelTriangles;
 	// with a filter: every surface's vertices, for CompareNormals
-	idList<surfaceVerts_t>	surfaceVerts;
+	idList<surfaceVerts_t> surfaceVerts;
 };
 
 void CountBadTriangles( const srfTriangles_t & tri, int & zeroArea, int & duplicates ) {
@@ -134,19 +134,19 @@ void RemoveSaved( const char * relativePath ) {
 // Per surface, the vertices of the compiled world against the retail ones at the same place and
 // texture coordinate: the average and the largest angle between their normals and tangents.
 void CompareNormals( const worldCounts_t & retail, const worldCounts_t & compiled ) {
-	constexpr int	MAX_PRINTED = 20;
-	constexpr float	MIN_PRINTED_ANGLE = 1.0f;
-	constexpr float	APART_ANGLE = 20.0f;
+	constexpr int MAX_PRINTED = 20;
+	constexpr float MIN_PRINTED_ANGLE = 1.0f;
+	constexpr float APART_ANGLE = 20.0f;
 	struct result_t {
-		idStr	name;
-		int		verts = 0;
-		int		matched = 0;
-		float	normalAverage = 0.0f;
-		float	normalMax = 0.0f;
-		float	tangentAverage = 0.0f;
-		int		apart = 0;			// vertices whose normal or tangent is off by more than APART_ANGLE
-		float	score = 0.0f;		// the larger average; above 180 with vertices apart
-		bool	printed = false;
+		idStr name;
+		int verts = 0;
+		int matched = 0;
+		float normalAverage = 0.0f;
+		float normalMax = 0.0f;
+		float tangentAverage = 0.0f;
+		int apart = 0;		// vertices whose normal or tangent is off by more than APART_ANGLE
+		float score = 0.0f; // the larger average; above 180 with vertices apart
+		bool printed = false;
 	};
 	idList<result_t> results;
 	idList<bool> used;
@@ -244,7 +244,7 @@ void CompareNormals( const worldCounts_t & retail, const worldCounts_t & compile
 	return ( before != 0 ) ? 100.0f * static_cast<float>( now - before ) / static_cast<float>( before ) : 0.0f;
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND_SHIP( dmapCheck, "compiles the retail maps and compares the result with their retail .bproc: dmapCheck [part of a map name] [keep]", nullptr ) {
 	if ( common->IsMapSpawned() ) {
@@ -328,7 +328,7 @@ CONSOLE_COMMAND_SHIP( dmapCheck, "compiles the retail maps and compares the resu
 namespace {
 
 // 0 when the compile left no .proc
-[[nodiscard]] unsigned int SavedProcChecksum( const idStr &procName ) {
+[[nodiscard]] unsigned int SavedProcChecksum( const idStr & procName ) {
 	idFile * const file = fileSystem->OpenExplicitFileRead( fileSystem->RelativePathToOSPath( procName, "fs_savepath" ) );
 	if ( file == nullptr ) {
 		return 0;
@@ -340,17 +340,21 @@ namespace {
 	return checksum;
 }
 
-enum class abortKind_t { NONE, CANCEL, ERROR_IN_COMPILER };
+enum class abortKind_t {
+	NONE,
+	CANCEL,
+	ERROR_IN_COMPILER
+};
 
 struct abortRun_t {
-	compileResult_t	result;
-	unsigned int	checksum = 0;
-	int				polls = 0;
-	size_t			arenaLeft = 0;
+	compileResult_t result;
+	unsigned int checksum = 0;
+	int polls = 0;
+	size_t arenaLeft = 0;
 };
 
 // one compile that is stopped at its abortAt-th poll
-[[nodiscard]] abortRun_t RunAbortable( const idStr &name, abortKind_t kind, int abortAt ) {
+[[nodiscard]] abortRun_t RunAbortable( const idStr & name, abortKind_t kind, int abortAt ) {
 	abortRun_t run;
 	const idStr procName = idStr( "maps/" ) + name + ".proc";
 	RemoveSaved( procName );
@@ -371,7 +375,7 @@ struct abortRun_t {
 	return run;
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND_SHIP( dmapCheckAbort, "cancels a compile and fails one in the middle; the compiles after them must give the same .proc: dmapCheckAbort <map>", nullptr ) {
 	if ( args.Argc() < 2 || common->IsMapSpawned() ) {
