@@ -14,19 +14,19 @@ static const char * const MONOFONT_IMAGE = "_monoFont";
 
 // the characters of the atlas, in the order of its cells
 struct monoFontRange_t {
-	int		first;
-	int		last;
+	int first;
+	int last;
 };
 static const monoFontRange_t monoFontRanges[] = {
-	{ 0x0020, 0x007E },		// ASCII
-	{ 0x00A0, 0x00FF },		// Latin-1
-	{ 0x0400, 0x045F },		// Cyrillic
+	{ 0x0020, 0x007E }, // ASCII
+	{ 0x00A0, 0x00FF }, // Latin-1
+	{ 0x0400, 0x045F }, // Cyrillic
 	{ 0x0490, 0x0491 },
-	{ 0x2013, 0x2026 },		// dashes, quotes, bullet, ellipsis
-	{ 0x20AC, 0x20AC },		// euro
-	{ 0x2116, 0x2116 },		// numero
-	{ 0x2122, 0x2122 },		// trade mark
-	{ 0x2190, 0x2193 },		// arrows
+	{ 0x2013, 0x2026 }, // dashes, quotes, bullet, ellipsis
+	{ 0x20AC, 0x20AC }, // euro
+	{ 0x2116, 0x2116 }, // numero
+	{ 0x2122, 0x2122 }, // trade mark
+	{ 0x2190, 0x2193 }, // arrows
 };
 
 /*

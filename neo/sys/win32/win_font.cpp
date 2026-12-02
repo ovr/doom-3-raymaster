@@ -12,7 +12,7 @@
 Sys_RasterizeMonoFont
 ================
 */
-bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, const unsigned short *chars, int numChars, sysMonoFont_t &font ) {
+bool Sys_RasterizeMonoFont( const char * face, int pixelHeight, const unsigned short * chars, int numChars, sysMonoFont_t & font ) {
 	font = {};
 
 	const HDC dc = CreateCompatibleDC( nullptr );
@@ -43,7 +43,7 @@ bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, const unsigned sh
 		BITMAPINFO info = {};
 		info.bmiHeader.biSize = sizeof( info.bmiHeader );
 		info.bmiHeader.biWidth = width;
-		info.bmiHeader.biHeight = -height;		// top-down
+		info.bmiHeader.biHeight = -height; // top-down
 		info.bmiHeader.biPlanes = 1;
 		info.bmiHeader.biBitCount = 32;
 		info.bmiHeader.biCompression = BI_RGB;
