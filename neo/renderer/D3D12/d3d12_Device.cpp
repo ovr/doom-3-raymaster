@@ -137,6 +137,11 @@ idStr RuntimeText() {
 	return va( "%s %s", agility ? "Agility SDK" : "system", VersionText( FileVersion( core ) ).c_str() );
 }
 
+// The Basic Render Driver (1414:008c) is WARP as well, and a Windows Server without a GPU does not flag it as software.
+bool IsSoftware( const DXGI_ADAPTER_DESC1 & desc ) {
+	return ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) != 0 || ( desc.VendorId == 0x1414 && desc.DeviceId == 0x8c );
+}
+
 // "" picks the first hardware adapter by GPU preference that can run D3D12, "warp" the software one, "N" the Nth.
 std::expected<idComPtr<IDXGIAdapter1>, idStr> FindAdapter( const idD3D12Library & library, IDXGIFactory6 & factory, const char * name ) {
 	idComPtr<IDXGIAdapter1> adapter;
@@ -160,7 +165,7 @@ std::expected<idComPtr<IDXGIAdapter1>, idStr> FindAdapter( const idD3D12Library 
 	for ( UINT i = 0; SUCCEEDED( factory.EnumAdapterByGpuPreference( i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS( &adapter ) ) ); i++ ) {
 		DXGI_ADAPTER_DESC1 desc = {};
 		adapter->GetDesc1( &desc );
-		if ( ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) == 0 ) {
+		if ( !IsSoftware( desc ) ) {
 			if ( CanCreateDevice( library, *adapter.Get() ) ) {
 				return adapter;
 			}
@@ -515,7 +520,7 @@ void idD3D12Device::ReadFeatures() {
 	features.adapterName = Utf8( desc.Description );
 	features.vendorId = desc.VendorId;
 	features.dedicatedVideoMemory = desc.DedicatedVideoMemory;
-	features.warp = ( desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ) != 0;
+	features.warp = IsSoftware( desc );
 	LARGE_INTEGER umdVersion = {};
 	if ( SUCCEEDED( adapter->CheckInterfaceSupport( __uuidof( IDXGIDevice ), &umdVersion ) ) ) {
 		features.driverVersion = static_cast<uint64>( umdVersion.QuadPart );
