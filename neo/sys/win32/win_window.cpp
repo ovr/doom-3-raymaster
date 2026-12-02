@@ -50,7 +50,7 @@ Win_CreateWindowClass
 ====================
 */
 static void Win_CreateWindowClass() {
-	WNDCLASS wc;
+	WNDCLASSW wc;
 
 	//
 	// register the window class if necessary
@@ -70,9 +70,10 @@ static void Win_CreateWindowClass() {
 	wc.hCursor       = NULL;
 	wc.hbrBackground = (struct HBRUSH__ *)COLOR_GRAYTEXT;
 	wc.lpszMenuName  = 0;
-	wc.lpszClassName = WIN32_WINDOW_CLASS_NAME;
+	wc.lpszClassName = L"" WIN32_WINDOW_CLASS_NAME;
 
-	if ( !RegisterClass( &wc ) ) {
+	// a Unicode window: WM_CHAR brings UTF-16, whatever the system's code page is
+	if ( !RegisterClassW( &wc ) ) {
 		common->FatalError( "Win_CreateWindowClass: could not register window class" );
 	}
 	common->Printf( "...registered window class\n" );
@@ -471,10 +472,10 @@ static bool Win_CreateWindow( windowParms_t parms ) {
 		stylebits = WINDOW_STYLE|WS_SYSMENU;
 	}
 
-	win32.hWnd = CreateWindowEx (
+	win32.hWnd = CreateWindowExW (
 		 exstyle,
-		 WIN32_WINDOW_CLASS_NAME,
-		 GAME_NAME,
+		 L"" WIN32_WINDOW_CLASS_NAME,
+		 L"" GAME_NAME,
 		 stylebits,
 		 x, y, w, h,
 		 parent,

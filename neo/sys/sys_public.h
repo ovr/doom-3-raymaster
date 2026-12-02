@@ -74,7 +74,7 @@ enum joystickAxis_t {
 enum sysEventType_t {
 	SE_NONE,				// evTime is still valid
 	SE_KEY,					// evValue is a key code, evValue2 is the down flag
-	SE_CHAR,				// evValue is an ascii char
+	SE_CHAR,				// evValue is a Unicode code point
 	SE_MOUSE,				// evValue and evValue2 are reletive signed x / y moves
 	SE_MOUSE_ABSOLUTE,		// evValue and evValue2 are absolute coordinates in the window's client area.
 	SE_MOUSE_LEAVE,			// evValue and evValue2 are meaninless, this indicates the mouse has left the client area.
@@ -384,8 +384,31 @@ void			Sys_Quit();
 bool			Sys_AlreadyRunning();
 
 // note that this isn't journaled...
+// UTF-8
 char *			Sys_GetClipboardData();
 void			Sys_SetClipboardData( const char *string );
+
+// A fixed-pitch system font as an atlas of equal cells, white with the coverage in alpha.
+struct sysMonoFont_t {
+	static constexpr int	COLUMNS = 32;
+	static constexpr int	GAP = 1;		// pixels between two cells, so that none bleeds into the next
+
+	int				cellWidth = 0;
+	int				cellHeight = 0;
+	int				width = 0;
+	int				height = 0;
+	byte *			rgba = nullptr;			// Mem_Alloc'ed, the caller frees it
+};
+// One cell per character of chars (UTF-16), in their order. pixelHeight is the height of a line;
+// false when the system gave no font.
+bool			Sys_RasterizeMonoFont( const char *face, int pixelHeight, const unsigned short *chars, int numChars, sysMonoFont_t &font );
+
+// The window's thread only. true switches to an installed English keyboard layout, false gives
+// back the one that was active before.
+void			Sys_ForceEnglishKeyboard( bool force );
+
+// a byte of the system's ANSI code page as Unicode, for text that is not UTF-8
+int				Sys_AnsiToUnicode( int c );
 
 // will go to the various text consoles
 // NOT thread safe - never use in the async paths

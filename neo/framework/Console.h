@@ -76,6 +76,9 @@ public:
 	// some console commands, like timeDemo, will force the console closed before they start
 	virtual void	Close() = 0;
 
+	// The main thread, while nothing draws: fits the font and the line width to the screen.
+	virtual void	BeginFrame() = 0;
+
 	virtual void	Draw( bool forceFullScreen ) = 0;
 	virtual void	Print( const char *text ) = 0;
 

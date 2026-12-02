@@ -348,6 +348,8 @@ void idCommonLocal::UpdateScreen( bool captureToImage ) {
 	// release the mouse capture back to the desktop
 	Sys_GrabMouseCursor( false );
 
+	console->BeginFrame();
+
 	// build all the draw commands without running a new game tic
 	Draw();
 
@@ -487,6 +489,8 @@ void idCommonLocal::Frame() {
 		WriteConfiguration(); 
 
 		eventLoop->RunEventLoop();
+
+		console->BeginFrame();
 
 		// Activate the shell if it's been requested
 		if ( showShellRequested && game ) {

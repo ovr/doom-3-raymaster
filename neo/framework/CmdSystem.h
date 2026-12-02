@@ -156,6 +156,8 @@ public:
 						// Command and argument completion using callback for each valid string.
 	virtual void		CommandCompletion( void(*callback)( const char *s ) ) = 0;
 	virtual void		ArgCompletion( const char *cmdString, void(*callback)( const char *s ) ) = 0;
+						// nullptr when there is no such command
+	virtual const char *CommandDescription( const char *cmdName ) const = 0;
 
 	virtual void		ExecuteCommandText( const char * text ) = 0;
 	virtual void		AppendCommandText( const char * text ) = 0;

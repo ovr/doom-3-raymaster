@@ -68,6 +68,7 @@ public:
 
 	virtual void			CommandCompletion( void(*callback)( const char *s ) );
 	virtual void			ArgCompletion( const char *cmdString, void(*callback)( const char *s ) );
+	const char *			CommandDescription( const char *cmdName ) const override;
 	virtual void			ExecuteCommandText( const char * text );
 	virtual void			AppendCommandText( const char * text );
 
@@ -475,6 +476,20 @@ void idCmdSystemLocal::ArgCompletion( const char *cmdString, void(*callback)( co
 			break;
 		}
 	}
+}
+
+/*
+============
+idCmdSystemLocal::CommandDescription
+============
+*/
+const char *idCmdSystemLocal::CommandDescription( const char *cmdName ) const {
+	for ( const commandDef_t *cmd = commands; cmd != nullptr; cmd = cmd->next ) {
+		if ( idStr::Icmp( cmdName, cmd->name ) == 0 ) {
+			return cmd->description;
+		}
+	}
+	return nullptr;
 }
 
 /*

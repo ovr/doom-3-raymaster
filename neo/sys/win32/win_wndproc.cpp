@@ -335,7 +335,10 @@ LRESULT CALLBACK MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 			break;
 
 		case WM_CHAR:
-			Sys_QueEvent( SE_CHAR, wParam, 0, 0, NULL, 0 );
+			// UTF-16; a character outside the basic plane comes as two surrogates and is dropped
+			if ( wParam < 0xD800 || wParam > 0xDFFF ) {
+				Sys_QueEvent( SE_CHAR, static_cast<int>( wParam ), 0, 0, NULL, 0 );
+			}
 			break;
 
 		case WM_NCLBUTTONDOWN:
@@ -459,5 +462,5 @@ LRESULT CALLBACK MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 		}
 	}
 
-    return DefWindowProc( hWnd, uMsg, wParam, lParam );
+    return DefWindowProcW( hWnd, uMsg, wParam, lParam );
 }

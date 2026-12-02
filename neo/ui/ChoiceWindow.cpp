@@ -149,7 +149,7 @@ const char *idChoiceWindow::HandleEvent(const sysEvent_t *event, bool *updateVis
 			return "";
 		}
 
-	} else if ( event->evType == SE_CHAR ) {
+	} else if ( event->evType == SE_CHAR && event->evValue < 256 ) {
 
 		key = event->evValue;
 
