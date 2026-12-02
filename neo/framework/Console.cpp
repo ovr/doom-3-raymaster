@@ -51,6 +51,10 @@ static const int	CON_SUGGEST_VALUE_CHARS	= 24;
 static const int	CON_SUGGEST_INFO_CHARS	= 96;
 static const int	CON_SUGGEST_INFO_LINES	= 3;
 
+// a cell of the scrollback: a Unicode code point, the colour index above it
+static const int	CON_CHAR_MASK			= 0x1FFFFF;
+static const int	CON_COLOR_SHIFT			= 24;
+
 static const idVec4	conColorPanel( 0.035f, 0.040f, 0.050f, 0.92f );
 static const idVec4	conColorInputBar( 1.0f, 1.0f, 1.0f, 0.045f );
 static const idVec4	conColorHairline( 1.0f, 1.0f, 1.0f, 0.09f );
@@ -134,6 +138,48 @@ static conMetrics_t Con_Metrics() {
 
 /*
 ========================
+Con_NextChar
+
+The next character of UTF-8 text, as a code point. A byte that is not UTF-8 is read in the
+system's ANSI code page: file paths and system messages come like that.
+========================
+*/
+static int Con_NextChar( const char * & s ) {
+	const byte * p = reinterpret_cast<const byte *>( s );
+	const int lead = p[0];
+	const int trailing = ( lead >= 0xF8 ) ? 0 : ( lead >= 0xF0 ) ? 3 : ( lead >= 0xE0 ) ? 2 : ( lead >= 0xC2 ) ? 1 : 0;
+	if ( trailing > 0 ) {
+		int c = lead & ( 0x3F >> trailing );
+		int i = 1;
+		for ( ; i <= trailing && ( p[i] & 0xC0 ) == 0x80; i++ ) {
+			c = ( c << 6 ) | ( p[i] & 0x3F );
+		}
+		if ( i > trailing ) {
+			s += trailing + 1;
+			return c;
+		}
+	}
+	s++;
+	return ( lead < 0x80 ) ? lead : Sys_AnsiToUnicode( lead );
+}
+
+/*
+========================
+Con_Columns
+
+The number of characters that start in the first maxBytes bytes of the text.
+========================
+*/
+static int Con_Columns( const char * text, int maxBytes = INT_MAX ) {
+	int columns = 0;
+	for ( const char * s = text; *s != '\0' && s - text < maxBytes; columns++ ) {
+		Con_NextChar( s );
+	}
+	return columns;
+}
+
+/*
+========================
 idConsolePainter
 
 Boxes and text of the fixed-pitch font, placed in whole screen pixels.
@@ -171,11 +217,11 @@ public:
 		renderSystem->DrawStretchPic( x * toVirtualX, y * toVirtualY, cw * toVirtualX, ch * toVirtualY, s1, t1, s2, t2, monoFont.Material() );
 	}
 
-	// returns the x after the text
+	// UTF-8; returns the x after the text
 	int Text( int x, int y, const idVec4 & color, const char * text, int maxChars = INT_MAX ) const {
 		renderSystem->SetColor( color );
-		for ( int i = 0; i < maxChars && text[i] != '\0'; i++, x += cw ) {
-			Glyph( x, y, static_cast<unsigned char>( text[i] ) );
+		for ( int i = 0; i < maxChars && *text != '\0'; i++, x += cw ) {
+			Glyph( x, y, Con_NextChar( text ) );
 		}
 		return x;
 	}
@@ -273,7 +319,7 @@ private:
 	void				KeyDownEvent( int key );
 
 	void				Linefeed();
-	void				PutChar( short c );
+	void				PutChar( int c );
 	void				SetLineWidth( int width );
 
 	void				ScrollLines( int lines );
@@ -294,7 +340,7 @@ private:
 	void				SelectSuggestion( int delta );
 	void				AcceptSuggestion();
 
-	void				DrawLine( const idConsolePainter & p, int left, int y, const short * line, const idVec4 * forceColor ) const;
+	void				DrawLine( const idConsolePainter & p, int left, int y, const int * line, const idVec4 * forceColor ) const;
 	void				DrawInput( const idConsolePainter & p, const conMetrics_t & m, int inputTop );
 	void				DrawSuggestions( const idConsolePainter & p, const conMetrics_t & m, int inputTop, int panelBottom ) const;
 	void				DrawNotify();
@@ -327,7 +373,7 @@ private:
 
 	bool				keyCatching;
 
-	short				text[CON_TEXTSIZE];
+	int					text[CON_TEXTSIZE];
 	int					current;		// line where next message will be printed
 	int					x;				// offset in current line for next print
 	int					display;		// bottom of console displays this line
@@ -889,21 +935,22 @@ void idConsoleLocal::Input( const char * keys ) {
 	}
 	while ( *keys != '\0' ) {
 		sysEvent_t event = {};
-		event.evType = SE_CHAR;
-		event.evValue = static_cast<unsigned char>( *keys );
+		event.evType = SE_NONE;
 		event.evValue2 = 1;
-		int length = 1;
 		for ( const namedKey_t & named : namedKeys ) {
 			const int nameLength = idStr::Length( named.name );
 			if ( idStr::Icmpn( keys, named.name, nameLength ) == 0 ) {
 				event.evType = named.type;
 				event.evValue = named.value;
-				length = nameLength;
+				keys += nameLength;
 				break;
 			}
 		}
+		if ( event.evType == SE_NONE ) {
+			event.evType = SE_CHAR;
+			event.evValue = Con_NextChar( keys );
+		}
 		ProcessEvent( &event, true );
-		keys += length;
 	}
 }
 
@@ -1019,9 +1066,8 @@ Save the console contents out to a file
 */
 void idConsoleLocal::Dump( const char *fileName ) {
 	int		l, x, i;
-	short *	line;
+	int *	line;
 	idFile *f;
-	char	* buffer = (char *)alloca( LINE_WIDTH + 3 );
 
 	f = fileSystem->OpenFileWrite( fileName );
 	if ( !f ) {
@@ -1038,29 +1084,24 @@ void idConsoleLocal::Dump( const char *fileName ) {
 	{
 		line = text + ( l % TOTAL_LINES ) * LINE_WIDTH;
 		for ( x = 0; x < LINE_WIDTH; x++ )
-			if ( ( line[x] & 0xff ) > ' ' )
+			if ( ( line[x] & CON_CHAR_MASK ) > ' ' )
 				break;
 		if ( x != LINE_WIDTH )
 			break;
 	}
 
-	// write the remaining lines
+	// write the remaining lines, as UTF-8
+	idStr out;
 	for ( ; l <= current; l++ ) {
 		line = text + ( l % TOTAL_LINES ) * LINE_WIDTH;
-		for( i = 0; i < LINE_WIDTH; i++ ) {
-			buffer[i] = line[i] & 0xff;
+		for ( x = LINE_WIDTH; x > 0 && ( line[x - 1] & CON_CHAR_MASK ) <= ' '; x-- ) {
 		}
-		for ( x = LINE_WIDTH-1; x >= 0; x-- ) {
-			if ( buffer[x] <= ' ' ) {
-				buffer[x] = 0;
-			} else {
-				break;
-			}
+		out.Clear();
+		for ( i = 0; i < x; i++ ) {
+			out.AppendUTF8Char( line[i] & CON_CHAR_MASK );
 		}
-		buffer[x+1] = '\r';
-		buffer[x+2] = '\n';
-		buffer[x+3] = 0;
-		f->Write( buffer, idStr::Length( buffer ) );
+		out += "\r\n";
+		f->Write( out.c_str(), out.Length() );
 	}
 
 	fileSystem->CloseFile( f );
@@ -1083,7 +1124,7 @@ void idConsoleLocal::SetLineWidth( int width ) {
 	const int oldCurrent = current;
 	const int oldX = x;
 
-	short * old = static_cast<short *>( Mem_Alloc( sizeof( text ), TAG_TEMP ) );
+	int * old = static_cast<int *>( Mem_Alloc( sizeof( text ), TAG_TEMP ) );
 	memcpy( old, text, sizeof( text ) );
 
 	LINE_WIDTH = width;
@@ -1093,9 +1134,9 @@ void idConsoleLocal::SetLineWidth( int width ) {
 	Clear();
 
 	for ( int l = Max( 0, oldCurrent - oldTotal + 1 ); l <= oldCurrent; l++ ) {
-		const short * line = old + ( l % oldTotal ) * oldWidth;
+		const int * line = old + ( l % oldTotal ) * oldWidth;
 		int length = ( l == oldCurrent ) ? oldX : oldWidth;
-		while ( length > 0 && ( line[length - 1] & 0xff ) <= ' ' ) {
+		while ( length > 0 && ( line[length - 1] & CON_CHAR_MASK ) <= ' ' ) {
 			length--;
 		}
 		// a full line already moved on to the next one
@@ -1661,10 +1702,10 @@ void idConsoleLocal::Linefeed() {
 ===============
 PutChar
 
-A character with its colour in the high byte, at the cursor.
+A character with its colour above it, at the cursor.
 ===============
 */
-void idConsoleLocal::PutChar( short c ) {
+void idConsoleLocal::PutChar( int c ) {
 	text[( current % TOTAL_LINES ) * LINE_WIDTH + x] = c;
 	x++;
 	if ( x >= LINE_WIDTH ) {
@@ -1703,11 +1744,12 @@ void idConsoleLocal::Print( const char *txt ) {
 
 		// if we are about to print a new word, check to see
 		// if we should wrap to the new line
-		if ( c > ' ' && ( x == 0 || ( text[y*LINE_WIDTH+x-1] & 0xff ) <= ' ' ) ) {
-			// count word length
-			for (l=0 ; l< LINE_WIDTH ; l++) {
-				if ( txt[l] <= ' ') {
-					break;
+		if ( c > ' ' && ( x == 0 || ( text[y*LINE_WIDTH+x-1] & CON_CHAR_MASK ) <= ' ' ) ) {
+			// count word length in characters: the text is UTF-8
+			l = 0;
+			for ( const unsigned char * word = (const unsigned char *)txt; *word > ' ' && l < LINE_WIDTH; word++ ) {
+				if ( ( *word & 0xC0 ) != 0x80 ) {
+					l++;
 				}
 			}
 
@@ -1717,7 +1759,7 @@ void idConsoleLocal::Print( const char *txt ) {
 			}
 		}
 
-		txt++;
+		c = Con_NextChar( txt );
 
 		switch( c ) {
 			case '\n':
@@ -1725,14 +1767,14 @@ void idConsoleLocal::Print( const char *txt ) {
 				break;
 			case '\t':
 				do {
-					PutChar( static_cast<short>( ( color << 8 ) | ' ' ) );
+					PutChar( ( color << CON_COLOR_SHIFT ) | ' ' );
 				} while ( x & 3 );
 				break;
 			case '\r':
 				x = 0;
 				break;
 			default:	// display character and advance
-				PutChar( static_cast<short>( ( color << 8 ) | c ) );
+				PutChar( ( color << CON_COLOR_SHIFT ) | ( c & CON_CHAR_MASK ) );
 				break;
 		}
 	}
@@ -1762,18 +1804,18 @@ DrawLine
 One line of the scrollback, in its own colours or in the one given.
 ================
 */
-void idConsoleLocal::DrawLine( const idConsolePainter & p, int left, int y, const short * line, const idVec4 * forceColor ) const {
+void idConsoleLocal::DrawLine( const idConsolePainter & p, int left, int y, const int * line, const idVec4 * forceColor ) const {
 	const int cellWidth = monoFont.CellWidth();
 	int currentColor = -1;
 	if ( forceColor != nullptr ) {
 		renderSystem->SetColor( *forceColor );
 	}
 	for ( int col = 0; col < LINE_WIDTH; col++, left += cellWidth ) {
-		const int c = line[col] & 0xff;
+		const int c = line[col] & CON_CHAR_MASK;
 		if ( c <= ' ' ) {
 			continue;
 		}
-		const int color = ( line[col] >> 8 ) & 15;
+		const int color = ( line[col] >> CON_COLOR_SHIFT ) & 15;
 		if ( forceColor == nullptr && color != currentColor ) {
 			currentColor = color;
 			renderSystem->SetColor( color < 10 ? conTextColors[color] : conColorText );
@@ -1793,8 +1835,19 @@ void idConsoleLocal::DrawInput( const idConsolePainter & p, const conMetrics_t &
 	const int y = inputTop + m.padY;
 	const int textX = m.padX + m.cw * 2;
 	const char * buffer = consoleField.GetBuffer();
-	const int length = idStr::Length( buffer );
-	const int cursor = idMath::ClampInt( 0, length, consoleField.GetCursor() );
+	const int bytes = idStr::Length( buffer );
+	const int cursorByte = idMath::ClampInt( 0, bytes, consoleField.GetCursor() );
+
+	// the buffer is UTF-8 and the cursor a byte in it: the columns are characters
+	int chars[MAX_EDIT_LINE];
+	int length = 0;
+	int cursor = 0;
+	for ( const char * s = buffer; *s != '\0'; length++ ) {
+		if ( s - buffer < cursorByte ) {
+			cursor = length + 1;
+		}
+		chars[length] = Con_NextChar( s );
+	}
 
 	p.Text( m.padX, y, conColorAccent, ">" );
 
@@ -1809,11 +1862,12 @@ void idConsoleLocal::DrawInput( const idConsolePainter & p, const conMetrics_t &
 	const int end = Min( length, inputScroll + inputCols );
 
 	// the name turns white once it is one the engine knows
-	int nameLength = idStr::FindChar( buffer, ' ' );
-	if ( nameLength < 0 ) {
-		nameLength = length;
+	int nameBytes = idStr::FindChar( buffer, ' ' );
+	if ( nameBytes < 0 ) {
+		nameBytes = bytes;
 	}
-	const idStr name( buffer, 0, nameLength );
+	const idStr name( buffer, 0, nameBytes );
+	const int nameLength = Con_Columns( name.c_str() );
 	const bool known = nameLength > 0 && ( cvarSystem->Find( name.c_str() ) != nullptr || cmdSystem->CommandDescription( name.c_str() ) != nullptr );
 
 	int penX = textX;
@@ -1821,13 +1875,13 @@ void idConsoleLocal::DrawInput( const idConsolePainter & p, const conMetrics_t &
 		if ( i == inputScroll || i == nameLength ) {
 			renderSystem->SetColor( ( known && i < nameLength ) ? conColorBright : conColorText );
 		}
-		p.Glyph( penX, y, static_cast<unsigned char>( buffer[i] ) );
+		p.Glyph( penX, y, chars[i] );
 	}
 
 	if ( cursor == length && SuggestionsVisible() ) {
 		const idStr & suggestion = suggestions[Max( 0, suggestSelected )].text;
-		if ( suggestion.Length() > length && idStr::Icmpn( suggestion.c_str(), buffer, length ) == 0 ) {
-			penX = p.Text( penX, y, conColorGhost, suggestion.c_str() + length, inputCols - ( length - inputScroll ) );
+		if ( suggestion.Length() > bytes && idStr::Icmpn( suggestion.c_str(), buffer, bytes ) == 0 ) {
+			penX = p.Text( penX, y, conColorGhost, suggestion.c_str() + bytes, inputCols - ( length - inputScroll ) );
 		}
 	}
 
@@ -1876,12 +1930,12 @@ void idConsoleLocal::DrawSuggestions( const idConsolePainter & p, const conMetri
 	}
 
 	const int rows = Min( num, CON_SUGGEST_ROWS );
-	const int typedChars = suggestTyped.Length() - suggestShowFrom;
+	const int typedBytes = suggestTyped.Length() - suggestShowFrom;
 	const int maxChars = Max( 16, ( m.screenW - m.padX * 2 ) / m.cw - 2 );
 
 	int nameChars = 0;
 	for ( int i = 0; i < num; i++ ) {
-		nameChars = Max( nameChars, suggestions[i].text.Length() - suggestShowFrom );
+		nameChars = Max( nameChars, Con_Columns( suggestions[i].text.c_str() + Min( suggestShowFrom, suggestions[i].text.Length() ) ) );
 	}
 	nameChars = Min( nameChars, CON_SUGGEST_NAME_CHARS );
 
@@ -1901,7 +1955,7 @@ void idConsoleLocal::DrawSuggestions( const idConsolePainter & p, const conMetri
 	const int boxHeight = rows * rowHeight + footerHeight + m.line * 2;
 
 	// under the console, or over the input line when the console leaves no room there
-	const int boxX = idMath::ClampInt( 0, Max( 0, m.screenW - boxWidth ), m.padX + m.cw * ( 1 + suggestShowFrom - inputScroll ) );
+	const int boxX = idMath::ClampInt( 0, Max( 0, m.screenW - boxWidth ), m.padX + m.cw * ( 1 + Con_Columns( suggestTyped.c_str(), suggestShowFrom ) - inputScroll ) );
 	int boxY = panelBottom + m.line * 2;
 	if ( boxY + boxHeight > m.screenH ) {
 		boxY = Max( 0, inputTop - boxHeight - m.line * 2 );
@@ -1925,14 +1979,17 @@ void idConsoleLocal::DrawSuggestions( const idConsolePainter & p, const conMetri
 
 		// the name, with the typed part in white
 		const char * shown = suggestion.text.c_str() + Min( suggestShowFrom, suggestion.text.Length() );
-		const int shownChars = idStr::Length( shown );
+		const int shownChars = Con_Columns( shown );
 		const idVec4 & nameColor = ( suggestion.kind == CON_SUGGEST_COMMAND ) ? conColorCommand : conColorText;
 		const int drawChars = Min( shownChars, Min( nameChars, innerChars ) );
+		const char * s = shown;
 		for ( int i = 0; i < drawChars; i++ ) {
-			const bool typed = i >= suggestion.matchStart && i < suggestion.matchStart + typedChars;
+			const int at = static_cast<int>( s - shown );
+			const bool typed = at >= suggestion.matchStart && at < suggestion.matchStart + typedBytes;
 			const bool cut = shownChars > drawChars && i >= drawChars - 2;
+			const int c = Con_NextChar( s );
 			renderSystem->SetColor( typed ? conColorBright : nameColor );
-			p.Glyph( textX + i * m.cw, y + rowPad, cut ? '.' : static_cast<unsigned char>( shown[i] ) );
+			p.Glyph( textX + i * m.cw, y + rowPad, cut ? '.' : c );
 		}
 
 		// a cvar's value, in green once it is not the default
@@ -1993,7 +2050,7 @@ void idConsoleLocal::DrawNotify() {
 		if ( time == 0 || Sys_Milliseconds() - time > con_notifyTime.GetFloat() * 1000 ) {
 			continue;
 		}
-		const short * line = text + ( i % TOTAL_LINES ) * LINE_WIDTH;
+		const int * line = text + ( i % TOTAL_LINES ) * LINE_WIDTH;
 		DrawLine( p, m.padX + m.line, y + m.line, line, &conColorShadow );
 		DrawLine( p, m.padX, y, line, nullptr );
 		y += m.ch;

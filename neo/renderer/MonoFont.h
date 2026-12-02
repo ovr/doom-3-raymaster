@@ -13,7 +13,8 @@ class idMaterial;
 idMonoFont
 
 A fixed-pitch system font rasterized at an exact pixel height, for text that is drawn one texel
-to one screen pixel. Every glyph is a cell of the same size.
+to one screen pixel. Every glyph is a cell of the same size. Characters are Unicode code points:
+ASCII, Latin-1, Cyrillic and some punctuation have a glyph, the rest is drawn as '?'.
 ================================================
 */
 class idMonoFont {

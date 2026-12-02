@@ -252,11 +252,11 @@ void Sys_Error( const char *error, ... ) {
 	if ( com_productionMode.GetInteger() == 0 ) {
 		// wait for the user to quit
 		while ( 1 ) {
-			if ( !GetMessage( &msg, NULL, 0, 0 ) ) {
+			if ( !GetMessageW( &msg, NULL, 0, 0 ) ) {
 				common->Quit();
 			}
 			TranslateMessage( &msg );
-			DispatchMessage( &msg );
+			DispatchMessageW( &msg );
 		}
 	}
 	Sys_DestroyConsole();
@@ -625,15 +625,16 @@ Sys_GetClipboardData
 */
 char *Sys_GetClipboardData() {
 	char *data = NULL;
-	char *cliptext;
 
 	if ( OpenClipboard( NULL ) != 0 ) {
 		HANDLE hClipboardData;
 
-		if ( ( hClipboardData = GetClipboardData( CF_TEXT ) ) != 0 ) {
-			if ( ( cliptext = (char *)GlobalLock( hClipboardData ) ) != 0 ) {
-				data = (char *)Mem_Alloc( GlobalSize( hClipboardData ) + 1, TAG_CRAP );
-				strcpy( data, cliptext );
+		if ( ( hClipboardData = GetClipboardData( CF_UNICODETEXT ) ) != 0 ) {
+			if ( const wchar_t * wide = (const wchar_t *)GlobalLock( hClipboardData ) ) {
+				const int size = WideCharToMultiByte( CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL );
+				data = (char *)Mem_Alloc( size + 1, TAG_CRAP );
+				WideCharToMultiByte( CP_UTF8, 0, wide, -1, data, size, NULL, NULL );
+				data[size] = '\0';
 				GlobalUnlock( hClipboardData );
 				
 				strtok( data, "\n\r\b" );
@@ -958,8 +959,9 @@ void Sys_PumpEvents() {
 	}
 
 	// pump the message loop
-	while( PeekMessage( &msg, NULL, 0, 0, PM_NOREMOVE ) ) {
-		if ( !GetMessage( &msg, NULL, 0, 0 ) ) {
+	// the W calls: the A ones would turn the game window's WM_CHAR into the ANSI code page
+	while( PeekMessageW( &msg, NULL, 0, 0, PM_NOREMOVE ) ) {
+		if ( !GetMessageW( &msg, NULL, 0, 0 ) ) {
 			common->Quit();
 		}
 
@@ -972,7 +974,7 @@ void Sys_PumpEvents() {
 		}
  
 		TranslateMessage (&msg);
-      	DispatchMessage (&msg);
+      	DispatchMessageW (&msg);
 	}
 }
 

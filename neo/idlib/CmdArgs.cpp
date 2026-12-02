@@ -123,6 +123,7 @@ void idCmdArgs::TokenizeString( const char *text, bool keepAsStrings ) {
 				| LEXFL_NOSTRINGCONCAT
 				| LEXFL_ALLOWPATHNAMES
 				| LEXFL_ALLOWNUMBERNAMES
+				| LEXFL_ALLOWUTF8NAMES
 				| LEXFL_NOSTRINGESCAPECHARS
 				| LEXFL_ALLOWIPADDRESSES | ( keepAsStrings ? LEXFL_ONLYSTRINGS : 0 ) );
 

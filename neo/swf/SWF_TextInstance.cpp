@@ -1109,7 +1109,8 @@ SWF_TEXT_FUNCTION_DEFINE( onChar ) {
 
 	int keyCode = parms[0].ToInteger();
 	
-	if ( keyCode < 32 || keyCode == 127 ) {
+	// one byte per character here
+	if ( keyCode < 32 || keyCode == 127 || keyCode > 255 ) {
 			return false;
 	}
 

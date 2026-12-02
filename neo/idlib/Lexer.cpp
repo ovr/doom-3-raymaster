@@ -289,6 +289,10 @@ int idLexer::ReadWhiteSpace() {
 			if (!*idLexer::script_p) {
 				return 0;
 			}
+			// a char is signed, so a byte of UTF-8 text would be skipped here
+			if ( ( *idLexer::script_p & 0x80 ) && ( idLexer::flags & LEXFL_ALLOWUTF8NAMES ) ) {
+				break;
+			}
 			if (*idLexer::script_p == '\n') {
 				idLexer::line++;
 			}
@@ -627,6 +631,7 @@ int idLexer::ReadName( idToken *token ) {
 				(c >= 'A' && c <= 'Z') ||
 				(c >= '0' && c <= '9') ||
 				c == '_' ||
+				( ( c & 0x80 ) && ( idLexer::flags & LEXFL_ALLOWUTF8NAMES ) ) ||
 				// if treating all tokens as strings, don't parse '-' as a seperate token
 				((idLexer::flags & LEXFL_ONLYSTRINGS) && (c == '-')) ||
 				// if special path name characters are allowed
@@ -980,7 +985,8 @@ int idLexer::ReadToken( idToken *token ) {
 		}
 	}
 	// if there is a name
-	else if ( (c >= 'a' && c <= 'z') ||	(c >= 'A' && c <= 'Z') || c == '_' ) {
+	else if ( (c >= 'a' && c <= 'z') ||	(c >= 'A' && c <= 'Z') || c == '_' ||
+			( ( c & 0x80 ) && ( idLexer::flags & LEXFL_ALLOWUTF8NAMES ) ) ) {
 		if ( !idLexer::ReadName( token ) ) {
 			return 0;
 		}

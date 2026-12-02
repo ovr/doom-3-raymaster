@@ -12,7 +12,7 @@
 Sys_RasterizeMonoFont
 ================
 */
-bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &font ) {
+bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, const unsigned short *chars, int numChars, sysMonoFont_t &font ) {
 	font = {};
 
 	const HDC dc = CreateCompatibleDC( nullptr );
@@ -20,7 +20,7 @@ bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &fo
 		return false;
 	}
 	// the font mapper takes another fixed-pitch face when this one is not installed
-	const HFONT gdiFont = CreateFontA( pixelHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_TT_PRECIS,
+	const HFONT gdiFont = CreateFontA( pixelHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
 		CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, face );
 	if ( gdiFont == nullptr ) {
 		DeleteDC( dc );
@@ -36,7 +36,6 @@ bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &fo
 	const int cellWidth = extent.cx;
 	const int cellHeight = metrics.tmHeight;
 	if ( cellWidth > 0 && cellHeight > 0 ) {
-		const int numChars = sysMonoFont_t::LAST_CHAR - sysMonoFont_t::FIRST_CHAR + 1;
 		const int numRows = ( numChars + sysMonoFont_t::COLUMNS - 1 ) / sysMonoFont_t::COLUMNS;
 		const int width = sysMonoFont_t::COLUMNS * ( cellWidth + sysMonoFont_t::GAP );
 		const int height = numRows * ( cellHeight + sysMonoFont_t::GAP );
@@ -57,9 +56,12 @@ bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &fo
 			SetBkMode( dc, TRANSPARENT );
 			SetTextAlign( dc, TA_LEFT | TA_TOP );
 			for ( int i = 0; i < numChars; i++ ) {
-				const char ch = static_cast<char>( sysMonoFont_t::FIRST_CHAR + i );
-				TextOutA( dc, ( i % sysMonoFont_t::COLUMNS ) * ( cellWidth + sysMonoFont_t::GAP ),
-					( i / sysMonoFont_t::COLUMNS ) * ( cellHeight + sysMonoFont_t::GAP ), &ch, 1 );
+				// clipped: a glyph the face borrows from another font may be wider than the cell
+				const int left = ( i % sysMonoFont_t::COLUMNS ) * ( cellWidth + sysMonoFont_t::GAP );
+				const int top = ( i / sysMonoFont_t::COLUMNS ) * ( cellHeight + sysMonoFont_t::GAP );
+				const RECT cell = { left, top, left + cellWidth, top + cellHeight };
+				const wchar_t ch = chars[i];
+				ExtTextOutW( dc, left, top, ETO_CLIPPED, &cell, &ch, 1, nullptr );
 			}
 			GdiFlush();
 
@@ -88,4 +90,24 @@ bool Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &fo
 	DeleteObject( gdiFont );
 	DeleteDC( dc );
 	return font.rgba != nullptr;
+}
+
+/*
+================
+Sys_AnsiToUnicode
+================
+*/
+int Sys_AnsiToUnicode( int c ) {
+	struct ansiTable_t {
+		ansiTable_t() {
+			for ( int i = 0; i < 256; i++ ) {
+				const char ansi = static_cast<char>( i );
+				wchar_t wide = 0;
+				chars[i] = ( MultiByteToWideChar( CP_ACP, 0, &ansi, 1, &wide, 1 ) == 1 ) ? wide : L'?';
+			}
+		}
+		wchar_t chars[256];
+	};
+	static const ansiTable_t table;
+	return table.chars[c & 255];
 }

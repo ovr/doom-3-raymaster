@@ -92,13 +92,13 @@ void idBareHost::GetViewportSize( int & width, int & height ) {
 
 void idBareHost::PumpEvents() {
 	MSG message;
-	while ( PeekMessageA( &message, nullptr, 0, 0, PM_REMOVE ) ) {
+	while ( PeekMessageW( &message, nullptr, 0, 0, PM_REMOVE ) ) {
 		if ( message.message == WM_QUIT ) {
 			quit = true;
 			continue;
 		}
 		TranslateMessage( &message );
-		DispatchMessageA( &message );
+		DispatchMessageW( &message );
 	}
 }
 

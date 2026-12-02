@@ -33,6 +33,28 @@ static autoComplete_t	globalAutoComplete;
 
 /*
 ===============
+EditField_CharStart
+
+The buffer holds UTF-8: the start of the character before pos or, with step 1, of the next one.
+===============
+*/
+static int EditField_CharStart( const char * buffer, int pos, int step ) {
+	if ( step > 0 && buffer[pos] != '\0' ) {
+		pos++;
+		while ( ( buffer[pos] & 0xC0 ) == 0x80 ) {
+			pos++;
+		}
+	} else if ( step < 0 && pos > 0 ) {
+		pos--;
+		while ( pos > 0 && ( buffer[pos] & 0xC0 ) == 0x80 ) {
+			pos--;
+		}
+	}
+	return pos;
+}
+
+/*
+===============
 FindMatches
 ===============
 */
@@ -312,10 +334,11 @@ void idEditField::CharEvent( int ch ) {
 
 	if ( ch == 'h' - 'a' + 1 || ch == K_BACKSPACE ) {	// ctrl-h is backspace
 		if ( cursor > 0 ) {
-			memmove( buffer + cursor - 1, buffer + cursor, len + 1 - cursor );
-			cursor--;
+			const int start = EditField_CharStart( buffer, cursor, -1 );
+			memmove( buffer + start, buffer + cursor, len + 1 - cursor );
+			cursor = start;
 			if ( cursor < scroll ) {
-				scroll--;
+				scroll = cursor;
 			}
 		}
 		return;
@@ -340,28 +363,22 @@ void idEditField::CharEvent( int ch ) {
 		return;
 	}
 
-	if ( idKeyInput::GetOverstrikeMode() ) {	
-		if ( cursor == MAX_EDIT_LINE - 1 ) {
-			return;
-		}
-		buffer[cursor] = ch;
-		cursor++;
-	} else {	// insert mode
-		if ( len == MAX_EDIT_LINE - 1 ) {
-			return; // all full
-		}
-		memmove( buffer + cursor + 1, buffer + cursor, len + 1 - cursor );
-		buffer[cursor] = ch;
-		cursor++;
-	}
+	// ch is a code point, the buffer takes it as UTF-8
+	idStr encoded;
+	encoded.AppendUTF8Char( ch );
+	const int bytes = encoded.Length();
 
+	// overstrike takes the place of the character under the cursor
+	const int replaced = idKeyInput::GetOverstrikeMode() ? EditField_CharStart( buffer, cursor, 1 ) - cursor : 0;
+	if ( len - replaced + bytes > MAX_EDIT_LINE - 1 ) {
+		return; // all full
+	}
+	memmove( buffer + cursor + bytes, buffer + cursor + replaced, len + 1 - cursor - replaced );
+	memcpy( buffer + cursor, encoded.c_str(), bytes );
+	cursor += bytes;
 
 	if ( cursor >= widthInChars ) {
-		scroll++;
-	}
-
-	if ( cursor == len + 1 ) {
-		buffer[cursor] = 0;
+		scroll += bytes;
 	}
 }
 
@@ -386,7 +403,8 @@ void idEditField::KeyDownEvent( int key ) {
 		if ( autoComplete.length ) {
 			ClearAutoComplete();
 		} else if ( cursor < len ) {
-			memmove( buffer + cursor, buffer + cursor + 1, len - cursor );
+			const int next = EditField_CharStart( buffer, cursor, 1 );
+			memmove( buffer + cursor, buffer + next, len + 1 - next );
 		}
 		return;
 	}
@@ -402,7 +420,7 @@ void idEditField::KeyDownEvent( int key ) {
 				cursor++;
 			}
 		} else {
-			cursor++;
+			cursor = EditField_CharStart( buffer, cursor, 1 );
 		}
 
 		if ( cursor > len ) {
@@ -430,7 +448,7 @@ void idEditField::KeyDownEvent( int key ) {
 				cursor--;
 			}
 		} else {
-			cursor--;
+			cursor = EditField_CharStart( buffer, cursor, -1 );
 		}
 
 		if ( cursor < 0 ) {
@@ -494,10 +512,10 @@ void idEditField::Paste() {
 		return;
 	}
 
-	// send as if typed, so insert / overstrike works properly
+	// send as if typed, so insert / overstrike works properly; the clipboard text is UTF-8
 	pasteLen = idStr::Length( cbd );
-	for ( i = 0; i < pasteLen; i++ ) {
-		CharEvent( cbd[i] );
+	for ( i = 0; i < pasteLen; ) {
+		CharEvent( idStr::UTF8Char( cbd, i ) );
 	}
 
 	Mem_Free( cbd );
