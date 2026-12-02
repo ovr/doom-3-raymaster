@@ -40,8 +40,10 @@ AllowShortEnumsOnASingleLine: false
 AlignAfterOpenBracket: DontAlign
 AlignOperands: DontAlign
 AlignEscapedNewlines: DontAlign
+# not Leave: with tabs it gives another result on every run
 AlignTrailingComments:
-  Kind: Leave
+  Kind: Always
+  OverEmptyLines: 0
 AlignConsecutiveShortCaseStatements:
   Enabled: true
   AcrossEmptyLines: true
@@ -50,5 +52,6 @@ AlignConsecutiveShortCaseStatements:
 # the order of the includes matters (precompiled.h first), comments keep their breaks
 SortIncludes: Never
 ReflowComments: Never
+FixNamespaceComments: false
 MaxEmptyLinesToKeep: 1
 InsertNewlineAtEOF: true
