@@ -61,6 +61,13 @@ the material's line is rewritten to the new image, applied and saved into <proje
 - The settings ("Texture AI...", `QSettings` Doom3Raymaster/TexGen): the device, the profile, a model for each task, the scale, the largest result, keeping the model loaded. A model unloads after a minute without jobs.
 - A job runs inside the editor's process: a driver that falls with a model takes the editor with it. The viewport and the model share the GPU while it runs.
 
+## The standalone tool
+
+- `TexGenGui.exe` (`editor/texgenui/TexGenWindow`, `TexGenMain.cpp`) is the generator for picture files, without the engine: it lies in `bin/<Config>/editor` beside the UI module and uses its Qt, runtime, `models.json`, queue, settings dialog and before and after view. The settings are the editor's.
+- Pictures or folders are dropped on it or added; TGA, PNG, JPG and BMP are read (the core reads TGA, anything else goes through `QImage` into a temporary TGA). A result is `<name>_x4`, `_normal`, `_roughness`, `_height`, `_ao` or `_metalness` in the input's format, PNG for a JPG, beside the picture or in the output folder.
+- A file whose name ends in `_local`, `_n`, `_nrm`, `_normal` or `_bump` is a normal map: it is upscaled with the normal model, and a height and an occlusion come of it. The specular map of a picture is `<name>_s` beside it (`wall_d.png` and `wall_s.png`): the metalness and the classic roughness need it and are skipped with the reason without it.
+- `TexGenGui.exe --run <upscale,normal,roughness,height,ao,metalness> [--out <folder>] [--log <file>] <pictures or folders>` starts at once; with `--log` it writes a `DONE`, `FAIL` or `SKIP` line a job and leaves with the count of failures.
+
 ## Checks
 
 - `texgenTests` (ctest): TGA round trip, resize, tiles against a model that doubles every pixel (`texgen/tests/double.onnx`, written by `tools/texgen/make_test_model.py`, the same bytes every run), normals, occlusion, specular, jobs. On the CPU; without the runtime the model test says so.

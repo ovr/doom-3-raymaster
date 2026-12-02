@@ -94,6 +94,21 @@ add_custom_command(TARGET Doom3EditorUI POST_BUILD
 	VERBATIM
 )
 
+# TexGenGui.exe: the generator for picture files, without the engine; in the same folder, on the same Qt and runtime
+add_executable(TexGenGui WIN32 ${TEXGEN_UI_SOURCES} ${TEXGEN_GUI_SOURCES})
+d3bfg_configure_target(TexGenGui WARNING_LEVEL 4)
+target_compile_options(TexGenGui PRIVATE /WX)
+target_link_libraries(TexGenGui PRIVATE Qt6::Widgets TexGenCore)
+target_link_options(TexGenGui PRIVATE /DEBUG)
+set_target_properties(TexGenGui PROPERTIES
+	AUTOMOC ON
+	MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/editor"
+	FOLDER "editor"
+)
+# the UI module's build puts Qt, the runtime and models.json there
+add_dependencies(TexGenGui Doom3EditorUI)
+
 # the Qt DLLs and plugins next to the module; a stamp keeps it to once per kit and config
 get_target_property(EDITOR_QMAKE Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(EDITOR_QT_BIN "${EDITOR_QMAKE}" DIRECTORY)

@@ -4,7 +4,7 @@
 		"fast": {
 			"upscale-color": "pbrify-span-v4",
 			"upscale-normal": "normal-rg0-bc1",
-			"normal": "classic",
+			"normal": "pbrify-normal-v3",
 			"roughness": "classic",
 			"height": "classic"
 		},

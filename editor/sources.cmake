@@ -114,3 +114,10 @@ set(TEXGEN_UI_SOURCES
 	texgenui/TexGenSettingsDialog.cpp
 	texgenui/TexGenSettingsDialog.h
 )
+
+# the standalone tool TexGenGui.exe: its window and its main()
+set(TEXGEN_GUI_SOURCES
+	texgenui/TexGenMain.cpp
+	texgenui/TexGenWindow.cpp
+	texgenui/TexGenWindow.h
+)

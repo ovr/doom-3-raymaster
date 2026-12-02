@@ -80,7 +80,7 @@ enum class DeviceChoice : int {
 struct Settings {
 	DeviceChoice device = DeviceChoice::AUTO;
 	int adapter = 0;
-	QString profile = QStringLiteral( "fast" );
+	QString profile = QStringLiteral( "quality" );
 	QString models[static_cast<int>( Task::COUNT )]; // "" is the profile's
 	int scale = 4;									 // 2 or 4
 	int maxSize = 4096;
