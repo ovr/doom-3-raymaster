@@ -81,7 +81,7 @@ The new C++ code is formatted with clang-format (`.clang-format`): `python tools
 GitHub Actions, in `.github/`:
 
 - `workflows/ci.yml` runs on every push to a branch and on pull requests from forks: `format` (the check above) and `build`, which builds `release`, `debug` and `retail` and runs `ctest --preset release` after the Release build.
-- `workflows/release.yml` runs on a tag `v*`: it builds Release, runs the tests, packs the archives with `tools\package-release.ps1` and publishes them in the tag's GitHub release. Started by hand (`workflow_dispatch`), it only keeps the archives as an artifact of the run.
+- `workflows/release.yml` runs on a tag `v*`: it builds Release, runs the tests, packs the archives with `tools\package-release.ps1` and publishes them in the tag's GitHub release. Started by hand (`workflow_dispatch`), or by a pull request that changes `release.yml`, `actions/build` or `tools/package-release.ps1`, it only keeps the archives as an artifact of the run.
 - `actions/build` is the shared part: it caches `external\d3d12-x64`, `external\qt-x64` and `external\ffmpeg-x64` by the hash of their install scripts, installs what is missing, configures and builds one preset. Qt and FFmpeg are part of every CI build.
 - The runner has no GPU and no game data: the `Gpu_*` tests skip themselves there (the WARP ones run), and the visual demos, the editor checks and `dmapCheck` stay local.
 - `tools\package-release.ps1 -Version <name>` takes only the files it lists from the build folder (never the tests or `d3d10warp.dll`) and stops when one is missing; `-AllowIncomplete` packs a local build without FFmpeg, FSR or Qt.

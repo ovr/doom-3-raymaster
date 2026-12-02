@@ -4,11 +4,17 @@
 name: Release
 
 # A tag v* builds Release and publishes the archives in the tag's GitHub release.
-# A manual run builds the same archives as an artifact of the run and publishes nothing.
+# A manual run, and a pull request that changes the packaging, build the same archives as an
+# artifact of the run and publish nothing.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/build/**
+      - tools/package-release.ps1
 
 permissions:
   contents: write
