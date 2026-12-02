@@ -35,6 +35,7 @@
 #include "EngineClient.h"
 #include "Inspector.h"
 #include "MaterialEditor.h"
+#include "MaterialMaps.h"
 #include "OrthoView.h"
 #include "UiScript.h"
 #include "Outliner.h"
@@ -45,7 +46,7 @@
 namespace {
 
 // bump when the set of docks changes in a way an old saved layout would break
-constexpr int LAYOUT_VERSION = 8;
+constexpr int LAYOUT_VERSION = 9;
 constexpr int ORTHO_DOCK_WIDTH = 420;
 constexpr float GRID_SIZES[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f };
 constexpr float ANGLE_SNAPS[] = { 1.0f, 5.0f, 15.0f, 45.0f, 90.0f };
@@ -157,6 +158,21 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	tabifyDockWidget( inspectorDock, materialDock );
 	inspectorDock->raise();
 	connect( client, &EngineClient::editMaterialRequested, this, &MainWindow::EditMaterial );
+
+	materialMaps = new MaterialMaps( client, materialEditor, contentBrowser->Thumbnails(), this );
+	materialMaps->setObjectName( QStringLiteral( "materialMaps" ) );
+	mapsDock = new QDockWidget( tr( "Material Maps" ), this );
+	mapsDock->setObjectName( QStringLiteral( "MaterialMapsDock" ) );
+	mapsDock->setWidget( materialMaps );
+	addDockWidget( Qt::RightDockWidgetArea, mapsDock );
+	tabifyDockWidget( materialDock, mapsDock );
+	inspectorDock->raise();
+	connect( client, &EngineClient::texGenRequested, this, &MainWindow::TexGen );
+	connect( contentBrowser, &ContentBrowser::texGenRequested, this, [this]( const QStringList & names, bool upscale, bool create ) {
+		mapsDock->show();
+		mapsDock->raise();
+		materialMaps->RunBatch( names, upscale, create );
+	} );
 	CreateOrthoDock();
 	CreateStatusBar();
 	connect( client, &EngineClient::selectionChanged, orthoView, &OrthoView::Reload );
@@ -433,6 +449,7 @@ void MainWindow::CreateMenus() {
 	viewMenu->addAction( paletteDock->toggleViewAction() );
 	viewMenu->addAction( contentDock->toggleViewAction() );
 	viewMenu->addAction( materialDock->toggleViewAction() );
+	viewMenu->addAction( mapsDock->toggleViewAction() );
 	viewMenu->addAction( outputDock->toggleViewAction() );
 	viewMenu->addSeparator();
 	QAction * const consoleAction = viewMenu->addAction( tr( "&Console Command" ) );
@@ -639,6 +656,22 @@ void MainWindow::EditMaterial( const QString & name ) {
 	materialEditor->Open( name );
 }
 
+void MainWindow::TexGen( const QString & material, const QString & slot, const QString & action ) {
+	if ( action == QLatin1String( "cancel" ) ) {
+		materialMaps->CancelAll();
+		return;
+	}
+	// the console runs this inside the engine's frame, where it takes no new material text
+	if ( client->InFrame() ) {
+		QTimer::singleShot( 50, this, [this, material, slot, action] { TexGen( material, slot, action ); } );
+		return;
+	}
+	materialEditor->Open( material );
+	mapsDock->show();
+	mapsDock->raise();
+	static_cast<void>( materialMaps->Run( material, mtr::SlotFromId( slot.toStdString() ), action ) );
+}
+
 void MainWindow::AssetActivated( int kind, const QString & name ) {
 	const QByteArray text = name.toLocal8Bit();
 	const bool mapOpen = engine->CurrentMap()[0] != '\0';
@@ -741,7 +774,7 @@ void MainWindow::DocumentChanged() {
 	}
 	orthoView->Reload();
 	// the game or the compiler has the map: nothing of it can be edited, and the engine has no frame for a picture
-	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, orthoDock } ) {
+	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, mapsDock, orthoDock } ) {
 		dock->widget()->setEnabled( !busy );
 	}
 	if ( state.playing ) {

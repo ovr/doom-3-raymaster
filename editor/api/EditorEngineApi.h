@@ -21,7 +21,7 @@
 	the engine may call the host back from inside Init() and Frame().
 */
 
-constexpr int EDITOR_API_VERSION = 11;
+constexpr int EDITOR_API_VERSION = 12;
 
 // what the content browser lists
 enum editorAssetKind_t : int {
@@ -223,6 +223,20 @@ struct editorMaterialInfo_t {
 };
 using editorMaterialVisitor_t = void ( * )( void * context, const editorMaterialInfo_t & material );
 
+// How a material samples an image, which decides how its compressed file stores the picture.
+enum editorImageUsage_t : int {
+	EDITOR_IMAGE_DIFFUSE,
+	EDITOR_IMAGE_BUMP,
+	EDITOR_IMAGE_SPECULAR,
+	EDITOR_IMAGE_DEFAULT
+};
+
+struct editorImageInfo_t {
+	int width;
+	int height;
+	bool compressed; // the pixels went through a block compression: the game has no source picture
+};
+
 // implemented by the UI
 class idEditorHost {
 public:
@@ -264,6 +278,11 @@ public:
 
 	// the console asked for a material in the material editor (editorEditMaterial)
 	virtual void OnEditMaterial( const char * name ) = 0;
+
+	// The console asked the texture generator for a map of a material (editorTexGen). slot: "diffuse",
+	// "normal", "specular", "roughness", "metalness", "ao", "height"; action: "upscale", "generate",
+	// "revert"; "cancel" with both names "" ends the jobs that run.
+	virtual void OnTexGen( const char * material, const char * slot, const char * action ) = 0;
 
 	// A picture asked for with RequestPreview(): RGB8, tightly packed, top row first, valid during
 	// the call. It can be smaller than asked when the viewport is. width 0 and rgb nullptr: the
@@ -407,6 +426,16 @@ public:
 	[[nodiscard]] virtual bool ApplyMaterialText( const char * name, const char * text ) = 0;
 	// Writes the material's text into its .mtr file in the project folder (fs_savepath).
 	[[nodiscard]] virtual bool SaveMaterial( const char * name ) = 0;
+
+	// The folder the engine writes into, the game's folder in fs_savepath: "C:/.../base", no slash at
+	// the end. Valid until the next call.
+	[[nodiscard]] virtual const char * ProjectFolder() = 0;
+	// Writes the pixels an image is drawn from as a 32 bit TGA; image is what a material's map line
+	// names (an image program too), usage an editorImageUsage_t, file relative to ProjectFolder().
+	// The retail images exist only compressed: they are decoded, with their alpha where they have one.
+	[[nodiscard]] virtual bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) = 0;
+	// Reads again the loaded images whose name holds the text and whose file was written since.
+	virtual void ReloadImage( const char * name ) = 0;
 
 	// The names of the game data's assets of a kind (editorAssetKind_t), in no order.
 	virtual void EnumAssets( int kind, editorAssetVisitor_t visitor, void * context ) = 0;

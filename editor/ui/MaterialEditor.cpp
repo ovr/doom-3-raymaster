@@ -284,6 +284,19 @@ void MaterialEditor::Open( const QString & materialName ) {
 	status->setText( loaded.valid ? QString() : tr( "The engine could not parse this material and shows the default one." ) );
 	UpdateState();
 	RequestPreview();
+	emit materialOpened( name );
+}
+
+void MaterialEditor::ApplyEdits() {
+	if ( !name.isEmpty() && text->toPlainText() != appliedText ) {
+		static_cast<void>( Apply() );
+	}
+}
+
+void MaterialEditor::Reload() {
+	if ( !name.isEmpty() ) {
+		Open( name );
+	}
 }
 
 QByteArray MaterialEditor::EngineText() const {
@@ -370,6 +383,7 @@ bool MaterialEditor::Apply() {
 	thumbnails->Invalidate( EDITOR_PREVIEW_MATERIAL, name );
 	UpdateState();
 	RequestPreview();
+	emit materialApplied();
 	return ok;
 }
 

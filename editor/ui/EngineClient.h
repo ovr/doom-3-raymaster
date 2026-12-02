@@ -45,6 +45,10 @@ public:
 	void RequestQuit() { quitRequested = true; }
 	void Execute( const QString & command );
 	[[nodiscard]] idEditorEngine * Engine() const { return engine; }
+	// inside the engine's frame, from its pumping: the engine takes no edit now
+	[[nodiscard]] bool InPump() const { return inPump; }
+	// inside the engine's frame at all: a console command runs there
+	[[nodiscard]] bool InFrame() const { return inFrame; }
 
 	// idEditorHost
 	void * ViewportParent() override;
@@ -62,6 +66,9 @@ public:
 	void OnBuildFinished( const editorBuildResult_t & result ) override;
 	void OnStatus( const char * text ) override { emit statusText( QString::fromLocal8Bit( text ) ); }
 	void OnEditMaterial( const char * name ) override { emit editMaterialRequested( QString::fromLocal8Bit( name ) ); }
+	void OnTexGen( const char * material, const char * slot, const char * action ) override {
+		emit texGenRequested( QString::fromLocal8Bit( material ), QString::fromLatin1( slot ), QString::fromLatin1( action ) );
+	}
 
 signals:
 	void printed( const QString & text );
@@ -70,6 +77,8 @@ signals:
 	void selectionChanged();
 	void documentChanged();
 	void editMaterialRequested( const QString & name );
+	// the console's editorTexGen
+	void texGenRequested( const QString & material, const QString & slot, const QString & action );
 	// inside a build, which blocks the frame: these arrive from the engine's pumping
 	void buildProgress( const QString & stage, float fraction );
 	void buildFinished( const BuildResult & result );
@@ -90,4 +99,5 @@ private:
 	QString pendingPrints;
 	bool quitRequested = false;
 	bool inPump = false;
+	bool inFrame = false;
 };

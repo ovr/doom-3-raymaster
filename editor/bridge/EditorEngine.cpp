@@ -12,6 +12,7 @@
 #include "sys/win32/win_entry.h"
 #include "renderer/Image.h"
 
+#include "../mtr/MtrSlots.h"
 #include "../mtr/MtrText.h"
 #include "EditorEngine.h"
 #include "EditorEngineLocal.h"
@@ -584,6 +585,33 @@ bool idEditorEngineLocal::SaveMaterial( const char * name ) {
 	return material != nullptr && material->ReplaceSourceFileText();
 }
 
+const char * idEditorEngineLocal::ProjectFolder() {
+	static idStr folder;
+	folder = started ? fileSystem->RelativePathToOSPath( "", "fs_savepath" ) : "";
+	folder.BackSlashesToSlashes();
+	folder.StripTrailing( '/' );
+	return folder.c_str();
+}
+
+bool idEditorEngineLocal::ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) {
+	info = {};
+	if ( !started ) {
+		return false;
+	}
+	const textureUsage_t usages[] = { TD_DIFFUSE, TD_BUMP, TD_SPECULAR, TD_DEFAULT };
+	if ( usage < 0 || usage >= static_cast<int>( std::size( usages ) ) ) {
+		return false;
+	}
+	return R_ExportImage( image, usages[usage], file, info.width, info.height, info.compressed );
+}
+
+void idEditorEngineLocal::ReloadImage( const char * name ) {
+	// between two frames, as ApplyMaterialText
+	if ( started && !inFrame ) {
+		R_ReloadImage( name );
+	}
+}
+
 void idEditorEngineLocal::PlaySound( const char * name ) {
 	idSoundWorld * const soundWorld = started ? soundSystem->GetPlayingSoundWorld() : nullptr;
 	if ( soundWorld != nullptr ) {
@@ -1046,6 +1074,50 @@ CONSOLE_COMMAND_SHIP( editorEditMaterial, "opens a material in the material edit
 	editorEngine->EditMaterial( args.Argv( 1 ) );
 }
 
+CONSOLE_COMMAND_SHIP( editorTexGen, "asks the texture generator for a map of a material: editorTexGen <material> <diffuse|normal|specular|roughness|metalness|ao|height> <upscale|generate|revert>, or editorTexGen cancel", nullptr ) {
+	if ( !Editor_NeedEngine() ) {
+		return;
+	}
+	if ( args.Argc() == 2 && idStr::Icmp( args.Argv( 1 ), "cancel" ) == 0 ) {
+		editorEngine->TexGen( "", "", "cancel" );
+	} else if ( args.Argc() == 4 ) {
+		editorEngine->TexGen( args.Argv( 1 ), args.Argv( 2 ), args.Argv( 3 ) );
+	} else {
+		common->Printf( "usage: editorTexGen <material> <diffuse|normal|specular|roughness|metalness|ao|height> <upscale|generate|revert>\n       editorTexGen cancel\n" );
+	}
+}
+
+// The map slots of a material's text: an image written back changes nothing, a new line is found again
+// and comes out without a trace. nullptr, or what went wrong.
+static const char * CheckSlots( const std::string & text, const mtr::decl_t & decl ) {
+	for ( int slotId = 0; slotId < mtr::SLOT_COUNT; slotId++ ) {
+		const mtr::slot_t slot = mtr::FindSlot( text, decl, slotId );
+		if ( slot.found ) {
+			if ( mtr::WithSlotImage( text, decl, slotId, slot.image ) != text ) {
+				return va( "the %s map written back changes the text", mtr::SLOT_NAMES[slotId].id );
+			}
+			continue;
+		}
+		const std::string added = mtr::WithSlotImage( text, decl, slotId, "textures/editor/slotcheck" );
+		mtr::decl_t addedDecl;
+		std::string error;
+		if ( !mtr::ParseDecl( added, addedDecl, error ) ) {
+			return va( "with a %s map the text does not parse", mtr::SLOT_NAMES[slotId].id );
+		}
+		if ( mtr::FindSlot( added, addedDecl, slotId ).image != "textures/editor/slotcheck" ) {
+			return va( "a new %s map is not found again", mtr::SLOT_NAMES[slotId].id );
+		}
+		// a body that starts on the brace's row ("{ renderbump ...") moves a row down and stays there
+		std::string moved = text;
+		moved.insert( decl.body.open + 1, ( text.find( "\r\n" ) != std::string::npos ) ? "\r\n" : "\n" );
+		const std::string removed = mtr::WithoutSlotLine( added, addedDecl, slotId );
+		if ( removed != text && removed != moved ) {
+			return va( "a %s map added and removed changes the text", mtr::SLOT_NAMES[slotId].id );
+		}
+	}
+	return nullptr;
+}
+
 CONSOLE_COMMAND_SHIP( editorCheckMaterials, "parses the text of every material as the material editor does and writes every value back: the text must not change", nullptr ) {
 	int checked = 0;
 	int failed = 0;
@@ -1084,6 +1156,9 @@ CONSOLE_COMMAND_SHIP( editorCheckMaterials, "parses the text of every material a
 		} else if ( name.Icmpn( material->GetName(), name.Length() ) != 0 ) {
 			// not Icmp: the engine reads the retail 'textures/sfx/pane//1' as one name, comment and all
 			common->Printf( "%s: the name is read as '%s'\n", material->GetName(), decl.name.c_str() );
+			failed++;
+		} else if ( const char * const slotError = CheckSlots( text, decl ) ) {
+			common->Printf( "%s: %s\n", material->GetName(), slotError );
 			failed++;
 		}
 	}

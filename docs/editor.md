@@ -36,6 +36,10 @@ The level and material editor (`editor/`) in detail: read it before changing the
 - The material editor (`editor/ui/MaterialEditor`) edits one declaration as text and as a list of keys at once. `editor/mtr/MtrText.h` (header only, neither Qt nor the engine, used by both halves) parses the text into lines and blocks that only point into it, so an edit replaces the bytes of one value and comments, spacing and line ends survive. Apply is `idEditorEngine::ApplyMaterialText` (`SetText`, `Invalidate`, `EnsureNotPurged`: live, no file); Save is `idDecl::ReplaceSourceFileText`, which now writes the `.mtr` into `fs_savepath`.
 - `editorCheckMaterials` parses every retail material and writes every value back (`Doom3Editor.exe +editorCheckMaterials +quit`; it must report 0 failed). `editorSetMaterialKey <material> <key> <value> [save]` and `editorEditMaterial <material>` do from the console what the panel does.
 
+## Material maps and the texture generator
+
+- The dock "Material Maps" (`editor/ui/MaterialMaps`) shows the maps of the open material as slots (`editor/mtr/MtrSlots.h`) and upscales or creates each one alone with the texture generator: `docs/texgen.md` has the models, the files a job writes and the checks.
+
 ## Play in Editor
 
 Play in Editor (`editorPlay`, F5) saves the map when it has changes and runs `devmap` on it in the viewport; `editorStop`, Shift+Esc (`idEngineHost::OnEscapeToHost`) or the game's own exit ends it. While it plays, `idEditorWorld::Suspend` has freed the editor's render world and the preview's and kept the document, the history, the selection and the camera; `Resume` builds the world again. Both worlds at once do not work: a level load purges the models and images the other holds, and the map's geometry does not fit the static vertex cache twice (so the game's world is emptied after a stop). In a host `idCommonLocal::LeaveGame` makes no main menu.

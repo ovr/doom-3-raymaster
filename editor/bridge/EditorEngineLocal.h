@@ -82,6 +82,10 @@ public:
 	[[nodiscard]] bool ApplyMaterialText( const char * name, const char * text ) override;
 	[[nodiscard]] bool SaveMaterial( const char * name ) override;
 	void EditMaterial( const char * name ) { ui->OnEditMaterial( name ); }
+	void TexGen( const char * material, const char * slot, const char * action ) { ui->OnTexGen( material, slot, action ); }
+	[[nodiscard]] const char * ProjectFolder() override;
+	[[nodiscard]] bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) override;
+	void ReloadImage( const char * name ) override;
 	void PlaySound( const char * name ) override;
 	void DuplicateSelection() override;
 	void DeleteSelection() override;

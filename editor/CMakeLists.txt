@@ -72,10 +72,10 @@ if(NOT Qt6_FOUND)
 endif()
 message(STATUS "Editor UI: Qt ${Qt6_VERSION} in ${EDITOR_QT_ROOT}")
 
-add_library(Doom3EditorUI SHARED ${EDITOR_UI_SOURCES})
+add_library(Doom3EditorUI SHARED ${EDITOR_UI_SOURCES} ${TEXGEN_UI_SOURCES})
 d3bfg_configure_target(Doom3EditorUI WARNING_LEVEL 4)
 target_compile_options(Doom3EditorUI PRIVATE /WX)
-target_link_libraries(Doom3EditorUI PRIVATE Qt6::Widgets)
+target_link_libraries(Doom3EditorUI PRIVATE Qt6::Widgets TexGenCore)
 target_link_options(Doom3EditorUI PRIVATE /DEBUG)
 set_target_properties(Doom3EditorUI PROPERTIES
 	AUTOMOC ON
@@ -86,6 +86,13 @@ set_target_properties(Doom3EditorUI PROPERTIES
 )
 # the exe loads the DLL at run time: build them together
 add_dependencies(Doom3Editor Doom3EditorUI)
+# ONNX Runtime, DirectML and the model registry into editor/texgen, where the generator looks for them
+d3bfg_copy_texgen_runtime(Doom3EditorUI)
+add_custom_command(TARGET Doom3EditorUI POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Doom3EditorUI>/texgen"
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/texgen/models.json" "$<TARGET_FILE_DIR:Doom3EditorUI>/texgen/models.json"
+	VERBATIM
+)
 
 # the Qt DLLs and plugins next to the module; a stamp keeps it to once per kit and config
 get_target_property(EDITOR_QMAKE Qt6::qmake IMPORTED_LOCATION)

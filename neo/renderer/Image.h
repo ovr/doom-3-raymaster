@@ -132,6 +132,8 @@ public:
 	bool		IsCompressed() const { return ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ); }
 
 	bool		IsLoaded() const { return handle != textureHandle_t::NONE; }
+	// of the newest source file it was made from; 0 or FILE_NOT_FOUND_TIMESTAMP for one without a source
+	ID_TIME_T	GetSourceFileTime() const { return sourceFileTime; }
 	textureHandle_t	Handle() const { return handle; }	// changes when the image is purged and loaded again
 
 	// Filtering and addressing from filter, repeat and usage: the only reader of
@@ -191,6 +193,17 @@ ID_INLINE idImage::idImage( const char * name ) : imgName( name ) {
 	refCount = 0;
 }
 
+
+// Image_export.cpp: the pixels an image is drawn from, its .bimage decoded; RGBA, Mem_Free it
+byte *	R_ReadImagePixels( const char * imageName, textureUsage_t usage, int & width, int & height, bool & binary );
+// the same as a 32 bit TGA in fs_savepath
+bool	R_ExportImage( const char * imageName, textureUsage_t usage, const char * fileName, int & width, int & height, bool & binary );
+// "diffuse", "bump", "specular", "default", "coverage"
+bool	R_ImageUsageFromName( const char * name, textureUsage_t & usage );
+// reads again the loaded images whose name holds the text and whose source file is newer; how many
+int		R_ReloadImage( const char * text );
+void	R_ExportImage_f( const idCmdArgs & args );
+void	R_ReloadImage_f( const idCmdArgs & args );
 
 // data is RGBA
 void	R_WriteTGA( const char *filename, const byte *data, int width, int height, bool flipVertical = false, const char * basePath = "fs_savepath" );

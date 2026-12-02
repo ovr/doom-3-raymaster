@@ -308,7 +308,8 @@ idBinaryImage::WriteGeneratedFile
 ID_TIME_T idBinaryImage::WriteGeneratedFile( ID_TIME_T sourceFileTime ) {
 	idStr binaryFileName;
 	MakeGeneratedFileName( binaryFileName );
-	idFileLocal file( fileSystem->OpenFileWrite( binaryFileName, "fs_basepath" ) );
+	// the project folder, as everything else the engine writes: never the game install
+	idFileLocal file( fileSystem->OpenFileWrite( binaryFileName, "fs_savepath" ) );
 	if ( file == NULL ) {
 		idLib::Warning( "idBinaryImage: Could not open file '%s'", binaryFileName.c_str() );
 		return FILE_NOT_FOUND_TIMESTAMP;
@@ -383,7 +384,10 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 	if ( BIMAGE_MAGIC != fileData.headerMagic ) {
 		return false;
 	}
-	if ( fileData.sourceFileTime != sourceFileTime && !fileSystem->InProductionMode() ) {
+	// A source file that exists decides, also in production mode: a map that was written again is
+	// compressed again. The retail images have no source (its time is 0 or not found), they are taken as they are.
+	const bool hasSource = sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0;
+	if ( fileData.sourceFileTime != sourceFileTime && ( hasSource || !fileSystem->InProductionMode() ) ) {
 		return false;
 	}
 

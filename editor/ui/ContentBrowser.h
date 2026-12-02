@@ -33,6 +33,8 @@ signals:
 	void activated( int kind, const QString & name );
 	// "Apply to Selection": the material is wanted on the selected face or brushes
 	void applyMaterialRequested( const QString & name );
+	// the texture generator for the selected materials: upscale the maps they have, create the ones they lack
+	void texGenRequested( const QStringList & names, bool upscale, bool create );
 
 private:
 	void ShowKind( int kind );

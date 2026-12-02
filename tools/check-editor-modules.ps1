@@ -11,8 +11,8 @@ Doom3EditorUI.dll is Qt plus editor/ui/. They must not share a translation unit:
 replaces the global operator new, redirects the CRT string compares with macros and links the
 static CRT, Qt wants the DLL runtime. So
 
-  - editor/ui/ includes no engine header (neo/, idlib/, framework/, renderer/, sys/, d3xp/,
-    precompiled.h) and nothing of editor/bridge/,
+  - editor/ui/ and editor/texgenui/ include no engine header (neo/, idlib/, framework/, renderer/,
+    sys/, d3xp/, precompiled.h) and nothing of editor/bridge/,
   - editor/bridge/ includes no Qt header and nothing of editor/ui/,
   - editor/api/ and editor/mtr/, which both halves include, include neither.
 
@@ -34,6 +34,7 @@ $engine = '(^|/)(neo|idlib|framework|renderer|sys|d3xp|cm|aas|sound|swf|ui)/|pre
 $qt = '^Q[A-Z]\w*$|^Qt\w*/|(^|/)q\w+\.h$|\.\./ui/'
 $rules = @(
 	@{ Dir = 'ui'; Forbidden = $engine; What = 'an engine or bridge header' },
+	@{ Dir = 'texgenui'; Forbidden = $engine; What = 'an engine or bridge header' },
 	@{ Dir = 'bridge'; Forbidden = $qt; What = 'a Qt or UI header' },
 	@{ Dir = 'api'; Forbidden = "$engine|$qt"; What = 'an engine or Qt header' },
 	@{ Dir = 'mtr'; Forbidden = "$engine|$qt"; What = 'an engine or Qt header' }

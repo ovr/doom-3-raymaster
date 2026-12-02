@@ -1,0 +1,64 @@
+# The texture generator
+
+Upscaling textures with neural models and making PBR maps (normal, roughness, metalness, occlusion, height) for a material: the core in `texgen/`, its Qt side in `editor/texgenui/`, the editor's panel in `editor/ui/MaterialMaps`. Read it before changing any of the three or `texgen/models.json`.
+
+## Parts
+
+- `texgen/` is the static library `TexGenCore`: no Qt, no `neo/` header, the CRT of Qt (/MD), /W4 /WX. `Image` (float pixels, TGA in and out), `Ops` (resize, normals, height, occlusion, specular to roughness and metalness), `Tiler` (tiles with an overlap, blended), `Runtime` (ONNX Runtime sessions), `Job` (one input, one operation, one output file; `Runner` runs them).
+- `editor/texgenui/` is Qt and `texgen/` only, no engine header (`editorModules` checks it): the job queue on a `QThread`, the settings and the model registry, the settings dialog, the before and after view. The standalone tool will link the same files.
+- `editor/ui/MaterialMaps` is the dock "Material Maps": the maps of the material open in the Material Editor, one row each.
+- The engine side: `neo/renderer/Image_export.cpp` (`exportImage`, `reloadImage`), the new material keys in `Material.cpp`, `ExportImage`, `ReloadImage` and `ProjectFolder` in the editor API (version 12).
+
+## Runtime and models
+
+- `tools\texgen\install-texgen.ps1` downloads ONNX Runtime with the DirectML provider and DirectML itself (NuGet, pinned versions, SHA-256 and Microsoft signatures checked) into `external\texgen-x64` (gitignored; `-DD3BFG_TEXGEN_ROOT=<dir>` points elsewhere). Without the folder `TexGenCore` builds with `RuntimeNone.cpp`: the arithmetic works, a model job says what is missing. `-DD3BFG_TEXGEN=OFF` leaves the whole thing out.
+- `onnxruntime.dll` is delay-loaded and loaded by full path from `<module folder>\texgen` (`LoadRuntime`), `DirectML.dll` before it, so Windows' older DirectML is not taken. Nothing of ONNX Runtime is called before that: `ORT_API_MANUAL_INIT`. The build copies both DLLs and `models.json` into `bin/<Config>/editor/texgen`; copy that folder into the game install with the editor.
+- `Ort::Env` is never destroyed: its destructor joins threads and hangs under the loader lock when the module unloads. Sessions die on the queue's thread (`JobQueue::Stop`).
+- `-Models default|all|<ids>` gets the models. Their authors publish PyTorch weights, so the script makes a Python 3.12 environment (`external\texgen-x64\.venv`, torch for the CPU, spandrel) and `tools/texgen/convert_models.py` downloads the weights (SHA-256 of `models.json`), converts them to ONNX (opset 17) and writes them into `external\texgen-x64\models`. The editor looks there, in `texgen\models` beside its DLL, or in the folder of its settings.
+- `texgen/models.json` is the registry: `profiles` name a model for each task (`upscale-color`, `upscale-normal`, `normal`, `roughness`, `height`), `models` describe a file each. A new model is an entry, no code. `classic` as a model is the arithmetic of `Ops`.
+- A model with `exportTile` is exported with a fixed input and run with `fixedTile`. Two kinds need it: transformers (DAT2) fail on DirectML with dynamic axes, and DySample (RealPLKSR) keeps the sampling grid of the size it was traced with, so a dynamic export gives stripes and no error.
+- `zeroBlue` (Normal RG0 BC1): the model reads and writes x, y, 0; the blue channel is zeroed going in and z restored coming out.
+- The automatic device is the hardware adapter with the most dedicated memory (`BestAdapter`), not DirectML's device 0: on a machine with an integrated GPU the first one can be it, and a tile takes seconds instead of milliseconds. The CPU is the fallback when the GPU cannot make the session.
+
+| Model | Task | Licence | A 256 tile on an RX 7900 XTX |
+|---|---|---|---|
+| PBRify Upscaler SPAN V4 | colour x4, profile fast | CC0-1.0 | 5 ms |
+| PBRify RealPLKSR V3 | colour x4, profile quality | CC0-1.0 | 45 ms |
+| PBRify Upscaler V4 (DAT2) | colour x4, profile maximum | CC0-1.0 | 0.14 s a 128 tile |
+| Nomos2 RealPLKSR, Nomos2 HQ DAT2, TextureDAT2 | colour x4 | CC-BY-4.0 | as their architecture |
+| Real-ESRGAN x4plus | colour x4, baseline | BSD-3-Clause | 60 ms |
+| Normal RG0 BC1 | normal x4 | CC-BY-4.0 (OpenModelDB says CC0-1.0) | 60 ms |
+| PBRify Normal V3, Roughness V2, Height | from the colour map, x1 | CC0-1.0 | 2 ms |
+
+Neither the models nor the DLLs are in the repository. ONNX Runtime is MIT, DirectML has its own redistribution license (`LICENSE.txt` in its folder).
+
+## What a job does to a material
+
+```
+the engine exports the input (the .bimage decoded) ──► <project>/texgen/cache/job<N>_<role>.tga
+the queue's thread runs the model or the arithmetic ──► <project>/<image>.tga and <image>.texgen.json
+the material's line is rewritten to the new image, applied and saved into <project>/materials
+```
+
+- The project is `fs_savepath`. Nothing of the game install changes.
+- A retail texture has no source, only a compressed `.bimage` in the resources, so a result gets a new name: `<image>_up<N>` for an upscale, `<material>_gen_local`, `_gen_r`, `_gen_m`, `_gen_h`, `_gen_ao` for a created map. The game needs `fs_resourceLoadPriority 0` to take the rewritten `.mtr`.
+- `<image>.texgen.json` remembers the material, the slot, the model, the line before (`source`, `hadLine`) and the size. Revert writes that line back (or takes the line away); the files stay.
+- A `.bimage` made of a loose source is stale when the source's time differs, also with the retail resources loaded (`BinaryImage.cpp`): a map generated a second time under the same name is taken. `WriteGeneratedFile` writes into `fs_savepath`.
+- `editor/mtr/MtrSlots.h` finds a slot in the text: the body line of its key (`diffusemap`, `bumpmap`, `specularmap`, `roughnessmap`, `metalnessmap`, `aomap`, `parallaxmap`) or the `map` line of a stage with that `blend`. A new line goes first in the body. `editorCheckMaterials` runs every slot of every retail material through it.
+- `roughnessmap`, `metalnessmap`, `aomap` and `parallaxmap <image> [scale]` are parsed and kept by the material (`GetExtraMap`); the renderer does not read them yet, and the panel says so in their rows.
+- The engine takes a new material text between two frames only. A job's end can arrive inside one (the engine pumps the Qt events), and the console runs `editorTexGen` inside one: both wait and try again.
+
+## The panel and the console
+
+- A row: the picture, the image, its size and origin, and Upscale, Create, Revert, Show. Upscale Checked and Create Missing do the checked rows; the Content Browser's "Texture AI" menu does the same for the selected materials.
+- Create: a normal map from the colour map (laid over the old one as detail with the setting on), roughness from the colour map or from the specular map (`classic`: the G-buffer's formula), metalness from the diffuse and the specular map (arithmetic only), height from the colour map or from the normal map (`classic`), occlusion from the height map; a material without one gets a height made for the occlusion alone.
+- Occlusion's radius and strength are in pixels of a 1024 and a 64 wide map and scale with the map, so the picture is the same at any size.
+- `editorTexGen <material> <diffuse|normal|specular|roughness|metalness|ao|height> <upscale|generate|revert>` and `editorTexGen cancel` do what the buttons do. The panel has `pending` and `lastResult` properties for the UI script; the widgets are named `texGen_<slot>_<part>`.
+- The settings ("Texture AI...", `QSettings` Doom3Raymaster/TexGen): the device, the profile, a model for each task, the scale, the largest result, keeping the model loaded. A model unloads after a minute without jobs.
+- A job runs inside the editor's process: a driver that falls with a model takes the editor with it. The viewport and the model share the GPU while it runs.
+
+## Checks
+
+- `texgenTests` (ctest): TGA round trip, resize, tiles against a model that doubles every pixel (`texgen/tests/double.onnx`, written by `tools/texgen/make_test_model.py`, the same bytes every run), normals, occlusion, specular, jobs. On the CPU; without the runtime the model test says so.
+- `Doom3Editor.exe +editorCheckMaterials +quit`: 0 failed. A body that starts on its brace's row (`{ renderbump ...`) moves a row down when a line is added; the check accepts that and nothing else.
+- `tools\editor\run-ui-smoke.ps1`: a metalness map made and reverted, without a model.
