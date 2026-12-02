@@ -33,18 +33,217 @@ If you have questions concerning this license or the applicable additional terms
 #include "Common_local.h"
 #include "../renderer/Font.h"
 
-#define	CON_TEXTSIZE			0x30000
+#include "../renderer/MonoFont.h"
+
+#define	CON_TEXTSIZE			0x80000
 #define	NUM_CON_TIMES			4
 #define CONSOLE_FIRSTREPEAT		200
 #define CONSOLE_REPEAT			16		// the old rate: it repeated once per drawn frame at 60 Hz
 
-#define	COMMAND_HISTORY			64
+static const int	CON_MIN_LINE_WIDTH		= 40;
+static const int	CON_MAX_LINE_WIDTH		= 320;
+static const int	CON_DEFAULT_LINE_WIDTH	= 160;		// until the first frame knows the screen
+static const int	CON_WHEEL_LINES			= 3;
+static const int	CON_CURSOR_BLINK_MSEC	= 530;
+static const int	CON_SUGGEST_ROWS		= 10;
+static const int	CON_SUGGEST_NAME_CHARS	= 48;
+static const int	CON_SUGGEST_VALUE_CHARS	= 24;
+static const int	CON_SUGGEST_INFO_CHARS	= 96;
+static const int	CON_SUGGEST_INFO_LINES	= 3;
+
+static const idVec4	conColorPanel( 0.035f, 0.040f, 0.050f, 0.92f );
+static const idVec4	conColorInputBar( 1.0f, 1.0f, 1.0f, 0.045f );
+static const idVec4	conColorHairline( 1.0f, 1.0f, 1.0f, 0.09f );
+static const idVec4	conColorAccent( 1.0f, 0.58f, 0.16f, 1.0f );
+static const idVec4	conColorAccentDim( 1.0f, 0.58f, 0.16f, 0.14f );
+static const idVec4	conColorText( 0.82f, 0.84f, 0.87f, 1.0f );
+static const idVec4	conColorBright( 1.0f, 1.0f, 1.0f, 1.0f );
+static const idVec4	conColorDim( 0.56f, 0.59f, 0.64f, 1.0f );
+static const idVec4	conColorGhost( 0.40f, 0.43f, 0.48f, 1.0f );
+static const idVec4	conColorCommand( 0.47f, 0.80f, 1.0f, 1.0f );
+static const idVec4	conColorValue( 0.62f, 0.87f, 0.55f, 1.0f );
+static const idVec4	conColorShadow( 0.0f, 0.0f, 0.0f, 0.85f );
+static const idVec4	conColorPopup( 0.07f, 0.08f, 0.10f, 0.97f );
+static const idVec4	conColorPopupBorder( 1.0f, 1.0f, 1.0f, 0.16f );
+static const idVec4	conColorSelected( 1.0f, 0.58f, 0.16f, 0.22f );
+static const idVec4	conColorScrollThumb( 1.0f, 1.0f, 1.0f, 0.28f );
+
+// the colour escapes on a dark panel: index 0 is text printed without one
+static const idVec4	conTextColors[10] = {
+	conColorText,
+	idVec4( 1.00f, 0.38f, 0.34f, 1.0f ),	// S_COLOR_RED
+	idVec4( 0.45f, 0.87f, 0.48f, 1.0f ),	// S_COLOR_GREEN
+	idVec4( 1.00f, 0.84f, 0.36f, 1.0f ),	// S_COLOR_YELLOW
+	idVec4( 0.44f, 0.63f, 1.00f, 1.0f ),	// S_COLOR_BLUE
+	idVec4( 0.40f, 0.85f, 0.92f, 1.0f ),	// S_COLOR_CYAN
+	idVec4( 1.00f, 0.62f, 0.25f, 1.0f ),	// S_COLOR_ORANGE
+	idVec4( 1.00f, 1.00f, 1.00f, 1.0f ),	// S_COLOR_WHITE
+	idVec4( 0.56f, 0.58f, 0.62f, 1.0f ),	// S_COLOR_GRAY
+	idVec4( 0.30f, 0.31f, 0.34f, 1.0f ),	// S_COLOR_BLACK
+};
 
 struct overlayText_t {
 	idStr			text;
 	justify_t		justify;
 	int				time;
 };
+
+enum conSuggestKind_t {
+	CON_SUGGEST_COMMAND,
+	CON_SUGGEST_CVAR,
+	CON_SUGGEST_ARGUMENT
+};
+
+struct conSuggestion_t {
+	idStr				text;			// what the input line becomes
+	conSuggestKind_t	kind;
+	int					matchStart;		// where the typed text sits in the part that is listed
+};
+
+// the console's sizes in screen pixels
+struct conMetrics_t {
+	int		screenW;
+	int		screenH;
+	int		cw;				// a font cell
+	int		ch;
+	int		padX;			// left and right of the text
+	int		padY;			// above and below the input line
+	int		line;			// a hairline
+	int		accent;			// the bar under the console
+	int		scrollbar;
+};
+
+/*
+========================
+Con_Metrics
+========================
+*/
+static conMetrics_t Con_Metrics() {
+	conMetrics_t m;
+	m.screenW = Max( 1, renderSystem->GetWidth() );
+	m.screenH = Max( 1, renderSystem->GetHeight() );
+	m.cw = monoFont.CellWidth();
+	m.ch = monoFont.CellHeight();
+	m.padX = m.cw * 2;
+	m.padY = Max( 2, m.ch / 3 );
+	m.line = Max( 1, ( m.screenH + 540 ) / 1080 );
+	m.accent = m.line * 2;
+	m.scrollbar = Max( 3, m.cw / 2 );
+	return m;
+}
+
+/*
+========================
+idConsolePainter
+
+Boxes and text of the fixed-pitch font, placed in whole screen pixels.
+========================
+*/
+class idConsolePainter {
+public:
+	explicit idConsolePainter( const conMetrics_t & m ) :
+		toVirtualX( static_cast<float>( SCREEN_WIDTH ) / m.screenW ),
+		toVirtualY( static_cast<float>( SCREEN_HEIGHT ) / m.screenH ),
+		cw( m.cw ),
+		ch( m.ch ) {
+	}
+
+	void Fill( int x, int y, int w, int h, const idVec4 & color ) const {
+		if ( w <= 0 || h <= 0 ) {
+			return;
+		}
+		renderSystem->DrawFilled( color, x * toVirtualX, y * toVirtualY, w * toVirtualX, h * toVirtualY );
+	}
+
+	void Frame( int x, int y, int w, int h, int thickness, const idVec4 & color ) const {
+		Fill( x, y, w, thickness, color );
+		Fill( x, y + h - thickness, w, thickness, color );
+		Fill( x, y + thickness, thickness, h - thickness * 2, color );
+		Fill( x + w - thickness, y + thickness, thickness, h - thickness * 2, color );
+	}
+
+	// in the colour the caller set
+	void Glyph( int x, int y, int c ) const {
+		float s1, t1, s2, t2;
+		if ( !monoFont.GlyphTexCoords( c, s1, t1, s2, t2 ) ) {
+			return;
+		}
+		renderSystem->DrawStretchPic( x * toVirtualX, y * toVirtualY, cw * toVirtualX, ch * toVirtualY, s1, t1, s2, t2, monoFont.Material() );
+	}
+
+	// returns the x after the text
+	int Text( int x, int y, const idVec4 & color, const char * text, int maxChars = INT_MAX ) const {
+		renderSystem->SetColor( color );
+		for ( int i = 0; i < maxChars && text[i] != '\0'; i++, x += cw ) {
+			Glyph( x, y, static_cast<unsigned char>( text[i] ) );
+		}
+		return x;
+	}
+
+private:
+	float	toVirtualX;
+	float	toVirtualY;
+	int		cw;
+	int		ch;
+};
+
+/*
+========================
+Con_Describe
+
+What the engine says about a cvar or a command; empty for a name it does not know.
+========================
+*/
+static void Con_Describe( const char * name, idStr & out ) {
+	out.Clear();
+	if ( const idCVar * cvar = cvarSystem->Find( name ) ) {
+		out = cvar->GetDescription();
+		out += out.IsEmpty() ? "(" : "  (";
+		if ( idStr::Icmp( cvar->GetString(), cvar->GetDefaultString() ) != 0 ) {
+			out += va( "now \"%s\", ", cvar->GetString() );
+		}
+		out += va( "default \"%s\"", cvar->GetDefaultString() );
+		if ( cvar->GetMinValue() < cvar->GetMaxValue() ) {
+			out += va( ", %g..%g", cvar->GetMinValue(), cvar->GetMaxValue() );
+		}
+		out += ")";
+	} else if ( const char * description = cmdSystem->CommandDescription( name ) ) {
+		out = description;
+	}
+}
+
+/*
+========================
+Con_WrapText
+
+Breaks at spaces into at most maxLines lines; what does not fit ends in "...".
+========================
+*/
+static void Con_WrapText( const idStr & text, int width, int maxLines, idStrList & lines ) {
+	lines.Clear();
+	width = Max( 4, width );
+	int start = 0;
+	while ( start < text.Length() && lines.Num() < maxLines ) {
+		int count = Min( width, text.Length() - start );
+		if ( start + count < text.Length() ) {
+			if ( lines.Num() == maxLines - 1 ) {
+				lines.Append( text.Mid( start, width - 3 ) + "..." );
+				return;
+			}
+			for ( int i = count; i > width / 2; i-- ) {
+				if ( text[start + i] == ' ' ) {
+					count = i;
+					break;
+				}
+			}
+		}
+		lines.Append( text.Mid( start, count ) );
+		start += count;
+		while ( start < text.Length() && text[start] == ' ' ) {
+			start++;
+		}
+	}
+}
 
 // the console will query the cvar and command systems for
 // command completion information
@@ -58,6 +257,7 @@ public:
 	virtual	void		ClearNotifyLines();
 	virtual	void		Close();
 	virtual	void		Print( const char *text );
+	void				BeginFrame() override;
 	virtual	void		Draw( bool forceFullScreen );
 
 	virtual void		PrintOverlay( idOverlayHandle &handle, justify_t justify, const char *text, ... );
@@ -67,18 +267,36 @@ public:
 
 	void				Dump( const char *toFile );
 	void				Clear();
+	void				Input( const char * keys );
 
 private:
 	void				KeyDownEvent( int key );
 
 	void				Linefeed();
+	void				PutChar( short c );
+	void				SetLineWidth( int width );
 
+	void				ScrollLines( int lines );
 	void				PageUp();
 	void				PageDown();
 	void				Top();
 	void				Bottom();
 
-	void				DrawInput();
+	void				SetHistoryLine( const idStr & line );
+
+	static void			SuggestCommand( const char * s );
+	static void			SuggestCvar( const char * s );
+	static void			SuggestArgument( const char * s );
+	void				AddNameSuggestion( const char * name, conSuggestKind_t kind );
+	void				BuildSuggestions();
+	void				RefreshSuggestions();
+	bool				SuggestionsVisible() const { return !suggestHidden && suggestions.Num() > 0; }
+	void				SelectSuggestion( int delta );
+	void				AcceptSuggestion();
+
+	void				DrawLine( const idConsolePainter & p, int left, int y, const short * line, const idVec4 * forceColor ) const;
+	void				DrawInput( const idConsolePainter & p, const conMetrics_t & m, int inputTop );
+	void				DrawSuggestions( const idConsolePainter & p, const conMetrics_t & m, int inputTop, int panelBottom ) const;
 	void				DrawNotify();
 	void				DrawSolidConsole( float frac );
 
@@ -120,19 +338,23 @@ private:
 	float				finalFrac;		// 0.0 to 1.0 lines of console to display
 	int					fracTime;		// time of last displayFrac update
 
-	int					vislines;		// in scanlines
+	int					visibleRows;	// rows of the scrollback the last draw had room for
 
 	int					times[NUM_CON_TIMES];	// cls.realtime time the line was generated
 									// for transparent notify lines
-	idVec4				color;
-
-	idEditField			historyEditLines[COMMAND_HISTORY];
-
-	int					nextHistoryLine;// the last line in the history buffer, not masked
-	int					historyLine;	// the line being displayed from history buffer
-									// will be <= nextHistoryLine
 
 	idEditField			consoleField;
+	int					inputScroll;	// first character of the input line that is drawn
+	int					lastInputTime;	// the cursor stays lit right after a key
+
+	// Completion. Built on the main thread between two frames, read by the draw.
+	idList< conSuggestion_t >	suggestions;
+	idStr				suggestTyped;	// the text the list was built for
+	idStr				suggestApplied;	// the input line as the console left it: typed, or a suggestion tried on
+	int					suggestShowFrom;// arguments are listed without the command in front
+	int					suggestSelected;// -1 until an arrow key picks one
+	int					suggestTop;		// first listed row
+	bool				suggestHidden;	// escape puts the list away until the text changes
 
 	idList< overlayText_t >	overlayText;
 	idList< idDebugGraph *> debugGraphs;
@@ -140,6 +362,8 @@ private:
 	static idCVar		con_speed;
 	static idCVar		con_notifyTime;
 	static idCVar		con_noPrint;
+	static idCVar		con_font;
+	static idCVar		con_fontSize;
 };
 
 static idConsoleLocal localConsole;
@@ -152,6 +376,9 @@ idCVar idConsoleLocal::con_noPrint( "con_noPrint", "0", CVAR_BOOL|CVAR_SYSTEM|CV
 #else
 idCVar idConsoleLocal::con_noPrint( "con_noPrint", "1", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "print on the console but not onscreen when console is pulled up" );
 #endif
+idCVar idConsoleLocal::con_font( "con_font", "Consolas", CVAR_SYSTEM | CVAR_ARCHIVE, "fixed-pitch system font of the console" );
+idCVar idConsoleLocal::con_fontSize( "con_fontSize", "18", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT, "height of a console line in pixels of a 1080 lines high screen", 10.0f, 48.0f );
+
 
 /*
 =============================================================================
@@ -622,12 +849,70 @@ static void Con_Dump_f( const idCmdArgs &args ) {
 
 /*
 ==============
+Con_Input_f
+==============
+*/
+static void Con_Input_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 2 ) {
+		common->Printf( "usage: conInput <text and keys>\n  keys: {tab} {enter} {esc} {up} {down} {left} {right} {home} {end} {del} {backspace} {pgup} {pgdn}\n" );
+		return;
+	}
+	localConsole.Input( args.Args() );
+}
+
+/*
+==============
+idConsoleLocal::Input
+
+Opens the console and feeds it text and {keys} as the keyboard would, so that a script can
+drive the input line and the completion.
+==============
+*/
+void idConsoleLocal::Input( const char * keys ) {
+	struct namedKey_t {
+		const char *	name;
+		sysEventType_t	type;
+		int				value;
+	};
+	static const namedKey_t namedKeys[] = {
+		{ "{tab}", SE_KEY, K_TAB },				{ "{enter}", SE_KEY, K_ENTER },		{ "{esc}", SE_KEY, K_ESCAPE },
+		{ "{up}", SE_KEY, K_UPARROW },			{ "{down}", SE_KEY, K_DOWNARROW },	{ "{left}", SE_KEY, K_LEFTARROW },
+		{ "{right}", SE_KEY, K_RIGHTARROW },	{ "{home}", SE_KEY, K_HOME },		{ "{end}", SE_KEY, K_END },
+		{ "{del}", SE_KEY, K_DEL },				{ "{pgup}", SE_KEY, K_PGUP },		{ "{pgdn}", SE_KEY, K_PGDN },
+		{ "{backspace}", SE_CHAR, K_BACKSPACE },
+	};
+
+	if ( !keyCatching ) {
+		consoleField.Clear();
+		keyCatching = true;
+		SetDisplayFraction( 0.5f );
+	}
+	while ( *keys != '\0' ) {
+		sysEvent_t event = {};
+		event.evType = SE_CHAR;
+		event.evValue = static_cast<unsigned char>( *keys );
+		event.evValue2 = 1;
+		int length = 1;
+		for ( const namedKey_t & named : namedKeys ) {
+			const int nameLength = idStr::Length( named.name );
+			if ( idStr::Icmpn( keys, named.name, nameLength ) == 0 ) {
+				event.evType = named.type;
+				event.evValue = named.value;
+				length = nameLength;
+				break;
+			}
+		}
+		ProcessEvent( &event, true );
+		keys += length;
+	}
+}
+
+/*
+==============
 idConsoleLocal::Init
 ==============
 */
 void idConsoleLocal::Init() {
-	int		i;
-
 	keyCatching = false;
 
 	LOCALSAFE_LEFT		= 32;
@@ -637,22 +922,29 @@ void idConsoleLocal::Init() {
 	LOCALSAFE_WIDTH		= LOCALSAFE_RIGHT - LOCALSAFE_LEFT;
 	LOCALSAFE_HEIGHT	= LOCALSAFE_BOTTOM - LOCALSAFE_TOP;
 
-	LINE_WIDTH = ( ( LOCALSAFE_WIDTH / SMALLCHAR_WIDTH ) - 2 );
-	TOTAL_LINES = (CON_TEXTSIZE / LINE_WIDTH);
+	LINE_WIDTH = CON_DEFAULT_LINE_WIDTH;
+	TOTAL_LINES = CON_TEXTSIZE / LINE_WIDTH;
+	Clear();
 
 	lastKeyEvent = -1;
 	nextKeyEvent = CONSOLE_FIRSTREPEAT;
 
 	consoleField.Clear();
-	consoleField.SetWidthInChars( LINE_WIDTH );
+	consoleField.SetWidthInChars( MAX_EDIT_LINE - 1 );
+	inputScroll = 0;
+	lastInputTime = 0;
 
-	for ( i = 0 ; i < COMMAND_HISTORY ; i++ ) {
-		historyEditLines[i].Clear();
-		historyEditLines[i].SetWidthInChars( LINE_WIDTH );
-	}
+	suggestions.Clear();
+	suggestTyped.Clear();
+	suggestApplied.Clear();
+	suggestShowFrom = 0;
+	suggestSelected = -1;
+	suggestTop = 0;
+	suggestHidden = false;
 
 	cmdSystem->AddCommand( "clear", Con_Clear_f, CMD_FL_SYSTEM, "clears the console" );
 	cmdSystem->AddCommand( "conDump", Con_Dump_f, CMD_FL_SYSTEM, "dumps the console text to a file" );
+	cmdSystem->AddCommand( "conInput", Con_Input_f, CMD_FL_SYSTEM, "opens the console and types text and {keys} into it" );
 }
 
 /*
@@ -663,7 +955,9 @@ idConsoleLocal::Shutdown
 void idConsoleLocal::Shutdown() {
 	cmdSystem->RemoveCommand( "clear" );
 	cmdSystem->RemoveCommand( "conDump" );
+	cmdSystem->RemoveCommand( "conInput" );
 
+	suggestions.Clear();
 	debugGraphs.DeleteContents( true );
 }
 
@@ -710,7 +1004,7 @@ void idConsoleLocal::Clear() {
 	int		i;
 
 	for ( i = 0 ; i < CON_TEXTSIZE ; i++ ) {
-		text[i] = (idStr::ColorIndex(C_COLOR_CYAN)<<8) | ' ';
+		text[i] = ' ';
 	}
 
 	Bottom();		// go to end
@@ -774,14 +1068,90 @@ void idConsoleLocal::Dump( const char *fileName ) {
 
 /*
 ================
+idConsoleLocal::SetLineWidth
+
+Lays the scrollback out again for another number of columns. A line that was wrapped stays in
+its pieces.
+================
+*/
+void idConsoleLocal::SetLineWidth( int width ) {
+	if ( width == LINE_WIDTH || TOTAL_LINES == 0 ) {
+		return;
+	}
+	const int oldWidth = LINE_WIDTH;
+	const int oldTotal = TOTAL_LINES;
+	const int oldCurrent = current;
+	const int oldX = x;
+
+	short * old = static_cast<short *>( Mem_Alloc( sizeof( text ), TAG_TEMP ) );
+	memcpy( old, text, sizeof( text ) );
+
+	LINE_WIDTH = width;
+	TOTAL_LINES = CON_TEXTSIZE / LINE_WIDTH;
+	current = 0;
+	x = 0;
+	Clear();
+
+	for ( int l = Max( 0, oldCurrent - oldTotal + 1 ); l <= oldCurrent; l++ ) {
+		const short * line = old + ( l % oldTotal ) * oldWidth;
+		int length = ( l == oldCurrent ) ? oldX : oldWidth;
+		while ( length > 0 && ( line[length - 1] & 0xff ) <= ' ' ) {
+			length--;
+		}
+		// a full line already moved on to the next one
+		for ( int i = 0; i < length; i++ ) {
+			PutChar( line[i] );
+		}
+		if ( l != oldCurrent && !( length > 0 && x == 0 ) ) {
+			Linefeed();
+		}
+	}
+	Mem_Free( old );
+
+	Bottom();
+	ClearNotifyLines();
+}
+
+/*
+================
+idConsoleLocal::BeginFrame
+================
+*/
+void idConsoleLocal::BeginFrame() {
+	const int screenHeight = renderSystem->GetHeight();
+	if ( screenHeight <= 0 ) {
+		return;
+	}
+	const int pixelHeight = Max( 8, idMath::Ftoi( con_fontSize.GetFloat() * screenHeight / 1080.0f + 0.5f ) );
+	monoFont.Update( con_font.GetString(), pixelHeight );
+	if ( !monoFont.IsReady() ) {
+		return;
+	}
+	const conMetrics_t m = Con_Metrics();
+	SetLineWidth( idMath::ClampInt( CON_MIN_LINE_WIDTH, CON_MAX_LINE_WIDTH, ( m.screenW - m.padX * 2 - m.scrollbar ) / m.cw ) );
+}
+
+/*
+================
+idConsoleLocal::ScrollLines
+
+A positive number scrolls towards the newest line.
+================
+*/
+void idConsoleLocal::ScrollLines( int lines ) {
+	const int oldest = Max( 0, current - TOTAL_LINES + 1 );
+	// the oldest line stops at the top of the view, not at its bottom
+	const int top = Min( current, oldest + Max( 0, visibleRows - 1 ) );
+	display = idMath::ClampInt( top, current, display + lines );
+}
+
+/*
+================
 idConsoleLocal::PageUp
 ================
 */
 void idConsoleLocal::PageUp() {
-	display -= 2;
-	if ( current - display >= TOTAL_LINES ) {
-		display = current - TOTAL_LINES + 1;
-	}
+	ScrollLines( -2 );
 }
 
 /*
@@ -790,10 +1160,7 @@ idConsoleLocal::PageDown
 ================
 */
 void idConsoleLocal::PageDown() {
-	display += 2;
-	if ( display > current ) {
-		display = current;
-	}
+	ScrollLines( 2 );
 }
 
 /*
@@ -802,7 +1169,7 @@ idConsoleLocal::Top
 ================
 */
 void idConsoleLocal::Top() {
-	display = 0;
+	ScrollLines( -TOTAL_LINES );
 }
 
 /*
@@ -812,6 +1179,185 @@ idConsoleLocal::Bottom
 */
 void idConsoleLocal::Bottom() {
 	display = current;
+}
+
+
+/*
+=============================================================================
+
+COMPLETION
+
+A list of what the typed text can become, built again whenever the text changes: the commands
+and cvars with the text in their name, or, after a space, the arguments the command offers.
+
+==============================================================================
+*/
+
+/*
+================
+idConsoleLocal::AddNameSuggestion
+================
+*/
+void idConsoleLocal::AddNameSuggestion( const char * name, conSuggestKind_t kind ) {
+	const int matchStart = idStr::FindText( name, suggestTyped.c_str(), false );
+	if ( matchStart < 0 ) {
+		return;
+	}
+	conSuggestion_t & suggestion = suggestions.Alloc();
+	suggestion.text = name;
+	suggestion.kind = kind;
+	suggestion.matchStart = matchStart;
+}
+
+/*
+================
+idConsoleLocal::SuggestCommand
+================
+*/
+void idConsoleLocal::SuggestCommand( const char * s ) {
+	localConsole.AddNameSuggestion( s, CON_SUGGEST_COMMAND );
+}
+
+/*
+================
+idConsoleLocal::SuggestCvar
+================
+*/
+void idConsoleLocal::SuggestCvar( const char * s ) {
+	localConsole.AddNameSuggestion( s, CON_SUGGEST_CVAR );
+}
+
+/*
+================
+idConsoleLocal::SuggestArgument
+
+The argument callbacks hand over whole lines: "map game/mars_city1".
+================
+*/
+void idConsoleLocal::SuggestArgument( const char * s ) {
+	const idStr & typed = localConsole.suggestTyped;
+	if ( idStr::Icmpn( s, typed.c_str(), typed.Length() ) != 0 || idStr::Length( s ) <= typed.Length() ) {
+		return;
+	}
+	conSuggestion_t & suggestion = localConsole.suggestions.Alloc();
+	suggestion.text = s;
+	suggestion.kind = CON_SUGGEST_ARGUMENT;
+	suggestion.matchStart = 0;
+}
+
+/*
+================
+idConsoleLocal::BuildSuggestions
+================
+*/
+void idConsoleLocal::BuildSuggestions() {
+	suggestions.SetNum( 0 );
+	suggestShowFrom = 0;
+	suggestSelected = -1;
+	suggestTop = 0;
+
+	if ( suggestTyped.IsEmpty() ) {
+		return;
+	}
+	const int space = suggestTyped.Find( ' ' );
+	if ( space < 0 ) {
+		cmdSystem->CommandCompletion( SuggestCommand );
+		cvarSystem->CommandCompletion( SuggestCvar );
+	} else {
+		suggestShowFrom = space + 1;
+		cmdSystem->ArgCompletion( suggestTyped.c_str(), SuggestArgument );
+		cvarSystem->ArgCompletion( suggestTyped.c_str(), SuggestArgument );
+	}
+	// names that start with the text come before those that only hold it
+	std::sort( suggestions.Ptr(), suggestions.Ptr() + suggestions.Num(), []( const conSuggestion_t & a, const conSuggestion_t & b ) {
+		if ( ( a.matchStart == 0 ) != ( b.matchStart == 0 ) ) {
+			return a.matchStart == 0;
+		}
+		return a.text.Icmp( b.text ) < 0;
+	} );
+}
+
+/*
+================
+idConsoleLocal::RefreshSuggestions
+
+After every key: builds the list again once the input line is not what the console left there.
+================
+*/
+void idConsoleLocal::RefreshSuggestions() {
+	const char * buffer = consoleField.GetBuffer();
+	if ( suggestApplied.Cmp( buffer ) == 0 ) {
+		return;
+	}
+	suggestApplied = buffer;
+	suggestTyped = buffer;
+	suggestHidden = false;
+	BuildSuggestions();
+}
+
+/*
+================
+idConsoleLocal::SelectSuggestion
+
+Tries the next or the previous suggestion on in the input line; above the first one the typed
+text comes back.
+================
+*/
+void idConsoleLocal::SelectSuggestion( int delta ) {
+	int next = suggestSelected + delta;
+	if ( next >= suggestions.Num() ) {
+		next = 0;
+	}
+	suggestSelected = Max( -1, next );
+
+	suggestApplied = ( suggestSelected >= 0 ) ? suggestions[suggestSelected].text : suggestTyped;
+	consoleField.SetBuffer( suggestApplied.c_str() );
+
+	if ( suggestSelected >= 0 ) {
+		suggestTop = idMath::ClampInt( Max( 0, suggestSelected - CON_SUGGEST_ROWS + 1 ), suggestSelected, suggestTop );
+	} else {
+		suggestTop = 0;
+	}
+}
+
+/*
+================
+idConsoleLocal::AcceptSuggestion
+
+Tab: takes the selected suggestion, or the first one.
+================
+*/
+void idConsoleLocal::AcceptSuggestion() {
+	if ( !SuggestionsVisible() ) {
+		return;
+	}
+	idStr line = suggestions[Max( 0, suggestSelected )].text;
+	// a folder goes on with what is in it
+	if ( line.Length() == 0 || line[line.Length() - 1] != '/' ) {
+		line += " ";
+	}
+	consoleField.SetBuffer( line.c_str() );
+	RefreshSuggestions();
+}
+
+/*
+================
+idConsoleLocal::SetHistoryLine
+================
+*/
+void idConsoleLocal::SetHistoryLine( const idStr & line ) {
+	if ( line.IsEmpty() ) {
+		return;
+	}
+	consoleField.SetBuffer( line.c_str() );
+	// no list over a line of the history, so that the arrows keep walking it
+	suggestTyped = line;
+	suggestApplied = line;
+	suggestions.SetNum( 0 );
+	suggestShowFrom = 0;
+	suggestSelected = -1;
+	suggestTop = 0;
+	suggestHidden = true;
 }
 
 
@@ -831,7 +1377,8 @@ Handles history and console scrollback
 ====================
 */
 void idConsoleLocal::KeyDownEvent( int key ) {
-	
+	const bool ctrlDown = idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL );
+
 	// Execute F key bindings
 	if ( key >= K_F1 && key <= K_F12 ) {
 		idKeyInput::ExecKeyBinding( key );
@@ -839,7 +1386,7 @@ void idConsoleLocal::KeyDownEvent( int key ) {
 	}
 
 	// ctrl-L clears screen
-	if ( key == K_L && ( idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL ) ) ) {
+	if ( key == K_L && ctrlDown ) {
 		Clear();
 		return;
 	}
@@ -859,7 +1406,8 @@ void idConsoleLocal::KeyDownEvent( int key ) {
 		}
 
 		consoleField.Clear();
-		consoleField.SetWidthInChars( LINE_WIDTH );
+		RefreshSuggestions();
+		Bottom();
 
 		const bool captureToImage = false;
 		common->UpdateScreen( captureToImage );// force an update, because the command
@@ -870,27 +1418,33 @@ void idConsoleLocal::KeyDownEvent( int key ) {
 	// command completion
 
 	if ( key == K_TAB ) {
-		consoleField.AutoComplete();
+		AcceptSuggestion();
 		return;
 	}
 
-	// command history (ctrl-p ctrl-n for unix style)
-
-	if ( ( key == K_UPARROW ) ||
-		 ( key == K_P && ( idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL ) ) ) ) {
-		idStr hist = consoleHistory.RetrieveFromHistory( true );
-		if ( !hist.IsEmpty() ) {
-			consoleField.SetBuffer( hist );
-		}
+	// escape puts the list away and gives the typed text back
+	if ( key == K_ESCAPE && SuggestionsVisible() ) {
+		suggestSelected = -1;
+		suggestApplied = suggestTyped;
+		suggestHidden = true;
+		consoleField.SetBuffer( suggestTyped.c_str() );
 		return;
 	}
 
-	if ( ( key == K_DOWNARROW ) ||
-		 ( key == K_N && ( idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL ) ) ) ) {
-		idStr hist = consoleHistory.RetrieveFromHistory( false );
-		if ( !hist.IsEmpty() ) {
-			consoleField.SetBuffer( hist );
-		}
+	// The arrows walk the list while it is open. Up does so only from inside it: before that it
+	// is the history, as ctrl-p and ctrl-n always are.
+	if ( SuggestionsVisible() && ( key == K_DOWNARROW || ( key == K_UPARROW && suggestSelected >= 0 ) ) ) {
+		SelectSuggestion( key == K_DOWNARROW ? 1 : -1 );
+		return;
+	}
+
+	if ( key == K_UPARROW || ( key == K_P && ctrlDown ) ) {
+		SetHistoryLine( consoleHistory.RetrieveFromHistory( true ) );
+		return;
+	}
+
+	if ( key == K_DOWNARROW || ( key == K_N && ctrlDown ) ) {
+		SetHistoryLine( consoleHistory.RetrieveFromHistory( false ) );
 		return;
 	}
 
@@ -910,23 +1464,23 @@ void idConsoleLocal::KeyDownEvent( int key ) {
 	}
 
 	if ( key == K_MWHEELUP ) {
-		PageUp();
+		ScrollLines( -CON_WHEEL_LINES );
 		return;
 	}
 
 	if ( key == K_MWHEELDOWN ) {
-		PageDown();
+		ScrollLines( CON_WHEEL_LINES );
 		return;
 	}
 
 	// ctrl-home = top of console
-	if ( key == K_HOME && ( idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL ) ) ) {
+	if ( key == K_HOME && ctrlDown ) {
 		Top();
 		return;
 	}
 
 	// ctrl-end = bottom of console
-	if ( key == K_END && ( idKeyInput::IsDown( K_LCTRL ) || idKeyInput::IsDown( K_RCTRL ) ) ) {
+	if ( key == K_END && ctrlDown ) {
 		Bottom();
 		return;
 	}
@@ -1020,14 +1574,14 @@ bool	idConsoleLocal::ProcessEvent( const sysEvent_t *event, bool forceAccept ) {
 			return true;
 		}
 
-		consoleField.ClearAutoComplete();
-
 		// a down event will toggle the destination lines
 		if ( keyCatching ) {
 			Close();
 			Sys_GrabMouseCursor( true );
 		} else {
 			consoleField.Clear();
+			RefreshSuggestions();
+			lastInputTime = Sys_Milliseconds();
 			keyCatching = true;
 			if ( idKeyInput::IsDown( K_LSHIFT ) || idKeyInput::IsDown( K_RSHIFT ) ) {
 				// if the shift key is down, don't open the console as much
@@ -1049,6 +1603,8 @@ bool	idConsoleLocal::ProcessEvent( const sysEvent_t *event, bool forceAccept ) {
 		// never send the console key as a character
 		if ( event->evValue != '`' && event->evValue != '~' ) {
 			consoleField.CharEvent( event->evValue );
+			RefreshSuggestions();
+			lastInputTime = Sys_Milliseconds();
 		}
 		return true;
 	}
@@ -1060,6 +1616,8 @@ bool	idConsoleLocal::ProcessEvent( const sysEvent_t *event, bool forceAccept ) {
 		}
 
 		KeyDownEvent( event->evValue );
+		RefreshSuggestions();
+		lastInputTime = Sys_Milliseconds();
 		return true;
 	}
 
@@ -1095,7 +1653,22 @@ void idConsoleLocal::Linefeed() {
 	current++;
 	for ( i = 0; i < LINE_WIDTH; i++ ) {
 		int offset = ( (unsigned int)current % TOTAL_LINES ) * LINE_WIDTH + i;
-		text[offset] = (idStr::ColorIndex(C_COLOR_CYAN)<<8) | ' ';
+		text[offset] = ' ';
+	}
+}
+
+/*
+===============
+PutChar
+
+A character with its colour in the high byte, at the cursor.
+===============
+*/
+void idConsoleLocal::PutChar( short c ) {
+	text[( current % TOTAL_LINES ) * LINE_WIDTH + x] = c;
+	x++;
+	if ( x >= LINE_WIDTH ) {
+		Linefeed();
 	}
 }
 
@@ -1117,15 +1690,11 @@ void idConsoleLocal::Print( const char *txt ) {
 		return;
 	}
 
-	color = idStr::ColorIndex( C_COLOR_CYAN );
+	color = idStr::ColorIndex( C_COLOR_DEFAULT );
 
 	while ( (c = *(const unsigned char*)txt) != 0 ) {
 		if ( idStr::IsColor( txt ) ) {
-			if ( *(txt+1) == C_COLOR_DEFAULT ) {
-				color = idStr::ColorIndex( C_COLOR_CYAN );
-			} else {
-				color = idStr::ColorIndex( *(txt+1) );
-			}
+			color = idStr::ColorIndex( *(txt+1) );
 			txt += 2;
 			continue;
 		}
@@ -1134,7 +1703,7 @@ void idConsoleLocal::Print( const char *txt ) {
 
 		// if we are about to print a new word, check to see
 		// if we should wrap to the new line
-		if ( c > ' ' && ( x == 0 || text[y*LINE_WIDTH+x-1] <= ' ' ) ) {
+		if ( c > ' ' && ( x == 0 || ( text[y*LINE_WIDTH+x-1] & 0xff ) <= ' ' ) ) {
 			// count word length
 			for (l=0 ; l< LINE_WIDTH ; l++) {
 				if ( txt[l] <= ' ') {
@@ -1156,24 +1725,14 @@ void idConsoleLocal::Print( const char *txt ) {
 				break;
 			case '\t':
 				do {
-					text[y*LINE_WIDTH+x] = (color << 8) | ' ';
-					x++;
-					if ( x >= LINE_WIDTH ) {
-						Linefeed();
-						x = 0;
-					}
+					PutChar( static_cast<short>( ( color << 8 ) | ' ' ) );
 				} while ( x & 3 );
 				break;
 			case '\r':
 				x = 0;
 				break;
 			default:	// display character and advance
-				text[y*LINE_WIDTH+x] = (color << 8) | c;
-				x++;
-				if ( x >= LINE_WIDTH ) {
-					Linefeed();
-					x = 0;
-				}
+				PutChar( static_cast<short>( ( color << 8 ) | c ) );
 				break;
 		}
 	}
@@ -1191,39 +1750,225 @@ void idConsoleLocal::Print( const char *txt ) {
 
 DRAWING
 
+In screen pixels, with the font rasterized for the height of the screen: sharp at any resolution.
+
 ==============================================================================
 */
 
+/*
+================
+DrawLine
+
+One line of the scrollback, in its own colours or in the one given.
+================
+*/
+void idConsoleLocal::DrawLine( const idConsolePainter & p, int left, int y, const short * line, const idVec4 * forceColor ) const {
+	const int cellWidth = monoFont.CellWidth();
+	int currentColor = -1;
+	if ( forceColor != nullptr ) {
+		renderSystem->SetColor( *forceColor );
+	}
+	for ( int col = 0; col < LINE_WIDTH; col++, left += cellWidth ) {
+		const int c = line[col] & 0xff;
+		if ( c <= ' ' ) {
+			continue;
+		}
+		const int color = ( line[col] >> 8 ) & 15;
+		if ( forceColor == nullptr && color != currentColor ) {
+			currentColor = color;
+			renderSystem->SetColor( color < 10 ? conTextColors[color] : conColorText );
+		}
+		p.Glyph( left, y, c );
+	}
+}
 
 /*
 ================
 DrawInput
 
-Draw the editline after a ] prompt
+The prompt, the edit line with its cursor, and in grey what Tab would add.
 ================
 */
-void idConsoleLocal::DrawInput() {
-	int y, autoCompleteLength;
+void idConsoleLocal::DrawInput( const idConsolePainter & p, const conMetrics_t & m, int inputTop ) {
+	const int y = inputTop + m.padY;
+	const int textX = m.padX + m.cw * 2;
+	const char * buffer = consoleField.GetBuffer();
+	const int length = idStr::Length( buffer );
+	const int cursor = idMath::ClampInt( 0, length, consoleField.GetCursor() );
 
-	y = vislines - ( SMALLCHAR_HEIGHT * 2 );
+	p.Text( m.padX, y, conColorAccent, ">" );
 
-	if ( consoleField.GetAutoCompleteLength() != 0 ) {
-		autoCompleteLength = idStr::Length( consoleField.GetBuffer() ) - consoleField.GetAutoCompleteLength();
+	// keep the cursor in view
+	const int inputCols = Max( 8, ( m.screenW - m.padX - textX ) / m.cw - 1 );
+	if ( cursor < inputScroll || length < inputCols ) {
+		inputScroll = ( length < inputCols ) ? 0 : cursor;
+	}
+	if ( cursor >= inputScroll + inputCols ) {
+		inputScroll = cursor - inputCols + 1;
+	}
+	const int end = Min( length, inputScroll + inputCols );
 
-		if ( autoCompleteLength > 0 ) {
-			renderSystem->DrawFilled( idVec4( 0.8f, 0.2f, 0.2f, 0.45f ),
-				LOCALSAFE_LEFT + 2 * SMALLCHAR_WIDTH + consoleField.GetAutoCompleteLength() * SMALLCHAR_WIDTH,
-				y + 2, autoCompleteLength * SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT - 2 );
+	// the name turns white once it is one the engine knows
+	int nameLength = idStr::FindChar( buffer, ' ' );
+	if ( nameLength < 0 ) {
+		nameLength = length;
+	}
+	const idStr name( buffer, 0, nameLength );
+	const bool known = nameLength > 0 && ( cvarSystem->Find( name.c_str() ) != nullptr || cmdSystem->CommandDescription( name.c_str() ) != nullptr );
+
+	int penX = textX;
+	for ( int i = inputScroll; i < end; i++, penX += m.cw ) {
+		if ( i == inputScroll || i == nameLength ) {
+			renderSystem->SetColor( ( known && i < nameLength ) ? conColorBright : conColorText );
+		}
+		p.Glyph( penX, y, static_cast<unsigned char>( buffer[i] ) );
+	}
+
+	if ( cursor == length && SuggestionsVisible() ) {
+		const idStr & suggestion = suggestions[Max( 0, suggestSelected )].text;
+		if ( suggestion.Length() > length && idStr::Icmpn( suggestion.c_str(), buffer, length ) == 0 ) {
+			penX = p.Text( penX, y, conColorGhost, suggestion.c_str() + length, inputCols - ( length - inputScroll ) );
 		}
 	}
 
-	renderSystem->SetColor( idStr::ColorForIndex( C_COLOR_CYAN ) );
+	// the version, while the line leaves it room
+	const idStr version = va( "%s.%i.%i", ENGINE_VERSION, BUILD_NUMBER, BUILD_NUMBER_MINOR );
+	const int versionX = m.screenW - m.padX - m.scrollbar - version.Length() * m.cw;
+	if ( penX + m.cw * 2 < versionX ) {
+		p.Text( versionX, y, conColorGhost, version.c_str() );
+	}
 
-	renderSystem->DrawSmallChar( LOCALSAFE_LEFT + 1 * SMALLCHAR_WIDTH, y, ']' );
-
-	consoleField.Draw( LOCALSAFE_LEFT + 2 * SMALLCHAR_WIDTH, y, SCREEN_WIDTH - 3 * SMALLCHAR_WIDTH, true );
+	if ( ( ( ( Sys_Milliseconds() - lastInputTime ) / CON_CURSOR_BLINK_MSEC ) & 1 ) == 0 ) {
+		const int cursorX = textX + ( cursor - inputScroll ) * m.cw;
+		if ( idKeyInput::GetOverstrikeMode() ) {
+			p.Fill( cursorX, y, m.cw, m.ch, idVec4( conColorAccent.x, conColorAccent.y, conColorAccent.z, 0.55f ) );
+		} else {
+			p.Fill( cursorX, y, Max( m.line, m.cw / 6 ), m.ch, conColorAccent );
+		}
+	}
 }
 
+/*
+================
+DrawSuggestions
+
+The list under the word that is typed, and below it what the engine says about the selected
+name, or about the command whose arguments are listed. A known name alone gets the text only.
+================
+*/
+void idConsoleLocal::DrawSuggestions( const idConsolePainter & p, const conMetrics_t & m, int inputTop, int panelBottom ) const {
+	if ( suggestHidden || suggestTyped.IsEmpty() ) {
+		return;
+	}
+	const int num = suggestions.Num();
+	const bool arguments = suggestShowFrom > 0;
+
+	idStr subject;
+	if ( arguments ) {
+		subject = suggestTyped.Left( suggestShowFrom - 1 );
+	} else if ( num > 0 ) {
+		subject = suggestions[Max( 0, suggestSelected )].text;
+	}
+	idStr info;
+	Con_Describe( subject.c_str(), info );
+	if ( num == 0 && info.IsEmpty() ) {
+		return;
+	}
+
+	const int rows = Min( num, CON_SUGGEST_ROWS );
+	const int typedChars = suggestTyped.Length() - suggestShowFrom;
+	const int maxChars = Max( 16, ( m.screenW - m.padX * 2 ) / m.cw - 2 );
+
+	int nameChars = 0;
+	for ( int i = 0; i < num; i++ ) {
+		nameChars = Max( nameChars, suggestions[i].text.Length() - suggestShowFrom );
+	}
+	nameChars = Min( nameChars, CON_SUGGEST_NAME_CHARS );
+
+	const idStr counter = ( num > rows ) ? va( "%d/%d", Max( 0, suggestSelected ) + 1, num ) : "";
+	const int counterChars = counter.IsEmpty() ? 0 : counter.Length() + 2;
+	const int rowChars = ( num == 0 ) ? 0 : ( arguments ? nameChars : nameChars + 2 + CON_SUGGEST_VALUE_CHARS );
+	const int innerChars = Min( maxChars, Max( rowChars, Min( info.Length(), CON_SUGGEST_INFO_CHARS ) + counterChars ) );
+
+	idStrList infoLines;
+	Con_WrapText( info, innerChars - counterChars, CON_SUGGEST_INFO_LINES, infoLines );
+	const int footerLines = Max( infoLines.Num(), counter.IsEmpty() ? 0 : 1 );
+
+	const int rowPad = Max( 1, m.ch / 8 );
+	const int rowHeight = m.ch + rowPad * 2;
+	const int footerHeight = ( footerLines > 0 ) ? footerLines * m.ch + rowPad * 4 : 0;
+	const int boxWidth = ( innerChars + 2 ) * m.cw;
+	const int boxHeight = rows * rowHeight + footerHeight + m.line * 2;
+
+	// under the console, or over the input line when the console leaves no room there
+	const int boxX = idMath::ClampInt( 0, Max( 0, m.screenW - boxWidth ), m.padX + m.cw * ( 1 + suggestShowFrom - inputScroll ) );
+	int boxY = panelBottom + m.line * 2;
+	if ( boxY + boxHeight > m.screenH ) {
+		boxY = Max( 0, inputTop - boxHeight - m.line * 2 );
+	}
+
+	p.Fill( boxX, boxY, boxWidth, boxHeight, conColorPopup );
+	p.Frame( boxX, boxY, boxWidth, boxHeight, m.line, conColorPopupBorder );
+
+	const int textX = boxX + m.cw;
+	int y = boxY + m.line;
+	for ( int row = 0; row < rows; row++, y += rowHeight ) {
+		const int index = suggestTop + row;
+		if ( index >= num ) {
+			break;
+		}
+		const conSuggestion_t & suggestion = suggestions[index];
+		if ( index == suggestSelected ) {
+			p.Fill( boxX + m.line, y, boxWidth - m.line * 2, rowHeight, conColorSelected );
+			p.Fill( boxX + m.line, y, m.accent, rowHeight, conColorAccent );
+		}
+
+		// the name, with the typed part in white
+		const char * shown = suggestion.text.c_str() + Min( suggestShowFrom, suggestion.text.Length() );
+		const int shownChars = idStr::Length( shown );
+		const idVec4 & nameColor = ( suggestion.kind == CON_SUGGEST_COMMAND ) ? conColorCommand : conColorText;
+		const int drawChars = Min( shownChars, Min( nameChars, innerChars ) );
+		for ( int i = 0; i < drawChars; i++ ) {
+			const bool typed = i >= suggestion.matchStart && i < suggestion.matchStart + typedChars;
+			const bool cut = shownChars > drawChars && i >= drawChars - 2;
+			renderSystem->SetColor( typed ? conColorBright : nameColor );
+			p.Glyph( textX + i * m.cw, y + rowPad, cut ? '.' : static_cast<unsigned char>( shown[i] ) );
+		}
+
+		// a cvar's value, in green once it is not the default
+		if ( suggestion.kind == CON_SUGGEST_CVAR && nameChars + 2 < innerChars ) {
+			if ( const idCVar * cvar = cvarSystem->Find( suggestion.text.c_str() ) ) {
+				idStr value = cvar->GetString();
+				const int valueChars = Min( CON_SUGGEST_VALUE_CHARS, innerChars - nameChars - 2 );
+				if ( value.Length() > valueChars ) {
+					value = value.Left( Max( 0, valueChars - 2 ) ) + "..";
+				}
+				const bool changed = idStr::Icmp( cvar->GetString(), cvar->GetDefaultString() ) != 0;
+				p.Text( textX + ( nameChars + 2 ) * m.cw, y + rowPad, changed ? conColorValue : conColorDim, value.c_str() );
+			}
+		}
+	}
+
+	if ( num > rows ) {
+		const int track = rows * rowHeight;
+		const int thumb = Max( m.ch / 2, track * rows / num );
+		const int thumbWidth = Max( 2, m.cw / 4 );
+		p.Fill( boxX + boxWidth - m.line - thumbWidth, boxY + m.line + ( track - thumb ) * suggestTop / ( num - rows ), thumbWidth, thumb, conColorScrollThumb );
+	}
+
+	if ( footerLines > 0 ) {
+		if ( rows > 0 ) {
+			p.Fill( boxX + m.line, y, boxWidth - m.line * 2, m.line, conColorHairline );
+		}
+		y += rowPad * 2;
+		if ( !counter.IsEmpty() ) {
+			p.Text( boxX + boxWidth - ( counter.Length() + 1 ) * m.cw, y, conColorGhost, counter.c_str() );
+		}
+		for ( int i = 0; i < infoLines.Num(); i++, y += m.ch ) {
+			p.Text( textX, y, conColorDim, infoLines[i].c_str() );
+		}
+	}
+}
 
 /*
 ================
@@ -1233,49 +1978,28 @@ Draws the last few lines of output transparently over the game top
 ================
 */
 void idConsoleLocal::DrawNotify() {
-	int		x, v;
-	short	*text_p;
-	int		i;
-	int		time;
-	int		currentColor;
-
-	if ( con_noPrint.GetBool() ) {
+	if ( con_noPrint.GetBool() || !monoFont.IsReady() ) {
 		return;
 	}
+	const conMetrics_t m = Con_Metrics();
+	const idConsolePainter p( m );
 
-	currentColor = idStr::ColorIndex( C_COLOR_WHITE );
-	renderSystem->SetColor( idStr::ColorForIndex( currentColor ) );
-
-	v = 0;
-	for ( i = current-NUM_CON_TIMES+1; i <= current; i++ ) {
+	int y = m.padY;
+	for ( int i = current - NUM_CON_TIMES + 1; i <= current; i++ ) {
 		if ( i < 0 ) {
 			continue;
 		}
-		time = times[i % NUM_CON_TIMES];
-		if ( time == 0 ) {
+		const int time = times[i % NUM_CON_TIMES];
+		if ( time == 0 || Sys_Milliseconds() - time > con_notifyTime.GetFloat() * 1000 ) {
 			continue;
 		}
-		time = Sys_Milliseconds() - time;
-		if ( time > con_notifyTime.GetFloat() * 1000 ) {
-			continue;
-		}
-		text_p = text + (i % TOTAL_LINES)*LINE_WIDTH;
-		
-		for ( x = 0; x < LINE_WIDTH; x++ ) {
-			if ( ( text_p[x] & 0xff ) == ' ' ) {
-				continue;
-			}
-			if ( idStr::ColorIndex(text_p[x]>>8) != currentColor ) {
-				currentColor = idStr::ColorIndex(text_p[x]>>8);
-				renderSystem->SetColor( idStr::ColorForIndex( currentColor ) );
-			}
-			renderSystem->DrawSmallChar( LOCALSAFE_LEFT + (x+1)*SMALLCHAR_WIDTH, v, text_p[x] & 0xff );
-		}
-
-		v += SMALLCHAR_HEIGHT;
+		const short * line = text + ( i % TOTAL_LINES ) * LINE_WIDTH;
+		DrawLine( p, m.padX + m.line, y + m.line, line, &conColorShadow );
+		DrawLine( p, m.padX, y, line, nullptr );
+		y += m.ch;
 	}
 
-	renderSystem->SetColor( colorCyan );
+	renderSystem->SetColor( colorWhite );
 }
 
 /*
@@ -1286,101 +2010,60 @@ Draws the console with the solid background
 ================
 */
 void idConsoleLocal::DrawSolidConsole( float frac ) {
-	int				i, x;
-	float			y;
-	int				rows;
-	short			*text_p;
-	int				row;
-	int				lines;
-	int				currentColor;
-
-	lines = idMath::Ftoi( SCREEN_HEIGHT * frac );
-	if ( lines <= 0 ) {
+	if ( !monoFont.IsReady() ) {
 		return;
 	}
+	const conMetrics_t m = Con_Metrics();
+	const idConsolePainter p( m );
 
-	if ( lines > SCREEN_HEIGHT ) {
-		lines = SCREEN_HEIGHT;
+	const int panelBottom = Min( m.screenH, idMath::Ftoi( m.screenH * frac ) );
+	if ( panelBottom <= 0 ) {
+		return;
 	}
+	const int inputHeight = m.ch + m.padY * 2;
+	const int inputTop = panelBottom - m.accent - inputHeight;
 
-	// draw the background
-	y = frac * SCREEN_HEIGHT - 2;
-	if ( y < 1.0f ) {
-		y = 0.0f;
-	} else {
-		renderSystem->DrawFilled( idVec4( 0.0f, 0.0f, 0.0f, 0.75f ), 0, 0, SCREEN_WIDTH, y );
-	}
+	p.Fill( 0, 0, m.screenW, panelBottom - m.accent, conColorPanel );
+	p.Fill( 0, panelBottom - m.accent, m.screenW, m.accent, conColorAccent );
+	p.Fill( 0, inputTop, m.screenW, inputHeight, conColorInputBar );
+	p.Fill( 0, inputTop, m.screenW, m.line, conColorHairline );
 
-	renderSystem->DrawFilled( colorCyan, 0, y, SCREEN_WIDTH, 2 );
+	// the scrollback, from the bottom up
+	const int textBottom = inputTop - m.padY;
+	int rows = Max( 0, textBottom / m.ch );
+	visibleRows = rows;
+	int y = textBottom - m.ch;
 
-	// draw the version number
-
-	renderSystem->SetColor( idStr::ColorForIndex( C_COLOR_CYAN ) );
-
-	idStr version = va( "%s.%i.%i", ENGINE_VERSION, BUILD_NUMBER, BUILD_NUMBER_MINOR );
-	i = version.Length();
-
-	for ( x = 0; x < i; x++ ) {
-		renderSystem->DrawSmallChar( LOCALSAFE_WIDTH - ( i - x ) * SMALLCHAR_WIDTH, 
-			(lines-(SMALLCHAR_HEIGHT+SMALLCHAR_HEIGHT/4)), version[x] );
-
-	}
-
-
-	// draw the text
-	vislines = lines;
-	rows = (lines-SMALLCHAR_WIDTH)/SMALLCHAR_WIDTH;		// rows of text to draw
-
-	y = lines - (SMALLCHAR_HEIGHT*3);
-
-	// draw from the bottom up
-	if ( display != current ) {
-		// draw arrows to show the buffer is backscrolled
-		renderSystem->SetColor( idStr::ColorForIndex( C_COLOR_CYAN ) );
-		for ( x = 0; x < LINE_WIDTH; x += 4 ) {
-			renderSystem->DrawSmallChar( LOCALSAFE_LEFT + (x+1)*SMALLCHAR_WIDTH, idMath::Ftoi( y ), '^' );
-		}
-		y -= SMALLCHAR_HEIGHT;
+	if ( display != current && rows > 0 ) {
+		// a strip instead of the last row says that newer lines are below
+		const idStr below = va( "%d newer lines below  -  PgDn, Ctrl+End", current - display );
+		p.Fill( 0, y, m.screenW, m.ch, conColorAccentDim );
+		p.Text( m.padX, y, conColorAccent, below.c_str() );
+		y -= m.ch;
 		rows--;
 	}
-	
-	row = display;
 
-	if ( x == 0 ) {
+	int row = display;
+	if ( x == 0 && row == current ) {
+		// the line the next print starts is still empty
 		row--;
 	}
+	for ( int i = 0; i < rows && row >= 0 && current - row < TOTAL_LINES; i++, y -= m.ch, row-- ) {
+		DrawLine( p, m.padX, y, text + ( row % TOTAL_LINES ) * LINE_WIDTH, nullptr );
+	}
 
-	currentColor = idStr::ColorIndex( C_COLOR_WHITE );
-	renderSystem->SetColor( idStr::ColorForIndex( currentColor ) );
-
-	for ( i = 0; i < rows; i++, y -= SMALLCHAR_HEIGHT, row-- ) {
-		if ( row < 0 ) {
-			break;
-		}
-		if ( current - row >= TOTAL_LINES ) {
-			// past scrollback wrap point
-			continue;	
-		}
-
-		text_p = text + (row % TOTAL_LINES)*LINE_WIDTH;
-
-		for ( x = 0; x < LINE_WIDTH; x++ ) {
-			if ( ( text_p[x] & 0xff ) == ' ' ) {
-				continue;
-			}
-
-			if ( idStr::ColorIndex(text_p[x]>>8) != currentColor ) {
-				currentColor = idStr::ColorIndex(text_p[x]>>8);
-				renderSystem->SetColor( idStr::ColorForIndex( currentColor ) );
-			}
-			renderSystem->DrawSmallChar( LOCALSAFE_LEFT + (x+1)*SMALLCHAR_WIDTH, idMath::Ftoi( y ), text_p[x] & 0xff );
-		}
+	const int totalLines = Min( current + 1, TOTAL_LINES );
+	if ( totalLines > visibleRows && visibleRows > 0 && inputTop > 0 ) {
+		const int thumb = Max( m.ch, inputTop * visibleRows / totalLines );
+		const float fromTop = 1.0f - idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( current - display ) / ( totalLines - visibleRows ) );
+		p.Fill( m.screenW - m.scrollbar, idMath::Ftoi( ( inputTop - thumb ) * fromTop ), m.scrollbar, thumb, conColorScrollThumb );
 	}
 
 	// draw the input prompt, user text, and cursor if desired
-	DrawInput();
+	DrawInput( p, m, inputTop );
+	DrawSuggestions( p, m, inputTop, panelBottom );
 
-	renderSystem->SetColor( colorCyan );
+	renderSystem->SetColor( colorWhite );
 }
 
 
@@ -1393,7 +2076,7 @@ ForceFullScreen is used by the editor
 */
 void idConsoleLocal::Draw( bool forceFullScreen ) {
 	if ( forceFullScreen ) {
-		// if we are forced full screen because of a disconnect, 
+		// if we are forced full screen because of a disconnect,
 		// we want the console closed when we go back to a session state
 		Close();
 		// we are however catching keyboard input
@@ -1428,6 +2111,7 @@ void idConsoleLocal::Draw( bool forceFullScreen ) {
 	DrawOverlayText( lefty, righty, centery );
 	DrawDebugGraphs();
 }
+
 
 /*
 ========================

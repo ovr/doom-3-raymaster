@@ -387,6 +387,22 @@ bool			Sys_AlreadyRunning();
 char *			Sys_GetClipboardData();
 void			Sys_SetClipboardData( const char *string );
 
+// A fixed-pitch system font as an atlas of equal cells, white with the coverage in alpha.
+struct sysMonoFont_t {
+	static constexpr int	FIRST_CHAR = 32;
+	static constexpr int	LAST_CHAR = 126;
+	static constexpr int	COLUMNS = 16;
+	static constexpr int	GAP = 1;		// pixels between two cells, so that none bleeds into the next
+
+	int				cellWidth = 0;
+	int				cellHeight = 0;
+	int				width = 0;
+	int				height = 0;
+	byte *			rgba = nullptr;			// Mem_Alloc'ed, the caller frees it
+};
+// pixelHeight is the height of a line; false when the system gave no font
+bool			Sys_RasterizeMonoFont( const char *face, int pixelHeight, sysMonoFont_t &font );
+
 // will go to the various text consoles
 // NOT thread safe - never use in the async paths
 void			Sys_Printf( VERIFY_FORMAT_STRING const char *msg, ... );
