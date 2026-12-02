@@ -12,10 +12,10 @@
 namespace {
 
 // present in the retail game; the test maps of base/maps/editor use it too
-constexpr char		DEFAULT_MATERIAL[] = "textures/base_wall/lfwall13f3";
-constexpr float		DEFAULT_REPEAT = 64.0f;				// world units per repeat of a new brush's texture
-constexpr float		DUPLICATE_OFFSET = 16.0f;
-constexpr float		PICK_DISTANCE = 16384.0f;
+constexpr char DEFAULT_MATERIAL[] = "textures/base_wall/lfwall13f3";
+constexpr float DEFAULT_REPEAT = 64.0f; // world units per repeat of a new brush's texture
+constexpr float DUPLICATE_OFFSET = 16.0f;
+constexpr float PICK_DISTANCE = 16384.0f;
 
 using primitivePtr_t = std::shared_ptr<const idMapPrimitive>;
 
@@ -50,7 +50,7 @@ using primitivePtr_t = std::shared_ptr<const idMapPrimitive>;
 	return !entity.axis.Compare( mat3_identity, 1.0e-4f );
 }
 
-}	// namespace
+} // namespace
 
 void idEditorEngineLocal::SelectBrushesOnly( const idList<brushRef_t> & brushes ) {
 	tool.ClearSelection();
@@ -660,7 +660,7 @@ CONSOLE_COMMAND_SHIP( editorSetFaceMaterial, "gives the selected face a material
 CONSOLE_COMMAND_SHIP( editorSetFaceTexture, "lays the texture out on the selected face or brushes: editorSetFaceTexture <shiftS> <shiftT> <repeatS> <repeatT> <rotate>", nullptr ) {
 	if ( args.Argc() != 6 || !Editor_NeedEngine() ) {
 		common->Printf( "usage: editorSetFaceTexture <shiftS> <shiftT> <repeatS> <repeatT> <rotate>\n"
-			"  shift in repeats, repeat in world units per repeat of the texture, rotate in degrees\n" );
+						"  shift in repeats, repeat in world units per repeat of the texture, rotate in degrees\n" );
 		return;
 	}
 	editorFaceTexture_t texture;

@@ -18,21 +18,21 @@
 
 namespace {
 
-constexpr char		EDITOR_TITLE[] = "Doom 3 Editor";
-constexpr float		PICK_DISTANCE = 16384.0f;
-constexpr float		EMPTY_VIEW_GREY = 0.11f;
-constexpr char		GENERATED_MODELS[] = "generated/rendermodels/";
-constexpr int		PREVIEW_ERROR_PAUSE_MSEC = 250;
-constexpr int		PREVIEW_TEST_ID = -1;
-constexpr int		PREVIEW_SWEEP_ID = -2;			// the pictures of editorPreviewSweep, thrown away			// the picture of editorPreviewTest
-constexpr float		CREATE_DISTANCE = 192.0f;		// a new entity appears this far in front of the camera
-constexpr float		CREATE_WALL_GAP = 24.0f;
-constexpr float		DUPLICATE_OFFSET = 16.0f;
-constexpr int		EDIT_FRAME_MSEC = 8;			// the edit view's frame time: 125 frames a second
+constexpr char EDITOR_TITLE[] = "Doom 3 Editor";
+constexpr float PICK_DISTANCE = 16384.0f;
+constexpr float EMPTY_VIEW_GREY = 0.11f;
+constexpr char GENERATED_MODELS[] = "generated/rendermodels/";
+constexpr int PREVIEW_ERROR_PAUSE_MSEC = 250;
+constexpr int PREVIEW_TEST_ID = -1;
+constexpr int PREVIEW_SWEEP_ID = -2;	  // the pictures of editorPreviewSweep, thrown away			// the picture of editorPreviewTest
+constexpr float CREATE_DISTANCE = 192.0f; // a new entity appears this far in front of the camera
+constexpr float CREATE_WALL_GAP = 24.0f;
+constexpr float DUPLICATE_OFFSET = 16.0f;
+constexpr int EDIT_FRAME_MSEC = 8; // the edit view's frame time: 125 frames a second
 
-}	// namespace
+} // namespace
 
-idEditorEngineLocal *	editorEngine = nullptr;
+idEditorEngineLocal * editorEngine = nullptr;
 
 void idEditorEngineLocal::Init( idEditorHost * host ) {
 	ui = host;
@@ -442,7 +442,7 @@ void idEditorEngineLocal::EnumEntityKeys( int index, editorKeyVisitor_t visitor,
 	const idDict & allArgs = world.Entity( index ).args;
 	const idDict * const def = gameEdit->FindEntityDefDict( mapArgs.GetString( "classname" ), false );
 
-	const auto documented = [def]( const char * key, const char * & description ) -> int {
+	const auto documented = [def]( const char * key, const char *& description ) -> int {
 		description = "";
 		int type = ( idStr::Icmp( key, "_color" ) == 0 ) ? EDITOR_KEY_COLOR : EDITOR_KEY_TEXT;
 		if ( def == nullptr ) {
@@ -529,7 +529,7 @@ void idEditorEngineLocal::EnumAssets( int kind, editorAssetVisitor_t visitor, vo
 	declType_t type = DECL_MATERIAL;
 	switch ( kind ) {
 		case EDITOR_ASSET_MATERIAL:		type = DECL_MATERIAL; break;
-		case EDITOR_ASSET_ENTITY_CLASS:	type = DECL_ENTITYDEF; break;
+		case EDITOR_ASSET_ENTITY_CLASS: type = DECL_ENTITYDEF; break;
 		case EDITOR_ASSET_SOUND:		type = DECL_SOUND; break;
 		case EDITOR_ASSET_MAP:			type = DECL_MAPDEF; break;
 		default:						return;
@@ -888,7 +888,7 @@ namespace {
 	return std::filesystem::path( path ).parent_path();
 }
 
-}	// namespace
+} // namespace
 
 bool Editor_NeedEngine() {
 	if ( editorEngine == nullptr ) {
@@ -1013,19 +1013,18 @@ CONSOLE_COMMAND_SHIP( editorPreviewSweep, "makes the preview of every material, 
 		return;
 	}
 	struct sweep_t {
-		int		kind;
-		int		first;
-		int		count;
-		int		seen;
-		int		asked;
+		int kind;
+		int first;
+		int count;
+		int seen;
+		int asked;
 	} sweep = { kind, atoi( args.Argv( 2 ) ), ( args.Argc() > 3 ) ? atoi( args.Argv( 3 ) ) : INT_MAX, 0, 0 };
 	editorEngine->EnumAssets( assetKinds[kind], []( void * context, const char * name ) {
 		sweep_t & s = *static_cast<sweep_t *>( context );
 		if ( s.seen++ >= s.first && s.asked < s.count ) {
 			s.asked++;
 			editorEngine->RequestPreview( PREVIEW_SWEEP_ID, s.kind, name, 128 );
-		}
-	}, &sweep );
+		} }, &sweep );
 	common->Printf( "editorPreviewSweep: %d pictures asked for\n", sweep.asked );
 }
 
@@ -1097,11 +1096,9 @@ CONSOLE_COMMAND_SHIP( editorSetMaterialKey, "changes a key of a material's decla
 		return;
 	}
 	struct found_t {
-		std::string		text;
+		std::string text;
 	} found;
-	if ( !editorEngine->GetMaterial( args.Argv( 1 ), []( void * context, const editorMaterialInfo_t & material ) {
-			static_cast<found_t *>( context )->text = material.text;
-		}, &found ) ) {
+	if ( !editorEngine->GetMaterial( args.Argv( 1 ), []( void * context, const editorMaterialInfo_t & material ) { static_cast<found_t *>( context )->text = material.text; }, &found ) ) {
 		common->Printf( "There is no material '%s'.\n", args.Argv( 1 ) );
 		return;
 	}
@@ -1152,9 +1149,8 @@ int Editor_RunUi( HINSTANCE instance, const char * engineCmdLine ) {
 	const HMODULE module = LoadLibraryExW( modulePath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH );
 	const auto uiMain = ( module != nullptr ) ? reinterpret_cast<editorUiMain_t>( GetProcAddress( module, EDITOR_UI_MAIN_NAME ) ) : nullptr;
 	if ( uiMain == nullptr ) {
-		const std::wstring text = L"The editor's user interface could not be loaded:\n" + modulePath.wstring() +
-			L"\n\nIt is built when Qt is installed (tools\\qt\\install-qt.ps1) and has to be copied with its folder."
-			L"\n\"Doom3Editor.exe --bare\" runs the viewport alone.";
+		const std::wstring text = L"The editor's user interface could not be loaded:\n" + modulePath.wstring() + L"\n\nIt is built when Qt is installed (tools\\qt\\install-qt.ps1) and has to be copied with its folder."
+																												 L"\n\"Doom3Editor.exe --bare\" runs the viewport alone.";
 		MessageBoxW( nullptr, text.c_str(), L"Doom 3 Editor", MB_OK | MB_ICONERROR );
 		return 1;
 	}

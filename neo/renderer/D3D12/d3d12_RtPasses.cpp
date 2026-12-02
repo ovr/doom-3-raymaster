@@ -17,166 +17,166 @@ namespace {
 
 // b1 of internal/rtDebug.hlsl.
 struct rtDebugParms_t {
-	float							clipToWorld[4][4];
-	float							origin[4];		// w the radians per pixel
-	float							viewport[4];
-	uint32							tlasSrv;
-	uint32							recordsSrv;
-	uint32							instancesSrv;
-	uint32							verticesSrv;
-	uint32							indexesSrv;
-	uint32							skinnedSrv;
-	uint32							depthSrv;
-	uint32							mode;
-	uint32							linearSampler;
-	uint32							unused[3];
+	float clipToWorld[4][4];
+	float origin[4]; // w the radians per pixel
+	float viewport[4];
+	uint32 tlasSrv;
+	uint32 recordsSrv;
+	uint32 instancesSrv;
+	uint32 verticesSrv;
+	uint32 indexesSrv;
+	uint32 skinnedSrv;
+	uint32 depthSrv;
+	uint32 mode;
+	uint32 linearSampler;
+	uint32 unused[3];
 };
 static_assert( sizeof( rtDebugParms_t ) == 144 );
 
 // b0 of internal/rtReflect.hlsl.
 struct rtReflectParms_t {
-	float							clipToWorld[4][4];
-	float							origin[4];		// w the radians per pixel
-	float							viewport[4];
+	float clipToWorld[4][4];
+	float origin[4]; // w the radians per pixel
+	float viewport[4];
 	// distance, the roughness that reflects nothing, the fade below it, the roughness below which a pixel is a mirror
-	float							limits[4];
-	uint32							tlasSrv;
-	uint32							recordsSrv;
-	uint32							instancesSrv;
-	uint32							verticesSrv;
-	uint32							indexesSrv;
-	uint32							skinnedSrv;
-	uint32							lightsSrv;
-	uint32							numLights;
-	uint32							depthSrv;
-	uint32							normalSrv;
-	uint32							materialSrv;
-	uint32							outputUav;
-	uint32							linearSampler;
-	uint32							clampSampler;
-	uint32							maxLights;
-	uint32							shadows;
-	int32							first[2];
-	uint32							size[2];		// texels
-	uint32							noiseSrv;
-	uint32							noiseIndex;
-	uint32							flags;			// bit 0: the checkerboard
-	uint32							phase;			// the checkerboard's, for rows from the bottom
+	float limits[4];
+	uint32 tlasSrv;
+	uint32 recordsSrv;
+	uint32 instancesSrv;
+	uint32 verticesSrv;
+	uint32 indexesSrv;
+	uint32 skinnedSrv;
+	uint32 lightsSrv;
+	uint32 numLights;
+	uint32 depthSrv;
+	uint32 normalSrv;
+	uint32 materialSrv;
+	uint32 outputUav;
+	uint32 linearSampler;
+	uint32 clampSampler;
+	uint32 maxLights;
+	uint32 shadows;
+	int32 first[2];
+	uint32 size[2]; // texels
+	uint32 noiseSrv;
+	uint32 noiseIndex;
+	uint32 flags; // bit 0: the checkerboard
+	uint32 phase; // the checkerboard's, for rows from the bottom
 };
 static_assert( sizeof( rtReflectParms_t ) == 208 );
 
 // b1 of internal/rtComposite.hlsl.
 struct rtCompositeParms_t {
-	float							clipToWorld[4][4];
-	float							origin[4];
-	float							viewport[4];
-	float							limits[4];		// the roughness that reflects nothing, the fade below it, the scale times preExposure
-	int32							first[2];
-	uint32							reflectionSrv;
-	uint32							depthSrv;
-	uint32							normalSrv;
-	uint32							materialSrv;
-	uint32							rows;			// NRD's output: the reflection's height
-	uint32							flags;			// NRD's output: bit 0 the frame's rays are there
-	uint32							raysSrv;
-	uint32							normalRoughnessSrv;
-	uint32							unused[2];
+	float clipToWorld[4][4];
+	float origin[4];
+	float viewport[4];
+	float limits[4]; // the roughness that reflects nothing, the fade below it, the scale times preExposure
+	int32 first[2];
+	uint32 reflectionSrv;
+	uint32 depthSrv;
+	uint32 normalSrv;
+	uint32 materialSrv;
+	uint32 rows;  // NRD's output: the reflection's height
+	uint32 flags; // NRD's output: bit 0 the frame's rays are there
+	uint32 raysSrv;
+	uint32 normalRoughnessSrv;
+	uint32 unused[2];
 };
 static_assert( sizeof( rtCompositeParms_t ) == 160 );
 
 // b1 of internal/rtShadowRatio.hlsl.
 struct rtShadowRatioParms_t {
-	int32							first[2];
-	uint32							sceneSrv;
-	uint32							lightsSrv;
+	int32 first[2];
+	uint32 sceneSrv;
+	uint32 lightsSrv;
 };
 
 // b1 of internal/rtShadowApply.hlsl.
 struct rtShadowApplyParms_t {
-	int32							first[2];
-	uint32							ratioSrv;
-	float							show;		// 0, or the scale of the picture that takes the scene's place
-	uint32							reachSrv;
-	uint32							rows;		// NRD's output: the viewport's height
-	uint32							unused[2];
+	int32 first[2];
+	uint32 ratioSrv;
+	float show; // 0, or the scale of the picture that takes the scene's place
+	uint32 reachSrv;
+	uint32 rows; // NRD's output: the viewport's height
+	uint32 unused[2];
 };
 static_assert( sizeof( rtShadowApplyParms_t ) == 32 );
 
 // b0 of internal/rtGuides.hlsl.
 struct rtGuidesParms_t {
-	float							clipToWorld[4][4];
-	float							viewport[4];
-	float							origin[4];
-	int32							first[2];
-	uint32							size[2];	// texels
-	uint32							depthSrv;
-	uint32							albedoSrv;
-	uint32							guidesUav;
-	uint32							slopeUav;
-	uint32							stride;		// pixels a side per texel
-	uint32							unused[3];
+	float clipToWorld[4][4];
+	float viewport[4];
+	float origin[4];
+	int32 first[2];
+	uint32 size[2]; // texels
+	uint32 depthSrv;
+	uint32 albedoSrv;
+	uint32 guidesUav;
+	uint32 slopeUav;
+	uint32 stride; // pixels a side per texel
+	uint32 unused[3];
 };
 static_assert( sizeof( rtGuidesParms_t ) == 144 );
 
 // b0 of internal/rtAccumulate.hlsl.
 struct rtAccumulateParms_t {
-	uint32							size[2];
-	uint32							signalSrv;
-	uint32							meanSrv;
-	uint32							meanUav;
-	float							weight;		// 1 over the frames in the new mean
-	uint32							flags;		// bit 0: the mean before is there; 1: no rays this frame
-	uint32							unused;
+	uint32 size[2];
+	uint32 signalSrv;
+	uint32 meanSrv;
+	uint32 meanUav;
+	float weight; // 1 over the frames in the new mean
+	uint32 flags; // bit 0: the mean before is there; 1: no rays this frame
+	uint32 unused;
 };
 static_assert( sizeof( rtAccumulateParms_t ) == 32 );
 
 // b0 of internal/rtIndirect.hlsl.
 struct rtIndirectParms_t {
-	float							clipToWorld[4][4];
-	float							origin[4];
-	float							viewport[4];
-	float							limits[4];		// distance, what a hit emits times this, the most a ray brings (0: any)
-	uint32							tlasSrv;
-	uint32							recordsSrv;
-	uint32							instancesSrv;
-	uint32							verticesSrv;
-	uint32							indexesSrv;
-	uint32							skinnedSrv;
-	uint32							lightsSrv;
-	uint32							numLights;
-	uint32							depthSrv;
-	uint32							albedoSrv;
-	uint32							noiseSrv;
-	uint32							noiseIndex;
-	uint32							amountUav;
-	uint32							chromaUav;
-	uint32							linearSampler;
-	uint32							clampSampler;
-	int32							first[2];
-	uint32							size[2];		// texels
-	uint32							stride;
-	uint32							unused[3];
+	float clipToWorld[4][4];
+	float origin[4];
+	float viewport[4];
+	float limits[4]; // distance, what a hit emits times this, the most a ray brings (0: any)
+	uint32 tlasSrv;
+	uint32 recordsSrv;
+	uint32 instancesSrv;
+	uint32 verticesSrv;
+	uint32 indexesSrv;
+	uint32 skinnedSrv;
+	uint32 lightsSrv;
+	uint32 numLights;
+	uint32 depthSrv;
+	uint32 albedoSrv;
+	uint32 noiseSrv;
+	uint32 noiseIndex;
+	uint32 amountUav;
+	uint32 chromaUav;
+	uint32 linearSampler;
+	uint32 clampSampler;
+	int32 first[2];
+	uint32 size[2]; // texels
+	uint32 stride;
+	uint32 unused[3];
 };
 static_assert( sizeof( rtIndirectParms_t ) == 208 );
 
 // b1 of internal/rtUpsample.hlsl.
 struct rtUpsampleParms_t {
-	float							clipToWorld[4][4];
-	float							origin[4];
-	float							viewport[4];
-	int32							first[2];
-	uint32							size[2];	// texels
-	uint32							amountSrv;
-	uint32							auxSrv;
-	uint32							guidesSrv;
-	uint32							slopeSrv;
-	uint32							depthSrv;
-	uint32							normalSrv;
-	uint32							albedoSrv;
-	uint32							stride;
-	float							scale;
-	uint32							flags;		// bit 0: without the albedo
-	uint32							unused[2];
+	float clipToWorld[4][4];
+	float origin[4];
+	float viewport[4];
+	int32 first[2];
+	uint32 size[2]; // texels
+	uint32 amountSrv;
+	uint32 auxSrv;
+	uint32 guidesSrv;
+	uint32 slopeSrv;
+	uint32 depthSrv;
+	uint32 normalSrv;
+	uint32 albedoSrv;
+	uint32 stride;
+	float scale;
+	uint32 flags; // bit 0: without the albedo
+	uint32 unused[2];
 };
 static_assert( sizeof( rtUpsampleParms_t ) == 160 );
 
@@ -211,10 +211,10 @@ constexpr float REFLECTION_FADE = rtReflectionSettings_t::FADE;
 
 // What every trace reads, imported into one graph.
 struct rtSceneImports_t {
-	d3d12GraphResource_t			tlas;
-	d3d12GraphResource_t			records;
-	d3d12GraphResource_t			table;
-	d3d12GraphResource_t			skinned;
+	d3d12GraphResource_t tlas;
+	d3d12GraphResource_t records;
+	d3d12GraphResource_t table;
+	d3d12GraphResource_t skinned;
 };
 
 [[nodiscard]] rtSceneImports_t ImportScene( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
@@ -244,17 +244,16 @@ struct rtSceneImports_t {
 	return { x0, y0, Max( x1 - x0, 0 ), Max( y1 - y0, 0 ) };
 }
 
-}	// namespace
+} // namespace
 
 idD3D12RtPasses::idD3D12RtPasses( const idD3D12Device & owner, const idD3D12ComputeRootSignature & root, idD3D12InternalPasses & internalPasses,
-	idD3D12SamplerHeap & samplerHeap, idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12Barriers & batch ) :
-	device( owner ),
-	computeRoot( root ),
-	passes( internalPasses ),
-	samplers( samplerHeap ),
-	buffers( bufferStore ),
-	textures( textureStore ),
-	barriers( batch ) {
+	idD3D12SamplerHeap & samplerHeap, idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12Barriers & batch ) : device( owner ),
+																																		computeRoot( root ),
+																																		passes( internalPasses ),
+																																		samplers( samplerHeap ),
+																																		buffers( bufferStore ),
+																																		textures( textureStore ),
+																																		barriers( batch ) {
 }
 
 // The noise is two bytes a texel, which FMT_L8A8 shows as ( x, x, x, w ): rtNoise.hlsli loads .xw.
@@ -442,7 +441,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
 	const renderRect_t rect = SceneRect( scene, viewport );
 	if ( !settings.enabled || !sceneColor.resource || !depth.resource || !normal.resource || !material.resource
-			|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
+		|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
 		return;
 	}
 	const bool glossy = settings.glossy;
@@ -465,10 +464,8 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
-		sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t materialUse = graph.Import( "GBuffer material", { material.resource.Get(), &material.state, material.srv, {}, {},
-		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {}, sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t materialUse = graph.Import( "GBuffer material", { material.resource.Get(), &material.state, material.srv, {}, {}, sceneWidth, sceneHeight } );
 	d3d12PoolDesc_t desc;
 	desc.format = d3d12TargetId_t::HDR_FORMAT;
 	desc.width = width;
@@ -522,8 +519,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		base.flags = checkerboard ? 1u : 0u;
 		base.phase = ( height - 1 + view.sequence ) & 1u;
 		const uint32 threadsX = checkerboard ? ( width + 1 ) / 2 : width;
-		graph.AddPass( "rt reflect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, normalUse, materialUse, ray, imports,
-			lights, threadsX]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt reflect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, normalUse, materialUse, ray, imports, lights, threadsX]( idD3D12GraphContext & context ) {
 			rtReflectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
@@ -581,13 +577,10 @@ void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12S
 	const renderRect_t rect = traced->rect;
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
-		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {}, scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
-		sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t materialUse = graph.Import( "GBuffer material", { material.resource.Get(), &material.state, material.srv, {}, {},
-		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {}, sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t materialUse = graph.Import( "GBuffer material", { material.resource.Get(), &material.state, material.srv, {}, {}, sceneWidth, sceneHeight } );
 
 	rtCompositeParms_t compositeBase = {};
 	memcpy( compositeBase.clipToWorld, view.clipToWorld, sizeof( compositeBase.clipToWorld ) );
@@ -658,8 +651,7 @@ std::optional<idD3D12RtPasses::guideUses_t> idD3D12RtPasses::AddGuides( idD3D12R
 	made.slope = graph.Create( "rt slope", desc );
 
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
-		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {}, sceneWidth, sceneHeight } );
 	rtGuidesParms_t base = {};
 	memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
 	base.viewport[0] = static_cast<float>( viewport.x );
@@ -674,8 +666,7 @@ std::optional<idD3D12RtPasses::guideUses_t> idD3D12RtPasses::AddGuides( idD3D12R
 	base.size[0] = width;
 	base.size[1] = height;
 	base.stride = stride;
-	graph.AddPass( "rt guides", d3d12GraphPass_t::COMPUTE, { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { albedoUse, d3d12GraphAccess_t::SRV },
-		{ made.guides, d3d12GraphAccess_t::UAV, 0 }, { made.slope, d3d12GraphAccess_t::UAV, 0 } },
+	graph.AddPass( "rt guides", d3d12GraphPass_t::COMPUTE, { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { albedoUse, d3d12GraphAccess_t::SRV }, { made.guides, d3d12GraphAccess_t::UAV, 0 }, { made.slope, d3d12GraphAccess_t::UAV, 0 } },
 		[pipeline, base, depthUse, albedoUse, made]( idD3D12GraphContext & context ) {
 			rtGuidesParms_t parms = base;
 			parms.depthSrv = context.Srv( depthUse );
@@ -753,8 +744,7 @@ void idD3D12RtPasses::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & 
 
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
-		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {}, scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t lightsUse = graph.Import( "Lights", { lights.resource.Get(), &lights.state, lights.srv, {}, {}, sceneWidth, sceneHeight } );
 	// R18: NRD packs what is left itself and rt shadow apply unpacks SIGMA's output; the ratio is drawn for the other
 	// ways, r_rtReference's plain mean (which a frame without rays leaves as it is) or none, and for r_rtDebug 6's reach
@@ -779,14 +769,13 @@ void idD3D12RtPasses::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & 
 		ratio = graph.Create( "rt shadow ratio", desc );
 		const rtShadowRatioParms_t ratioBase = { { rect.x, rect.y }, 0, 0 };
 		const renderRect_t ratioRect = { 0, 0, rect.width, rect.height };
-		graph.AddPass( "rt shadow ratio", d3d12GraphPass_t::RASTER, { { colorUse, d3d12GraphAccess_t::SRV }, { lightsUse, d3d12GraphAccess_t::SRV },
-			{ ratio, d3d12GraphAccess_t::RTV, 0 } }, [ratioPso, ratioBase, colorUse, lightsUse, ratio, ratioRect]( idD3D12GraphContext & context ) {
-				rtShadowRatioParms_t parms = ratioBase;
-				parms.sceneSrv = context.Srv( colorUse );
-				parms.lightsSrv = context.Srv( lightsUse );
-				const d3d12UploadSpan_t span = context.Parms( parms );
-				context.Draw( *ratioPso, ratio, 0, ratioRect, span );
-			} );
+		graph.AddPass( "rt shadow ratio", d3d12GraphPass_t::RASTER, { { colorUse, d3d12GraphAccess_t::SRV }, { lightsUse, d3d12GraphAccess_t::SRV }, { ratio, d3d12GraphAccess_t::RTV, 0 } }, [ratioPso, ratioBase, colorUse, lightsUse, ratio, ratioRect]( idD3D12GraphContext & context ) {
+			rtShadowRatioParms_t parms = ratioBase;
+			parms.sceneSrv = context.Srv( colorUse );
+			parms.lightsSrv = context.Srv( lightsUse );
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Draw( *ratioPso, ratio, 0, ratioRect, span );
+		} );
 	}
 	d3d12GraphResource_t left = denoised.value_or( ratio );
 	if ( settings.reference ) {
@@ -834,7 +823,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
 	const renderRect_t rect = SceneRect( scene, viewport );
 	if ( !settings.enabled || !sceneColor.resource || !depth.resource || !normal.resource || !albedo.resource
-			|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
+		|| rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
 		return;
 	}
 	const bool reference = settings.reference;
@@ -861,8 +850,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
-		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {}, sceneWidth, sceneHeight } );
 	d3d12PoolDesc_t desc;
 	desc.width = width;
 	desc.height = height;
@@ -910,8 +898,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		base.size[0] = width;
 		base.size[1] = height;
 		base.stride = stride;
-		graph.AddPass( "rt indirect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, albedoUse, ray, rayChroma, imports,
-			lights]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt indirect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, albedoUse, ray, rayChroma, imports, lights]( idD3D12GraphContext & context ) {
 			rtIndirectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
@@ -977,13 +964,10 @@ void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12Scen
 	const guideUses_t frame = traced->guides;
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {},
-		scene.Rtv( false, true ), sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {}, scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {},
-		sceneWidth, sceneHeight } );
-	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {},
-		sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t normalUse = graph.Import( "GBuffer normal", { normal.resource.Get(), &normal.state, normal.srv, {}, {}, sceneWidth, sceneHeight } );
+	const d3d12GraphResource_t albedoUse = graph.Import( "GBuffer albedo", { albedo.resource.Get(), &albedo.state, albedo.srv, {}, {}, sceneWidth, sceneHeight } );
 
 	rtUpsampleParms_t upsampleBase = {};
 	memcpy( upsampleBase.clipToWorld, view.clipToWorld, sizeof( upsampleBase.clipToWorld ) );
@@ -1001,9 +985,7 @@ void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12Scen
 	upsampleBase.stride = stride;
 	upsampleBase.scale = Max( settings.scale, 0.0f ) * preExposure;
 	upsampleBase.flags = settings.alone ? 1u : 0u;
-	graph.AddPass( "rt indirect upsample", d3d12GraphPass_t::RASTER, { { filtered, d3d12GraphAccess_t::SRV }, { spread, d3d12GraphAccess_t::SRV },
-		{ frame.guides, d3d12GraphAccess_t::SRV }, { frame.slope, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ },
-		{ normalUse, d3d12GraphAccess_t::SRV }, { albedoUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 } },
+	graph.AddPass( "rt indirect upsample", d3d12GraphPass_t::RASTER, { { filtered, d3d12GraphAccess_t::SRV }, { spread, d3d12GraphAccess_t::SRV }, { frame.guides, d3d12GraphAccess_t::SRV }, { frame.slope, d3d12GraphAccess_t::SRV }, { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { normalUse, d3d12GraphAccess_t::SRV }, { albedoUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 } },
 		[pso, upsampleBase, filtered, spread, frame, depthUse, normalUse, albedoUse, colorUse, rect]( idD3D12GraphContext & context ) {
 			rtUpsampleParms_t parms = upsampleBase;
 			parms.amountSrv = context.Srv( filtered );

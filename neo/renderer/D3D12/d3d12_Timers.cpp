@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr UINT PIX_EVENT_UNICODE = 0;	// PIX's metadata for a wide string with its terminator
+constexpr UINT PIX_EVENT_UNICODE = 0; // PIX's metadata for a wide string with its terminator
 constexpr uint64 NANOSECONDS_PER_SECOND = 1000000000ull;
 constexpr uint64 MICROSECONDS_PER_SECOND = 1000000ull;
 
@@ -45,11 +45,10 @@ constexpr int REPORT_MSEC = 1000;
 	return static_cast<UINT>( ( static_cast<size_t>( frame ) * idD3D12PassTimer::MAX_PASSES + pass ) * 2 );
 }
 
-}	// namespace
+} // namespace
 
-idD3D12GpuTimers::idD3D12GpuTimers( const idD3D12Device & owner, const idD3D12Queue & directQueue ) :
-	device( owner ),
-	queue( directQueue ) {
+idD3D12GpuTimers::idD3D12GpuTimers( const idD3D12Device & owner, const idD3D12Queue & directQueue ) : device( owner ),
+																									  queue( directQueue ) {
 	frequency = queue.TimestampFrequency();
 	if ( frequency == 0 ) {
 		return;
@@ -186,10 +185,9 @@ bool idD3D12GpuTimers::CopyTicks( UINT first, std::span<uint64> ticks ) const {
 
 // ---- r_pix 4: the graph passes ----------------------------------------------------------------------------
 
-idD3D12PassTimer::idD3D12PassTimer( const idD3D12Device & owner, const idD3D12Queue & directQueue ) :
-	device( owner ),
-	queue( directQueue ),
-	frequency( directQueue.TimestampFrequency() ) {
+idD3D12PassTimer::idD3D12PassTimer( const idD3D12Device & owner, const idD3D12Queue & directQueue ) : device( owner ),
+																									  queue( directQueue ),
+																									  frequency( directQueue.TimestampFrequency() ) {
 	if ( frequency == 0 ) {
 		return;
 	}

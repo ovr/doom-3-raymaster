@@ -17,7 +17,7 @@ namespace {
 constexpr int MAX_LOG_LINES = 10000;
 constexpr qsizetype MAX_HISTORY = 100;
 
-}	// namespace
+} // namespace
 
 OutputLog::OutputLog( QWidget * parent ) : QWidget( parent ) {
 	const QFont mono = QFontDatabase::systemFont( QFontDatabase::FixedFont );

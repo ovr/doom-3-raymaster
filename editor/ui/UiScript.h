@@ -46,30 +46,30 @@ class UiScript final : public QObject {
 public:
 	UiScript( QWidget * window, EngineClient * client, const QString & fileName, QObject * parent = nullptr );
 
-	void				Start();
+	void Start();
 
 private:
-	void				Step();
-	void				Run( const QString & line );
-	void				Check( bool passed, const QString & what );
-	void				Log( const QString & text );
-	[[nodiscard]] QObject *	Find( const QString & name ) const;
+	void Step();
+	void Run( const QString & line );
+	void Check( bool passed, const QString & what );
+	void Log( const QString & text );
+	[[nodiscard]] QObject * Find( const QString & name ) const;
 
-	QWidget *			window;
-	EngineClient *		client;
-	QString				fileName;
-	QStringList			lines;
-	qsizetype			at = 0;
-	QTimer				timer;
-	QElapsedTimer		clock;
-	qint64				waitUntil = 0;
+	QWidget * window;
+	EngineClient * client;
+	QString fileName;
+	QStringList lines;
+	qsizetype at = 0;
+	QTimer timer;
+	QElapsedTimer clock;
+	qint64 waitUntil = 0;
 	// a waitfor that is not met yet
-	QString				pendingObject;
-	QString				pendingProperty;
-	QString				pendingValue;
-	qsizetype			pendingLine = 0;
-	QFile				log;
-	int					passed = 0;
-	int					failed = 0;
-	bool				finished = false;
+	QString pendingObject;
+	QString pendingProperty;
+	QString pendingValue;
+	qsizetype pendingLine = 0;
+	QFile log;
+	int passed = 0;
+	int failed = 0;
+	bool finished = false;
 };

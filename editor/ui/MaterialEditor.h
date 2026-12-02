@@ -34,39 +34,39 @@ class MaterialEditor final : public QWidget {
 public:
 	MaterialEditor( EngineClient * client, ThumbnailCache * thumbnails, QWidget * parent = nullptr );
 
-	void				Open( const QString & name );
+	void Open( const QString & name );
 
 private:
-	void				RebuildKeys();
-	void				ValueEdited( QTreeWidgetItem * item, int column );
-	bool				Apply();
-	void				Save();
-	void				Revert();
-	void				RequestPreview();
-	void				PreviewReady( int id, const QImage & image );
-	void				UpdateState();
+	void RebuildKeys();
+	void ValueEdited( QTreeWidgetItem * item, int column );
+	bool Apply();
+	void Save();
+	void Revert();
+	void RequestPreview();
+	void PreviewReady( int id, const QImage & image );
+	void UpdateState();
 	// the text as the engine takes it: 8 bit, with the line ends the material had
-	[[nodiscard]] QByteArray	EngineText() const;
+	[[nodiscard]] QByteArray EngineText() const;
 
-	EngineClient *		client;
-	ThumbnailCache *	thumbnails;
-	QLabel *			title;
-	QLabel *			preview;
-	QLabel *			status;
-	QTreeWidget *		keys;
-	QPlainTextEdit *	text;
-	QPushButton *		applyButton;
-	QPushButton *		saveButton;
-	QPushButton *		revertButton;
-	QTimer				parseTimer;
+	EngineClient * client;
+	ThumbnailCache * thumbnails;
+	QLabel * title;
+	QLabel * preview;
+	QLabel * status;
+	QTreeWidget * keys;
+	QPlainTextEdit * text;
+	QPushButton * applyButton;
+	QPushButton * saveButton;
+	QPushButton * revertButton;
+	QTimer parseTimer;
 
-	QString				name;
-	QString				fileName;
-	QString				openedText;			// as it was when opened, for Revert
-	QString				appliedText;		// what the engine has
-	bool				implicit = false;
-	bool				crlf = false;
-	bool				unsaved = false;	// applied, but not written to the file
-	bool				fillingKeys = false;
-	int					previewId = 0;
+	QString name;
+	QString fileName;
+	QString openedText;	 // as it was when opened, for Revert
+	QString appliedText; // what the engine has
+	bool implicit = false;
+	bool crlf = false;
+	bool unsaved = false; // applied, but not written to the file
+	bool fillingKeys = false;
+	int previewId = 0;
 };

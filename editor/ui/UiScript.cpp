@@ -36,7 +36,7 @@ constexpr int STEP_INTERVAL_MSEC = 20;
 	return word;
 }
 
-}	// namespace
+} // namespace
 
 UiScript::UiScript( QWidget * window_, EngineClient * client_, const QString & fileName_, QObject * parent )
 	: QObject( parent ), window( window_ ), client( client_ ), fileName( fileName_ ) {
@@ -270,8 +270,7 @@ void UiScript::Run( const QString & line ) {
 		QTimer::singleShot( timeout, this, [this, waitLine] {
 			if ( !pendingObject.isEmpty() && pendingLine == waitLine ) {
 				const QObject * const waited = Find( pendingObject );
-				Check( false, QStringLiteral( "waitfor %1 %2 '%3' timed out, it is '%4'" ).arg( pendingObject, pendingProperty, pendingValue,
-					( waited != nullptr ) ? waited->property( pendingProperty.toLatin1().constData() ).toString() : QString() ) );
+				Check( false, QStringLiteral( "waitfor %1 %2 '%3' timed out, it is '%4'" ).arg( pendingObject, pendingProperty, pendingValue, ( waited != nullptr ) ? waited->property( pendingProperty.toLatin1().constData() ).toString() : QString() ) );
 				pendingObject.clear();
 			}
 		} );

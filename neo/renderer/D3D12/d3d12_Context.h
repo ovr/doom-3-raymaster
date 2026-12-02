@@ -92,139 +92,139 @@
 class idD3D12Context final : public idD3D12Submitter {
 public:
 	// Builds into a local object and returns it only complete: a failed Init leaves nothing behind.
-	[[nodiscard]] static std::expected<std::unique_ptr<idD3D12Context>, idStr>	Create( const renderBackendInit_t & init );
-									~idD3D12Context();	// WaitIdle (skipped when lost), CollectAll, the last messages
-									idD3D12Context( const idD3D12Context & ) = delete;
-	idD3D12Context &				operator=( const idD3D12Context & ) = delete;
+	[[nodiscard]] static std::expected<std::unique_ptr<idD3D12Context>, idStr> Create( const renderBackendInit_t & init );
+	~idD3D12Context(); // WaitIdle (skipped when lost), CollectAll, the last messages
+	idD3D12Context( const idD3D12Context & ) = delete;
+	idD3D12Context & operator=( const idD3D12Context & ) = delete;
 
-	ID3D12GraphicsCommandList4 &	List() override;	// a new list gets the heap, the root signature and an empty bound state
-	uint64							SubmitChunk() override;	// flushes the barriers; closes the chunks of the rings
-	void							WaitFor( uint64 fence ) override;
-	void							WaitIdle() override;
-	uint64							PendingFence() const override { return queue.LastSignaled() + 1; }
+	ID3D12GraphicsCommandList4 & List() override; // a new list gets the heap, the root signature and an empty bound state
+	uint64 SubmitChunk() override;				  // flushes the barriers; closes the chunks of the rings
+	void WaitFor( uint64 fence ) override;
+	void WaitIdle() override;
+	uint64 PendingFence() const override { return queue.LastSignaled() + 1; }
 	// The list that commands recorded now land in, also before it is opened.
-	uint64							ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
-	uint64							WaitedFence() const override { return queue.Waited(); }
+	uint64 ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
+	uint64 WaitedFence() const override { return queue.Waited(); }
 
-	void							BeginFrame( int width, int height );	// follows a window resized on its own, starts the frame timer
-	void							EndFrame();								// ends the pass, resolves the timers, submits; no wait
-	[[nodiscard]] presentResult_t	Present( presentMode_t mode );			// blit, submit, present, wait, retire, latency
-	void							ReadOutputPixels( int x, int y, int width, int height, byte * rgb );	// R8: after EndFrame
-	void							Resize( int width, int height );		// between frames; 0 x 0 (minimized) is ignored
-	void							SetSrgb( bool enable );					// SRGB_OUTPUT: the scene's sRGB view for draws and clears
-	void							SetGamma( const d3d12GammaRamp_t & ramp );	// the present blit's LUT; captures stay before it
+	void BeginFrame( int width, int height );								  // follows a window resized on its own, starts the frame timer
+	void EndFrame();														  // ends the pass, resolves the timers, submits; no wait
+	[[nodiscard]] presentResult_t Present( presentMode_t mode );			  // blit, submit, present, wait, retire, latency
+	void ReadOutputPixels( int x, int y, int width, int height, byte * rgb ); // R8: after EndFrame
+	void Resize( int width, int height );									  // between frames; 0 x 0 (minimized) is ignored
+	void SetSrgb( bool enable );											  // SRGB_OUTPUT: the scene's sRGB view for draws and clears
+	void SetGamma( const d3d12GammaRamp_t & ramp );							  // the present blit's LUT; captures stay before it
 	// The library's CreateProgram, then the PSOs of the program's journal keys.
-	[[nodiscard]] programHandle_t	CreateProgram( shaderHandle_t vertex, shaderHandle_t fragment, const char * name, programInfo_t & info );
-	void							EndLevelLoad();							// prints what the load's PSOs cost, writes the journal
-	void							ShowImage( textureHandle_t texture );	// r_d3d12ShowImage into the scene, before EndFrame
+	[[nodiscard]] programHandle_t CreateProgram( shaderHandle_t vertex, shaderHandle_t fragment, const char * name, programInfo_t & info );
+	void EndLevelLoad();					   // prints what the load's PSOs cost, writes the journal
+	void ShowImage( textureHandle_t texture ); // r_d3d12ShowImage into the scene, before EndFrame
 	// glCopyTexImage2D of a scene box, in a frame; the next draw opens the pass again.
-	void							CopyOutputToTexture( textureHandle_t texture, int x, int y, int width, int height );
-	void							CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
+	void CopyOutputToTexture( textureHandle_t texture, int x, int y, int width, int height );
+	void CopyDepthToTexture( textureHandle_t texture, int x, int y, int width, int height );
 	// R13, in a frame: draws, clears and colour copies go to the HDR scene until its resolve or its end.
-	void							BeginHdrScene( const postProcessSettings_t & settings );
+	void BeginHdrScene( const postProcessSettings_t & settings );
 	// With settings.Taa(), view's TAA first: a scene still in its gamma composite is decoded by its taps; with
 	// settings.Fsr() FSR. True when either brought the view to output, larger than viewport (TAAU, FSR's upscale).
-	[[nodiscard]] bool				ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
-										const renderRect_t & output, const hdrExposureStep_t & step );
-	void							EndHdrScene();
+	[[nodiscard]] bool ResolveHdrScene( const postProcessSettings_t & settings, const rtView_t & view, const renderRect_t & viewport,
+		const renderRect_t & output, const hdrExposureStep_t & step );
+	void EndHdrScene();
 	// The gamma composite of the view inside viewport: to the scene's sRGB encoding or back.
-	void							SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );
+	void SetHdrSceneGamma( bool gamma, const renderRect_t & viewport );
 	// R13, in the HDR scene after the lights: the responsive bit of the stencil cleared inside viewport, then the
 	// draws with GLS_TAA_RESPONSIVE set it until the resolve, whose TAA reads it.
-	void							BeginTaaResponsive( const renderRect_t & viewport );
-	[[nodiscard]] std::optional<hdrExposure_t>	LastHdrExposure() const;
+	void BeginTaaResponsive( const renderRect_t & viewport );
+	[[nodiscard]] std::optional<hdrExposure_t> LastHdrExposure() const;
 	// R14, in the HDR scene's linear phase: the viewport of the G-buffer cleared, then the draws go there.
-	[[nodiscard]] bool				BeginGBuffer( const renderRect_t & viewport );
-	void							EndGBuffer();
+	[[nodiscard]] bool BeginGBuffer( const renderRect_t & viewport );
+	void EndGBuffer();
 	// R16, in the HDR scene's linear phase: rect of the light target cleared, then the draws go to the scene and to it.
-	[[nodiscard]] bool				BeginTracedLights( const renderRect_t & rect );
-	void							EndTracedLights();
+	[[nodiscard]] bool BeginTracedLights( const renderRect_t & rect );
+	void EndTracedLights();
 	// After the bracket: the light target's part of viewport of SceneColor taken out of it (r_rtShadows), filtered
 	// over view's history when the settings say so (R18).
-	void							ResolveTracedShadows( const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	void ResolveTracedShadows( const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// After the resolve: one target of the G-buffer over viewport of the output (r_gbufferDebug).
-	void							DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport );
+	void DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport );
 	// R15, in a frame: ends the pass; an applied update builds the acceleration structures.
-	[[nodiscard]] bool				UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
+	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
 	// After the resolve: r_rtDebug's rays over viewport of the output, nothing while the last update was refused.
-	void							DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport );
+	void DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase, after the G-buffer: the rays and filters that the Draw of viewport adds.
-	void							TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
-	void							TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	void TraceRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	void TraceRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase: the reflections over viewport of SceneColor (r_rtReflections), over view's history.
-	void							DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	void DrawRayTracedReflections( const rtReflectionSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase: one bounce of light over viewport of SceneColor (r_rtIndirect), over view's history.
-	void							DrawRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
-	d3d12TextureCheckResult_t		CheckTextures();						// d3d12_checkImages: between frames, waits
-	void							PrintInfo() const;
-	void							PushGroup( const char * name );			// r_pix 2, in a frame
-	void							PopGroup();
+	void DrawRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	d3d12TextureCheckResult_t CheckTextures(); // d3d12_checkImages: between frames, waits
+	void PrintInfo() const;
+	void PushGroup( const char * name ); // r_pix 2, in a frame
+	void PopGroup();
 	// The frame before the last Present.
-	[[nodiscard]] const d3d12FrameStats_t &	LastFrameStats() const { return lastFrame; }
+	[[nodiscard]] const d3d12FrameStats_t & LastFrameStats() const { return lastFrame; }
 
-	idD3D12Library					library;
-	idD3D12Device					device;
-	idD3D12LiveObjectReport			liveObjects;
-	idD3D12Queue					queue;
-	idD3D12Graveyard				graveyard;
-	idD3D12CommandStream			commands;
-	idD3D12DebugGroups				groups;
-	idD3D12GpuTimers				timers;
-	idD3D12PassTimer				passTimer;
-	idD3D12Barriers					barriers;
-	idD3D12DescriptorPool			srvPool;
-	idD3D12DescriptorPool			rtvPool;
-	idD3D12DescriptorPool			dsvPool;
-	idD3D12SamplerHeap				samplers;
-	idD3D12UploadRing				constants;
-	idD3D12UploadRing				staging;
-	idD3D12Uploader					uploader;
-	idD3D12BufferStore				buffers;
-	idD3D12TextureStore				textures;
-	idD3D12HlslCompiler				hlslCompiler;
-	idD3D12ShaderLibrary			shaders;
-	idD3D12RootSignature			rootSignature;
-	idD3D12ComputeRootSignature		computeRootSignature;
-	idD3D12PipelineJournal			journal;
-	std::optional<idD3D12PipelineLibrary>	pipelineLibrary;
-	idD3D12PipelineFactory			pipelines;
-	idD3D12SceneTarget				scene;
-	std::optional<idD3D12SwapChain>	swapChain;
-	idD3D12InternalPasses			passes;
-	idD3D12Readback					readback;
-	idD3D12ScreenCopies				copies;
-	idD3D12DrawRecorder				recorder;
-	idD3D12ResourcePool				resourcePool;
-	idD3D12RenderGraph				graph;
-	idD3D12HdrPipeline				hdr;
-	idD3D12GpuScene					gpuScene;
-	idD3D12RayTracing				rayTracing;
-	idD3D12RtPasses					rtPasses;
-	idD3D12RtHistory				rtHistory;
-	idD3D12Nrd						nrd;
-	idD3D12TaaHistory				taaHistory;
-	idD3D12Fsr						fsr;
+	idD3D12Library library;
+	idD3D12Device device;
+	idD3D12LiveObjectReport liveObjects;
+	idD3D12Queue queue;
+	idD3D12Graveyard graveyard;
+	idD3D12CommandStream commands;
+	idD3D12DebugGroups groups;
+	idD3D12GpuTimers timers;
+	idD3D12PassTimer passTimer;
+	idD3D12Barriers barriers;
+	idD3D12DescriptorPool srvPool;
+	idD3D12DescriptorPool rtvPool;
+	idD3D12DescriptorPool dsvPool;
+	idD3D12SamplerHeap samplers;
+	idD3D12UploadRing constants;
+	idD3D12UploadRing staging;
+	idD3D12Uploader uploader;
+	idD3D12BufferStore buffers;
+	idD3D12TextureStore textures;
+	idD3D12HlslCompiler hlslCompiler;
+	idD3D12ShaderLibrary shaders;
+	idD3D12RootSignature rootSignature;
+	idD3D12ComputeRootSignature computeRootSignature;
+	idD3D12PipelineJournal journal;
+	std::optional<idD3D12PipelineLibrary> pipelineLibrary;
+	idD3D12PipelineFactory pipelines;
+	idD3D12SceneTarget scene;
+	std::optional<idD3D12SwapChain> swapChain;
+	idD3D12InternalPasses passes;
+	idD3D12Readback readback;
+	idD3D12ScreenCopies copies;
+	idD3D12DrawRecorder recorder;
+	idD3D12ResourcePool resourcePool;
+	idD3D12RenderGraph graph;
+	idD3D12HdrPipeline hdr;
+	idD3D12GpuScene gpuScene;
+	idD3D12RayTracing rayTracing;
+	idD3D12RtPasses rtPasses;
+	idD3D12RtHistory rtHistory;
+	idD3D12Nrd nrd;
+	idD3D12TaaHistory taaHistory;
+	idD3D12Fsr fsr;
 
 private:
-									idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
-	[[nodiscard]] std::expected<void, idStr>	CreateOutput( HWND window, int width, int height );
-	void							CreateDefaults();	// the fallback textures, the internal passes and the default buffers
-	void							Retire( uint64 waitedFence );	// ring chunks and graves up to an explicitly waited fence
+	idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
+	[[nodiscard]] std::expected<void, idStr> CreateOutput( HWND window, int width, int height );
+	void CreateDefaults();			   // the fallback textures, the internal passes and the default buffers
+	void Retire( uint64 waitedFence ); // ring chunks and graves up to an explicitly waited fence
 	// The scene, resolved, into the back buffer through the present blit; leaves it in RENDER_TARGET.
-	void							BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back );
+	void BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back );
 	// The part of a rectangle of shared code inside the scene; nullopt when nothing of it is.
-	[[nodiscard]] std::optional<D3D12_RECT>	SceneRect( const renderRect_t & rect ) const;
-	void							EndFrameStats();	// at Present: the counters of the frame into lastFrame
-	void							SavePipelines( bool withLibrary );	// the journal when it changed; the library too
-	void							BindList( ID3D12GraphicsCommandList4 & list );	// the heaps, then the graphics root signature
+	[[nodiscard]] std::optional<D3D12_RECT> SceneRect( const renderRect_t & rect ) const;
+	void EndFrameStats();								// at Present: the counters of the frame into lastFrame
+	void SavePipelines( bool withLibrary );				// the journal when it changed; the library too
+	void BindList( ID3D12GraphicsCommandList4 & list ); // the heaps, then the graphics root signature
 
-	d3d12FrameStats_t				frame;
-	d3d12FrameStats_t				lastFrame;
-	uint64							shownFence = 0;		// the last Present's frame: the next Present waits for it
-	bool							hdrScene = false;	// between BeginHdrScene and its resolve or end
-	float							preExposure = 1.0f;
-	renderRect_t					gammaViewport = {};	// of the last SetHdrSceneGamma
+	d3d12FrameStats_t frame;
+	d3d12FrameStats_t lastFrame;
+	uint64 shownFence = 0; // the last Present's frame: the next Present waits for it
+	bool hdrScene = false; // between BeginHdrScene and its resolve or end
+	float preExposure = 1.0f;
+	renderRect_t gammaViewport = {}; // of the last SetHdrSceneGamma
 	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the
 	// marked draws by; a gamma switch writes it
-	bool							taaBase = false;
+	bool taaBase = false;
 };

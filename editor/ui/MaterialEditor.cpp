@@ -25,15 +25,15 @@
 
 namespace {
 
-constexpr int		PREVIEW_SIZE = 192;
-constexpr int		PARSE_DELAY_MSEC = 300;
+constexpr int PREVIEW_SIZE = 192;
+constexpr int PARSE_DELAY_MSEC = 300;
 // the ids of the engine's previews are shared with the thumbnails, which count from 1 << 20
-constexpr int		FIRST_PREVIEW_ID = 1 << 19;
+constexpr int FIRST_PREVIEW_ID = 1 << 19;
 // what a key item of the list knows about its line: offsets into the text
-const int			LINE_BEGIN_ROLE = Qt::UserRole;
-const int			VALUE_BEGIN_ROLE = Qt::UserRole + 1;
-const int			LINE_END_ROLE = Qt::UserRole + 2;
-const int			KEY_LENGTH_ROLE = Qt::UserRole + 3;
+const int LINE_BEGIN_ROLE = Qt::UserRole;
+const int VALUE_BEGIN_ROLE = Qt::UserRole + 1;
+const int LINE_END_ROLE = Qt::UserRole + 2;
+const int KEY_LENGTH_ROLE = Qt::UserRole + 3;
 
 // Colours comments, strings, numbers, braces and the key that starts a line.
 class MtrHighlighter final : public QSyntaxHighlighter {
@@ -48,13 +48,16 @@ public:
 
 protected:
 	void highlightBlock( const QString & line ) override {
-		enum { IN_CODE = 0, IN_COMMENT = 1 };
+		enum {
+			IN_CODE = 0,
+			IN_COMMENT = 1
+		};
 		static const QRegularExpression numberPattern( QStringLiteral( "(?<![\\w./])-?\\d+(\\.\\d+)?(?![\\w/])" ) );
 
 		int pos = 0;
 		bool keySeen = false;
 		int state = ( previousBlockState() == IN_COMMENT ) ? IN_COMMENT : IN_CODE;
-		QList<QPair<int, int>> code;		// the spans that are neither comment nor string
+		QList<QPair<int, int>> code; // the spans that are neither comment nor string
 		while ( pos < line.size() ) {
 			if ( state == IN_COMMENT ) {
 				const int close = line.indexOf( QLatin1String( "*/" ), pos );
@@ -94,7 +97,7 @@ protected:
 			}
 			int end = pos;
 			while ( end < line.size() && !line[end].isSpace() && line[end] != QLatin1Char( '{' ) && line[end] != QLatin1Char( '}' ) && line[end] != QLatin1Char( '"' )
-					&& !( line[end] == QLatin1Char( '/' ) && end + 1 < line.size() && ( line[end + 1] == QLatin1Char( '/' ) || line[end + 1] == QLatin1Char( '*' ) ) ) ) {
+				&& !( line[end] == QLatin1Char( '/' ) && end + 1 < line.size() && ( line[end + 1] == QLatin1Char( '/' ) || line[end + 1] == QLatin1Char( '*' ) ) ) ) {
 				end++;
 			}
 			if ( !keySeen ) {
@@ -116,11 +119,11 @@ protected:
 	}
 
 private:
-	QTextCharFormat		comment;
-	QTextCharFormat		string;
-	QTextCharFormat		number;
-	QTextCharFormat		key;
-	QTextCharFormat		brace;
+	QTextCharFormat comment;
+	QTextCharFormat string;
+	QTextCharFormat number;
+	QTextCharFormat key;
+	QTextCharFormat brace;
 };
 
 void AddLines( QTreeWidgetItem * parent, const std::string & source, const mtr::block_t & block ) {
@@ -162,7 +165,7 @@ void AddBlocks( QTreeWidgetItem * parent, const std::string & source, const mtr:
 	}
 }
 
-}	// namespace
+} // namespace
 
 MaterialEditor::MaterialEditor( EngineClient * engineClient, ThumbnailCache * thumbnailCache, QWidget * parent )
 	: QWidget( parent ), client( engineClient ), thumbnails( thumbnailCache ), previewId( FIRST_PREVIEW_ID ) {
@@ -248,18 +251,17 @@ MaterialEditor::MaterialEditor( EngineClient * engineClient, ThumbnailCache * th
 
 void MaterialEditor::Open( const QString & materialName ) {
 	struct loaded_t {
-		QByteArray		text;
-		QString			fileName;
-		bool			implicit = false;
-		bool			valid = true;
+		QByteArray text;
+		QString fileName;
+		bool implicit = false;
+		bool valid = true;
 	} loaded;
 	if ( !client->Engine()->GetMaterial( materialName.toLocal8Bit().constData(), []( void * context, const editorMaterialInfo_t & material ) {
 			loaded_t & target = *static_cast<loaded_t *>( context );
 			target.text = material.text;
 			target.fileName = QString::fromLocal8Bit( material.fileName );
 			target.implicit = material.implicit;
-			target.valid = material.valid;
-		}, &loaded ) ) {
+			target.valid = material.valid; }, &loaded ) ) {
 		status->setText( tr( "There is no material '%1'." ).arg( materialName ) );
 		return;
 	}
@@ -274,8 +276,8 @@ void MaterialEditor::Open( const QString & materialName ) {
 	appliedText = openedText;
 
 	title->setText( implicit
-		? tr( "<b>%1</b><br>an implicit material: the engine made it from the texture of that name, it has no file" ).arg( name )
-		: tr( "<b>%1</b><br>%2" ).arg( name, fileName ) );
+			? tr( "<b>%1</b><br>an implicit material: the engine made it from the texture of that name, it has no file" ).arg( name )
+			: tr( "<b>%1</b><br>%2" ).arg( name, fileName ) );
 	text->setPlainText( openedText );
 	parseTimer.stop();
 	RebuildKeys();

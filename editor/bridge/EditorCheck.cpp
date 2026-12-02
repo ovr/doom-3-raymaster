@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr char		CHECK_FILE[] = "maps/_editorcheck";
+constexpr char CHECK_FILE[] = "maps/_editorcheck";
 
 // "" when the two maps hold the same thing
 [[nodiscard]] idStr CompareMaps( const idMapFile & original, const idMapFile & written ) {
@@ -49,7 +49,7 @@ constexpr char		CHECK_FILE[] = "maps/_editorcheck";
 	return "";
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND_SHIP( editorCheckMaps, "reads, writes and reads again every map (or those whose name contains the argument) and compares", nullptr ) {
 	const char * const filter = ( args.Argc() > 1 ) ? args.Argv( 1 ) : "";

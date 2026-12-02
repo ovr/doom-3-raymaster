@@ -25,8 +25,7 @@ std::array<float, 2> D3D12_NrdCameraJitter( const float jitter[2], uint32 stride
 struct idD3D12Nrd::denoiser_t {};
 
 idD3D12Nrd::idD3D12Nrd( const idD3D12Device & owner, const idD3D12Library & dll, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12InternalPasses & internalPasses, const idD3D12ComputeRootSignature & root ) :
-	device( owner ), library( dll ), graveyard( graves ), srvPool( srvs ), passes( internalPasses ), computeRoot( root ) {
+	idD3D12InternalPasses & internalPasses, const idD3D12ComputeRootSignature & root ) : device( owner ), library( dll ), graveyard( graves ), srvPool( srvs ), passes( internalPasses ), computeRoot( root ) {
 }
 
 idD3D12Nrd::~idD3D12Nrd() = default;
@@ -65,13 +64,13 @@ namespace {
 
 constexpr float UNITS_PER_METRE = 39.37f;
 constexpr float DENOISING_RANGE = 1.0e6f;
-constexpr float SKY_VIEW_Z = 1.0e7f;		// past the denoising range: NRD leaves the sky out
+constexpr float SKY_VIEW_Z = 1.0e7f; // past the denoising range: NRD leaves the sky out
 constexpr float DEFAULT_FRAME_MS = 1000.0f / 60.0f;
 constexpr nrd::Identifier IDENTIFIER = 0;
 constexpr size_t GUIDE_VIEW_Z = 0;
 constexpr size_t GUIDE_NORMAL_ROUGHNESS = 1;
 constexpr size_t GUIDE_MOTION = 2;
-constexpr size_t GUIDE_SPEC_VIEW_Z = 3;		// the pixels' set only
+constexpr size_t GUIDE_SPEC_VIEW_Z = 3; // the pixels' set only
 constexpr std::array<DXGI_FORMAT, 4> GUIDE_FORMATS = { DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
 	DXGI_FORMAT_R32_FLOAT };
 constexpr std::array<const char *, 4> GUIDE_NAMES = { "nrd view z", "nrd normal roughness", "nrd motion", "nrd specular view z" };
@@ -88,93 +87,93 @@ constexpr DXGI_FORMAT VALIDATION_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 // b0 of internal/nrdGuides.hlsl.
 struct nrdGuidesParms_t {
-	float							clipToWorld[4][4];
-	float							clipW[4];
-	float							prevClipW[4];
-	float							origin[4];
-	float							viewport[4];
-	float							limits[4];		// the roughness that reflects nothing, the fade, the mirror's, the sky's view z
-	int32							first[2];
-	uint32							size[2];
-	uint32							depthSrv;
-	uint32							normalSrv;
-	uint32							materialSrv;
-	uint32							motionSrv;
-	uint32							albedoSrv;
-	uint32							viewZUav;
-	uint32							normalRoughnessUav;
-	uint32							motionUav;
-	uint32							stride;
-	uint32							flags;			// bit 0: the plane, roughness 1, no material; bit 1: the specular view z
-	uint32							specViewZUav;
-	uint32							unused;
+	float clipToWorld[4][4];
+	float clipW[4];
+	float prevClipW[4];
+	float origin[4];
+	float viewport[4];
+	float limits[4]; // the roughness that reflects nothing, the fade, the mirror's, the sky's view z
+	int32 first[2];
+	uint32 size[2];
+	uint32 depthSrv;
+	uint32 normalSrv;
+	uint32 materialSrv;
+	uint32 motionSrv;
+	uint32 albedoSrv;
+	uint32 viewZUav;
+	uint32 normalRoughnessUav;
+	uint32 motionUav;
+	uint32 stride;
+	uint32 flags; // bit 0: the plane, roughness 1, no material; bit 1: the specular view z
+	uint32 specViewZUav;
+	uint32 unused;
 };
 static_assert( sizeof( nrdGuidesParms_t ) == 208 );
 
 // b0 of internal/nrdReflectPack.hlsl.
 struct nrdReflectPackParms_t {
-	float							hitDistParams[4];
-	uint32							size[2];
-	uint32							raysSrv;
-	uint32							viewZSrv;
-	uint32							normalRoughnessSrv;
-	uint32							outputUav;
-	uint32							flags;			// bit 0: the checkerboard
-	uint32							frameIndex;
+	float hitDistParams[4];
+	uint32 size[2];
+	uint32 raysSrv;
+	uint32 viewZSrv;
+	uint32 normalRoughnessSrv;
+	uint32 outputUav;
+	uint32 flags; // bit 0: the checkerboard
+	uint32 frameIndex;
 };
 static_assert( sizeof( nrdReflectPackParms_t ) == 48 );
 
 // b0 of internal/nrdIndirectPack.hlsl.
 struct nrdIndirectPackParms_t {
-	float							hitDistParams[4];
-	uint32							size[2];
-	uint32							amountSrv;
-	uint32							chromaSrv;
-	uint32							viewZSrv;
-	uint32							unused;
-	uint32							sh0Uav;
-	uint32							sh1Uav;
+	float hitDistParams[4];
+	uint32 size[2];
+	uint32 amountSrv;
+	uint32 chromaSrv;
+	uint32 viewZSrv;
+	uint32 unused;
+	uint32 sh0Uav;
+	uint32 sh1Uav;
 };
 static_assert( sizeof( nrdIndirectPackParms_t ) == 48 );
 
 // b0 of internal/nrdIndirectUnpack.hlsl.
 struct nrdIndirectUnpackParms_t {
-	uint32							size[2];
-	uint32							sh0Srv;
-	uint32							sh1Srv;
-	uint32							viewZSrv;
-	uint32							amountUav;
-	uint32							auxUav;
-	float							range;
+	uint32 size[2];
+	uint32 sh0Srv;
+	uint32 sh1Srv;
+	uint32 viewZSrv;
+	uint32 amountUav;
+	uint32 auxUav;
+	float range;
 };
 static_assert( sizeof( nrdIndirectUnpackParms_t ) == 32 );
 
 // b0 of internal/nrdShadowPack.hlsl.
 struct nrdShadowPackParms_t {
-	int32							first[2];
-	uint32							size[2];
-	uint32							sceneSrv;
-	uint32							lightsSrv;
-	float							penumbraScale;	// the light target's alpha over its luminance to world units
-	uint32							penumbraUav;
-	uint32							translucencyUav;
-	uint32							unused[3];
+	int32 first[2];
+	uint32 size[2];
+	uint32 sceneSrv;
+	uint32 lightsSrv;
+	float penumbraScale; // the light target's alpha over its luminance to world units
+	uint32 penumbraUav;
+	uint32 translucencyUav;
+	uint32 unused[3];
 };
 static_assert( sizeof( nrdShadowPackParms_t ) == 48 );
 
 // b1 of internal/nrdValidation.hlsl.
 struct nrdValidationParms_t {
-	int32							first[2];
-	uint32							size[2];
-	uint32							validationSrv;
-	uint32							stride;
-	uint32							unused[2];
+	int32 first[2];
+	uint32 size[2];
+	uint32 validationSrv;
+	uint32 stride;
+	uint32 unused[2];
 };
 static_assert( sizeof( nrdValidationParms_t ) == 32 );
 
 struct nrdFormat_t {
-	DXGI_FORMAT						format;
-	uint32							bytes;
+	DXGI_FORMAT format;
+	uint32 bytes;
 };
 
 [[nodiscard]] nrdFormat_t NrdFormat( nrd::Format format ) {
@@ -219,7 +218,7 @@ struct nrdFormat_t {
 		case nrd::Format::RGBA32_UINT:			return { DXGI_FORMAT_R32G32B32A32_UINT, 16 };
 		case nrd::Format::RGBA32_SINT:			return { DXGI_FORMAT_R32G32B32A32_SINT, 16 };
 		case nrd::Format::RGBA32_SFLOAT:		return { DXGI_FORMAT_R32G32B32A32_FLOAT, 16 };
-		case nrd::Format::R10_G10_B10_A2_UNORM:	return { DXGI_FORMAT_R10G10B10A2_UNORM, 4 };
+		case nrd::Format::R10_G10_B10_A2_UNORM: return { DXGI_FORMAT_R10G10B10A2_UNORM, 4 };
 		case nrd::Format::R10_G10_B10_A2_UINT:	return { DXGI_FORMAT_R10G10B10A2_UINT, 4 };
 		case nrd::Format::R11_G11_B10_UFLOAT:	return { DXGI_FORMAT_R11G11B10_FLOAT, 4 };
 		case nrd::Format::R9_G9_B9_E5_UFLOAT:	return { DXGI_FORMAT_R9G9B9E5_SHAREDEXP, 4 };
@@ -260,41 +259,40 @@ void MapProjection( float ( &d3d )[16], const float ( &scale )[2], const float (
 	return ( factor > 1 ) ? ( size + factor - 1 ) / factor : size;
 }
 
-}	// namespace
+} // namespace
 
 struct idD3D12Nrd::denoiser_t {
-	nrd::Instance *					instance = nullptr;
-	signal_t						signal = signal_t::REFLECTION;
-	uint32							width = 0;				// the textures': the scene's, of which the viewport is a part
-	uint32							height = 0;
-	uint32							rectWidth = 0;			// the part the last frame ran on, NRD's rectSizePrev
-	uint32							rectHeight = 0;
-	uint32							stride = 1;				// pixels a side per texel
-	bool							validation = false;		// OUT_VALIDATION is there and NRD writes it
-	bool							checkerboard = false;	// REBLUR_SPECULAR's input: WHITE cells packed to the left
-	rtReblurSettings_t				reblur;					// REBLUR's optional passes this frame
-	std::vector<texture_t>			permanent;
-	std::vector<texture_t>			transient;
-	std::array<texture_t, static_cast<size_t>( nrd::ResourceType::MAX_NUM )>	io;	// the signal's own, by type
-	std::unordered_map<std::string, table_t>	tables;	// by pipeline and textures
-	std::string						family;					// "nrd <denoiser>", before each pass's name
-	std::unordered_set<std::string>	names;					// the graph keeps the passes' names
-	std::vector<byte>				constants;				// the last dispatch's
-	float							smoothedMs = DEFAULT_FRAME_MS;
-	uint32							epoch = 0;
-	uint32							sequence = 0;
-	bool							ran = false;			// the output holds epoch and sequence
-	bool							fresh = true;			// new textures: CLEAR_AND_RESTART
+	nrd::Instance * instance = nullptr;
+	signal_t signal = signal_t::REFLECTION;
+	uint32 width = 0; // the textures': the scene's, of which the viewport is a part
+	uint32 height = 0;
+	uint32 rectWidth = 0; // the part the last frame ran on, NRD's rectSizePrev
+	uint32 rectHeight = 0;
+	uint32 stride = 1;		   // pixels a side per texel
+	bool validation = false;   // OUT_VALIDATION is there and NRD writes it
+	bool checkerboard = false; // REBLUR_SPECULAR's input: WHITE cells packed to the left
+	rtReblurSettings_t reblur; // REBLUR's optional passes this frame
+	std::vector<texture_t> permanent;
+	std::vector<texture_t> transient;
+	std::array<texture_t, static_cast<size_t>( nrd::ResourceType::MAX_NUM )> io; // the signal's own, by type
+	std::unordered_map<std::string, table_t> tables;							 // by pipeline and textures
+	std::string family;															 // "nrd <denoiser>", before each pass's name
+	std::unordered_set<std::string> names;										 // the graph keeps the passes' names
+	std::vector<byte> constants;												 // the last dispatch's
+	float smoothedMs = DEFAULT_FRAME_MS;
+	uint32 epoch = 0;
+	uint32 sequence = 0;
+	bool ran = false;  // the output holds epoch and sequence
+	bool fresh = true; // new textures: CLEAR_AND_RESTART
 };
 
 idD3D12Nrd::idD3D12Nrd( const idD3D12Device & owner, const idD3D12Library & dll, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12InternalPasses & internalPasses, const idD3D12ComputeRootSignature & root ) :
-	device( owner ),
-	library( dll ),
-	graveyard( graves ),
-	srvPool( srvs ),
-	passes( internalPasses ),
-	computeRoot( root ) {
+	idD3D12InternalPasses & internalPasses, const idD3D12ComputeRootSignature & root ) : device( owner ),
+																						 library( dll ),
+																						 graveyard( graves ),
+																						 srvPool( srvs ),
+																						 passes( internalPasses ),
+																						 computeRoot( root ) {
 }
 
 // The context has waited for the queue: what is left dies with it.
@@ -326,7 +324,8 @@ bool idD3D12Nrd::CreateTexture( texture_t & texture, DXGI_FORMAT format, uint32 
 	texture.state = {};
 	texture.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, texture.state.current, nullptr,
-			IID_PPV_ARGS( &texture.resource ) ), "CreateCommittedResource (nrd)" ) ) {
+							IID_PPV_ARGS( &texture.resource ) ),
+			 "CreateCommittedResource (nrd)" ) ) {
 		return false;
 	}
 	texture.resource->SetName( name );
@@ -512,7 +511,7 @@ ID3D12RootSignature * idD3D12Nrd::RootSignature( uint32 textures, uint32 storage
 	made.textures = textures;
 	made.storage = storage;
 	if ( !device.Check( device.Get().CreateRootSignature( 0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS( &made.signature ) ),
-			"CreateRootSignature (nrd)" ) ) {
+			 "CreateRootSignature (nrd)" ) ) {
 		return nullptr;
 	}
 	made.signature->SetName( L"doom3 nrd root signature" );
@@ -631,8 +630,7 @@ idD3D12Nrd::denoiser_t * idD3D12Nrd::Denoiser( signal_t signal, int eye, uint32 
 		pool.resize( count );
 		for ( uint32 i = 0; i < count; i++ ) {
 			const nrdFormat_t format = NrdFormat( descs[i].format );
-			if ( format.format == DXGI_FORMAT_UNKNOWN || !CreateTexture( pool[i], format.format, DivideUp( width, descs[i].downsampleFactor ),
-					DivideUp( height, descs[i].downsampleFactor ), name ) ) {
+			if ( format.format == DXGI_FORMAT_UNKNOWN || !CreateTexture( pool[i], format.format, DivideUp( width, descs[i].downsampleFactor ), DivideUp( height, descs[i].downsampleFactor ), name ) ) {
 				return false;
 			}
 		}
@@ -856,7 +854,8 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 		}
 		ID3D12RootSignature * root = RootSignature( numTextures, numStorage );
 		ID3D12PipelineState * pso = ( root != nullptr )
-			? Pipeline( pipelineDesc.computeShaderDXIL.bytecode, pipelineDesc.computeShaderDXIL.size, *root ) : nullptr;
+			? Pipeline( pipelineDesc.computeShaderDXIL.bytecode, pipelineDesc.computeShaderDXIL.size, *root )
+			: nullptr;
 		if ( pso == nullptr ) {
 			return false;
 		}
@@ -873,8 +872,8 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 				case nrd::ResourceType::IN_VIEWZ:
 					texture = &eyeGuides.textures[denoiser.signal == signal_t::REFLECTION ? GUIDE_SPEC_VIEW_Z : GUIDE_VIEW_Z];
 					break;
-				case nrd::ResourceType::IN_NORMAL_ROUGHNESS:	texture = &eyeGuides.textures[GUIDE_NORMAL_ROUGHNESS]; break;
-				case nrd::ResourceType::IN_MV:					texture = &eyeGuides.textures[GUIDE_MOTION]; break;
+				case nrd::ResourceType::IN_NORMAL_ROUGHNESS: texture = &eyeGuides.textures[GUIDE_NORMAL_ROUGHNESS]; break;
+				case nrd::ResourceType::IN_MV:				 texture = &eyeGuides.textures[GUIDE_MOTION]; break;
 				case nrd::ResourceType::PERMANENT_POOL:
 					texture = ( resource.indexInPool < denoiser.permanent.size() ) ? &denoiser.permanent[resource.indexInPool] : nullptr;
 					break;
@@ -929,8 +928,7 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 		const char * passName = denoiser.names.emplace( denoiser.family + ": " + std::string( dispatchName ) ).first->c_str();
 		const uint32 groupsX = dispatch.gridWidth;
 		const uint32 groupsY = dispatch.gridHeight;
-		graph.AddPass( passName, d3d12GraphPass_t::COMPUTE, uses, [root, pso, constants = std::move( constants ), table, groupsX, groupsY](
-			idD3D12GraphContext & context ) {
+		graph.AddPass( passName, d3d12GraphPass_t::COMPUTE, uses, [root, pso, constants = std::move( constants ), table, groupsX, groupsY]( idD3D12GraphContext & context ) {
 			std::optional<d3d12UploadSpan_t> span;
 			if ( !constants.empty() ) {
 				span = context.Parms( std::span<const byte>( constants ) );
@@ -975,8 +973,7 @@ std::optional<idD3D12Nrd::reflectionOutput_t> idD3D12Nrd::Reflections( idD3D12Re
 		packBase.flags = settings.checkerboard ? 1u : 0u;
 		packBase.frameIndex = view.sequence;
 		const uint32 threadsX = settings.checkerboard ? ( width + 1 ) / 2 : width;
-		graph.AddPass( "nrd reflect pack", d3d12GraphPass_t::COMPUTE, { { rays, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV },
-			{ normalRoughness, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
+		graph.AddPass( "nrd reflect pack", d3d12GraphPass_t::COMPUTE, { { rays, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { normalRoughness, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
 			[pack, packBase, rays, viewZ, normalRoughness, input, threadsX]( idD3D12GraphContext & context ) {
 				nrdReflectPackParms_t parms = packBase;
 				parms.raysSrv = context.Srv( rays );
@@ -1045,8 +1042,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 		packBase.hitDistParams[2] = hitDistance.C;
 		packBase.size[0] = width;
 		packBase.size[1] = height;
-		graph.AddPass( "nrd indirect pack", d3d12GraphPass_t::COMPUTE, { { amount, d3d12GraphAccess_t::SRV }, { chroma, d3d12GraphAccess_t::SRV },
-			{ viewZ, d3d12GraphAccess_t::SRV }, { sh0, d3d12GraphAccess_t::UAV, 0 }, { sh1, d3d12GraphAccess_t::UAV, 0 } },
+		graph.AddPass( "nrd indirect pack", d3d12GraphPass_t::COMPUTE, { { amount, d3d12GraphAccess_t::SRV }, { chroma, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { sh0, d3d12GraphAccess_t::UAV, 0 }, { sh1, d3d12GraphAccess_t::UAV, 0 } },
 			[pack, packBase, amount, chroma, viewZ, sh0, sh1]( idD3D12GraphContext & context ) {
 				nrdIndirectPackParms_t parms = packBase;
 				parms.amountSrv = context.Srv( amount );
@@ -1094,8 +1090,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 	output.amount = graph.Create( "rt indirect nrd", desc );
 	output.aux = graph.Create( "rt indirect nrd chroma", desc );
 	const nrdIndirectUnpackParms_t unpackBase = { { width, height }, 0, 0, 0, 0, 0, DENOISING_RANGE };
-	graph.AddPass( "nrd indirect unpack", d3d12GraphPass_t::COMPUTE, { { sh0, d3d12GraphAccess_t::SRV }, { sh1, d3d12GraphAccess_t::SRV },
-		{ viewZ, d3d12GraphAccess_t::SRV }, { output.amount, d3d12GraphAccess_t::UAV, 0 }, { output.aux, d3d12GraphAccess_t::UAV, 0 } },
+	graph.AddPass( "nrd indirect unpack", d3d12GraphPass_t::COMPUTE, { { sh0, d3d12GraphAccess_t::SRV }, { sh1, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { output.amount, d3d12GraphAccess_t::UAV, 0 }, { output.aux, d3d12GraphAccess_t::UAV, 0 } },
 		[unpack, unpackBase, sh0, sh1, viewZ, output]( idD3D12GraphContext & context ) {
 			nrdIndirectUnpackParms_t parms = unpackBase;
 			parms.sh0Srv = context.Srv( sh0 );
@@ -1139,8 +1134,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 		packBase.size[0] = width;
 		packBase.size[1] = height;
 		packBase.penumbraScale = SIGMA_PENUMBRA / rtShadowSettings_t::PENUMBRA_SCALE;
-		graph.AddPass( "nrd shadow pack", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { lights, d3d12GraphAccess_t::SRV },
-			{ penumbra, d3d12GraphAccess_t::UAV, 0 }, { translucency, d3d12GraphAccess_t::UAV, 0 } },
+		graph.AddPass( "nrd shadow pack", d3d12GraphPass_t::COMPUTE, { { sceneColor, d3d12GraphAccess_t::SRV }, { lights, d3d12GraphAccess_t::SRV }, { penumbra, d3d12GraphAccess_t::UAV, 0 }, { translucency, d3d12GraphAccess_t::UAV, 0 } },
 			[pack, packBase, sceneColor, lights, penumbra, translucency]( idD3D12GraphContext & context ) {
 				nrdShadowPackParms_t parms = packBase;
 				parms.sceneSrv = context.Srv( sceneColor );
@@ -1171,9 +1165,9 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	denoiser_t * denoiser = ( eye >= 0 ) ? denoisers[eye][static_cast<size_t>( validationSignal )].get() : nullptr;
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
 	if ( denoiser == nullptr || !denoiser->validation || !denoiser->ran || !output.resource || viewport.x < 0 || viewport.y < 0
-			|| denoiser->rectWidth != DivideUp( static_cast<uint32>( viewport.width ), denoiser->stride )
-			|| denoiser->rectHeight != DivideUp( static_cast<uint32>( viewport.height ), denoiser->stride )
-			|| viewport.x + viewport.width > scene.Width() || viewport.y + viewport.height > scene.Height() ) {
+		|| denoiser->rectWidth != DivideUp( static_cast<uint32>( viewport.width ), denoiser->stride )
+		|| denoiser->rectHeight != DivideUp( static_cast<uint32>( viewport.height ), denoiser->stride )
+		|| viewport.x + viewport.width > scene.Width() || viewport.y + viewport.height > scene.Height() ) {
 		return;
 	}
 	if ( !validation ) {
@@ -1187,8 +1181,7 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 	std::unordered_map<const texture_t *, d3d12GraphResource_t> imported;
 	const d3d12GraphResource_t layer = Import( graph, "nrd validation", denoiser->io[static_cast<size_t>( nrd::ResourceType::OUT_VALIDATION )],
 		denoiser->width, denoiser->height, imported );
-	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ),
-		static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
+	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ), static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
 	const nrdValidationParms_t base = { { viewport.x, viewport.y }, { denoiser->rectWidth, denoiser->rectHeight }, 0, denoiser->stride, {} };
 	ID3D12PipelineState * state = validation.Get();
 	graph.AddPass( "nrd validation", d3d12GraphPass_t::RASTER, { { layer, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },

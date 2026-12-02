@@ -11,11 +11,11 @@
 
 namespace {
 
-constexpr float		CLIP_EPSILON = 0.01f;
-constexpr float		MIN_FACE_AREA = 0.01f;
-constexpr float		RAY_PARALLEL = 1.0e-6f;
-constexpr char		NODRAW_MATERIAL[] = "textures/common/nodraw";
-constexpr int		CLIP_CONTENTS = CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_MOVEABLECLIP | CONTENTS_IKCLIP;
+constexpr float CLIP_EPSILON = 0.01f;
+constexpr float MIN_FACE_AREA = 0.01f;
+constexpr float RAY_PARALLEL = 1.0e-6f;
+constexpr char NODRAW_MATERIAL[] = "textures/common/nodraw";
+constexpr int CLIP_CONTENTS = CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_MOVEABLECLIP | CONTENTS_IKCLIP;
 
 void SetVert( idDrawVert & vert, const idVec3 & xyz, const idVec3 & normal, float s, float t ) {
 	vert.Clear();
@@ -25,7 +25,7 @@ void SetVert( idDrawVert & vert, const idVec3 & xyz, const idVec3 & normal, floa
 	vert.color[0] = vert.color[1] = vert.color[2] = vert.color[3] = 255;
 }
 
-}	// namespace
+} // namespace
 
 bool editorBrush::Windings( const idMapBrush & brush, editorBrushWindings_t & windings ) {
 	const int numSides = brush.GetNumSides();
@@ -324,7 +324,7 @@ void editorBrush::Translate( idMapBrush & brush, const idVec3 & delta ) {
 
 namespace {
 
-constexpr float		EXACT_EPSILON = 1.0e-6f;		// nearer than this to 0, 1 or -1 is meant to be it
+constexpr float EXACT_EPSILON = 1.0e-6f; // nearer than this to 0, 1 or -1 is meant to be it
 
 [[nodiscard]] float Exact( float value ) {
 	if ( idMath::Fabs( value ) < EXACT_EPSILON ) {
@@ -360,7 +360,7 @@ void TextureBase( const idVec3 & normal, idVec3 & texS, idVec3 & texT ) {
 	texT = Exact( v[1].ToVec3() );
 }
 
-}	// namespace
+} // namespace
 
 idMat3 editorBrush::AxisRotation( int axis, float degrees ) {
 	float s, c;

@@ -38,9 +38,9 @@ byte * MapUpload( const idD3D12Device & device, ID3D12Resource & buffer ) {
 
 [[nodiscard]] constexpr D3D12_HEAP_TYPE HeapType( d3d12BufferPlacement_t placement ) {
 	switch ( placement ) {
-		case d3d12BufferPlacement_t::STAGED:		return D3D12_HEAP_TYPE_DEFAULT;
-		case d3d12BufferPlacement_t::GPU_UPLOAD:	return D3D12_HEAP_TYPE_GPU_UPLOAD;
-		default:									return D3D12_HEAP_TYPE_UPLOAD;
+		case d3d12BufferPlacement_t::STAGED:	 return D3D12_HEAP_TYPE_DEFAULT;
+		case d3d12BufferPlacement_t::GPU_UPLOAD: return D3D12_HEAP_TYPE_GPU_UPLOAD;
+		default:								 return D3D12_HEAP_TYPE_UPLOAD;
 	}
 }
 
@@ -50,23 +50,22 @@ byte * MapUpload( const idD3D12Device & device, ID3D12Resource & buffer ) {
 	return ( placement == d3d12BufferPlacement_t::UPLOAD ) ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON;
 }
 
-}	// namespace
+} // namespace
 
 const char * D3D12_PlacementName( d3d12BufferPlacement_t placement ) {
 	switch ( placement ) {
-		case d3d12BufferPlacement_t::STAGED:		return "DEFAULT heaps + CPU mirrors";
-		case d3d12BufferPlacement_t::GPU_UPLOAD:	return "GPU_UPLOAD heaps";
-		default:									return "UPLOAD heaps";
+		case d3d12BufferPlacement_t::STAGED:	 return "DEFAULT heaps + CPU mirrors";
+		case d3d12BufferPlacement_t::GPU_UPLOAD: return "GPU_UPLOAD heaps";
+		default:								 return "UPLOAD heaps";
 	}
 }
 
 idD3D12BufferStore::idD3D12BufferStore( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12Uploader & copies,
-	idD3D12Barriers & batch, d3d12BufferPlacement_t frames ) :
-	device( owner ),
-	graveyard( graves ),
-	uploader( copies ),
-	barriers( batch ),
-	framePlacement( frames ) {
+	idD3D12Barriers & batch, d3d12BufferPlacement_t frames ) : device( owner ),
+															   graveyard( graves ),
+															   uploader( copies ),
+															   barriers( batch ),
+															   framePlacement( frames ) {
 }
 
 // Both live in the UPLOAD heap: GENERIC_READ never changes, so no draw has to transition them in its list.

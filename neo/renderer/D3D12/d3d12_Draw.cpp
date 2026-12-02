@@ -32,22 +32,21 @@ constexpr int FIRST_CHUNK_DRAWS = 64;
 	return ( bytes + D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT - 1 ) & ~( D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT - 1 );
 }
 
-}	// namespace
+} // namespace
 
 idD3D12DrawRecorder::idD3D12DrawRecorder( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch,
 	idD3D12SceneTarget & target, idD3D12InternalPasses & internalPasses, idD3D12PipelineFactory & factory, idD3D12ShaderLibrary & library,
-	idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12UploadRing & constantRing, idD3D12SamplerHeap & samplerHeap ) :
-	device( owner ),
-	submitter( submit ),
-	barriers( batch ),
-	scene( target ),
-	passes( internalPasses ),
-	pipelines( factory ),
-	shaders( library ),
-	buffers( bufferStore ),
-	textures( textureStore ),
-	constants( constantRing ),
-	samplers( samplerHeap ) {
+	idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12UploadRing & constantRing, idD3D12SamplerHeap & samplerHeap ) : device( owner ),
+																																				 submitter( submit ),
+																																				 barriers( batch ),
+																																				 scene( target ),
+																																				 passes( internalPasses ),
+																																				 pipelines( factory ),
+																																				 shaders( library ),
+																																				 buffers( bufferStore ),
+																																				 textures( textureStore ),
+																																				 constants( constantRing ),
+																																				 samplers( samplerHeap ) {
 }
 
 void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
@@ -117,7 +116,7 @@ void idD3D12DrawRecorder::SetHdrGamma( bool enable ) {
 // glDepthMask; the stencil write mask is never changed from 0xFF.
 void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t & clear ) {
 	if ( gbuffer || lights ) {
-		assert( false );	// R14, R16: nothing clears between BeginGBuffer and EndGBuffer, BeginTracedLights and EndTracedLights
+		assert( false ); // R14, R16: nothing clears between BeginGBuffer and EndGBuffer, BeginTracedLights and EndTracedLights
 		return;
 	}
 	const int x0 = Max( clear.rect.x, 0 );
@@ -130,7 +129,7 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 	const uint8 mask = clear.color ? static_cast<uint8>( clear.colorWriteMask & 0xF ) : 0;
 	std::array<float, 4> rgba = { clear.rgba[0], clear.rgba[1], clear.rgba[2], clear.rgba[3] };
 	if ( hdr && ( !hdrGamma || preExposure != 1.0f ) ) {
-		for ( int i = 0; i < 3; i++ ) {	// a colour like any other draw's (colorspace.hlsli)
+		for ( int i = 0; i < 3; i++ ) { // a colour like any other draw's (colorspace.hlsli)
 			const float exposed = R_SRGBToLinear( rgba[i] ) * preExposure;
 			rgba[i] = hdrGamma ? R_LinearToSRGB( exposed ) : exposed;
 		}
@@ -203,13 +202,15 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	const drawCall_t & dc, d3d12Program_t & program ) {
 	assert( dc.parms != nullptr );
 	if ( dc.layout == LAYOUT_UNKNOWN || dc.layout >= NUM_VERTEX_LAYOUTS || buffers.Find( dc.vertexBuffer ) == nullptr
-			|| buffers.Find( dc.indexBuffer ) == nullptr ) {
+		|| buffers.Find( dc.indexBuffer ) == nullptr ) {
 		return std::nullopt;
 	}
 	prepared_t prepared;
 	pipelineKey_t key = sharedKey;
 	key.program = program.dense;
-	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer() : lights ? d3d12TargetId_t::Lights() : d3d12TargetId_t::Of( srgb, hdr ) ).value;
+	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer() : lights ? d3d12TargetId_t::Lights()
+																 : d3d12TargetId_t::Of( srgb, hdr ) )
+					 .value;
 	if ( ( latch.stateBits & GLS_POLYGON_OFFSET ) != 0 && dc.topology == primitive_t::TRIANGLES ) {
 		key.depthBias = pipelines.Bias().Slot( latch.polyOfsScale, latch.polyOfsBias );
 	}
@@ -218,7 +219,7 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	}
 	prepared.key = D3D12_NormalizeKey( key );
 	prepared.stencilRef = ( prepared.key.stateBits & GLS_TAA_RESPONSIVE ) != 0 ? D3D12_TAA_RESPONSIVE_STENCIL
-		: static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
+																			   : static_cast<uint8>( ( latch.stateBits & GLS_STENCIL_FUNC_REF_BITS ) >> GLS_STENCIL_FUNC_REF_SHIFT );
 	prepared.pso = pipelines.Get( program, prepared.key );
 	if ( prepared.pso == nullptr ) {
 		return std::nullopt;
@@ -279,7 +280,7 @@ std::optional<idD3D12DrawRecorder::reserved_t> idD3D12DrawRecorder::TryReserve( 
 		if ( prepared.fragmentParmBytes > 0 ) {
 			reserved.fragmentParms = constants.TryAllocate( prepared.fragmentParmBytes, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
 			if ( !reserved.fragmentParms ) {
-				return std::nullopt;	// what was taken stays unused in the chunk SubmitChunk closes
+				return std::nullopt; // what was taken stays unused in the chunk SubmitChunk closes
 			}
 		}
 	}

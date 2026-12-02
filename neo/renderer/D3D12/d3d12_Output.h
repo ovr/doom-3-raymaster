@@ -18,121 +18,121 @@
 class idD3D12SceneTarget {
 public:
 	struct surface_t {
-		idComPtr<ID3D12Resource>	resource;
-		d3d12ResourceState_t		state;
-		d3d12Descriptor_t			srv;			// colour: UNORM or RGBA16F; depth: R24_UNORM_X8_TYPELESS
+		idComPtr<ID3D12Resource> resource;
+		d3d12ResourceState_t state;
+		d3d12Descriptor_t srv; // colour: UNORM or RGBA16F; depth: R24_UNORM_X8_TYPELESS
 	};
-	static constexpr size_t			GBUFFER_TARGETS = d3d12TargetId_t::GBUFFER_FORMATS.size();
+	static constexpr size_t GBUFFER_TARGETS = d3d12TargetId_t::GBUFFER_FORMATS.size();
 
-									idD3D12SceneTarget( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
-										idD3D12DescriptorPool & rtvPool, idD3D12DescriptorPool & dsvPool );
-	void							Create( int width, int height );	// Init and Resize; the old resources are buried
+	idD3D12SceneTarget( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
+		idD3D12DescriptorPool & rtvPool, idD3D12DescriptorPool & dsvPool );
+	void Create( int width, int height ); // Init and Resize; the old resources are buried
 	// The HDR scene, black, when it is missing: the clear goes into the open list.
-	void							EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter );
+	void EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter );
 	// The G-buffer's surfaces when they are missing; false when one could not be made (a lost device).
-	[[nodiscard]] bool				EnsureGBuffer();
-	[[nodiscard]] surface_t &		GBuffer( size_t target ) { return gbuffer[target]; }
-	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, GBUFFER_TARGETS>	GBufferRtvs() const;
+	[[nodiscard]] bool EnsureGBuffer();
+	[[nodiscard]] surface_t & GBuffer( size_t target ) { return gbuffer[target]; }
+	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, GBUFFER_TARGETS> GBufferRtvs() const;
 	// Every target to zero inside rect, which lies inside the scene; leaves them in RENDER_TARGET.
-	void							ClearGBuffer( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
+	void ClearGBuffer( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
 	// The light target when it is missing; false when it could not be made (a lost device).
-	[[nodiscard]] bool				EnsureLights();
-	[[nodiscard]] surface_t &		Lights() { return lights; }
+	[[nodiscard]] bool EnsureLights();
+	[[nodiscard]] surface_t & Lights() { return lights; }
 	// The HDR scene and the light target, d3d12TargetId_t::Lights.
-	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2>	LightsRtvs() const { return { Rtv( false, true ), rtvPool.Cpu( rtvLights ) }; }
+	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> LightsRtvs() const { return { Rtv( false, true ), rtvPool.Cpu( rtvLights ) }; }
 	// The light target to zero inside rect, which lies inside the scene; leaves it in RENDER_TARGET.
-	void							ClearLights( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
-	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Rtv( bool srgb, bool hdr = false ) const {
+	void ClearLights( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Rtv( bool srgb, bool hdr = false ) const {
 		return rtvPool.Cpu( hdr ? rtvHdr : ( srgb ? rtvSrgb : rtvUnorm ) );
 	}
-	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	Dsv() const { return dsvPool.Cpu( dsv ); }
-	[[nodiscard]] surface_t &		Color( bool hdr = false ) { return hdr ? hdrColor : color; }
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Dsv() const { return dsvPool.Cpu( dsv ); }
+	[[nodiscard]] surface_t & Color( bool hdr = false ) { return hdr ? hdrColor : color; }
 	// The HDR scene's other surface, made at the first call; nullptr without the HDR scene or when it cannot be made.
-	[[nodiscard]] surface_t *		OtherHdr();
-	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE	OtherHdrRtv() const { return rtvPool.Cpu( rtvHdrOther ); }
+	[[nodiscard]] surface_t * OtherHdr();
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE OtherHdrRtv() const { return rtvPool.Cpu( rtvHdrOther ); }
 	// The other surface becomes the HDR scene and Rtv( false, true ) its view; no transition of either may be pending.
-	void							SwapHdr();
-	[[nodiscard]] surface_t &		Depth() { return depth; }
+	void SwapHdr();
+	[[nodiscard]] surface_t & Depth() { return depth; }
 	// The depth's stencil plane, X24_TYPELESS_G8_UINT (.g): R13's TAA reads its responsive mask there.
-	[[nodiscard]] d3d12Descriptor_t	StencilSrv() const { return stencilSrv; }
-	[[nodiscard]] int				Width() const { return width; }
-	[[nodiscard]] int				Height() const { return height; }
+	[[nodiscard]] d3d12Descriptor_t StencilSrv() const { return stencilSrv; }
+	[[nodiscard]] int Width() const { return width; }
+	[[nodiscard]] int Height() const { return height; }
 
 private:
-	void							CreateColor( surface_t & surface, DXGI_FORMAT format, const wchar_t * name );
-	void							CreateDepth();
-	void							Bury( surface_t & surface );
-	void							CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv );
+	void CreateColor( surface_t & surface, DXGI_FORMAT format, const wchar_t * name );
+	void CreateDepth();
+	void Bury( surface_t & surface );
+	void CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv );
 
-	const idD3D12Device &			device;
-	idD3D12Graveyard &				graveyard;
-	idD3D12DescriptorPool &			srvPool;
-	idD3D12DescriptorPool &			rtvPool;
-	idD3D12DescriptorPool &			dsvPool;
-	surface_t						color, depth;
-	d3d12Descriptor_t				stencilSrv;				// of depth, made and buried with it
-	surface_t						hdrColor;				// R13: none until EnsureHdr
-	surface_t						hdrOther;				// none until OtherHdr
-	std::array<surface_t, GBUFFER_TARGETS>	gbuffer;		// R14: none until EnsureGBuffer
-	surface_t						lights;					// R16: none until EnsureLights
-	d3d12Descriptor_t				rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv;	// stable: Create rewrites the views, the SRVs are new
-	std::array<d3d12Descriptor_t, GBUFFER_TARGETS>	rtvGBuffer;
-	int								width = 0;
-	int								height = 0;
+	const idD3D12Device & device;
+	idD3D12Graveyard & graveyard;
+	idD3D12DescriptorPool & srvPool;
+	idD3D12DescriptorPool & rtvPool;
+	idD3D12DescriptorPool & dsvPool;
+	surface_t color, depth;
+	d3d12Descriptor_t stencilSrv;											  // of depth, made and buried with it
+	surface_t hdrColor;														  // R13: none until EnsureHdr
+	surface_t hdrOther;														  // none until OtherHdr
+	std::array<surface_t, GBUFFER_TARGETS> gbuffer;							  // R14: none until EnsureGBuffer
+	surface_t lights;														  // R16: none until EnsureLights
+	d3d12Descriptor_t rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv; // stable: Create rewrites the views, the SRVs are new
+	std::array<d3d12Descriptor_t, GBUFFER_TARGETS> rtvGBuffer;
+	int width = 0;
+	int height = 0;
 };
 
 // Flip-model swap chain on the engine's window: 3 buffers, the frames in flight as its latency, tearing only at interval
 // 0, no Alt+Enter.
 class idD3D12SwapChain {
 public:
-	static constexpr UINT			BUFFERS = 3;
-	static constexpr DXGI_FORMAT	FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+	static constexpr UINT BUFFERS = 3;
+	static constexpr DXGI_FORMAT FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 	struct backBuffer_t {
-		idComPtr<ID3D12Resource>	resource;
-		d3d12ResourceState_t		state;			// COMMON is PRESENT
-		d3d12Descriptor_t			rtv;
+		idComPtr<ID3D12Resource> resource;
+		d3d12ResourceState_t state; // COMMON is PRESENT
+		d3d12Descriptor_t rtv;
 	};
 
-	[[nodiscard]] static std::expected<idD3D12SwapChain, idStr>	Create( const idD3D12Device & owner, idD3D12Queue & queue,
-										idD3D12DescriptorPool & rtvs, HWND window, int clientWidth, int clientHeight, UINT latencyFrames );
-	[[nodiscard]] presentResult_t	Present( presentMode_t mode );		// OCCLUDED → OK; removed, reset, hung → DEVICE_LOST
-	void							WaitForLatency();					// the waitable object, at most 1 s
-	void							SetLatency( UINT frames );			// SetMaximumFrameLatency when it changes
-	void							Resize( int newWidth, int newHeight );	// GPU idle; ResizeBuffers with the creation flags
-	[[nodiscard]] backBuffer_t &	Current();
-	[[nodiscard]] int				Width() const { return width; }
-	[[nodiscard]] int				Height() const { return height; }
+	[[nodiscard]] static std::expected<idD3D12SwapChain, idStr> Create( const idD3D12Device & owner, idD3D12Queue & queue,
+		idD3D12DescriptorPool & rtvs, HWND window, int clientWidth, int clientHeight, UINT latencyFrames );
+	[[nodiscard]] presentResult_t Present( presentMode_t mode ); // OCCLUDED → OK; removed, reset, hung → DEVICE_LOST
+	void WaitForLatency();										 // the waitable object, at most 1 s
+	void SetLatency( UINT frames );								 // SetMaximumFrameLatency when it changes
+	void Resize( int newWidth, int newHeight );					 // GPU idle; ResizeBuffers with the creation flags
+	[[nodiscard]] backBuffer_t & Current();
+	[[nodiscard]] int Width() const { return width; }
+	[[nodiscard]] int Height() const { return height; }
 
 private:
-									idD3D12SwapChain() = default;
-	void							AcquireBuffers();
+	idD3D12SwapChain() = default;
+	void AcquireBuffers();
 
-	const idD3D12Device *			device = nullptr;	// pointers: the object is moved once, out of Create
-	idD3D12DescriptorPool *			rtvPool = nullptr;
-	idComPtr<IDXGISwapChain3>		swapChain;
-	std::array<backBuffer_t, BUFFERS>	buffers;
-	idD3D12Event					latency;
-	UINT							flags = 0;		// the same in CreateSwapChainForHwnd and ResizeBuffers
-	UINT							maxLatency = 1;
-	int								width = 0;
-	int								height = 0;
+	const idD3D12Device * device = nullptr; // pointers: the object is moved once, out of Create
+	idD3D12DescriptorPool * rtvPool = nullptr;
+	idComPtr<IDXGISwapChain3> swapChain;
+	std::array<backBuffer_t, BUFFERS> buffers;
+	idD3D12Event latency;
+	UINT flags = 0; // the same in CreateSwapChainForHwnd and ResizeBuffers
+	UINT maxLatency = 1;
+	int width = 0;
+	int height = 0;
 };
 
 // A copy into a readback buffer with 256-byte rows, WaitIdle, RGBA → tight RGB, rows in memory order (GL's bottom-up).
 class idD3D12Readback {
 public:
-									idD3D12Readback( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
-										idD3D12Graveyard & graveyard );
+	idD3D12Readback( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
+		idD3D12Graveyard & graveyard );
 	// x, y in GL's output coordinates. flipRows: the source is a back buffer, whose row 0 is the top of the screen.
-	void							Read( ID3D12Resource & source, d3d12ResourceState_t & state, int x, int y, int width, int height,
-										byte * rgb, bool flipRows );
+	void Read( ID3D12Resource & source, d3d12ResourceState_t & state, int x, int y, int width, int height,
+		byte * rgb, bool flipRows );
 
 private:
-	const idD3D12Device &			device;
-	idD3D12Submitter &				submitter;
-	idD3D12Barriers &				barriers;
-	idD3D12Graveyard &				graveyard;
-	idComPtr<ID3D12Resource>		buffer;			// grows; the old one is buried
-	uint64							size = 0;
+	const idD3D12Device & device;
+	idD3D12Submitter & submitter;
+	idD3D12Barriers & barriers;
+	idD3D12Graveyard & graveyard;
+	idComPtr<ID3D12Resource> buffer; // grows; the old one is buried
+	uint64 size = 0;
 };

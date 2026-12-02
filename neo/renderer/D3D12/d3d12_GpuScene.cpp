@@ -8,14 +8,13 @@
 #include "d3d12_GpuScene.h"
 
 idD3D12GpuScene::idD3D12GpuScene( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Graveyard & graveyard,
-		idD3D12DescriptorPool & srvPool, idD3D12Barriers & barriers, idD3D12Uploader & uploader, idD3D12TextureStore & textures ) :
-	device( device ),
-	submitter( submitter ),
-	graveyard( graveyard ),
-	srvPool( srvPool ),
-	barriers( barriers ),
-	uploader( uploader ),
-	textures( textures ) {
+	idD3D12DescriptorPool & srvPool, idD3D12Barriers & barriers, idD3D12Uploader & uploader, idD3D12TextureStore & textures ) : device( device ),
+																																submitter( submitter ),
+																																graveyard( graveyard ),
+																																srvPool( srvPool ),
+																																barriers( barriers ),
+																																uploader( uploader ),
+																																textures( textures ) {
 	state.decays = true;
 	lightState.decays = true;
 }
@@ -189,7 +188,7 @@ bool idD3D12GpuScene::Update( const gpuSceneUpdate_t & update ) {
 	}
 	refusal = frame.full ? gpuSceneRefusal_t::NONE : DeltaRefusal( frame );
 	if ( refusal == gpuSceneRefusal_t::NONE
-			&& ( !Reserve( frame.geometryCapacity ) || !WriteLights( std::span( frame.lights, static_cast<size_t>( frame.numLights ) ) ) ) ) {
+		&& ( !Reserve( frame.geometryCapacity ) || !WriteLights( std::span( frame.lights, static_cast<size_t>( frame.numLights ) ) ) ) ) {
 		refusal = gpuSceneRefusal_t::NO_MEMORY;
 	}
 	if ( refusal != gpuSceneRefusal_t::NONE ) {

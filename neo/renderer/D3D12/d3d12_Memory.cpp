@@ -13,7 +13,7 @@ namespace {
 // CopyBufferRegion needs no alignment; the vertex cache's 16 keeps the copies of its ranges aligned.
 constexpr uint64 BUFFER_COPY_ALIGN = 16;
 
-}	// namespace
+} // namespace
 
 idComPtr<ID3D12Resource> D3D12_CreateBuffer( const idD3D12Device & device, D3D12_HEAP_TYPE heap, uint64 bytes,
 	D3D12_RESOURCE_STATES state, const wchar_t * name, D3D12_RESOURCE_FLAGS flags ) {
@@ -30,15 +30,14 @@ idComPtr<ID3D12Resource> D3D12_CreateBuffer( const idD3D12Device & device, D3D12
 	desc.Flags = flags;
 	idComPtr<ID3D12Resource> buffer;
 	if ( device.Check( device.Get().CreateCommittedResource( &properties, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS( &buffer ) ),
-			"CreateCommittedResource (buffer)" ) ) {
+			 "CreateCommittedResource (buffer)" ) ) {
 		buffer->SetName( name );
 	}
 	return buffer;
 }
 
-idD3D12UploadRing::idD3D12UploadRing( const idD3D12Device & device, uint64 size, const wchar_t * name ) :
-	buffer( D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ, name ) ),
-	ring( size ) {
+idD3D12UploadRing::idD3D12UploadRing( const idD3D12Device & device, uint64 size, const wchar_t * name ) : buffer( D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ, name ) ),
+																										  ring( size ) {
 	const D3D12_RANGE nothingRead = { 0, 0 };
 	if ( buffer && device.Check( buffer->Map( 0, &nothingRead, reinterpret_cast<void **>( &mapped ) ), "Map (upload ring)" ) ) {
 		gpuBase = buffer->GetGPUVirtualAddress();
@@ -138,12 +137,11 @@ void idD3D12Barriers::Discard() {
 }
 
 idD3D12Uploader::idD3D12Uploader( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12UploadRing & ring, idD3D12Barriers & batch,
-	idD3D12Graveyard & graves ) :
-	device( owner ),
-	submitter( submit ),
-	staging( ring ),
-	barriers( batch ),
-	graveyard( graves ) {
+	idD3D12Graveyard & graves ) : device( owner ),
+								  submitter( submit ),
+								  staging( ring ),
+								  barriers( batch ),
+								  graveyard( graves ) {
 	assert( staging.Size() >= PIECE );
 }
 
@@ -161,7 +159,7 @@ std::optional<d3d12UploadSpan_t> idD3D12Uploader::Stage( uint64 bytes, uint64 al
 		return std::nullopt;
 	}
 	const d3d12UploadSpan_t span = { static_cast<byte *>( mapped ), buffer->GetGPUVirtualAddress(), buffer.Get(), 0 };
-	graveyard.Bury( std::move( buffer ) );	// tagged with the open list, which records the copy
+	graveyard.Bury( std::move( buffer ) ); // tagged with the open list, which records the copy
 	return span;
 }
 

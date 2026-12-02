@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr char		EDITOR_MINS_KEY[] = "editor_mins";
+constexpr char EDITOR_MINS_KEY[] = "editor_mins";
 
 // An entityDef made of brushes says "editor_mins" "?". Read from the text: parsing a def caches its media.
 [[nodiscard]] bool IsBrushClass( const idDecl * decl ) {
@@ -32,7 +32,7 @@ constexpr char		EDITOR_MINS_KEY[] = "editor_mins";
 	return *value == '?';
 }
 
-}	// namespace
+} // namespace
 
 void idEditorEngineLocal::SetTool( int newTool ) {
 	if ( tool.Dragging() ) {

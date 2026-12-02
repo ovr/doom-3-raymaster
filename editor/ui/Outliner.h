@@ -20,20 +20,20 @@ public:
 	explicit Outliner( idEditorEngine * engine, QWidget * parent = nullptr );
 
 	// reads the entities again, after a map was opened or closed
-	void				Reload();
+	void Reload();
 	// shows the engine's selection in the list
-	void				SyncSelection();
+	void SyncSelection();
 	// the brush counts, after an edit; the rows stay
-	void				UpdateBrushCounts();
+	void UpdateBrushCounts();
 
 private:
-	void				ApplyFilter( const QString & text );
-	void				Activate( QTreeWidgetItem * item );
-	void				SelectionEdited();
+	void ApplyFilter( const QString & text );
+	void Activate( QTreeWidgetItem * item );
+	void SelectionEdited();
 
-	idEditorEngine *	engine;
-	QLineEdit *			filter;
-	QTreeWidget *		tree;
-	QLabel *			count;
-	bool				syncing = false;	// the list is being set from the engine's selection
+	idEditorEngine * engine;
+	QLineEdit * filter;
+	QTreeWidget * tree;
+	QLabel * count;
+	bool syncing = false; // the list is being set from the engine's selection
 };

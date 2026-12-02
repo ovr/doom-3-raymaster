@@ -11,24 +11,24 @@
 
 namespace {
 
-constexpr float		FOV_X = 90.0f;
-constexpr float		LOOK_DEGREES_PER_PIXEL = 0.15f;
-constexpr float		MAX_PITCH = 89.0f;
-constexpr float		WHEEL_STEP = 64.0f;				// units per wheel notch
-constexpr float		FLY_SPEED_MIN = 25.0f;
-constexpr float		FLY_SPEED_MAX = 6400.0f;
-constexpr float		FLY_SPEED_STEP = 1.25f;			// per wheel notch
-constexpr float		FAST_FACTOR = 3.0f;
-constexpr int		MAX_FRAME_MSEC = 100;			// a hitch must not throw the camera
+constexpr float FOV_X = 90.0f;
+constexpr float LOOK_DEGREES_PER_PIXEL = 0.15f;
+constexpr float MAX_PITCH = 89.0f;
+constexpr float WHEEL_STEP = 64.0f; // units per wheel notch
+constexpr float FLY_SPEED_MIN = 25.0f;
+constexpr float FLY_SPEED_MAX = 6400.0f;
+constexpr float FLY_SPEED_STEP = 1.25f; // per wheel notch
+constexpr float FAST_FACTOR = 3.0f;
+constexpr int MAX_FRAME_MSEC = 100; // a hitch must not throw the camera
 
 // one view per process: the window procedure finds it here
-idEditorView *		attachedView = nullptr;
+idEditorView * attachedView = nullptr;
 
 [[nodiscard]] bool KeyDown( int virtualKey ) {
 	return ( GetAsyncKeyState( virtualKey ) & 0x8000 ) != 0;
 }
 
-}	// namespace
+} // namespace
 
 void idEditorView::Attach( HWND engineWindow ) {
 	window = engineWindow;

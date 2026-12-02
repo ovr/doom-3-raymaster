@@ -20,37 +20,37 @@
 
 namespace {
 
-constexpr char		BARE_CLASS_NAME[] = "Doom3EditorBare";
-constexpr char		BARE_TITLE[] = "Doom 3 Editor (bare)";
-constexpr int		BARE_WIDTH = 1280;
-constexpr int		BARE_HEIGHT = 720;
+constexpr char BARE_CLASS_NAME[] = "Doom3EditorBare";
+constexpr char BARE_TITLE[] = "Doom 3 Editor (bare)";
+constexpr int BARE_WIDTH = 1280;
+constexpr int BARE_HEIGHT = 720;
 
 class idBareHost final : public idEngineHost {
 public:
-	[[nodiscard]] bool	Create( HINSTANCE instance );
+	[[nodiscard]] bool Create( HINSTANCE instance );
 	// the engine window exists from here on: hand it the activation the frame already got
-	void				EngineStarted();
-	[[nodiscard]] bool	QuitRequested() const { return quit; }
+	void EngineStarted();
+	[[nodiscard]] bool QuitRequested() const { return quit; }
 
-	void *				ParentWindow() override { return frame; }
-	void				GetViewportSize( int & width, int & height ) override;
-	void				PumpEvents() override;
-	void				OnQuitRequested() override { quit = true; }
-	void				OnFatalError( const char * text ) override;
-	void				OnPrint( const char * ) override {}
-	void				OnEscapeToHost() override {}
-	bool				DrawScene() override { return false; }
+	void * ParentWindow() override { return frame; }
+	void GetViewportSize( int & width, int & height ) override;
+	void PumpEvents() override;
+	void OnQuitRequested() override { quit = true; }
+	void OnFatalError( const char * text ) override;
+	void OnPrint( const char * ) override {}
+	void OnEscapeToHost() override {}
+	bool DrawScene() override { return false; }
 
 private:
-	static LRESULT CALLBACK	WndProc( HWND window, UINT message, WPARAM wParam, LPARAM lParam );
-	[[nodiscard]] HWND	Viewport() const { return engineStarted ? static_cast<HWND>( Sys_GetNativeWindow() ) : nullptr; }
+	static LRESULT CALLBACK WndProc( HWND window, UINT message, WPARAM wParam, LPARAM lParam );
+	[[nodiscard]] HWND Viewport() const { return engineStarted ? static_cast<HWND>( Sys_GetNativeWindow() ) : nullptr; }
 
-	HWND				frame = nullptr;
-	bool				engineStarted = false;
-	bool				quit = false;
+	HWND frame = nullptr;
+	bool engineStarted = false;
+	bool quit = false;
 };
 
-idBareHost *		bareHost = nullptr;
+idBareHost * bareHost = nullptr;
 
 bool idBareHost::Create( HINSTANCE instance ) {
 	WNDCLASSA windowClass = {};
@@ -134,7 +134,7 @@ LRESULT CALLBACK idBareHost::WndProc( HWND window, UINT message, WPARAM wParam, 
 	return DefWindowProcA( window, message, wParam, lParam );
 }
 
-}	// namespace
+} // namespace
 
 int Editor_RunBare( HINSTANCE instance, const char * engineCmdLine ) {
 	idBareHost host;

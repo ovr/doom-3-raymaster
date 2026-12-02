@@ -16,12 +16,12 @@
 
 namespace {
 
-constexpr int		THUMBNAIL_SIZE = 128;
-constexpr int		MAX_IN_FLIGHT = 2;
-constexpr int		MAX_WANTED = 256;
-constexpr int		MEMORY_BUDGET_KB = 48 * 1024;
+constexpr int THUMBNAIL_SIZE = 128;
+constexpr int MAX_IN_FLIGHT = 2;
+constexpr int MAX_WANTED = 256;
+constexpr int MEMORY_BUDGET_KB = 48 * 1024;
 // the ids of the engine's previews are shared with the other users of RequestPreview
-constexpr int		FIRST_ID = 1 << 20;
+constexpr int FIRST_ID = 1 << 20;
 
 [[nodiscard]] QString Key( int kind, const QString & name ) {
 	return QString::number( kind ) + QLatin1Char( ':' ) + name;
@@ -31,7 +31,7 @@ constexpr int		FIRST_ID = 1 << 20;
 	return qMax( 1, pixmap.width() * pixmap.height() * 4 / 1024 );
 }
 
-}	// namespace
+} // namespace
 
 ThumbnailCache::ThumbnailCache( EngineClient * engineClient, QObject * parent ) : QObject( parent ), client( engineClient ), memory( MEMORY_BUDGET_KB ), nextId( FIRST_ID ) {
 	folder = QStandardPaths::writableLocation( QStandardPaths::CacheLocation ) + QStringLiteral( "/thumbnails" );

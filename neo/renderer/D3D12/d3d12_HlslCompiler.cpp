@@ -16,15 +16,15 @@
 
 namespace {
 
-constexpr UINT VERTEX_PARMS = 0;	// the root signature's CBVs
+constexpr UINT VERTEX_PARMS = 0; // the root signature's CBVs
 constexpr UINT FRAGMENT_PARMS = 1;
 constexpr UINT JOINTS = 2;
 
 [[nodiscard]] const char * Profile( shaderStageType_t stage ) {
 	switch ( stage ) {
-		case shaderStageType_t::VERTEX:		return "vs_6_6";
-		case shaderStageType_t::FRAGMENT:	return "ps_6_6";
-		default:							return "cs_6_6";
+		case shaderStageType_t::VERTEX:	  return "vs_6_6";
+		case shaderStageType_t::FRAGMENT: return "ps_6_6";
+		default:						  return "cs_6_6";
 	}
 }
 
@@ -63,7 +63,7 @@ constexpr UINT JOINTS = 2;
 		}
 		const int slot = static_cast<int>( v % MAX_TEXTURE_SLOTS );
 		const char * expected = ( v < d3d12DrawResources_t::CUBES ) ? va( "texture2D%d", slot )
-			: ( ( v < d3d12DrawResources_t::SAMPLERS ) ? va( "textureCube%d", slot ) : va( "sampler%d", slot ) );
+																	: ( ( v < d3d12DrawResources_t::SAMPLERS ) ? va( "textureCube%d", slot ) : va( "sampler%d", slot ) );
 		D3D_SHADER_VARIABLE_TYPE expectedType = D3D_SVT_UINT;
 		if ( v == d3d12DrawResources_t::FLAGS ) {
 			expected = "colorFlags";
@@ -72,7 +72,7 @@ constexpr UINT JOINTS = 2;
 			expectedType = D3D_SVT_FLOAT;
 		}
 		if ( idStr::Cmp( variableDesc.Name, expected ) != 0 || variableDesc.StartOffset != v * sizeof( uint32 ) || type.Class != D3D_SVC_SCALAR
-				|| type.Type != expectedType ) {
+			|| type.Type != expectedType ) {
 			return idStr( va( "%s in cbuffer %s at b3: include/bindless.hlsli has %s there", variableDesc.Name, block, expected ) );
 		}
 	}
@@ -96,7 +96,7 @@ constexpr UINT JOINTS = 2;
 			return idStr( va( "no reflection of member %u of cbuffer %s", v, block ) );
 		}
 		if ( idStr::Cmp( variableDesc.Name, MEMBERS[v] ) != 0 || variableDesc.StartOffset != v * sizeof( uint32 ) || type.Class != D3D_SVC_SCALAR
-				|| type.Type != D3D_SVT_UINT ) {
+			|| type.Type != D3D_SVT_UINT ) {
 			return idStr( va( "%s in cbuffer %s at b4: include/rtDraw.hlsli has %s there", variableDesc.Name, block, MEMBERS[v] ) );
 		}
 	}
@@ -115,12 +115,12 @@ constexpr UINT JOINTS = 2;
 		}
 		if ( bind.Type != D3D_SIT_CBUFFER || bind.Space != 0 || ( bind.BindPoint != PARMS && bind.BindPoint != CONSTANTS ) ) {
 			return std::unexpected( idStr( va( "%s: CSMain binds %s at register %u space %u: a compute stage has b0 and b1 and takes its "
-				"resources through ResourceDescriptorHeap", name, bind.Name, bind.BindPoint, bind.Space ) ) );
+											   "resources through ResourceDescriptorHeap",
+				name, bind.Name, bind.BindPoint, bind.Space ) ) );
 		}
 		ID3D12ShaderReflectionConstantBuffer * block = reflection.GetConstantBufferByName( bind.Name );
 		D3D12_SHADER_BUFFER_DESC blockDesc = {};
-		if ( bind.BindPoint == CONSTANTS && ( block == nullptr || FAILED( block->GetDesc( &blockDesc ) )
-				|| blockDesc.Size > d3d12ComputeConstants_t::COUNT * sizeof( uint32 ) ) ) {
+		if ( bind.BindPoint == CONSTANTS && ( block == nullptr || FAILED( block->GetDesc( &blockDesc ) ) || blockDesc.Size > d3d12ComputeConstants_t::COUNT * sizeof( uint32 ) ) ) {
 			return std::unexpected( idStr( va( "%s: cbuffer %s at b1 is larger than the %u root constants", name, bind.Name,
 				d3d12ComputeConstants_t::COUNT ) ) );
 		}
@@ -151,17 +151,19 @@ constexpr UINT JOINTS = 2;
 		const bool trace = cbuffer && bind.BindPoint == d3d12TraceResources_t::REGISTER;
 		if ( trace && bind.Space == 0 && ( vertex || parms != hlslParms_t::TRACING ) ) {
 			return std::unexpected( idStr( va( "%s: %s binds %s at b4: only the pixel stage of a program the table marks as tracing reads the GPU "
-				"scene (include/rtDraw.hlsli)", name, vertex ? "VSMain" : "PSMain", bind.Name ) ) );
+											   "scene (include/rtDraw.hlsli)",
+				name, vertex ? "VSMain" : "PSMain", bind.Name ) ) );
 		}
 		const bool fits = ( bind.Space == 0 ) && cbuffer && ( bind.BindPoint == own || resources || trace || ( vertex && bind.BindPoint == JOINTS ) );
 		if ( !fits ) {
 			return std::unexpected( idStr( va( "%s: %s binds %s at register %u space %u: the %s stage has b%u%s and b3, and takes textures and "
-				"samplers through TEXTURE2D, TEXTURECUBE and SAMPLER (include/bindless.hlsli)", name, vertex ? "VSMain" : "PSMain", bind.Name,
+											   "samplers through TEXTURE2D, TEXTURECUBE and SAMPLER (include/bindless.hlsli)",
+				name, vertex ? "VSMain" : "PSMain", bind.Name,
 				bind.BindPoint, bind.Space, vertex ? "vertex" : "pixel", own, vertex ? ", b2" : "" ) ) );
 		}
 		if ( resources || trace ) {
 			if ( const std::optional<idStr> mismatch = resources ? DrawResourcesMismatch( reflection, bind.Name )
-					: TraceResourcesMismatch( reflection, bind.Name ) ) {
+																 : TraceResourcesMismatch( reflection, bind.Name ) ) {
 				return std::unexpected( idStr( va( "%s: %s", name, mismatch->c_str() ) ) );
 			}
 			continue;
@@ -193,7 +195,7 @@ constexpr UINT JOINTS = 2;
 	return info;
 }
 
-}	// namespace
+} // namespace
 
 std::optional<d3d12HlslSource_t> D3D12_LoadHlslFile( const char * path, const char * name, const d3d12ShaderReader_t & reader ) {
 	std::optional<idStr> text = reader( path );
@@ -298,12 +300,12 @@ std::vector<d3d12HlslResult_t> idD3D12HlslCompiler::BuildAll( std::span<const d3
 	std::vector<d3d12HlslResult_t> results( requests.size() );
 	std::vector<uint64> hashes( requests.size() );
 	struct dxcRun_t {
-		idStr								preprocessed;
-		const d3d12HlslRequest_t *			first;
-		std::vector<size_t>					requests;
-		d3d12Bytecode_t						code;
-		idStr								warnings;
-		std::optional<idStr>				error;
+		idStr preprocessed;
+		const d3d12HlslRequest_t * first;
+		std::vector<size_t> requests;
+		d3d12Bytecode_t code;
+		idStr warnings;
+		std::optional<idStr> error;
 	};
 	std::vector<dxcRun_t> runs;
 	std::unordered_map<uint64, size_t> runOfHash;

@@ -24,27 +24,27 @@
 class idD3D12ScreenCopies {
 public:
 	struct stats_t {
-		int							color = 0;
-		int							depth = 0;
+		int color = 0;
+		int depth = 0;
 	};
 
-									idD3D12ScreenCopies( idD3D12Submitter & submitter, idD3D12Barriers & barriers, idD3D12SceneTarget & scene,
-										idD3D12TextureStore & textures, idD3D12InternalPasses & passes, idD3D12DescriptorPool & rtvPool );
+	idD3D12ScreenCopies( idD3D12Submitter & submitter, idD3D12Barriers & barriers, idD3D12SceneTarget & scene,
+		idD3D12TextureStore & textures, idD3D12InternalPasses & passes, idD3D12DescriptorPool & rtvPool );
 	// Leaves the scene colour in COPY_SOURCE and the target in COPY_DEST. hdr: the HDR
 	// scene into a float surface (R13); gamma: its gamma composite's rectangle, decoded by an internal pass (the
 	// caller invalidates the recorder), which leaves the scene in PIXEL_SHADER_RESOURCE and the target in RENDER_TARGET.
-	void							Color( textureHandle_t texture, int x, int y, int width, int height, bool hdr = false,
-										std::optional<D3D12_RECT> gamma = std::nullopt );
+	void Color( textureHandle_t texture, int x, int y, int width, int height, bool hdr = false,
+		std::optional<D3D12_RECT> gamma = std::nullopt );
 	// An internal pass: the caller invalidates the recorder. Leaves the scene depth in DEPTH_READ | PIXEL_SHADER_RESOURCE.
-	void							Depth( textureHandle_t texture, int x, int y, int width, int height );
-	[[nodiscard]] stats_t			TakeStats();	// the frame's, and zero again
+	void Depth( textureHandle_t texture, int x, int y, int width, int height );
+	[[nodiscard]] stats_t TakeStats(); // the frame's, and zero again
 
 private:
-	idD3D12Submitter &				submitter;
-	idD3D12Barriers &				barriers;
-	idD3D12SceneTarget &			scene;
-	idD3D12TextureStore &			textures;
-	idD3D12InternalPasses &			passes;
-	idD3D12DescriptorPool &			rtvPool;
-	stats_t							stats;
+	idD3D12Submitter & submitter;
+	idD3D12Barriers & barriers;
+	idD3D12SceneTarget & scene;
+	idD3D12TextureStore & textures;
+	idD3D12InternalPasses & passes;
+	idD3D12DescriptorPool & rtvPool;
+	stats_t stats;
 };

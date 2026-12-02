@@ -17,12 +17,12 @@ public:
 	explicit Palette( idEditorEngine * engine, QWidget * parent = nullptr );
 
 	// reads the classes once; the engine has them only after its start
-	void				Load();
+	void Load();
 
 private:
-	void				ApplyFilter( const QString & text );
+	void ApplyFilter( const QString & text );
 
-	idEditorEngine *	engine;
-	QLineEdit *			filter;
-	QListWidget *		list;
+	idEditorEngine * engine;
+	QLineEdit * filter;
+	QListWidget * list;
 };

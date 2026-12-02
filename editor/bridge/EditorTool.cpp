@@ -10,32 +10,32 @@
 
 namespace {
 
-constexpr float		GIZMO_VIEW_SCALE = 0.15f;		// the gizmo's size as a part of its distance
-constexpr float		GIZMO_MIN_SIZE = 4.0f;
-constexpr float		ARROW_PICK_START = 0.15f;		// in gizmo sizes: the part of an arrow that takes a press
-constexpr float		ARROW_PICK_END = 1.1f;
-constexpr float		ARROW_PICK_WIDTH = 0.08f;
-constexpr float		RING_PICK_WIDTH = 0.1f;
-constexpr int		RING_STEPS = 48;
+constexpr float GIZMO_VIEW_SCALE = 0.15f; // the gizmo's size as a part of its distance
+constexpr float GIZMO_MIN_SIZE = 4.0f;
+constexpr float ARROW_PICK_START = 0.15f; // in gizmo sizes: the part of an arrow that takes a press
+constexpr float ARROW_PICK_END = 1.1f;
+constexpr float ARROW_PICK_WIDTH = 0.08f;
+constexpr float RING_PICK_WIDTH = 0.1f;
+constexpr int RING_STEPS = 48;
 // the grid: GRID_HALF_LINES each way from the point under the camera, coarser from farther away
-constexpr int		GRID_HALF_LINES = 32;
-constexpr int		GRID_MAJOR = 8;					// every this many lines is a stronger one
-constexpr float		GRID_TOWARDS_EYE = 1.0f / 512.0f;	// of the way: a floor in the grid's plane would fight it
-constexpr int		GRID_SEGMENTS = 4;				// of a line, each with its own shade
-constexpr float		GRID_NO_SNAP_STEP = 8.0f;
-constexpr int		GRID_MAX_DOUBLINGS = 12;
+constexpr int GRID_HALF_LINES = 32;
+constexpr int GRID_MAJOR = 8;					  // every this many lines is a stronger one
+constexpr float GRID_TOWARDS_EYE = 1.0f / 512.0f; // of the way: a floor in the grid's plane would fight it
+constexpr int GRID_SEGMENTS = 4;				  // of a line, each with its own shade
+constexpr float GRID_NO_SNAP_STEP = 8.0f;
+constexpr int GRID_MAX_DOUBLINGS = 12;
 
-const idVec3		AXES[3] = { idVec3( 1.0f, 0.0f, 0.0f ), idVec3( 0.0f, 1.0f, 0.0f ), idVec3( 0.0f, 0.0f, 1.0f ) };
-const idVec4		AXIS_COLORS[3] = { idVec4( 1.0f, 0.25f, 0.25f, 1.0f ), idVec4( 0.3f, 1.0f, 0.3f, 1.0f ), idVec4( 0.35f, 0.55f, 1.0f, 1.0f ) };
-const idVec4		ACTIVE_COLOR( 1.0f, 1.0f, 0.2f, 1.0f );
-const idVec4		SELECTION_COLOR( 1.0f, 0.75f, 0.1f, 1.0f );
-const idVec4		GHOST_COLOR( 1.0f, 1.0f, 1.0f, 1.0f );			// where a dragged brush or face will be
-const idVec4		BOX_COLOR( 0.3f, 1.0f, 1.0f, 1.0f );
-const idVec3		GRID_COLOR( 0.26f, 0.26f, 0.28f );
-const idVec3		GRID_MAJOR_COLOR( 0.42f, 0.42f, 0.46f );
-const idVec3		GRID_FAR_COLOR( 0.11f, 0.11f, 0.11f );			// what a line fades to: the void's grey
-constexpr float		BOX_HEIGHT_STEPS = 8.0f;		// of the grid
-constexpr float		BOX_HEIGHT_NO_GRID = 64.0f;
+const idVec3 AXES[3] = { idVec3( 1.0f, 0.0f, 0.0f ), idVec3( 0.0f, 1.0f, 0.0f ), idVec3( 0.0f, 0.0f, 1.0f ) };
+const idVec4 AXIS_COLORS[3] = { idVec4( 1.0f, 0.25f, 0.25f, 1.0f ), idVec4( 0.3f, 1.0f, 0.3f, 1.0f ), idVec4( 0.35f, 0.55f, 1.0f, 1.0f ) };
+const idVec4 ACTIVE_COLOR( 1.0f, 1.0f, 0.2f, 1.0f );
+const idVec4 SELECTION_COLOR( 1.0f, 0.75f, 0.1f, 1.0f );
+const idVec4 GHOST_COLOR( 1.0f, 1.0f, 1.0f, 1.0f ); // where a dragged brush or face will be
+const idVec4 BOX_COLOR( 0.3f, 1.0f, 1.0f, 1.0f );
+const idVec3 GRID_COLOR( 0.26f, 0.26f, 0.28f );
+const idVec3 GRID_MAJOR_COLOR( 0.42f, 0.42f, 0.46f );
+const idVec3 GRID_FAR_COLOR( 0.11f, 0.11f, 0.11f ); // what a line fades to: the void's grey
+constexpr float BOX_HEIGHT_STEPS = 8.0f;			// of the grid
+constexpr float BOX_HEIGHT_NO_GRID = 64.0f;
 
 [[nodiscard]] float GizmoSize( const idVec3 & pivot, const idVec3 & viewOrigin ) {
 	return Max( GIZMO_MIN_SIZE, ( pivot - viewOrigin ).Length() * GIZMO_VIEW_SCALE );
@@ -92,7 +92,7 @@ constexpr float		BOX_HEIGHT_NO_GRID = 64.0f;
 	return ( step > 0.0f ) ? idMath::Rint( value / step ) * step : value;
 }
 
-}	// namespace
+} // namespace
 
 void idEditorTool::Reset() {
 	selection.Clear();

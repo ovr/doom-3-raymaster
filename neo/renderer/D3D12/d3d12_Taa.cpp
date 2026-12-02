@@ -23,7 +23,7 @@ constexpr uint32 WEIGHT_BYTES_PER_TEXEL = 4;
 	return m;
 }
 
-}	// namespace
+} // namespace
 
 std::array<float, 16> d3d12Taa::Reprojection( const rtView_t & view ) {
 	std::array<float, 16> rows = {};
@@ -50,10 +50,9 @@ std::array<float, 16> d3d12Taa::Reprojection( const rtView_t & view ) {
 	return rows;
 }
 
-idD3D12TaaHistory::idD3D12TaaHistory( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs ) :
-	device( owner ),
-	graveyard( graves ),
-	srvPool( srvs ) {
+idD3D12TaaHistory::idD3D12TaaHistory( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs ) : device( owner ),
+																															   graveyard( graves ),
+																															   srvPool( srvs ) {
 }
 
 idD3D12TaaHistory::use_t idD3D12TaaHistory::Use( const rtView_t & view, uint32 width, uint32 height, bool weighted ) {
@@ -195,7 +194,8 @@ bool idD3D12TaaHistory::CreateTexture( texture_t & texture, DXGI_FORMAT format, 
 	uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 	texture.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, texture.state.current, nullptr,
-			IID_PPV_ARGS( &texture.resource ) ), "CreateCommittedResource (taa history)" ) ) {
+							IID_PPV_ARGS( &texture.resource ) ),
+			 "CreateCommittedResource (taa history)" ) ) {
 		return false;
 	}
 	texture.resource->SetName( name );

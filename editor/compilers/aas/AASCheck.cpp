@@ -23,24 +23,24 @@
 namespace {
 
 constexpr int NUM_COUNTS = 7;
-constexpr const char *countNames[NUM_COUNTS] = { "areas", "reachabilities", "clusters", "portals", "nodes", "edges", "faces" };
+constexpr const char * countNames[NUM_COUNTS] = { "areas", "reachabilities", "clusters", "portals", "nodes", "edges", "faces" };
 
 // a count passes within this fraction of the retail one, or within the absolute slack for small numbers
 constexpr float countTolerance[NUM_COUNTS] = { 0.10f, 0.10f, 0.25f, 0.25f, 0.10f, 0.10f, 0.10f };
 constexpr int countSlack[NUM_COUNTS] = { 10, 30, 4, 6, 20, 40, 20 };
 
 struct aasCounts_t {
-	bool	loaded = false;
-	int		counts[NUM_COUNTS] = {};
+	bool loaded = false;
+	int counts[NUM_COUNTS] = {};
 };
 
-void RemoveSaved( const char *relativePath ) {
+void RemoveSaved( const char * relativePath ) {
 	// not fileSystem->RemoveFile: that one also deletes in the game install
 	::remove( fileSystem->RelativePathToOSPath( relativePath, "fs_savepath" ) );
 }
 
 // loads the file as the game does, with the CRC of the map's geometry
-[[nodiscard]] aasCounts_t CountAAS( const idStr &fileName, unsigned int mapCRC ) {
+[[nodiscard]] aasCounts_t CountAAS( const idStr & fileName, unsigned int mapCRC ) {
 	aasCounts_t counts;
 	idAASFileLocal file;
 	if ( !file.Load( fileName, mapCRC ) ) {
@@ -49,7 +49,7 @@ void RemoveSaved( const char *relativePath ) {
 	counts.loaded = true;
 	counts.counts[0] = file.GetNumAreas();
 	for ( int i = 0; i < file.GetNumAreas(); i++ ) {
-		for ( const idReachability *reach = file.GetArea( i ).reach; reach != nullptr; reach = reach->next ) {
+		for ( const idReachability * reach = file.GetArea( i ).reach; reach != nullptr; reach = reach->next ) {
 			counts.counts[1]++;
 		}
 	}
@@ -61,7 +61,7 @@ void RemoveSaved( const char *relativePath ) {
 	return counts;
 }
 
-[[nodiscard]] bool CountsClose( const aasCounts_t &compiled, const aasCounts_t &retail ) {
+[[nodiscard]] bool CountsClose( const aasCounts_t & compiled, const aasCounts_t & retail ) {
 	for ( int i = 0; i < NUM_COUNTS; i++ ) {
 		const int difference = abs( compiled.counts[i] - retail.counts[i] );
 		if ( difference > countSlack[i] && static_cast<float>( difference ) > countTolerance[i] * static_cast<float>( retail.counts[i] ) ) {
@@ -71,7 +71,7 @@ void RemoveSaved( const char *relativePath ) {
 	return true;
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND_SHIP( aasCheck, "compiles the AAS of the retail maps and compares it with their retail AAS files: aasCheck [part of a map name] [keep]", nullptr ) {
 	if ( common->IsMapSpawned() ) {
@@ -87,8 +87,8 @@ CONSOLE_COMMAND_SHIP( aasCheck, "compiles the AAS of the retail maps and compare
 	cvarSystem->SetCVarInteger( "fs_resourceLoadPriority", 0 );
 
 	idStrList types;
-	const idDict *typesDict = gameEdit->FindEntityDefDict( "aas_types", false );
-	for ( const idKeyValue *kv = ( typesDict != nullptr ) ? typesDict->MatchPrefix( "type" ) : nullptr; kv != nullptr; kv = typesDict->MatchPrefix( "type", kv ) ) {
+	const idDict * typesDict = gameEdit->FindEntityDefDict( "aas_types", false );
+	for ( const idKeyValue * kv = ( typesDict != nullptr ) ? typesDict->MatchPrefix( "type" ) : nullptr; kv != nullptr; kv = typesDict->MatchPrefix( "type", kv ) ) {
 		types.Append( kv->GetValue() );
 	}
 
@@ -194,14 +194,14 @@ CONSOLE_COMMAND_SHIP( aasCheck, "compiles the AAS of the retail maps and compare
 namespace {
 
 struct aasAbortRun_t {
-	aasCompileResult_t	result;
-	unsigned int		checksum = 0;		// of all files written
-	int					polls = 0;
-	int					left = 0;			// compiler objects alive after the compile
+	aasCompileResult_t result;
+	unsigned int checksum = 0; // of all files written
+	int polls = 0;
+	int left = 0; // compiler objects alive after the compile
 };
 
 // one AAS compile that is cancelled at its cancelAt-th poll, 0 for never
-[[nodiscard]] aasAbortRun_t RunCancellable( const idStr &name, int cancelAt ) {
+[[nodiscard]] aasAbortRun_t RunCancellable( const idStr & name, int cancelAt ) {
 	aasAbortRun_t run;
 	aasCompileOptions_t options;
 	options.mapName = name;
@@ -224,7 +224,7 @@ struct aasAbortRun_t {
 	return run;
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND_SHIP( aasCheckAbort, "cancels an AAS compile at several places; the compiles after them must give the same files: aasCheckAbort <map>", nullptr ) {
 	if ( args.Argc() < 2 || common->IsMapSpawned() ) {

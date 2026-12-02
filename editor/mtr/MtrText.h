@@ -28,23 +28,23 @@
 namespace mtr {
 
 struct line_t {
-	size_t					begin = 0;			// of the key
-	size_t					end = 0;			// after the value, or after the key when there is none
-	size_t					valueBegin = 0;		// == end when there is no value
-	std::string				key;
+	size_t begin = 0;	   // of the key
+	size_t end = 0;		   // after the value, or after the key when there is none
+	size_t valueBegin = 0; // == end when there is no value
+	std::string key;
 };
 
 struct block_t {
-	size_t					open = 0;			// the offset of '{'
-	size_t					close = 0;			// the offset of '}'
-	std::vector<line_t>		lines;
-	std::vector<block_t>	blocks;
+	size_t open = 0;  // the offset of '{'
+	size_t close = 0; // the offset of '}'
+	std::vector<line_t> lines;
+	std::vector<block_t> blocks;
 };
 
 struct decl_t {
-	std::string				type;				// "" when the text names none: a material
-	std::string				name;
-	block_t					body;
+	std::string type; // "" when the text names none: a material
+	std::string name;
+	block_t body;
 };
 
 namespace detail {
@@ -73,7 +73,7 @@ namespace detail {
 inline void ReadLine( std::string_view text, size_t & pos, line_t & line ) {
 	line.begin = pos;
 	size_t keyEnd = std::string_view::npos;
-	size_t last = pos;		// after the last character that is no space
+	size_t last = pos; // after the last character that is no space
 	while ( pos < text.size() ) {
 		const char c = text[pos];
 		if ( c == '\n' || c == '{' || c == '}' || SkipComment( text, pos ) != pos ) {
@@ -134,7 +134,7 @@ inline void ReadLine( std::string_view text, size_t & pos, line_t & line ) {
 	return false;
 }
 
-}	// namespace detail
+} // namespace detail
 
 // false: the braces do not match, or there is no body; error says which
 [[nodiscard]] inline bool ParseDecl( std::string_view text, decl_t & decl, std::string & error ) {
@@ -224,4 +224,4 @@ inline void ReadLine( std::string_view text, size_t & pos, line_t & line ) {
 	return nullptr;
 }
 
-}	// namespace mtr
+} // namespace mtr

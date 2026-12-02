@@ -55,7 +55,7 @@ static bool R_GpuSceneSurface( const modelSurface_t & surf, const idMaterial * s
 		return false;
 	}
 	if ( tri->ambientCache == 0 || tri->indexCache == 0 || !idVertexCache::CacheIsStatic( tri->ambientCache )
-			|| !idVertexCache::CacheIsStatic( tri->indexCache ) ) {
+		|| !idVertexCache::CacheIsStatic( tri->indexCache ) ) {
 		return false;
 	}
 	if ( hull ) {
@@ -113,13 +113,18 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 		gpuSceneTexture_t texture = gpuSceneTexture_t::COUNT;
 		idVec4 * color = nullptr;
 		switch ( stage.lighting ) {
-			case SL_BUMP:		texture = gpuSceneTexture_t::BUMP; break;
-			case SL_DIFFUSE:	texture = gpuSceneTexture_t::DIFFUSE; color = &record.colors[0]; break;
-			case SL_SPECULAR:	texture = gpuSceneTexture_t::SPECULAR; color = &record.colors[1]; break;
+			case SL_BUMP: texture = gpuSceneTexture_t::BUMP; break;
+			case SL_DIFFUSE:
+				texture = gpuSceneTexture_t::DIFFUSE;
+				color = &record.colors[0];
+				break;
+			case SL_SPECULAR:
+				texture = gpuSceneTexture_t::SPECULAR;
+				color = &record.colors[1];
+				break;
 			case SL_AMBIENT: {
 				const uint64 blend = stage.drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
-				if ( R_GpuScenePlainStage( stage, regs ) && ( blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO )
-						|| blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) ) {
+				if ( R_GpuScenePlainStage( stage, regs ) && ( blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) || blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) ) {
 					texture = gpuSceneTexture_t::EMISSIVE;
 					color = &record.colors[2];
 				}
@@ -149,7 +154,7 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 				record.matrices[alpha][1] = matrix[1];
 				record.alphaTest.Set( reference, scale, 0.0f, 0.0f );
 			} else if ( write.images[alpha] == stage.texture.image && matrix[0] == record.matrices[alpha][0]
-					&& matrix[1] == record.matrices[alpha][1] && scale == record.alphaTest.y ) {
+				&& matrix[1] == record.matrices[alpha][1] && scale == record.alphaTest.y ) {
 				record.alphaTest.x = Min( record.alphaTest.x, reference );
 			}
 		}
@@ -242,7 +247,7 @@ void idGpuScene::Emit( const gpuSceneWrite_t & write ) {
 	}
 	sent_t & held = sent[write.index];
 	if ( held.valid && held.material == write.material && memcmp( held.images, write.images, sizeof( held.images ) ) == 0
-			&& memcmp( &held.record, &write.record, sizeof( held.record ) ) == 0 ) {
+		&& memcmp( &held.record, &write.record, sizeof( held.record ) ) == 0 ) {
 		return;
 	}
 	held.valid = true;
@@ -279,8 +284,7 @@ void idGpuScene::GatherLights( idRenderWorldLocal & world, const viewDef_t & vie
 			if ( shader == nullptr || shader->IsFogLight() || shader->IsBlendLight() || light.falloffImage == nullptr ) {
 				continue;
 			}
-			if ( !r_skipSuppress.GetBool() && ( ( parms.suppressLightInViewID != 0 && parms.suppressLightInViewID == view.renderView.viewID )
-					|| ( parms.allowLightInViewID != 0 && parms.allowLightInViewID != view.renderView.viewID ) ) ) {
+			if ( !r_skipSuppress.GetBool() && ( ( parms.suppressLightInViewID != 0 && parms.suppressLightInViewID == view.renderView.viewID ) || ( parms.allowLightInViewID != 0 && parms.allowLightInViewID != view.renderView.viewID ) ) ) {
 				continue;
 			}
 			const float * regs = shader->ConstantRegisters();
@@ -353,7 +357,7 @@ static bool R_GpuSceneSameView( const viewDef_t & a, const viewDef_t & b, int nu
 	const renderView_t & viewA = a.renderView;
 	const renderView_t & viewB = b.renderView;
 	if ( viewA.viewID != viewB.viewID || memcmp( viewA.time, viewB.time, sizeof( viewA.time ) ) != 0
-			|| memcmp( viewA.shaderParms, viewB.shaderParms, sizeof( viewA.shaderParms ) ) != 0 ) {
+		|| memcmp( viewA.shaderParms, viewB.shaderParms, sizeof( viewA.shaderParms ) ) != 0 ) {
 		return false;
 	}
 	if ( a.connectedAreas == nullptr || b.connectedAreas == nullptr ) {
@@ -418,7 +422,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			const renderEntity_t & parms = def.parms;
 			const int viewID = view.renderView.viewID;
 			if ( parms.hModel == nullptr || parms.weaponDepthHack || parms.xrayIndex == 2
-					|| ( parms.allowSurfaceInViewID != 0 && parms.allowSurfaceInViewID != viewID ) ) {
+				|| ( parms.allowSurfaceInViewID != 0 && parms.allowSurfaceInViewID != viewID ) ) {
 				continue;
 			}
 			// the view's suppressions as the stencil shadows take them: what it does not draw of itself (the player's
@@ -571,7 +575,8 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
 		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
-			"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame\n", frame.sceneId, frame.sequence,
+						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame\n",
+			frame.sceneId, frame.sequence,
 			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
 			stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ) );

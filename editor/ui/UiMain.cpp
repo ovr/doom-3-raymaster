@@ -67,7 +67,7 @@ void ApplyDarkTheme( QApplication & app ) {
 	app.setPalette( palette );
 }
 
-}	// namespace
+} // namespace
 
 extern "C" __declspec( dllexport ) int EditorUiMain( idEditorEngine * engine, int argc, char ** argv ) {
 	if ( engine == nullptr || engine->ApiVersion() != EDITOR_API_VERSION ) {

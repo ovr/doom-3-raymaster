@@ -72,7 +72,7 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 			view.Texture3D.MipLevels = all ? desc.mips : 1;
 			break;
 		case d3d12PoolDesc_t::kind_t::BUFFER:
-		case d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE:	// its view is made by CreateViews
+		case d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE: // its view is made by CreateViews
 			view.Format = DXGI_FORMAT_R32_TYPELESS;
 			view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
 			view.Buffer.NumElements = desc.width / 4;
@@ -93,10 +93,10 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 		case d3d12PoolDesc_t::kind_t::TEXTURE_3D:
 			view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
 			view.Texture3D.MipSlice = mip;
-			view.Texture3D.WSize = UINT_MAX;	// every slice of the mip
+			view.Texture3D.WSize = UINT_MAX; // every slice of the mip
 			break;
 		case d3d12PoolDesc_t::kind_t::BUFFER:
-		case d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE:	// never made
+		case d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE: // never made
 			view.Format = DXGI_FORMAT_R32_TYPELESS;
 			view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
 			view.Buffer.NumElements = desc.width / 4;
@@ -108,13 +108,13 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 
 [[nodiscard]] constexpr D3D12_RESOURCE_STATES StateFor( d3d12GraphAccess_t access ) {
 	switch ( access ) {
-		case d3d12GraphAccess_t::SRV:			return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		case d3d12GraphAccess_t::UAV:			return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-		case d3d12GraphAccess_t::RTV:			return D3D12_RESOURCE_STATE_RENDER_TARGET;
-		case d3d12GraphAccess_t::COPY_SOURCE:	return D3D12_RESOURCE_STATE_COPY_SOURCE;
-		case d3d12GraphAccess_t::COPY_DEST:		return D3D12_RESOURCE_STATE_COPY_DEST;
-		case d3d12GraphAccess_t::DEPTH_READ:	return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		default:								return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+		case d3d12GraphAccess_t::SRV:		  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::UAV:		  return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		case d3d12GraphAccess_t::RTV:		  return D3D12_RESOURCE_STATE_RENDER_TARGET;
+		case d3d12GraphAccess_t::COPY_SOURCE: return D3D12_RESOURCE_STATE_COPY_SOURCE;
+		case d3d12GraphAccess_t::COPY_DEST:	  return D3D12_RESOURCE_STATE_COPY_DEST;
+		case d3d12GraphAccess_t::DEPTH_READ:  return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		default:							  return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 	}
 }
 
@@ -136,16 +136,15 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	return ( groupSize == 0 ) ? 0 : ( threads + groupSize - 1 ) / groupSize;
 }
 
-}	// namespace
+} // namespace
 
 // ---- the pool ----------------------------------------------------------------------------------------------
 
 idD3D12ResourcePool::idD3D12ResourcePool( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12DescriptorPool & rtvs ) :
-	device( owner ),
-	graveyard( graves ),
-	srvPool( srvs ),
-	rtvPool( rtvs ) {
+	idD3D12DescriptorPool & rtvs ) : device( owner ),
+									 graveyard( graves ),
+									 srvPool( srvs ),
+									 rtvPool( rtvs ) {
 }
 
 // The first free match in creation order, so two runs hand out the same resources.
@@ -185,7 +184,8 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	const D3D12_RESOURCE_STATES initial = structure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial, nullptr,
-			IID_PPV_ARGS( &pooled->resource ) ), "CreateCommittedResource (render graph)" ) ) {
+							IID_PPV_ARGS( &pooled->resource ) ),
+			 "CreateCommittedResource (render graph)" ) ) {
 		return nullptr;
 	}
 	pooled->bytes = device.Get().GetResourceAllocationInfo( 0, 1, &resourceDesc ).SizeInBytes;
@@ -407,16 +407,15 @@ void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 // ---- the graph ---------------------------------------------------------------------------------------------
 
 idD3D12RenderGraph::idD3D12RenderGraph( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12ResourcePool & resourcePool,
-	idD3D12DescriptorPool & srvs, idD3D12DescriptorPool & rtvs, idD3D12UploadRing & constantRing, const idD3D12ComputeRootSignature & root ) :
-	device( owner ),
-	submitter( submit ),
-	barriers( batch ),
-	pool( resourcePool ),
-	srvPool( srvs ),
-	rtvPool( rtvs ),
-	constants( constantRing ),
-	computeRoot( root ),
-	context( *this ) {
+	idD3D12DescriptorPool & srvs, idD3D12DescriptorPool & rtvs, idD3D12UploadRing & constantRing, const idD3D12ComputeRootSignature & root ) : device( owner ),
+																																			   submitter( submit ),
+																																			   barriers( batch ),
+																																			   pool( resourcePool ),
+																																			   srvPool( srvs ),
+																																			   rtvPool( rtvs ),
+																																			   constants( constantRing ),
+																																			   computeRoot( root ),
+																																			   context( *this ) {
 }
 
 d3d12GraphResource_t idD3D12RenderGraph::Create( const char * name, const d3d12PoolDesc_t & desc ) {
@@ -481,7 +480,7 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	resource_t & made = resources[use.resource.index];
 	if ( IsStructureAccess( use.access ) ) {
 		assert( made.imported ? made.import.state->current == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
-			: made.desc.kind == d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE );
+							  : made.desc.kind == d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE );
 		const bool hazard = ( made.lastStructureAccess == d3d12GraphAccess_t::AS_WRITE )
 			|| ( use.access == d3d12GraphAccess_t::AS_WRITE && made.lastStructureAccess.has_value() );
 		if ( hazard ) {
@@ -561,8 +560,8 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 		}
 		for ( resource_t & made : resources ) {
 			if ( made.first == static_cast<int>( p ) && !made.imported && made.pooled == nullptr
-					&& ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
-				Clear();		// a lost device: nothing more is recorded
+				&& ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+				Clear(); // a lost device: nothing more is recorded
 				return;
 			}
 		}

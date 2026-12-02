@@ -9,13 +9,12 @@
 #include "d3d12_Copies.h"
 
 idD3D12ScreenCopies::idD3D12ScreenCopies( idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12SceneTarget & target,
-	idD3D12TextureStore & store, idD3D12InternalPasses & internalPasses, idD3D12DescriptorPool & rtvs ) :
-	submitter( submit ),
-	barriers( batch ),
-	scene( target ),
-	textures( store ),
-	passes( internalPasses ),
-	rtvPool( rtvs ) {
+	idD3D12TextureStore & store, idD3D12InternalPasses & internalPasses, idD3D12DescriptorPool & rtvs ) : submitter( submit ),
+																										  barriers( batch ),
+																										  scene( target ),
+																										  textures( store ),
+																										  passes( internalPasses ),
+																										  rtvPool( rtvs ) {
 }
 
 // Only the part of the box inside the scene is copied; it lands at its offset in the texture.
