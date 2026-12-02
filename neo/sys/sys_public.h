@@ -403,6 +403,10 @@ struct sysMonoFont_t {
 // false when the system gave no font.
 bool			Sys_RasterizeMonoFont( const char *face, int pixelHeight, const unsigned short *chars, int numChars, sysMonoFont_t &font );
 
+// The window's thread only. true switches to an installed English keyboard layout, false gives
+// back the one that was active before.
+void			Sys_ForceEnglishKeyboard( bool force );
+
 // a byte of the system's ANSI code page as Unicode, for text that is not UTF-8
 int				Sys_AnsiToUnicode( int c );
 

@@ -392,6 +392,7 @@ private:
 	idEditField			consoleField;
 	int					inputScroll;	// first character of the input line that is drawn
 	int					lastInputTime;	// the cursor stays lit right after a key
+	bool				englishLayout;	// the keyboard layout was switched for the open console
 
 	// Completion. Built on the main thread between two frames, read by the draw.
 	idList< conSuggestion_t >	suggestions;
@@ -410,6 +411,7 @@ private:
 	static idCVar		con_noPrint;
 	static idCVar		con_font;
 	static idCVar		con_fontSize;
+	static idCVar		con_englishLayout;
 };
 
 static idConsoleLocal localConsole;
@@ -423,6 +425,7 @@ idCVar idConsoleLocal::con_noPrint( "con_noPrint", "0", CVAR_BOOL|CVAR_SYSTEM|CV
 idCVar idConsoleLocal::con_noPrint( "con_noPrint", "1", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "print on the console but not onscreen when console is pulled up" );
 #endif
 idCVar idConsoleLocal::con_font( "con_font", "Consolas", CVAR_SYSTEM | CVAR_ARCHIVE, "fixed-pitch system font of the console" );
+idCVar idConsoleLocal::con_englishLayout( "con_englishLayout", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "switch the keyboard to an English layout while the console is open" );
 idCVar idConsoleLocal::con_fontSize( "con_fontSize", "18", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT, "height of a console line in pixels of a 1080 lines high screen", 10.0f, 48.0f );
 
 
@@ -980,6 +983,7 @@ void idConsoleLocal::Init() {
 	consoleField.SetWidthInChars( MAX_EDIT_LINE - 1 );
 	inputScroll = 0;
 	lastInputTime = 0;
+	englishLayout = false;
 
 	suggestions.Clear();
 	suggestTyped.Clear();
@@ -1159,6 +1163,13 @@ idConsoleLocal::BeginFrame
 ================
 */
 void idConsoleLocal::BeginFrame() {
+	// Once per opening: commands are Latin, and the user may still switch back to type other text.
+	const bool wantEnglish = keyCatching && con_englishLayout.GetBool();
+	if ( wantEnglish != englishLayout ) {
+		englishLayout = wantEnglish;
+		Sys_ForceEnglishKeyboard( wantEnglish );
+	}
+
 	const int screenHeight = renderSystem->GetHeight();
 	if ( screenHeight <= 0 ) {
 		return;

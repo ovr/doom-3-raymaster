@@ -647,6 +647,37 @@ char *Sys_GetClipboardData() {
 
 /*
 ================
+Sys_ForceEnglishKeyboard
+================
+*/
+void Sys_ForceEnglishKeyboard( bool force ) {
+	static HKL previous = NULL;
+	if ( !force ) {
+		if ( previous != NULL ) {
+			ActivateKeyboardLayout( previous, 0 );
+			previous = NULL;
+		}
+		return;
+	}
+	const HKL current = GetKeyboardLayout( 0 );
+	if ( previous != NULL || PRIMARYLANGID( LOWORD( (UINT_PTR)current ) ) == LANG_ENGLISH ) {
+		return;
+	}
+	// only a layout the user has: loading one would add it to their list
+	HKL layouts[64];
+	const int num = GetKeyboardLayoutList( 64, layouts );
+	for ( int i = 0; i < num; i++ ) {
+		if ( PRIMARYLANGID( LOWORD( (UINT_PTR)layouts[i] ) ) == LANG_ENGLISH ) {
+			if ( ActivateKeyboardLayout( layouts[i], 0 ) != NULL ) {
+				previous = current;
+			}
+			break;
+		}
+	}
+}
+
+/*
+================
 Sys_SetClipboardData
 ================
 */
