@@ -55,4 +55,5 @@ runs:
       shell: powershell
       env:
         PRESET: ${{ inputs.preset }}
-      run: cmake --build --preset $env:PRESET --parallel -- -nologo -verbosity:minimal
+      # slashes: PowerShell splits -verbosity:minimal at the colon
+      run: cmake --build --preset $env:PRESET --parallel -- /nologo /verbosity:minimal
