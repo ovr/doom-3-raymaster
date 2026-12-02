@@ -137,6 +137,9 @@ enum renderParm_t {
 	RENDERPARM_RT_LIGHT,
 	RENDERPARM_RT_SHADOW,
 
+	// a material's own maps (include/pbr.hlsli): x which it has, y the depth of the parallax
+	RENDERPARM_PBR,
+
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,
 };

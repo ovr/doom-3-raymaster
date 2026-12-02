@@ -501,6 +501,8 @@ public:
 
 						// the image program of a map the material names, "" when it names none
 	const char *		GetExtraMap( materialExtraMap_t map ) const { return extraMaps[map]; }
+						// its image, a mask read from the green channel; NULL when the material names none
+	idImage *			GetExtraImage( materialExtraMap_t map ) const { return extraImages[map]; }
 						// how deep the height map goes, in repeats of the texture
 	float				GetParallaxScale() const { return parallaxScale; }
 
@@ -652,6 +654,7 @@ private:
 	idStr				desc;				// description
 	idStr				renderBump;			// renderbump command options, without the "renderbump" at the start
 	idStr				extraMaps[MXM_COUNT];
+	idImage *			extraImages[MXM_COUNT];
 	float				parallaxScale;
 
 	idImage	*			lightFalloffImage;	// only for light shaders

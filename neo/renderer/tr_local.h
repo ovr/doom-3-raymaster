@@ -1069,6 +1069,8 @@ extern idCVar stereoRender_deGhost;			// subtract from opposite eye to reduce gh
 extern idCVar r_useGPUSkinning;
 extern idCVar r_rtStats;					// GpuScene.cpp
 extern idCVar r_skipInteractionFastPath;	// tr_backend_draw.cpp
+extern idCVar r_pbrMaps;					// tr_backend_draw.cpp
+extern idCVar r_parallax;					// tr_backend_draw.cpp
 
 /*
 ====================================================================

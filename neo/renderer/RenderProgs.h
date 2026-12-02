@@ -93,6 +93,12 @@ public:
 	void	BindShader_MotionBlur() { BindShader_Builtin( renderProgBuiltin_t::MOTION_BLUR ); }
 	void	BindShader_GBuffer() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER ); }
 	void	BindShader_GBufferSkinned() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_SKINNED ); }
+	void	BindShader_GBufferPbr() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_PBR ); }
+	void	BindShader_GBufferPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_PBR_SKINNED ); }
+	void	BindShader_InteractionPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR ); }
+	void	BindShader_InteractionPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR_SKINNED ); }
+	void	BindShader_InteractionRtPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR ); }
+	void	BindShader_InteractionRtPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR_SKINNED ); }
 	void	BindShader_InteractionRt() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT ); }
 	void	BindShader_InteractionRtSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_SKINNED ); }
 

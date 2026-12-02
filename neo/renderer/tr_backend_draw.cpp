@@ -37,6 +37,8 @@ idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDE
 idCVar r_useStencilShadowPreload( "r_useStencilShadowPreload", "1", CVAR_RENDERER | CVAR_BOOL, "use stencil shadow preload algorithm instead of Z-fail" );
 idCVar r_skipShaderPasses( "r_skipShaderPasses", "0", CVAR_RENDERER | CVAR_BOOL, "" );
 idCVar r_skipInteractionFastPath( "r_skipInteractionFastPath", "1", CVAR_RENDERER | CVAR_BOOL, "" );
+idCVar r_pbrMaps( "r_pbrMaps", "1", CVAR_RENDERER | CVAR_BOOL, "a material's roughnessmap, metalnessmap, aomap and parallaxmap are drawn; 0: the material as without them" );
+idCVar r_parallax( "r_parallax", "1", CVAR_RENDERER | CVAR_BOOL, "a material's parallaxmap shifts its textures by the height under the pixel" );
 idCVar r_useLightStencilSelect( "r_useLightStencilSelect", "0", CVAR_RENDERER | CVAR_BOOL, "use stencil select pass" );
 
 extern idCVar stereoRender_swapEyes;
@@ -831,6 +833,36 @@ const int INTERACTION_TEXUNIT_FALLOFF		= 1;
 const int INTERACTION_TEXUNIT_PROJECTION	= 2;
 const int INTERACTION_TEXUNIT_DIFFUSE		= 3;
 const int INTERACTION_TEXUNIT_SPECULAR		= 4;
+const int INTERACTION_TEXUNIT_ROUGHNESS		= 5;
+
+// include/pbr.hlsli's PBR_*
+const int PBR_FLAG_ROUGHNESS	= 8;
+const int PBR_FLAG_METALNESS	= 16;
+const int PBR_FLAG_OCCLUSION	= 32;
+const int PBR_FLAG_HEIGHT		= 64;
+
+// rpPbrParms.x for the maps a material has of its own; 0 takes the programs of any other material.
+static int RB_PbrFlags( const idMaterial * material ) {
+	if ( !r_pbrMaps.GetBool() ) {
+		return 0;
+	}
+	return ( material->GetExtraImage( MXM_ROUGHNESS ) != nullptr ? PBR_FLAG_ROUGHNESS : 0 )
+		| ( material->GetExtraImage( MXM_METALNESS ) != nullptr ? PBR_FLAG_METALNESS : 0 )
+		| ( material->GetExtraImage( MXM_OCCLUSION ) != nullptr ? PBR_FLAG_OCCLUSION : 0 )
+		| ( ( material->GetExtraImage( MXM_HEIGHT ) != nullptr && r_parallax.GetBool() ) ? PBR_FLAG_HEIGHT : 0 );
+}
+
+// rpPbrParms, and from this unit on the roughness, the metalness, with occlusion the occlusion, and the height.
+static void RB_BindPbrMaps( const idMaterial * material, int flags, int unit, bool occlusion ) {
+	const float parms[4] = { static_cast<float>( flags ), material->GetParallaxScale(), 0.0f, 0.0f };
+	SetFragmentParm( RENDERPARM_PBR, parms );
+	( ( flags & PBR_FLAG_ROUGHNESS ) != 0 ? material->GetExtraImage( MXM_ROUGHNESS ) : globalImages->whiteImage )->Bind( unit++ );
+	( ( flags & PBR_FLAG_METALNESS ) != 0 ? material->GetExtraImage( MXM_METALNESS ) : globalImages->blackImage )->Bind( unit++ );
+	if ( occlusion ) {
+		( ( flags & PBR_FLAG_OCCLUSION ) != 0 ? material->GetExtraImage( MXM_OCCLUSION ) : globalImages->whiteImage )->Bind( unit++ );
+	}
+	( ( flags & PBR_FLAG_HEIGHT ) != 0 ? material->GetExtraImage( MXM_HEIGHT ) : globalImages->whiteImage )->Bind( unit );
+}
 
 /*
 ==================
@@ -1072,19 +1104,30 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		const bool weapon = surf->space->weaponDepthHack;
 		const bool reflects = !subview && !weapon && !surf->space->isGuiSurface;
 		const bool twoSided = ( shader.GetCullType() == CT_TWO_SIDED ) || surf->space->isGuiSurface;
-		const float gbufferParms[4] = { viewDef->rayTracing.gloss, static_cast<float>( ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 ) ),
-			v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
+		// a material with maps of its own takes the programs that read them; any other the same ones as ever
+		const int pbr = RB_PbrFlags( &shader );
+		const int flags = ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 );
+		const float gbufferParms[4] = { viewDef->rayTracing.gloss, static_cast<float>( flags ), v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
 		SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
 		if ( surf->jointCache ) {
 			const float jointMotion[4] = { static_cast<float>( surf->prevJointRow ), 0.0f, 0.0f, 0.0f };
 			SetVertexParm( RENDERPARM_JOINTMOTION, jointMotion );
-			renderProgManager.BindShader_GBufferSkinned();
+			if ( pbr ) {
+				renderProgManager.BindShader_GBufferPbrSkinned();
+			} else {
+				renderProgManager.BindShader_GBufferSkinned();
+			}
+		} else if ( pbr ) {
+			renderProgManager.BindShader_GBufferPbr();
 		} else {
 			renderProgManager.BindShader_GBuffer();
 		}
 		material.bump->Bind( 0 );
 		material.specular->Bind( 1 );
 		material.diffuse->Bind( 2 );
+		if ( pbr ) {
+			RB_BindPbrMaps( &shader, pbr, 3, true );
+		}
 
 		renderLog.OpenBlock( shader.GetName() );
 		for ( int o = 0; o < offsets.Num(); o++ ) {
@@ -1337,12 +1380,28 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 			const drawSurf_t * const surf = allSurfaces[ sortedSurfNum ];
 
 			// select the render prog
+			// the occlusion is the G-buffer's alone: it dims the traced indirect light
+			const int pbr = lightShader->IsAmbientLight() ? 0 : ( RB_PbrFlags( surf->material ) & ~PBR_FLAG_OCCLUSION );
 			if ( lightShader->IsAmbientLight() ) {
 				if ( surf->jointCache ) {
 					renderProgManager.BindShader_InteractionAmbientSkinned();
 				} else {
 					renderProgManager.BindShader_InteractionAmbient();
 				}
+			} else if ( pbr ) {
+				// the same light through the material's own roughness and metalness
+				if ( traced != nullptr ) {
+					if ( surf->jointCache ) {
+						renderProgManager.BindShader_InteractionRtPbrSkinned();
+					} else {
+						renderProgManager.BindShader_InteractionRtPbr();
+					}
+				} else if ( surf->jointCache ) {
+					renderProgManager.BindShader_InteractionPbrSkinned();
+				} else {
+					renderProgManager.BindShader_InteractionPbr();
+				}
+				RB_BindPbrMaps( surf->material, pbr, INTERACTION_TEXUNIT_ROUGHNESS, false );
 			} else if ( traced != nullptr ) {
 				if ( surf->jointCache ) {
 					renderProgManager.BindShader_InteractionRtSkinned();

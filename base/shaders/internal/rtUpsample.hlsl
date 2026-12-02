@@ -138,6 +138,11 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	} else if ( nearWeight > 0.0 ) {
 		light = near / nearWeight;
 	}
+	// an aomap closes the surface to the light around it
+	const float occlusion = GBufferOcclusion( albedo.a );
+	if ( occlusion < 1.0 ) {
+		light *= occlusion;
+	}
 	const float3 c = light * ( ( ( flags & 1u ) != 0 ) ? float3( 1.0, 1.0, 1.0 ) : albedo.rgb ) * scale;
 	return float4( min( max( c, 0.0 ), HALF_MAX ), 0.0 );
 }

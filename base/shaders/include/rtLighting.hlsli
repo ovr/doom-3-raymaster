@@ -27,6 +27,9 @@
 #define RTLIGHTING_HLSLI
 
 #include "raytracing.hlsli"
+#if RT_PBR
+#include "pbr.hlsli"
+#endif
 #include "srgb.hlsli"
 
 static const uint RT_LIGHT_BYTES = 144;
@@ -91,6 +94,10 @@ struct RtShaded {
 	float3		diffuse;
 	float3		specMap;
 	float3		toView;			// toward the ray's origin, in the hit's object space
+#if RT_PBR
+	float		roughness;		// of its roughness map; below 0 without one
+	float		metal;			// of its metalness map; 0 without one
+#endif
 };
 
 // The pixel's cone of pixelSpread radians has come coneDistance before the ray's origin: its width at the hit is
@@ -108,6 +115,16 @@ RtShaded RtShadedOf( RtHeap heap, RtLighting lighting, RtGeometry g, RtHit hit, 
 	shaded.diffuse = SRGBToLinear( ConvertYCoCgToRGB( RtSample( g, RT_TEXTURE_DIFFUSE, shaded.s, shaded.footprint, lighting.linearSampler ) ) );
 	shaded.specMap = SRGBToLinear( RtSample( g, RT_TEXTURE_SPECULAR, shaded.s, shaded.footprint, lighting.linearSampler ).rgb );
 	shaded.toView = normalize( mul( hit.worldToObject, float4( ray.Origin, 1.0 ) ) - shaded.s.objectPosition );
+#if RT_PBR
+	shaded.roughness = -1.0;
+	shaded.metal = 0.0;
+	if ( ( g.flags & RT_GEO_ROUGHNESS ) != 0 ) {
+		shaded.roughness = RtSampleMask( g, g.roughnessMap, shaded.s, shaded.footprint, lighting.linearSampler );
+	}
+	if ( ( g.flags & RT_GEO_METALNESS ) != 0 ) {
+		shaded.metal = RtSampleMask( g, g.metalnessMap, shaded.s, shaded.footprint, lighting.linearSampler );
+	}
+#endif
 	return shaded;
 }
 
@@ -146,6 +163,20 @@ float3 RtLit( RtLighting lighting, RtHit hit, RtShaded shaded, RtLight light, bo
 	const float3 diffuseModifier = SRGBToLinear( light.color * shaded.g.colors[0].rgb );
 	// an ambient light draws with a black specular map (RB_DrawSingleInteraction)
 	const float3 specularModifier = ( ambient || !highlight ) ? float3( 0.0, 0.0, 0.0 ) : SRGBToLinear( 2.0 * light.color * shaded.g.colors[1].rgb );
+#if RT_PBR
+	if ( ( shaded.g.flags & ( RT_GEO_ROUGHNESS | RT_GEO_METALNESS ) ) != 0 ) {
+		// interaction.hlsli's PBR: GGX for a roughness map, a metal's reflection in its own colour
+		float lobe = specular;
+		if ( shaded.roughness >= 0.0 ) {
+			lobe = PbrLobe( shaded.roughness, saturate( dot( tangentHalfAngle, shaded.localNormal ) ), saturate( dot( tangentHalfAngle, lightVector ) ) );
+		}
+		float3 diffuseColor = shaded.diffuse * diffuseModifier;
+		const float3 metalTint = ( ambient || !highlight ) ? float3( 0.0, 0.0, 0.0 ) : diffuseColor * 2.0;
+		const float3 specularTint = lerp( shaded.specMap * specularModifier, metalTint, shaded.metal );
+		diffuseColor *= 1.0 - shaded.metal;
+		return max( ( diffuseColor + specularTint * lobe ) * dot( lightVector, shaded.localNormal ) * filter, 0.0 );
+	}
+#endif
 	return max( ( shaded.diffuse * diffuseModifier + shaded.specMap * specular * specularModifier ) * dot( lightVector, shaded.localNormal ) * filter, 0.0 );
 }
 

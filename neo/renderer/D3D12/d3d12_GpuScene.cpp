@@ -205,6 +205,7 @@ bool idD3D12GpuScene::Update( const gpuSceneUpdate_t & update ) {
 			held.fill( textureHandle_t::NONE );
 		}
 		textureUses.clear();
+		pbr = false;
 	}
 
 	// one copy per run of consecutive records
@@ -222,7 +223,8 @@ bool idD3D12GpuScene::Update( const gpuSceneUpdate_t & update ) {
 			assert( write.index >= 0 && write.index < capacity );
 			gpuSceneGeometry_t & record = mirror[static_cast<size_t>( write.index )];
 			record = write.record;
-			for ( int t = 0; t < GPU_SCENE_TEXTURES; t++ ) {
+			pbr = pbr || ( record.flags & ( gpuSceneGeometry_t::GEO_ROUGHNESS | gpuSceneGeometry_t::GEO_METALNESS ) ) != 0;
+			for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
 				textureHandle_t sampled;
 				record.textures[t] = View( write.textures[t], sampled );
 				SetRecordTexture( static_cast<size_t>( write.index ), t, sampled );
