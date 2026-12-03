@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "../api/EditorEngineApi.h"
@@ -87,6 +88,18 @@ public:
 	}
 
 	[[nodiscard]] int Kind() const { return kind; }
+	// the row of an asset among the shown ones, -1: none; the engine's names differ in case at times
+	[[nodiscard]] int RowOf( const QString & name ) const {
+		if ( const auto row = rowOf.constFind( name ); row != rowOf.constEnd() ) {
+			return *row;
+		}
+		for ( int row = 0; row < shown.size(); row++ ) {
+			if ( names[shown[row]].compare( name, Qt::CaseInsensitive ) == 0 ) {
+				return row;
+			}
+		}
+		return -1;
+	}
 	[[nodiscard]] int Total() const { return static_cast<int>( names.size() ); }
 
 	int rowCount( const QModelIndex & parent = QModelIndex() ) const override {
@@ -219,6 +232,31 @@ QString ContentBrowser::CurrentMaterial() const {
 	return ( model->Kind() == EDITOR_ASSET_MATERIAL && index.isValid() ) ? index.data( FULL_NAME_ROLE ).toString() : QString();
 }
 
+bool ContentBrowser::ShowAsset( int kind, const QString & name ) {
+	Load();
+	const int kindIndex = kinds->findData( kind );
+	if ( kindIndex == -1 ) {
+		return false;
+	}
+	kinds->setCurrentIndex( kindIndex );
+	filter->clear();
+	const int row = model->RowOf( name );
+	if ( row == -1 ) {
+		return false;
+	}
+	const QPersistentModelIndex index = model->index( row );
+	view->setCurrentIndex( index );
+	// for the UI script
+	view->setProperty( "currentAsset", index.data( FULL_NAME_ROLE ) );
+	// the grid is laid out in batches: the row has its place only after them
+	QTimer::singleShot( 0, view, [this, index] {
+		if ( index.isValid() ) {
+			view->scrollTo( index, QAbstractItemView::PositionAtCenter );
+		}
+	} );
+	return true;
+}
+
 void ContentBrowser::ShowKind( int kind ) {
 	applyButton->setVisible( kind == EDITOR_ASSET_MATERIAL );
 	if ( !loaded ) {
@@ -262,6 +300,9 @@ void ContentBrowser::ShowMenu( const QPoint & position ) {
 		connect( ai->addAction( tr( "Upscale Maps" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, true, false ); } );
 		connect( ai->addAction( tr( "Create Missing PBR Maps" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, false, true ); } );
 		connect( ai->addAction( tr( "Upscale and Create" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, true, true ); } );
+	}
+	if ( model->Kind() == EDITOR_ASSET_MODEL ) {
+		emit modelMenuRequested( &menu, name );
 	}
 	if ( PreviewKind( model->Kind() ) != NO_PREVIEW ) {
 		connect( menu.addAction( tr( "Make the Picture Again" ) ), &QAction::triggered, this, [this, name, index] {

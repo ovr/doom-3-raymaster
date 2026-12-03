@@ -198,6 +198,8 @@ ID_INLINE idImage::idImage( const char * name ) : imgName( name ) {
 byte *	R_ReadImagePixels( const char * imageName, textureUsage_t usage, int & width, int & height, bool & binary );
 // the same as a 32 bit TGA in fs_savepath
 bool	R_ExportImage( const char * imageName, textureUsage_t usage, const char * fileName, int & width, int & height, bool & binary );
+// false: the image has neither a source nor a .bimage of the usage, R_ReadImagePixels would find nothing
+bool	R_ImageHasPixels( const char * imageName, textureUsage_t usage );
 // "diffuse", "bump", "specular", "default", "coverage"
 bool	R_ImageUsageFromName( const char * name, textureUsage_t & usage );
 // reads again the loaded images whose name holds the text and whose source file is newer; how many

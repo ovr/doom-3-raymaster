@@ -27,6 +27,9 @@ public:
 	[[nodiscard]] ThumbnailCache * Thumbnails() const { return thumbnails; }
 	// the material that is selected in the grid; "" when the grid shows another kind or nothing is
 	[[nodiscard]] QString CurrentMaterial() const;
+	// Shows the kind without a filter, with the asset selected and in sight. kind is an
+	// editorAssetKind_t; false when the game data has no asset of the name.
+	[[nodiscard]] bool ShowAsset( int kind, const QString & name );
 
 signals:
 	// a double click; kind is an editorAssetKind_t
@@ -35,6 +38,8 @@ signals:
 	void applyMaterialRequested( const QString & name );
 	// the texture generator for the selected materials: upscale the maps they have, create the ones they lack
 	void texGenRequested( const QStringList & names, bool upscale, bool create );
+	// the menu of a model is about to open: rows for its materials may be added
+	void modelMenuRequested( QMenu * menu, const QString & model );
 
 private:
 	void ShowKind( int kind );

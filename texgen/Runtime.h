@@ -55,6 +55,35 @@ struct AdapterInfo {
 [[nodiscard]] std::vector<AdapterInfo> ListAdapters();
 // what DeviceKind::AUTO runs on: the hardware adapter with the most dedicated memory, not the first one
 [[nodiscard]] int BestAdapter();
+// This process's video memory on the adapter: what Windows lets it take now, and what it holds.
+[[nodiscard]] bool VideoMemory( int adapter, uint64_t & budget, uint64_t & usage );
+// physical memory nothing uses, bytes
+[[nodiscard]] uint64_t FreeSystemMemory();
+
+struct GpuStatus {
+	std::string name;		   // UTF-8
+	uint64_t dedicated = 0;	   // the adapter's video memory
+	uint64_t used = 0;		   // of it, by every process; 0: not known
+	uint64_t processUsage = 0; // by this process
+	uint64_t budget = 0;	   // what this process may take
+	float load = -1.0f;		   // 0 .. 100, the busiest of the adapter's engines; -1: not known yet
+};
+
+// The adapter's load and memory, as the Task Manager counts them (Windows' GPU performance counters).
+// The load is a rate: it is known from the second Sample on, a second or so after the first.
+class GpuMonitor {
+public:
+	GpuMonitor();
+	~GpuMonitor();
+	GpuMonitor( const GpuMonitor & ) = delete;
+	GpuMonitor & operator=( const GpuMonitor & ) = delete;
+
+	[[nodiscard]] bool Sample( int adapter, GpuStatus & status );
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> impl;
+};
 
 // folder: where onnxruntime.dll and DirectML.dll lie. False with the reason; again after a failure tries again.
 [[nodiscard]] bool LoadRuntime( const std::string & folder, std::string & error );

@@ -22,7 +22,7 @@
 	  jobStarted / jobProgress / jobFinished ◄── signals, queued into the UI thread
 
 	A job touches files only, never the engine: whoever adds it exports the input before and
-	makes the engine read the output after. The model stays loaded while jobs wait and for a
+	makes the engine read the output after. The models stay loaded while jobs wait and for a
 	minute after the last one. A crash of a driver inside a model takes the process with it;
 	that is the price of no second process.
 */
@@ -47,6 +47,8 @@ public:
 	void Stop();
 	// waiting and running
 	[[nodiscard]] int Pending() const;
+	// the ids of the models that are in memory now
+	[[nodiscard]] QStringList LoadedModels();
 
 signals:
 	void jobStarted( int id );

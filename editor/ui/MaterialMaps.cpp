@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QTimer>
@@ -85,6 +86,24 @@ const SlotTitle SLOT_TITLES[mtr::SLOT_COUNT] = {
 // an image that is one file, not a program of several
 [[nodiscard]] bool IsPlainImage( const QString & image ) {
 	return !image.isEmpty() && !image.contains( QLatin1Char( '(' ) ) && !image.contains( QLatin1Char( ' ' ) ) && !image.startsWith( QLatin1Char( '_' ) );
+}
+
+// The files of an image program, "heightmap (textures/a_bmp.tga, 4)": what is neither a function,
+// a number nor a bracket.
+[[nodiscard]] QStringList ProgramFiles( const QString & program ) {
+	QStringList files;
+	QRegularExpressionMatchIterator words = QRegularExpression( QStringLiteral( "[^\\s(),]+" ) ).globalMatch( program );
+	while ( words.hasNext() ) {
+		const QRegularExpressionMatch word = words.next();
+		bool number = false;
+		static_cast<void>( word.captured().toDouble( &number ) );
+		// a function stands before a bracket; a file may have no folder
+		const bool function = QStringView( program ).mid( word.capturedEnd() ).trimmed().startsWith( QLatin1Char( '(' ) );
+		if ( !number && !function && !files.contains( word.captured() ) ) {
+			files.append( word.captured() );
+		}
+	}
+	return files;
 }
 
 [[nodiscard]] QString WithoutExtension( QString image ) {
@@ -317,6 +336,7 @@ void MaterialMaps::ShowSettings() {
 		settings = dialog.Result();
 		Configure();
 		UpdateButtons();
+		emit settingsChanged();
 	}
 }
 
@@ -374,15 +394,15 @@ bool MaterialMaps::WriteDocument( const QString & name, const std::string & text
 	return saved;
 }
 
-bool MaterialMaps::Export( const QString & image, int slot, const QString & relativeFile, QString & error, int * width ) const {
+bool MaterialMaps::Export( const QString & image, int slot, const QString & relativeFile, QString & error, editorImageInfo_t * exported ) const {
 	editorImageInfo_t info = {};
 	QDir().mkpath( QFileInfo( ProjectFile( relativeFile ) ).absolutePath() );
 	if ( !client->Engine()->ExportImage( image.toLocal8Bit().constData(), SlotUsage( slot ), relativeFile.toLocal8Bit().constData(), info ) ) {
-		error = tr( "The image '%1' has no pixels to read." ).arg( image );
+		error = tr( "The game's data has no picture for '%1': the material names a texture that is not there." ).arg( image );
 		return false;
 	}
-	if ( width != nullptr ) {
-		*width = info.width;
+	if ( exported != nullptr ) {
+		*exported = info;
 	}
 	return true;
 }
@@ -436,8 +456,16 @@ void MaterialMaps::RefreshRow( int slot, const Document & document ) {
 	row.width = 0;
 	row.height = 0;
 	row.picture->clear();
-	row.image->setText( found.found ? image : tr( "none" ) );
-	row.image->setToolTip( found.found ? image : QString() );
+	// a program reads as a broken path: "..._bmp.tga, 4)". Its files are told, the text is the tooltip.
+	const bool program = found.found && image.contains( QLatin1Char( '(' ) );
+	row.image->setText( !found.found ? tr( "none" ) : program ? tr( "computed from %1" ).arg( ProgramFiles( image ).join( QStringLiteral( " + " ) ) )
+															  : image );
+	row.image->setToolTip( program ? tr( "The material computes this map from files, as the game always did:\n%1\n\n"
+										 "heightmap (file, N) makes a normal map of a height map, N is its strength;\n"
+										 "addnormals (a, b) lays one normal map over another.\n"
+										 "An upscale takes the computed picture and puts one file in its place." )
+										 .arg( image )
+								   : image );
 	if ( !found.found ) {
 		row.info->setText( SLOT_TITLES[slot].drawn ? QString() : tr( "not drawn by the game yet" ) );
 		return;
@@ -563,7 +591,43 @@ void MaterialMaps::CancelAll() {
 	UpdateButtons();
 }
 
-bool MaterialMaps::Start( const QString & name, int slot, const QString & action, QString & error ) {
+MaterialMaps::Bulk MaterialMaps::RunBulk( const QString & name, int slot, const QString & action, QString & message ) {
+	Bulk outcome = Bulk::FAILED;
+	if ( slot < 0 || slot >= mtr::SLOT_COUNT ) {
+		message = tr( "There is no such map." );
+	} else if ( action == QLatin1String( "revert" ) ) {
+		if ( Revert( name, slot, message ) ) {
+			outcome = Bulk::DONE;
+			message = tr( "reverted" );
+		}
+	} else if ( Start( name, slot, action, message, &outcome ) && outcome == Bulk::FAILED ) {
+		outcome = Bulk::QUEUED;
+	}
+	UpdateButtons();
+	return outcome;
+}
+
+bool MaterialMaps::IsUpscaled( const QString & image ) const {
+	if ( !IsPlainImage( image ) ) {
+		return false;
+	}
+	const Sidecar sidecar = ReadSidecar( ProjectFile( WithoutExtension( image ) + QStringLiteral( ".texgen.json" ) ) );
+	return sidecar.valid && sidecar.action == QLatin1String( "upscale" );
+}
+
+bool MaterialMaps::ImageExists( const QString & image, int slot ) const {
+	return client->Engine()->ImageExists( image.toLocal8Bit().constData(), SlotUsage( slot ) );
+}
+
+bool MaterialMaps::IsCreated( const QString & image ) const {
+	if ( !IsPlainImage( image ) ) {
+		return false;
+	}
+	const Sidecar sidecar = ReadSidecar( ProjectFile( WithoutExtension( image ) + QStringLiteral( ".texgen.json" ) ) );
+	return sidecar.valid && sidecar.action == QLatin1String( "generate" );
+}
+
+bool MaterialMaps::Start( const QString & name, int slot, const QString & action, QString & error, Bulk * bulk ) {
 	if ( action != QLatin1String( "upscale" ) && action != QLatin1String( "generate" ) ) {
 		error = tr( "'%1' is no action: upscale, generate or revert." ).arg( action );
 		return false;
@@ -609,6 +673,7 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 	pending.material = name;
 	pending.slot = slot;
 	pending.action = action;
+	pending.bulk = bulk != nullptr;
 	// a start that fails leaves no exported input in the cache
 	auto dropInputs = qScopeGuard( [&pending] {
 		for ( const QString & file : std::as_const( pending.tempFiles ) ) {
@@ -654,17 +719,57 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 		if ( !taskModel( slot == mtr::SLOT_NORMAL ? texgenui::Task::UPSCALE_NORMAL : texgenui::Task::UPSCALE_COLOR, job.model, pending.model ) ) {
 			return false;
 		}
-		const QString relative = tempName( "in" );
-		if ( !Export( source, slot, relative, error, &pending.inputWidth ) ) {
-			return false;
-		}
-		pending.tempFiles.append( ProjectFile( relative ) );
-		job.input = QDir::toNativeSeparators( ProjectFile( relative ) ).toStdString();
-		job.scale = settings.scale;
 		pending.sourceImage = source;
 		pending.outputImage = ( IsPlainImage( source ) ? WithoutExtension( source ) : safeMaterial + QLatin1Char( '_' ) + slotId )
 			+ QStringLiteral( "_up%1" ).arg( settings.scale );
+		if ( bulk != nullptr ) {
+			if ( std::ranges::any_of( jobs, [&pending]( const Job & other ) { return other.outputImage == pending.outputImage; } ) ) {
+				*bulk = Bulk::LATER;
+				return false;
+			}
+			// materials share images: the second one names the result the first one made
+			const Sidecar made = ReadSidecar( ProjectFile( pending.outputImage + QStringLiteral( ".texgen.json" ) ) );
+			if ( made.valid && made.action == action && made.model == pending.model && made.madeFrom == source
+				&& QFileInfo::exists( ProjectFile( pending.outputImage + QStringLiteral( ".tga" ) ) ) ) {
+				if ( slotImage( slot ) == pending.outputImage ) {
+					*bulk = Bulk::SKIPPED;
+					error = tr( "upscaled already" );
+					return false;
+				}
+				const std::string text = mtr::WithSlotImage( document.text, document.decl, slot, pending.outputImage.toLatin1().toStdString() );
+				if ( !WriteDocument( name, text, error ) ) {
+					return false;
+				}
+				*bulk = Bulk::DONE;
+				error = tr( "%1, made for another material" ).arg( pending.outputImage );
+				if ( name == material ) {
+					Refresh();
+				}
+				return true;
+			}
+		}
+		const QString relative = tempName( "in" );
+		editorImageInfo_t exported = {};
+		if ( !Export( source, slot, relative, error, &exported ) ) {
+			return false;
+		}
+		pending.tempFiles.append( ProjectFile( relative ) );
+		pending.inputWidth = exported.width;
+		if ( bulk != nullptr && qMax( exported.width, exported.height ) >= settings.maxSize ) {
+			*bulk = Bulk::SKIPPED;
+			error = tr( "%1 x %2 is the largest result already" ).arg( exported.width ).arg( exported.height );
+			return false;
+		}
+		job.input = QDir::toNativeSeparators( ProjectFile( relative ) ).toStdString();
+		job.scale = settings.scale;
 	} else {
+		// an occlusion waits for its material's height: started before the line is there, it makes a height of its own
+		if ( bulk != nullptr && slot == mtr::SLOT_OCCLUSION && std::ranges::any_of( jobs, [&name]( const Job & other ) {
+				 return other.slot == mtr::SLOT_HEIGHT && other.material == name && !other.outputImage.isEmpty();
+			 } ) ) {
+			*bulk = Bulk::LATER;
+			return false;
+		}
 		job.scale = 1;
 		pending.outputImage = safeMaterial + QLatin1String( mtr::SLOT_NAMES[slot].suffix );
 		pending.sourceImage = slotImage( slot );
@@ -818,16 +923,21 @@ void MaterialMaps::Finished( int id, bool ok, const QString & error, const texge
 		QFile::remove( file );
 	}
 	const QString slotId = QString::fromLatin1( mtr::SLOT_NAMES[job.slot].id );
+	bool done = ok;
+	QString message = error;
 	if ( !ok ) {
 		lastResult = QStringLiteral( "failed: " ) + error;
 		SetStatus( tr( "%1: %2 %3 did not finish: %4" ).arg( job.material, job.action, slotId, error ) );
 	} else if ( !job.outputImage.isEmpty() ) {
-		Complete( job, result );
+		done = Complete( job, result, message );
+	}
+	if ( !job.outputImage.isEmpty() ) {
+		emit mapFinished( job.material, job.slot, job.action, done, message, job.bulk );
 	}
 	PumpBatch();
 }
 
-void MaterialMaps::Complete( const Job & job, const texgen::JobResult & result ) {
+bool MaterialMaps::Complete( const Job & job, const texgen::JobResult & result, QString & message ) {
 	const QString slotId = QString::fromLatin1( mtr::SLOT_NAMES[job.slot].id );
 	// what was typed while the job ran would be lost when the editor reads the new text
 	if ( editor->Name() == job.material ) {
@@ -837,7 +947,8 @@ void MaterialMaps::Complete( const Job & job, const texgen::JobResult & result )
 	QString error;
 	if ( !ReadDocument( job.material, document, error ) ) {
 		SetStatus( error );
-		return;
+		message = error;
+		return false;
 	}
 	const mtr::slot_t & slot = document.maps[job.slot];
 	const QString current = slot.found ? QStringFrom( slot.image ) : QString();
@@ -877,10 +988,12 @@ void MaterialMaps::Complete( const Job & job, const texgen::JobResult & result )
 	SetStatus( written
 			? tr( "%1: %2 is %3, %4 x %5, in %6 s%7." ).arg( job.material, slotId, job.outputImage ).arg( result.width ).arg( result.height ).arg( result.seconds, 0, 'f', 1 ).arg( result.device.empty() ? QString() : tr( " on %1" ).arg( QString::fromStdString( result.device ) ) )
 			: error );
+	message = written ? tr( "%1, %2 x %3, %4 s" ).arg( job.outputImage ).arg( result.width ).arg( result.height ).arg( result.seconds, 0, 'f', 1 ) : error;
 	if ( job.material == material ) {
 		rows[job.slot].shownImage = QStringLiteral( "\n" );
 		Refresh();
 	}
+	return written;
 }
 
 void MaterialMaps::ShowMap( int slot ) {

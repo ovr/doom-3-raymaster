@@ -61,6 +61,8 @@ wait 300
 engine editorSelect light_1
 engine editorView -128 0 600 0 90
 wait 300
+# the status bar tells what is selected
+expectcontains selectionInfo text Selected: light_1 (light)
 engine editorDrag 0.5 0.44 0.5 0.3
 waitfor actionUndo text 5000 &Undo Move*
 trigger actionUndo
@@ -93,6 +95,7 @@ expect outlinerTree worldBrushes 6
 # a material and texture values through the Inspector, on one face
 engine editorSelectBrush world 1
 wait 300
+expectcontains selectionInfo text Selected: Brush 1: textures/
 expectitem faceList 2 1 textures/base_wall/lfwall13f3
 select faceList 2
 wait 200
@@ -255,6 +258,16 @@ trigger actionBuild
 waitfor docState text 180000 Compiled
 expectcontains buildResult text Build OK: 2 areas, 1 portals
 expectcontains buildResult text 1 AAS files
+# the model of an entity in the Content Browser: for a modelDef its mesh
+engine editorShowModel monster_zombie_fat_1
+wait 1500
+expect contentView currentAsset models/md5/monsters/zfat/zfat.md5mesh
+expect contentKind currentText Models
+# the materials of a model: of an md5 mesh they are its meshes
+engine editorModelMaterials monster_zombie_fat_1
+wait 300
+expectcontains outputView plainText editorModelMaterials: monster_zombie_fat_1 has 2 materials
+expectcontains outputView plainText models/monsters/zombie/fatty/fatty
 # Play builds nothing now and Stop comes back to the compiled map
 trigger actionPlay
 waitfor docState text 60000 Playing
@@ -349,7 +362,46 @@ engine editorTexGen textures/base_wall/lfwall13f3 metalness revert
 wait 2500
 expect materialMaps lastResult reverted textures/base_wall/lfwall13f3 metalness
 expect texGen_metalness_image text none
+# a map the material computes is told by its files, not as the program's text
+engine editorEditMaterial textures/decals/crack
+wait 1500
+expect texGen_normal_image text computed from textures/decals/crack_bmp
 expect texGen_metalness_revert enabled false
+
+# Upscale All: the scans count the maps of a part of the names and of the open map, without a model;
+# with nothing upscaled a revert has nothing to do
+engine editorUpscaleAll scan all textures/base_wall/lfwall13f
+wait 1500
+expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled
+# the maps the materials lack are counted to be created
+click upscaleAll_metalness_create
+click upscaleAll_ao_create
+engine editorUpscaleAll scan
+wait 1500
+expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled 6 to create
+click upscaleAll_metalness_create
+click upscaleAll_ao_create
+engine editorUpscaleAll scan map
+wait 1500
+expect upscaleAll lastResult scanned 1 materials 3 maps 0 upscaled
+engine editorUpscaleAll revert
+wait 1500
+expect upscaleAll lastResult nothing to do
+# a material whose textures the game's data does not have is left out of the run
+engine editorUpscaleAll scan all textures/base_wall/stewall3bdecwall
+wait 1500
+expect upscaleAll lastResult scanned 0 materials 0 maps 0 upscaled 3 missing
+# the line of the generator's adapter: no job ran, so it holds no model
+expectcontains upscaleAllGpu text no model in memory
+# the maps of one model, and of the materials under models/
+engine editorUpscaleAll scan model models/md5/monsters/zfat/zfat.md5mesh
+wait 1500
+expect upscaleAllScope currentText The chosen model
+expect upscaleAll lastResult scanned 4 materials 11 maps 0 upscaled
+engine editorUpscaleAll scan models monsters/zombie/fatty
+wait 1500
+expect upscaleAll lastResult scanned 3 materials 7 maps 0 upscaled 2 missing
+expect upscaleAll state idle
 
 # Cancel: the compile of a retail map takes a minute, the Build menu stays alive in it
 engine editorOpenMap game/mc_underground

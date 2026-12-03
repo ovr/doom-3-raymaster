@@ -14,6 +14,8 @@ namespace {
 constexpr float FOV_X = 90.0f;
 constexpr float LOOK_DEGREES_PER_PIXEL = 0.15f;
 constexpr float MAX_PITCH = 89.0f;
+// a hand moves the mouse a little in a click: the look starts once the cursor left this far (at 96 DPI)
+constexpr int LOOK_DEAD_ZONE_PIXELS = 6;
 constexpr float WHEEL_STEP = 64.0f; // units per wheel notch
 constexpr float FLY_SPEED_MIN = 25.0f;
 constexpr float FLY_SPEED_MAX = 6400.0f;
@@ -26,6 +28,13 @@ idEditorView * attachedView = nullptr;
 
 [[nodiscard]] bool KeyDown( int virtualKey ) {
 	return ( GetAsyncKeyState( virtualKey ) & 0x8000 ) != 0;
+}
+
+[[nodiscard]] int LookDeadZone( HWND window ) {
+	const HDC dc = GetDC( window );
+	const int dpi = GetDeviceCaps( dc, LOGPIXELSX );
+	ReleaseDC( window, dc );
+	return MulDiv( LOOK_DEAD_ZONE_PIXELS, dpi, USER_DEFAULT_SCREEN_DPI );
 }
 
 } // namespace
@@ -85,6 +94,7 @@ void idEditorView::StartLook() {
 		return;
 	}
 	looking = true;
+	lookMoved = false;
 	GetCursorPos( &lookAnchor );
 	SetCapture( window );
 	// the keys go to this window and are dropped, not typed into a panel
@@ -120,11 +130,14 @@ void idEditorView::Frame() {
 	// the cursor is put back every frame, so its travel is the look delta
 	POINT cursor;
 	GetCursorPos( &cursor );
-	if ( cursor.x != lookAnchor.x || cursor.y != lookAnchor.y ) {
+	const int deadZone = LookDeadZone( window );
+	const bool left = lookMoved || abs( cursor.x - lookAnchor.x ) + abs( cursor.y - lookAnchor.y ) >= deadZone;
+	if ( left && ( cursor.x != lookAnchor.x || cursor.y != lookAnchor.y ) ) {
 		angles.yaw -= static_cast<float>( cursor.x - lookAnchor.x ) * LOOK_DEGREES_PER_PIXEL;
 		angles.pitch = idMath::ClampFloat( -MAX_PITCH, MAX_PITCH, angles.pitch + static_cast<float>( cursor.y - lookAnchor.y ) * LOOK_DEGREES_PER_PIXEL );
 		angles.yaw = idMath::AngleNormalize360( angles.yaw );
 		SetCursorPos( lookAnchor.x, lookAnchor.y );
+		lookMoved = true;
 	}
 
 	const idMat3 axis = angles.ToMat3();
@@ -135,6 +148,7 @@ void idEditorView::Frame() {
 	if ( move.Normalize() > 0.0f ) {
 		const float speed = flySpeed * ( KeyDown( VK_SHIFT ) ? FAST_FACTOR : 1.0f );
 		origin += move * ( speed * seconds );
+		lookMoved = true;
 	}
 }
 
@@ -149,10 +163,20 @@ bool idEditorView::HandleMessage( UINT message, WPARAM wParam, LPARAM lParam, LR
 			return true;
 		case WM_RBUTTONDOWN:
 			StartLook();
+			rightDown = true;
+			rightDownAt = { GET_X_LPARAM( lParam ), GET_Y_LPARAM( lParam ) };
 			return true;
-		case WM_RBUTTONUP:
+		case WM_RBUTTONUP: {
+			// between two frames the cursor may have left the dead zone unseen
+			const int travel = abs( GET_X_LPARAM( lParam ) - rightDownAt.x ) + abs( GET_Y_LPARAM( lParam ) - rightDownAt.y );
+			const bool click = rightDown && !lookMoved && travel < LookDeadZone( window );
+			rightDown = false;
 			StopLook();
+			if ( click && client != nullptr ) {
+				client->ViewContextMenu( rightDownAt.x, rightDownAt.y );
+			}
 			return true;
+		}
 		case WM_CAPTURECHANGED:
 			if ( reinterpret_cast<HWND>( lParam ) != window ) {
 				StopLook();

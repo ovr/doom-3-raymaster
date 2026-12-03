@@ -21,7 +21,7 @@
 	the engine may call the host back from inside Init() and Frame().
 */
 
-constexpr int EDITOR_API_VERSION = 12;
+constexpr int EDITOR_API_VERSION = 17;
 
 // what the content browser lists
 enum editorAssetKind_t : int {
@@ -222,6 +222,7 @@ struct editorMaterialInfo_t {
 	bool valid;	   // the text parsed without an error
 };
 using editorMaterialVisitor_t = void ( * )( void * context, const editorMaterialInfo_t & material );
+using editorMaterialTextVisitor_t = void ( * )( void * context, const char * name, const char * text );
 
 // How a material samples an image, which decides how its compressed file stores the picture.
 enum editorImageUsage_t : int {
@@ -284,6 +285,20 @@ public:
 	// "revert"; "cancel" with both names "" ends the jobs that run.
 	virtual void OnTexGen( const char * material, const char * slot, const char * action ) = 0;
 
+	// The console asked for the maps of many materials at once (editorUpscaleAll). action: "scan",
+	// "start", "pause", "cancel", "revert"; scope: "all", "models", "map", "chosen" or "" for the panel's
+	// own; filter: a part of the materials' names, "" for every one; with "chosen" the materials
+	// themselves, with ';' between them.
+	virtual void OnUpscaleAll( const char * action, const char * scope, const char * filter ) = 0;
+
+	// The console asked for an asset in the Content Browser (editorShowModel): kind is an
+	// editorAssetKind_t, name as EnumAssets() gives it.
+	virtual void OnShowAsset( int kind, const char * name ) = 0;
+
+	// A right click in the viewport that was no look around: the button came up where it went
+	// down. An entity under the cursor is the selection by now; the UI opens its menu.
+	virtual void OnViewportMenu( bool hit ) = 0;
+
 	// A picture asked for with RequestPreview(): RGB8, tightly packed, top row first, valid during
 	// the call. It can be smaller than asked when the viewport is. width 0 and rgb nullptr: the
 	// engine could not draw it (an error in the asset).
@@ -328,6 +343,15 @@ public:
 	virtual void EnumEntities( editorEntityVisitor_t visitor, void * context ) = 0;
 	// puts the camera in front of the entity
 	virtual void LookAtEntity( int index ) = 0;
+
+	// The model file the entity is drawn with, as the Content Browser lists it: "models/.../x.lwo",
+	// for a modelDef its mesh. "" for an entity of brushes or without a model. Valid until the next call.
+	[[nodiscard]] virtual const char * EntityModel( int index ) = 0;
+	// The materials the entity's model is drawn with, through its skin, in the order of its surfaces,
+	// each once. None for an entity of brushes.
+	virtual void EnumEntityMaterials( int index, editorAssetVisitor_t visitor, void * context ) = 0;
+	// The same for a model file as the Content Browser lists it, with no skin. Loads the model.
+	virtual void EnumModelMaterials( const char * model, editorAssetVisitor_t visitor, void * context ) = 0;
 
 	// The selection. In the viewport: a click selects, Ctrl+click adds or removes.
 	// add = false replaces the selection; index 0 or less with add = false clears it.
@@ -426,6 +450,17 @@ public:
 	[[nodiscard]] virtual bool ApplyMaterialText( const char * name, const char * text ) = 0;
 	// Writes the material's text into its .mtr file in the project folder (fs_savepath).
 	[[nodiscard]] virtual bool SaveMaterial( const char * name ) = 0;
+	// Every material a .mtr file declares, with its text. Nothing is parsed, so no image is loaded:
+	// GetMaterial() on every material of the game loads every image of the game.
+	virtual void EnumMaterialTexts( editorMaterialTextVisitor_t visitor, void * context ) = 0;
+	// The materials the open map draws with: of its brushes and patches and of its entities' models,
+	// through their skins. In no order, each once.
+	virtual void EnumMapMaterials( editorAssetVisitor_t visitor, void * context ) = 0;
+	// A run over many materials. While it is on, the images that GetMaterial(), ApplyMaterialText()
+	// and ReloadImage() load carry a mark; PurgeBulkImages() frees those again, between two frames.
+	// One of them that is drawn afterwards loads again by itself.
+	virtual void SetBulkImages( bool on ) = 0;
+	virtual void PurgeBulkImages() = 0;
 
 	// The folder the engine writes into, the game's folder in fs_savepath: "C:/.../base", no slash at
 	// the end. Valid until the next call.
@@ -434,6 +469,9 @@ public:
 	// names (an image program too), usage an editorImageUsage_t, file relative to ProjectFolder().
 	// The retail images exist only compressed: they are decoded, with their alpha where they have one.
 	[[nodiscard]] virtual bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) = 0;
+	// False: ExportImage() would find no pixels. The game's materials name many images its data
+	// does not have.
+	[[nodiscard]] virtual bool ImageExists( const char * image, int usage ) = 0;
 	// Reads again the loaded images whose name holds the text and whose file was written since.
 	virtual void ReloadImage( const char * name ) = 0;
 

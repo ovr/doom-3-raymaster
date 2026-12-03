@@ -7,10 +7,12 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_set>
 
 #include "sys/sys_window.h"
 #include "sys/win32/win_entry.h"
 #include "renderer/Image.h"
+#include "renderer/Model_local.h"
 
 #include "../mtr/MtrSlots.h"
 #include "../mtr/MtrText.h"
@@ -24,6 +26,7 @@ constexpr float PICK_DISTANCE = 16384.0f;
 constexpr float EMPTY_VIEW_GREY = 0.11f;
 constexpr char GENERATED_MODELS[] = "generated/rendermodels/";
 constexpr int PREVIEW_ERROR_PAUSE_MSEC = 250;
+constexpr int BULK_LOAD_MARK = 2; // the images only a run over many materials loaded (the preview's is 1)
 constexpr int PREVIEW_TEST_ID = -1;
 constexpr int PREVIEW_SWEEP_ID = -2;	  // the pictures of editorPreviewSweep, thrown away			// the picture of editorPreviewTest
 constexpr float CREATE_DISTANCE = 192.0f; // a new entity appears this far in front of the camera
@@ -549,7 +552,145 @@ static void DeclText( const idDecl * decl, idList<char> & text ) {
 	text[decl->GetTextLength()] = '\0';
 }
 
+// the images loaded while it lives are a bulk run's, when one is on
+class bulkImageMark_t {
+public:
+	explicit bulkImageMark_t( bool on_ ) : on( on_ ), before( globalImages->LoadMark() ) {
+		if ( on ) {
+			globalImages->SetLoadMark( BULK_LOAD_MARK );
+		}
+	}
+	// the mark of a preview that is being drawn spans frames: it comes back
+	~bulkImageMark_t() {
+		if ( on ) {
+			globalImages->SetLoadMark( before );
+		}
+	}
+	bulkImageMark_t( const bulkImageMark_t & ) = delete;
+	bulkImageMark_t & operator=( const bulkImageMark_t & ) = delete;
+
+private:
+	bool on;
+	int before;
+};
+
+void idEditorEngineLocal::PurgeBulkImages() {
+	if ( started && !inFrame ) {
+		globalImages->PurgeMarked( BULK_LOAD_MARK );
+	}
+}
+
+void idEditorEngineLocal::EnumMaterialTexts( editorMaterialTextVisitor_t visitor, void * context ) {
+	if ( !started ) {
+		return;
+	}
+	idList<char> text;
+	const int num = declManager->GetNumDecls( DECL_MATERIAL );
+	for ( int i = 0; i < num; i++ ) {
+		const idDecl * const material = declManager->DeclByIndex( DECL_MATERIAL, i, false );
+		if ( !material->IsImplicit() && material->GetTextLength() > 0 ) {
+			DeclText( material, text );
+			visitor( context, material->GetName(), text.Ptr() );
+		}
+	}
+}
+
+// The materials a model is drawn with, through a skin. An md5 model has no surface until it is
+// instantiated: its meshes hold them.
+template<typename visit_t>
+static void VisitModelMaterials( const idRenderModel * model, const idDeclSkin * skin, const idMaterial * custom, visit_t && visit ) {
+	if ( custom != nullptr ) {
+		visit( custom->GetName() );
+		return;
+	}
+	const auto one = [&]( const idMaterial * shader ) {
+		if ( shader != nullptr && skin != nullptr ) {
+			shader = skin->RemapShaderBySkin( shader );
+		}
+		if ( shader != nullptr ) {
+			visit( shader->GetName() );
+		}
+	};
+	if ( model->IsDynamicModel() == DM_CACHED && idStr::CheckExtension( model->Name(), ".md5mesh" ) ) {
+		const idRenderModelMD5 * const md5 = static_cast<const idRenderModelMD5 *>( model );
+		for ( int mesh = 0; mesh < md5->NumMeshes(); mesh++ ) {
+			one( md5->MeshMaterial( mesh ) );
+		}
+		return;
+	}
+	for ( int surface = 0; surface < model->NumSurfaces(); surface++ ) {
+		one( model->Surface( surface )->shader );
+	}
+}
+
+void idEditorEngineLocal::EnumEntityMaterials( int index, editorAssetVisitor_t visitor, void * context ) {
+	if ( !IsEntity( index ) || world.HasPrimitives( index ) ) {
+		return;
+	}
+	const editorMapEntity_t & entity = world.Entity( index );
+	if ( entity.modelHandle == -1 || entity.renderEntity.hModel == nullptr ) {
+		return;
+	}
+	idStrList seen;
+	VisitModelMaterials( entity.renderEntity.hModel, entity.renderEntity.customSkin, entity.renderEntity.customShader, [&]( const char * name ) {
+		if ( seen.FindIndex( name ) == -1 ) {
+			seen.Append( name );
+			visitor( context, name );
+		}
+	} );
+}
+
+void idEditorEngineLocal::EnumModelMaterials( const char * modelName, editorAssetVisitor_t visitor, void * context ) {
+	const idRenderModel * const model = started ? renderModelManager->CheckModel( modelName ) : nullptr;
+	if ( model == nullptr || model->IsDefaultModel() ) {
+		return;
+	}
+	idStrList seen;
+	VisitModelMaterials( model, nullptr, nullptr, [&]( const char * name ) {
+		if ( seen.FindIndex( name ) == -1 ) {
+			seen.Append( name );
+			visitor( context, name );
+		}
+	} );
+}
+
+void idEditorEngineLocal::EnumMapMaterials( editorAssetVisitor_t visitor, void * context ) {
+	if ( !started || !world.IsOpen() ) {
+		return;
+	}
+	std::unordered_set<std::string> seen;
+	const auto visit = [&]( const char * name ) {
+		idStr lower = name;
+		lower.ToLower();
+		if ( !lower.IsEmpty() && seen.insert( lower.c_str() ).second ) {
+			visitor( context, lower.c_str() );
+		}
+	};
+	for ( int i = 0; i < world.NumEntities(); i++ ) {
+		const editorMapEntity_t & entity = world.Entity( i );
+		if ( entity.removed ) {
+			continue;
+		}
+		for ( int j = 0; j < world.NumPrimitives( i ); j++ ) {
+			if ( const idMapBrush * const brush = world.Brush( i, j ) ) {
+				for ( int side = 0; side < brush->GetNumSides(); side++ ) {
+					visit( brush->GetSide( side )->GetMaterial() );
+				}
+			} else if ( const idMapPatch * const patch = world.Patch( i, j ) ) {
+				visit( patch->GetMaterial() );
+			}
+		}
+		// renderEntity is valid only while the entity is in the render world
+		const renderEntity_t & renderEntity = entity.renderEntity;
+		if ( entity.modelHandle == -1 || renderEntity.hModel == nullptr ) {
+			continue;
+		}
+		VisitModelMaterials( renderEntity.hModel, renderEntity.customSkin, renderEntity.customShader, visit );
+	}
+}
+
 bool idEditorEngineLocal::GetMaterial( const char * name, editorMaterialVisitor_t visitor, void * context ) {
+	const bulkImageMark_t mark( started && bulkImages );
 	const idMaterial * const material = started ? declManager->FindMaterial( name, false ) : nullptr;
 	if ( material == nullptr ) {
 		return false;
@@ -567,6 +708,7 @@ bool idEditorEngineLocal::ApplyMaterialText( const char * name, const char * tex
 	if ( !started || inFrame ) {
 		return false;
 	}
+	const bulkImageMark_t mark( bulkImages );
 	idMaterial * const material = const_cast<idMaterial *>( declManager->FindMaterial( name, false ) );
 	if ( material == nullptr ) {
 		return false;
@@ -605,9 +747,15 @@ bool idEditorEngineLocal::ExportImage( const char * image, int usage, const char
 	return R_ExportImage( image, usages[usage], file, info.width, info.height, info.compressed );
 }
 
+bool idEditorEngineLocal::ImageExists( const char * image, int usage ) {
+	const textureUsage_t usages[] = { TD_DIFFUSE, TD_BUMP, TD_SPECULAR, TD_DEFAULT };
+	return started && usage >= 0 && usage < static_cast<int>( std::size( usages ) ) && R_ImageHasPixels( image, usages[usage] );
+}
+
 void idEditorEngineLocal::ReloadImage( const char * name ) {
 	// between two frames, as ApplyMaterialText
 	if ( started && !inFrame ) {
+		const bulkImageMark_t mark( bulkImages );
 		R_ReloadImage( name );
 	}
 }
@@ -710,6 +858,19 @@ void idEditorEngineLocal::DeleteSelection() {
 	Edit( ( changes.Num() == 1 ) ? "Delete" : va( "Delete %d entities", changes.Num() ), changes );
 }
 
+const char * idEditorEngineLocal::EntityModel( int index ) {
+	static idStr name;
+	name.Clear();
+	if ( IsEntity( index ) && !world.HasPrimitives( index ) ) {
+		const editorMapEntity_t & entity = world.Entity( index );
+		if ( entity.modelHandle != -1 && entity.renderEntity.hModel != nullptr ) {
+			name = entity.renderEntity.hModel->Name();
+			name.BackSlashesToSlashes();
+		}
+	}
+	return name.c_str();
+}
+
 void idEditorEngineLocal::SelectEntity( int index, bool add ) {
 	if ( ( index > 0 && !IsEntity( index ) ) || tool.Dragging() ) {
 		return;
@@ -792,6 +953,34 @@ void idEditorEngineLocal::ViewMouseDown( int x, int y, bool ctrl, bool shift ) {
 	if ( changed ) {
 		ui->OnSelectionChanged();
 	}
+}
+
+void idEditorEngineLocal::ViewContextMenu( int x, int y ) {
+	if ( !world.IsOpen() || playing || building || tool.Dragging() || tool.DrawingBox() ) {
+		return;
+	}
+	// the menu is about what is under the cursor: that becomes the selection, unless it is selected
+	const editorPick_t pick = world.Pick( view.Origin(), view.RayThroughPixel( x, y ), PICK_DISTANCE );
+	bool changed = false;
+	if ( pick.entity == 0 && world.Primitive( 0, pick.primitive ) != nullptr ) {
+		const brushRef_t brush = { 0, pick.primitive };
+		bool selected = false;
+		for ( int i = 0; i < tool.NumSelectedBrushes(); i++ ) {
+			selected = selected || tool.SelectedBrush( i ) == brush;
+		}
+		changed = !selected && tool.SelectBrush( brush, -1, false );
+	} else if ( pick.entity > 0 ) {
+		bool selected = false;
+		for ( int i = 0; i < tool.NumSelected(); i++ ) {
+			selected = selected || tool.Selected( i ) == pick.entity;
+		}
+		changed = !selected && tool.Select( pick.entity, false );
+	}
+	if ( changed ) {
+		ui->OnSelectionChanged();
+	}
+	// a click on nothing opens no menu: its Delete would take what the cursor is not on
+	ui->OnViewportMenu( pick.entity > 0 || ( pick.entity == 0 && world.Primitive( 0, pick.primitive ) != nullptr ) );
 }
 
 void idEditorEngineLocal::ViewMouseMove( int x, int y ) {
@@ -1085,6 +1274,68 @@ CONSOLE_COMMAND_SHIP( editorTexGen, "asks the texture generator for a map of a m
 	} else {
 		common->Printf( "usage: editorTexGen <material> <diffuse|normal|specular|roughness|metalness|ao|height> <upscale|generate|revert>\n       editorTexGen cancel\n" );
 	}
+}
+
+CONSOLE_COMMAND_SHIP( editorShowModel, "shows the model of an entity of the open map in the Content Browser: editorShowModel <entity name>", nullptr ) {
+	if ( args.Argc() != 2 || !Editor_NeedEngine() ) {
+		common->Printf( "usage: editorShowModel <entity name>\n" );
+		return;
+	}
+	const int index = editorEngine->FindEntity( args.Argv( 1 ) );
+	if ( index == -1 ) {
+		return;
+	}
+	const idStr model = editorEngine->EntityModel( index );
+	if ( model.IsEmpty() ) {
+		common->Printf( "editorShowModel: %s is drawn with no model file\n", args.Argv( 1 ) );
+		return;
+	}
+	editorEngine->ShowAsset( EDITOR_ASSET_MODEL, model.c_str() );
+}
+
+CONSOLE_COMMAND_SHIP( editorModelMaterials, "prints the materials a model is drawn with: editorModelMaterials <entity name | model file>", nullptr ) {
+	if ( args.Argc() != 2 || !Editor_NeedEngine() ) {
+		common->Printf( "usage: editorModelMaterials <entity name | model file>\n" );
+		return;
+	}
+	idStrList materials;
+	const auto add = []( void * context, const char * name ) { static_cast<idStrList *>( context )->Append( name ); };
+	if ( idStr( args.Argv( 1 ) ).Find( '/' ) != -1 ) {
+		editorEngine->EnumModelMaterials( args.Argv( 1 ), add, &materials );
+	} else if ( const int index = editorEngine->FindEntity( args.Argv( 1 ) ); index != -1 ) {
+		editorEngine->EnumEntityMaterials( index, add, &materials );
+	}
+	common->Printf( "editorModelMaterials: %s has %d materials\n", args.Argv( 1 ), materials.Num() );
+	for ( int i = 0; i < materials.Num(); i++ ) {
+		common->Printf( "  %s\n", materials[i].c_str() );
+	}
+}
+
+CONSOLE_COMMAND_SHIP( editorUpscaleAll, "upscales the maps of many materials at once, as the Upscale All panel does: editorUpscaleAll <scan|start|pause|cancel|revert> [all|models|map|model] [part of the materials' names, for model an entity or a model file]", nullptr ) {
+	if ( !Editor_NeedEngine() ) {
+		return;
+	}
+	if ( args.Argc() < 2 || args.Argc() > 4 ) {
+		common->Printf( "usage: editorUpscaleAll <scan|start|pause|cancel|revert> [all|models|map|model] [part of the materials' names, for model an entity or a model file]\n" );
+		return;
+	}
+	// one model: its materials go to the panel as the chosen ones
+	if ( idStr::Icmp( args.Argv( 2 ), "model" ) == 0 ) {
+		idStr materials;
+		const auto add = []( void * context, const char * name ) {
+			idStr & list = *static_cast<idStr *>( context );
+			list += name;
+			list += ";";
+		};
+		if ( idStr( args.Argv( 3 ) ).Find( '/' ) != -1 ) {
+			editorEngine->EnumModelMaterials( args.Argv( 3 ), add, &materials );
+		} else if ( const int index = editorEngine->FindEntity( args.Argv( 3 ) ); index != -1 ) {
+			editorEngine->EnumEntityMaterials( index, add, &materials );
+		}
+		editorEngine->UpscaleAll( args.Argv( 1 ), "chosen", materials.c_str() );
+		return;
+	}
+	editorEngine->UpscaleAll( args.Argv( 1 ), args.Argv( 2 ), args.Argv( 3 ) );
 }
 
 // The map slots of a material's text: an image written back changes nothing, a new line is found again

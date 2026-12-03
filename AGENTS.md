@@ -11,7 +11,7 @@ This file holds what applies to every change. Before you change one of these are
 - `docs/hdr.md`: the HDR scene, its colours, the resolve, eye adaptation, bloom and local exposure.
 - `docs/ray-tracing.md`: the ray traced passes (R14-R20): G-buffer, GPU scene, acceleration structures, traced shadows and their history, indirect light, reflections, debug views.
 - `docs/editor.md`: the editor's modules, hosting, document, previews, material editor, Play in Editor, brushes, and the map and AAS compilers.
-- `docs/texgen.md`: the texture generator (`texgen/`, `editor/texgenui/`): ONNX Runtime and the models, upscaling and PBR maps for a material, the panel, the checks.
+- `docs/texgen.md`: the texture generator (`texgen/`, `editor/texgenui/`): ONNX Runtime and the models, upscaling and PBR maps for a material, the panels (Material Maps, Upscale All), the checks.
 
 Keep them current: a change of what they describe changes their text in the same commit.
 

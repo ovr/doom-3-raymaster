@@ -60,7 +60,7 @@ d3bfg_configure_target(TexGenCore WARNING_LEVEL 4)
 target_compile_options(TexGenCore PRIVATE /WX)
 # its users write #include "texgen/Job.h"
 target_include_directories(TexGenCore INTERFACE "${CMAKE_SOURCE_DIR}")
-target_link_libraries(TexGenCore INTERFACE dxgi)
+target_link_libraries(TexGenCore INTERFACE dxgi pdh)
 set_target_properties(TexGenCore PROPERTIES MSVC_RUNTIME_LIBRARY "${TEXGEN_CRT}" FOLDER "texgen")
 if(D3BFG_TEXGEN)
 	target_compile_definitions(TexGenCore INTERFACE TEXGEN_MODELS)

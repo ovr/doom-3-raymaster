@@ -182,6 +182,45 @@ byte * R_ReadImagePixels( const char * imageName, textureUsage_t usage, int & wi
 
 /*
 ========================
+R_ImageHasPixels
+
+The game's materials name many images its data no longer has. An image is decoded only
+when neither a dated source nor a .bimage tells.
+========================
+*/
+bool R_ImageHasPixels( const char * imageName, textureUsage_t usage ) {
+	idStr name = imageName;
+	name.Replace( ".tga", "" );
+	name.BackSlashesToSlashes();
+
+	ID_TIME_T sourceFileTime = FILE_NOT_FOUND_TIMESTAMP;
+	textureUsage_t programUsage = usage;
+	R_LoadImageProgram( name, nullptr, nullptr, nullptr, &sourceFileTime, &programUsage );
+	// the time of a program is that of any one of its files: only a single file is known by it
+	if ( name.Find( '(' ) == -1 && sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0 ) {
+		return true;
+	}
+	idStrStatic<MAX_OSPATH> generatedName = name;
+	idImage::GetGeneratedName( generatedName, usage, CF_2D );
+	idFile * const file = fileSystem->OpenFileRead( va( "generated/images/%s.bimage", generatedName.c_str() ) );
+	if ( file != nullptr ) {
+		fileSystem->CloseFile( file );
+		return true;
+	}
+	// a source inside a resource file has no time: the read itself tells
+	int width = 0;
+	int height = 0;
+	bool binary = false;
+	byte * const rgba = R_ReadImagePixels( imageName, usage, width, height, binary );
+	if ( rgba == nullptr ) {
+		return false;
+	}
+	Mem_Free( rgba );
+	return true;
+}
+
+/*
+========================
 R_ExportImage
 
 Writes the pixels as a 32 bit TGA into fs_savepath.

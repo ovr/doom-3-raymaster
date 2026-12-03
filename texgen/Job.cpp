@@ -13,6 +13,13 @@ namespace texgen {
 
 namespace {
 
+// A map of a material changes the model: colour, normal, colour again. Loading one takes seconds,
+// so they stay, this many at most and only while this much memory is free beside them: the engine
+// in the same process loads what the jobs make.
+constexpr size_t MAX_LOADED_MODELS = 4;
+constexpr uint64_t MIN_FREE_VIDEO_BYTES = 3ULL * 1024 * 1024 * 1024;
+constexpr uint64_t MIN_FREE_SYSTEM_BYTES = 4ULL * 1024 * 1024 * 1024;
+
 [[nodiscard]] bool Load( const std::string & path, const char * what, Image & image, std::string & error ) {
 	if ( path.empty() ) {
 		error = std::string( "the job has no " ) + what;
@@ -73,14 +80,55 @@ Runner::~Runner() = default;
 void Runner::Cancel() {
 	cancel = true;
 	const std::scoped_lock lock( sessionMutex );
-	if ( session ) {
-		session->Terminate();
+	if ( active != nullptr ) {
+		active->Terminate();
 	}
 }
 
 void Runner::Unload() {
+	// a session's end takes long: outside the lock, which LoadedModels waits for
+	std::vector<std::unique_ptr<Session>> dropped;
 	const std::scoped_lock lock( sessionMutex );
-	session.reset();
+	active = nullptr;
+	dropped.swap( sessions );
+}
+
+std::vector<std::string> Runner::LoadedModels() {
+	const std::scoped_lock lock( sessionMutex );
+	std::vector<std::string> ids;
+	for ( const std::unique_ptr<Session> & session : sessions ) {
+		ids.push_back( session->Model().id );
+	}
+	return ids;
+}
+
+bool Runner::RoomForAnother() const {
+	if ( device.kind != DeviceKind::CPU ) {
+		uint64_t budget = 0;
+		uint64_t usage = 0;
+		if ( VideoMemory( ( device.kind == DeviceKind::AUTO ) ? BestAdapter() : device.adapter, budget, usage ) ) {
+			return budget > usage && budget - usage >= MIN_FREE_VIDEO_BYTES;
+		}
+	}
+	return FreeSystemMemory() >= MIN_FREE_SYSTEM_BYTES;
+}
+
+void Runner::MakeRoom() {
+	for ( ;; ) {
+		{
+			const std::scoped_lock lock( sessionMutex );
+			if ( sessions.empty() ) {
+				return;
+			}
+		}
+		if ( keepLoaded && sessions.size() < MAX_LOADED_MODELS && RoomForAnother() ) {
+			return;
+		}
+		std::unique_ptr<Session> dropped;
+		const std::scoped_lock lock( sessionMutex );
+		dropped = std::move( sessions.front() );
+		sessions.erase( sessions.begin() );
+	}
 }
 
 void Runner::SetDevice( const DeviceDesc & device_, bool keepLoaded_ ) {
@@ -97,23 +145,49 @@ bool Runner::RunModel( const Job & job, const Image & input, const Progress & pr
 		error = "the job has no model";
 		return false;
 	}
+	Session * session = nullptr;
 	{
 		const std::scoped_lock lock( sessionMutex );
-		if ( session && session->Model().path != job.model.path ) {
-			session.reset();
+		const auto found = std::ranges::find_if( sessions, [&]( const std::unique_ptr<Session> & one ) { return one->Model().path == job.model.path; } );
+		if ( found != sessions.end() ) {
+			std::rotate( found, found + 1, sessions.end() );
+			session = sessions.back().get();
 		}
 	}
-	if ( !session ) {
+	if ( session == nullptr ) {
 		if ( progress ) {
 			progress( 0.0f, "model" );
 		}
+		MakeRoom();
 		auto loaded = std::make_unique<Session>();
 		if ( !loaded->Load( job.model, device, error ) ) {
-			return false;
+			// the memory may be with the other models: once more without them
+			if ( LoadedModels().empty() ) {
+				return false;
+			}
+			Unload();
+			error.clear();
+			loaded = std::make_unique<Session>();
+			if ( !loaded->Load( job.model, device, error ) ) {
+				return false;
+			}
 		}
 		const std::scoped_lock lock( sessionMutex );
-		session = std::move( loaded );
+		sessions.push_back( std::move( loaded ) );
+		session = sessions.back().get();
 	}
+	{
+		const std::scoped_lock lock( sessionMutex );
+		active = session;
+	}
+	// Cancel must not reach a session of a job that is over
+	struct idle_t {
+		Runner & runner;
+		~idle_t() {
+			const std::scoped_lock lock( runner.sessionMutex );
+			runner.active = nullptr;
+		}
+	} idle{ *this };
 	result.device = session->DeviceName();
 
 	// the model sees the colour; an alpha goes around it
@@ -124,7 +198,7 @@ bool Runner::RunModel( const Job & job, const Image & input, const Progress & pr
 	spec.multiple = job.model.multiple;
 	spec.fixed = job.model.fixedTile;
 	result.tiles = TileCount( colour.width, colour.height, spec );
-	const TileFunction run = [this]( const Image & tile, Image & out, std::string & tileError ) {
+	const TileFunction run = [session]( const Image & tile, Image & out, std::string & tileError ) {
 		return session->Run( tile, out, tileError );
 	};
 	const Edge edge = job.repeats ? Edge::WRAP : Edge::CLAMP;

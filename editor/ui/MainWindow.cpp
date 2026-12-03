@@ -10,7 +10,9 @@
 #include <QLabel>
 #include <QToolBar>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -38,6 +40,7 @@
 #include "MaterialMaps.h"
 #include "OrthoView.h"
 #include "UiScript.h"
+#include "UpscaleAll.h"
 #include "Outliner.h"
 #include "Palette.h"
 #include "OutputLog.h"
@@ -46,12 +49,13 @@
 namespace {
 
 // bump when the set of docks changes in a way an old saved layout would break
-constexpr int LAYOUT_VERSION = 9;
+constexpr int LAYOUT_VERSION = 10;
 constexpr int ORTHO_DOCK_WIDTH = 420;
 constexpr float GRID_SIZES[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f };
 constexpr float ANGLE_SNAPS[] = { 1.0f, 5.0f, 15.0f, 45.0f, 90.0f };
 constexpr int DEFAULT_ANGLE_SNAP = 2;
 constexpr int STATUS_MESSAGE_MSEC = 6000;
+constexpr int VIEWPORT_MENU_MSEC = 120;
 constexpr int BOX_HEIGHT_MAX = 4096;
 constexpr float HOLLOW_DEFAULT = 8.0f; // the wall's thickness when the grid is off
 constexpr int DEFAULT_GRID = 4;		   // index into GRID_SIZES
@@ -168,10 +172,49 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	tabifyDockWidget( materialDock, mapsDock );
 	inspectorDock->raise();
 	connect( client, &EngineClient::texGenRequested, this, &MainWindow::TexGen );
+	connect( client, &EngineClient::showAssetRequested, this, &MainWindow::ShowAsset );
+	// queued: the engine window's message must return before a menu runs its own loop
+	connect(
+		client, &EngineClient::viewportMenuRequested, this,
+		[this]( bool hit ) {
+			if ( hit ) {
+				QTimer::singleShot( VIEWPORT_MENU_MSEC, this, &MainWindow::ViewportMenu );
+			} else {
+				statusBar()->showMessage( tr( "Nothing is under the cursor: a right click opens the menu of an entity or a brush." ), STATUS_MESSAGE_MSEC );
+			}
+		},
+		Qt::QueuedConnection );
+	connect( outliner, &Outliner::findModelRequested, this, &MainWindow::FindModel );
+	connect( outliner, &Outliner::entityMenuRequested, this, [this]( QMenu * menu, int index ) {
+		QStringList materials;
+		engine->EnumEntityMaterials( index, []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &materials );
+		AddMaterialActions( menu, materials );
+	} );
+	connect( contentBrowser, &ContentBrowser::modelMenuRequested, this, [this]( QMenu * menu, const QString & model ) {
+		QStringList materials;
+		engine->EnumModelMaterials( model.toLocal8Bit().constData(), []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &materials );
+		AddMaterialActions( menu, materials );
+	} );
+	connect( client, &EngineClient::selectionChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
+	connect( client, &EngineClient::documentChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
 	connect( contentBrowser, &ContentBrowser::texGenRequested, this, [this]( const QStringList & names, bool upscale, bool create ) {
 		mapsDock->show();
 		mapsDock->raise();
 		materialMaps->RunBatch( names, upscale, create );
+	} );
+	upscaleAll = new UpscaleAll( client, materialMaps, this );
+	upscaleAll->setObjectName( QStringLiteral( "upscaleAll" ) );
+	upscaleDock = new QDockWidget( tr( "Upscale All" ), this );
+	upscaleDock->setObjectName( QStringLiteral( "UpscaleAllDock" ) );
+	upscaleDock->setWidget( upscaleAll );
+	addDockWidget( Qt::BottomDockWidgetArea, upscaleDock );
+	tabifyDockWidget( contentDock, upscaleDock );
+	contentDock->raise();
+	connect( upscaleAll, &UpscaleAll::materialActivated, this, &MainWindow::EditMaterial );
+	connect( client, &EngineClient::upscaleAllRequested, this, [this]( const QString & action, const QString & scope, const QString & filter ) {
+		upscaleDock->show();
+		upscaleDock->raise();
+		upscaleAll->Command( action, scope, filter );
 	} );
 	CreateOrthoDock();
 	CreateStatusBar();
@@ -252,6 +295,10 @@ void MainWindow::CreateStatusBar() {
 	buildProgressBar->setTextVisible( false );
 	buildResultLabel = new QLabel( this );
 	buildResultLabel->setObjectName( QStringLiteral( "buildResult" ) );
+	selectionLabel = new QLabel( this );
+	selectionLabel->setObjectName( QStringLiteral( "selectionInfo" ) );
+	selectionLabel->setToolTip( tr( "What is selected. A right click in the viewport opens its menu." ) );
+	statusBar()->addPermanentWidget( selectionLabel );
 	docStateLabel = new QLabel( this );
 	docStateLabel->setObjectName( QStringLiteral( "docState" ) );
 	docStateLabel->setToolTip( tr( "Compiled: the viewport shows the world the game loads. Uncompiled: it shows the brushes as they are; Build (F7) compiles them." ) );
@@ -298,20 +345,25 @@ void MainWindow::CreateMenus() {
 	redoAction->setShortcuts( { QKeySequence( Qt::CTRL | Qt::Key_Y ), QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_Z ) } );
 	connect( redoAction, &QAction::triggered, this, [this] { engine->Redo(); } );
 	editMenu->addSeparator();
-	QAction * const duplicateAction = editMenu->addAction( tr( "D&uplicate" ) );
+	duplicateAction = editMenu->addAction( tr( "D&uplicate" ) );
 	duplicateAction->setShortcut( QKeySequence( Qt::CTRL | Qt::Key_D ) );
 	connect( duplicateAction, &QAction::triggered, this, [this] { engine->DuplicateSelection(); } );
-	QAction * const deleteAction = editMenu->addAction( tr( "De&lete" ) );
+	deleteAction = editMenu->addAction( tr( "De&lete" ) );
 	deleteAction->setShortcut( QKeySequence::Delete );
 	connect( deleteAction, &QAction::triggered, this, [this] { engine->DeleteSelection(); } );
-	QAction * const deselectAction = editMenu->addAction( tr( "&Deselect" ) );
+	deselectAction = editMenu->addAction( tr( "&Deselect" ) );
 	deselectAction->setShortcut( QKeySequence( Qt::Key_Escape ) );
 	deselectAction->setToolTip( tr( "The box tool goes back to selecting; a face to its brush; a selection to nothing (Esc)" ) );
 	connect( deselectAction, &QAction::triggered, this, &MainWindow::Deselect );
 	duplicateAction->setObjectName( QStringLiteral( "actionDuplicate" ) );
 	deleteAction->setObjectName( QStringLiteral( "actionDelete" ) );
 	deselectAction->setObjectName( QStringLiteral( "actionDeselect" ) );
-	editActions << duplicateAction << deleteAction;
+	findModelAction = editMenu->addAction( tr( "&Find Model in Content Browser" ) );
+	findModelAction->setObjectName( QStringLiteral( "actionFindModel" ) );
+	findModelAction->setShortcut( QKeySequence( Qt::CTRL | Qt::Key_B ) );
+	findModelAction->setToolTip( tr( "Shows the model of the selected entity in the Content Browser (Ctrl+B, or a right click in the viewport)" ) );
+	connect( findModelAction, &QAction::triggered, this, [this] { FindModel( -1 ); } );
+	editActions << duplicateAction << deleteAction << findModelAction;
 
 	// what the left button does in the viewport: Q selects, B draws boxes
 	QToolBar * const tools = addToolBar( tr( "Tools" ) );
@@ -450,6 +502,7 @@ void MainWindow::CreateMenus() {
 	viewMenu->addAction( contentDock->toggleViewAction() );
 	viewMenu->addAction( materialDock->toggleViewAction() );
 	viewMenu->addAction( mapsDock->toggleViewAction() );
+	viewMenu->addAction( upscaleDock->toggleViewAction() );
 	viewMenu->addAction( outputDock->toggleViewAction() );
 	viewMenu->addSeparator();
 	QAction * const consoleAction = viewMenu->addAction( tr( "&Console Command" ) );
@@ -656,6 +709,198 @@ void MainWindow::EditMaterial( const QString & name ) {
 	materialEditor->Open( name );
 }
 
+void MainWindow::ShowMaterialMaps( const QString & name ) {
+	materialEditor->Open( name );
+	materialDock->show();
+	mapsDock->show();
+	mapsDock->raise();
+}
+
+void MainWindow::UpscaleMaterials( const QStringList & materials ) {
+	upscaleDock->show();
+	upscaleDock->raise();
+	upscaleAll->Choose( materials, ( materials.size() == 1 ) ? materials.first() : tr( "%n materials", nullptr, static_cast<int>( materials.size() ) ) );
+}
+
+void MainWindow::AddMaterialActions( QMenu * menu, const QStringList & materials ) {
+	const auto add = [this]( QMenu * to, const QString & material, bool named ) {
+		QAction * const open = to->addAction( named ? tr( "Open Material and Textures: %1" ).arg( material ) : tr( "Open Material and Textures" ) );
+		connect( open, &QAction::triggered, this, [this, material] { ShowMaterialMaps( material ); } );
+		QAction * const find = to->addAction( named ? tr( "Find Material: %1" ).arg( material ) : tr( "Find in Content Browser" ) );
+		connect( find, &QAction::triggered, this, [this, material] { ShowAsset( EDITOR_ASSET_MATERIAL, material ); } );
+	};
+	if ( !materials.isEmpty() ) {
+		QAction * const upscale = menu->addAction( tr( "Upscale Textures (%n materials)...", nullptr, static_cast<int>( materials.size() ) ) );
+		upscale->setObjectName( QStringLiteral( "upscaleTextures" ) );
+		upscale->setToolTip( tr( "Puts the materials into the Upscale All panel: it counts their maps, Start upscales them." ) );
+		connect( upscale, &QAction::triggered, this, [this, materials] { UpscaleMaterials( materials ); } );
+	}
+	if ( materials.size() == 1 ) {
+		add( menu, materials.first(), true );
+	} else if ( materials.size() > 1 ) {
+		QMenu * const all = menu->addMenu( tr( "Materials and Textures (%1)" ).arg( materials.size() ) );
+		all->setObjectName( QStringLiteral( "materialsMenu" ) );
+		for ( const QString & material : materials ) {
+			add( all->addMenu( material ), material, false );
+		}
+	}
+}
+
+void MainWindow::ShowAsset( int kind, const QString & name ) {
+	if ( contentBrowser->ShowAsset( kind, name ) ) {
+		contentDock->show();
+		contentDock->raise();
+		statusBar()->showMessage( name, STATUS_MESSAGE_MSEC );
+	} else {
+		statusBar()->showMessage( tr( "The Content Browser does not list '%1'." ).arg( name ), STATUS_MESSAGE_MSEC );
+	}
+}
+
+void MainWindow::FindModel( int entityIndex ) {
+	if ( entityIndex == -1 ) {
+		struct selection_t {
+			int count = 0;
+			int entity = -1;
+		} selection;
+		engine->EnumSelection( []( void * context, int index ) {
+			auto * const found = static_cast<selection_t *>( context );
+			found->count++;
+			found->entity = index;
+		},
+			&selection );
+		if ( selection.count != 1 ) {
+			statusBar()->showMessage( tr( "Select one entity with a model first." ), STATUS_MESSAGE_MSEC );
+			return;
+		}
+		entityIndex = selection.entity;
+	}
+	const QString model = QString::fromLocal8Bit( engine->EntityModel( entityIndex ) );
+	if ( model.isEmpty() ) {
+		statusBar()->showMessage( tr( "The entity is drawn with no model file: it is made of brushes, or it is a light or a marker." ), STATUS_MESSAGE_MSEC );
+	} else {
+		ShowAsset( EDITOR_ASSET_MODEL, model );
+	}
+}
+
+QString MainWindow::SelectionText( QString * model, QStringList * materials ) const {
+	QList<int> selected;
+	engine->EnumSelection( []( void * context, int index ) { static_cast<QList<int> *>( context )->append( index ); }, &selected );
+	if ( selected.size() > 1 ) {
+		return tr( "%n entities", nullptr, static_cast<int>( selected.size() ) );
+	}
+	if ( selected.size() == 1 ) {
+		struct found_t {
+			int index;
+			QString text;
+		} found = { selected.first(), QString() };
+		engine->EnumEntities( []( void * context, const editorEntityInfo_t & entity ) {
+			auto * const wanted = static_cast<found_t *>( context );
+			if ( entity.index == wanted->index ) {
+				const QString name = QString::fromLocal8Bit( entity.name );
+				const QString classname = QString::fromLocal8Bit( entity.classname );
+				wanted->text = name.isEmpty() ? classname : QStringLiteral( "%1 (%2)" ).arg( name, classname );
+			}
+		},
+			&found );
+		const QString file = QString::fromLocal8Bit( engine->EntityModel( found.index ) );
+		if ( model != nullptr ) {
+			*model = file;
+		}
+		return file.isEmpty() ? found.text : QStringLiteral( "%1: %2" ).arg( found.text, file );
+	}
+
+	struct brushes_t {
+		int count = 0;
+		int entity = 0;
+		int primitive = 0;
+		int face = -1;
+	} brushes;
+	engine->EnumBrushSelection( []( void * context, int entityIndex, int primitive, int face ) {
+		auto * const found = static_cast<brushes_t *>( context );
+		found->count++;
+		found->entity = entityIndex;
+		found->primitive = primitive;
+		found->face = face;
+	},
+		&brushes );
+	if ( brushes.count == 0 ) {
+		return QString();
+	}
+	if ( brushes.count > 1 ) {
+		return tr( "%n brushes", nullptr, brushes.count );
+	}
+	// the selected face's material, or every material of the brush
+	struct faces_t {
+		int face;
+		bool isPatch = false;
+		QStringList materials;
+	} faces = { brushes.face };
+	engine->EnumBrushFaces( brushes.entity, brushes.primitive, []( void * context, const editorFaceInfo_t & face ) {
+		auto * const found = static_cast<faces_t *>( context );
+		const QString material = QString::fromLocal8Bit( face.material );
+		found->isPatch = found->isPatch || face.isPatch;
+		if ( ( found->face == -1 || found->face == face.face ) && !found->materials.contains( material ) ) {
+			found->materials.append( material );
+		} }, &faces );
+	if ( materials != nullptr ) {
+		*materials = faces.materials;
+	}
+	const QString what = faces.isPatch ? tr( "Patch %1" ).arg( brushes.primitive )
+		: ( brushes.face == -1 )	   ? tr( "Brush %1" ).arg( brushes.primitive )
+									   : tr( "Brush %1, face %2" ).arg( brushes.primitive ).arg( brushes.face );
+	return faces.materials.isEmpty() ? what : QStringLiteral( "%1: %2" ).arg( what, faces.materials.join( QStringLiteral( ", " ) ) );
+}
+
+void MainWindow::SelectionChanged() {
+	const QString text = SelectionText();
+	selectionLabel->setText( text.isEmpty() ? QString() : tr( "Selected: %1" ).arg( text ) );
+}
+
+void MainWindow::ViewportMenu() {
+	QString model;
+	QStringList materials;
+	const QString text = SelectionText( &model, &materials );
+	if ( text.isEmpty() ) {
+		statusBar()->showMessage( tr( "Nothing is under the cursor: a right click opens the menu of an entity or a brush." ), STATUS_MESSAGE_MSEC );
+		return;
+	}
+	QList<int> selected;
+	engine->EnumSelection( []( void * context, int index ) { static_cast<QList<int> *>( context )->append( index ); }, &selected );
+	QMenu menu( this );
+	menu.setObjectName( QStringLiteral( "viewportMenu" ) );
+	menu.setToolTipsVisible( true );
+	// what the menu is about, as its first row
+	QAction * const title = menu.addAction( text );
+	title->setObjectName( QStringLiteral( "viewportMenuTitle" ) );
+	title->setEnabled( false );
+	menu.addSeparator();
+	AddMaterialActions( &menu, materials );
+	if ( !materials.isEmpty() ) {
+		menu.addSeparator();
+	}
+	if ( !model.isEmpty() ) {
+		QAction * const find = menu.addAction( tr( "Find Model in Content Browser" ) );
+		find->setObjectName( QStringLiteral( "viewportFindModel" ) );
+		find->setShortcut( findModelAction->shortcut() );
+		find->setToolTip( model );
+		connect( find, &QAction::triggered, this, [this, model] { ShowAsset( EDITOR_ASSET_MODEL, model ); } );
+		connect( menu.addAction( tr( "Copy Model Name" ) ), &QAction::triggered, this, [model] { QApplication::clipboard()->setText( model ); } );
+		QStringList modelMaterials;
+		engine->EnumEntityMaterials( selected.first(), []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &modelMaterials );
+		AddMaterialActions( &menu, modelMaterials );
+		menu.addSeparator();
+	}
+	if ( selected.size() == 1 ) {
+		const int index = selected.first();
+		connect( menu.addAction( tr( "Look At" ) ), &QAction::triggered, this, [this, index] { engine->LookAtEntity( index ); } );
+	}
+	menu.addAction( duplicateAction );
+	menu.addAction( deleteAction );
+	menu.addAction( deselectAction );
+	// beside the cursor: a row under it would take the button's release as a choice
+	menu.exec( QCursor::pos() + QPoint( 2, 2 ) );
+}
+
 void MainWindow::TexGen( const QString & material, const QString & slot, const QString & action ) {
 	if ( action == QLatin1String( "cancel" ) ) {
 		materialMaps->CancelAll();
@@ -774,7 +1019,7 @@ void MainWindow::DocumentChanged() {
 	}
 	orthoView->Reload();
 	// the game or the compiler has the map: nothing of it can be edited, and the engine has no frame for a picture
-	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, mapsDock, orthoDock } ) {
+	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, mapsDock, upscaleDock, orthoDock } ) {
 		dock->widget()->setEnabled( !busy );
 	}
 	if ( state.playing ) {
