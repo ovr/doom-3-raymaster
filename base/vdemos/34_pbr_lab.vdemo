@@ -1,0 +1,34 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 34_pbr_lab: the room of a material's own maps (tools/rt/make_pbrlab.py), 18 s. Five floor strips of roughness 0, 0.25, 0.5,
+# 0.75 and 1 under glowing bars, five spheres from gold paint to gold metal, a panel with a checker of roughness and one of
+# metalness, a brick wall with a height and an occlusion map: with r_pbrMaps 0 every strip is the same mirror, every sphere
+# the same paint and the bricks flat; r_parallax 0 takes the bricks' depth alone.
+map rt/pbrlab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# the strips from just above the floor: two, the middle one, two
+at 1 setviewpos 160 40 44 90
+move 1 2 pitch=240
+at 121 setviewpos 400 40 44 90
+move 121 122 pitch=240
+at 241 setviewpos 640 40 44 90
+move 241 242 pitch=240
+# the spheres
+at 361 setviewpos 400 150 90 90
+move 361 362 pitch=300
+# the panel of roughness on the west wall, the one of metalness on the east wall
+at 481 setviewpos 300 320 128 180
+at 601 setviewpos 500 320 128 0
+# the bricks on the south wall: square on, then along the wall, then past them
+at 721 setviewpos 400 220 128 270
+at 841 setviewpos 232 28 128 345
+at 961 setviewpos 180 60 110 350
+move 962 1080 forward=60
+end 1080
+capture 0 1080 every=6 fps=60

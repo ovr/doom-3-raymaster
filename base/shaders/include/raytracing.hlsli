@@ -32,6 +32,11 @@ static const uint RT_GEO_TWO_SIDED = 1u << 2;
 static const uint RT_GEO_NO_SHADING = 1u << 3;
 static const uint RT_GEO_CASTS_SHADOW = 1u << 4;
 static const uint RT_GEO_NO_SELF_SHADOW = 1u << 5;
+#if RT_PBR
+// RT_PBR=1: the passes of a scene that holds a material with maps of its own; without it the text of before
+static const uint RT_GEO_ROUGHNESS = 1u << 7;
+static const uint RT_GEO_METALNESS = 1u << 8;
+#endif
 
 // gpuSceneTexture_t
 static const uint RT_TEXTURE_DIFFUSE = 0;
@@ -67,6 +72,10 @@ struct RtGeometry {
 	uint	flags;
 	uint	skinnedOffset;
 	uint	textures[RT_TEXTURES];
+#if RT_PBR
+	uint	roughnessMap;		// RT_GEO_ROUGHNESS, RT_GEO_METALNESS: masks in the green channel, laid as the diffuse map
+	uint	metalnessMap;
+#endif
 	float4	colors[3];			// diffuse, specular, emissive
 	float4	matrices[RT_TEXTURES][2];	// the S and T rows of each texture's stage matrix
 	float4	alphaTest;			// x the reference, y the alpha stage's colour alpha
@@ -97,6 +106,11 @@ RtGeometry RtLoadGeometry( RtHeap heap, uint index ) {
 	g.textures[2] = textures.z;
 	g.textures[3] = textures.w;
 	g.textures[4] = records.Load( at + 48 );
+#if RT_PBR
+	const uint2 masks = records.Load2( at + 52 );
+	g.roughnessMap = masks.x;
+	g.metalnessMap = masks.y;
+#endif
 	[unroll]
 	for ( uint c = 0; c < 3; c++ ) {
 		g.colors[c] = asfloat( records.Load4( at + 64 + c * 16 ) );
@@ -226,6 +240,14 @@ float4 RtSample( RtGeometry g, uint slot, RtSurface s, float footprint, uint sam
 	const float level = log2( max( footprint * texelsPerUnit, 1e-8 ) );
 	return image.SampleLevel( linearSampler, at, level );
 }
+
+#if RT_PBR
+// RtSample of a mask the record names beside its stage textures.
+float RtSampleMask( RtGeometry g, uint view, RtSurface s, float footprint, uint samplerIndex ) {
+	g.textures[RT_TEXTURE_DIFFUSE] = view;
+	return RtSample( g, RT_TEXTURE_DIFFUSE, s, footprint, samplerIndex ).g;
+}
+#endif
 
 // footprint: world units of a pixel across the surface, the cone's width stretched by the incidence (at most 4x).
 float RtFootprint( float t, float pixelSpread, float3 direction, float3 faceNormal ) {

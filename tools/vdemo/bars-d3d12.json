@@ -47,6 +47,7 @@
 		"31_aa_lab":          { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "TAA 116" },
 		"32_aa_motion":       { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "TAA 116" },
 		"33_aa_taau":         { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "TAA 120" },
+		"34_pbr_lab":         { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "PBR maps" },
 		"_x8_rtdebug":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_x9_gbuffer":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_xb_gbuffer_burn":   { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },

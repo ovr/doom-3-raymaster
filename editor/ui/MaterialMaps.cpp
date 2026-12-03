@@ -47,10 +47,10 @@ const SlotTitle SLOT_TITLES[mtr::SLOT_COUNT] = {
 	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Diffuse" ), true },
 	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Normal" ), true },
 	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Specular" ), true },
-	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Roughness" ), false },
-	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Metalness" ), false },
-	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Occlusion" ), false },
-	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Height" ), false }
+	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Roughness" ), true },
+	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Metalness" ), true },
+	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Occlusion" ), true },
+	{ QT_TRANSLATE_NOOP( "MaterialMaps", "Height" ), true }
 };
 
 [[nodiscard]] int SlotUsage( int slot ) {
@@ -58,7 +58,8 @@ const SlotTitle SLOT_TITLES[mtr::SLOT_COUNT] = {
 		case mtr::SLOT_DIFFUSE:	 return EDITOR_IMAGE_DIFFUSE;
 		case mtr::SLOT_NORMAL:	 return EDITOR_IMAGE_BUMP;
 		case mtr::SLOT_SPECULAR: return EDITOR_IMAGE_SPECULAR;
-		default:				 return EDITOR_IMAGE_DEFAULT;
+		// a mask is loaded as the material loads it: as a specular map
+		default:				 return EDITOR_IMAGE_SPECULAR;
 	}
 }
 

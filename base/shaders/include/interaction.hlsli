@@ -13,10 +13,15 @@
 	                        light target (R16); the vertex stage adds the world position and the way to the
 	                        eye, the parms end with the model matrix (b0) and rpRtLight, rpRtShadow (b1)
 
-	SKINNED=1 is the skinned variant: the joints in COLOR0 and COLOR1, so no vertex colour.
+	SKINNED=1 is the skinned variant: the joints in COLOR0 and COLOR1, so no vertex colour. PBR=1 is the same
+	program for a material with maps of its own (interaction_pbr, interaction_rt_pbr; pbr.hlsli): GGX for its
+	roughness, a metal's reflection in its own colour, the parallax of its height.
 */
 
 #include "common.hlsli"
+#if PBR
+#include "pbr.hlsli"
+#endif
 #if SKINNED
 #include "skinning.hlsli"
 #endif
@@ -58,6 +63,9 @@ cbuffer PixelParms : register( b1 ) {
 	float4 rpRtLight;
 	float4 rpRtShadow;
 #endif
+#if PBR
+	float4 rpPbrParms;
+#endif
 };
 
 TEXTURE2D( Texture2D, bumpMap, 0 );
@@ -70,6 +78,14 @@ SAMPLER( lightFalloffSampler, 1 );
 SAMPLER( lightProjectionSampler, 2 );
 SAMPLER( diffuseSampler, 3 );
 SAMPLER( specularSampler, 4 );
+#if PBR
+TEXTURE2D( Texture2D, roughnessMap, 5 );
+TEXTURE2D( Texture2D, metalnessMap, 6 );
+TEXTURE2D( Texture2D, heightMap, 7 );
+SAMPLER( roughnessSampler, 5 );
+SAMPLER( metalnessSampler, 6 );
+SAMPLER( heightSampler, 7 );
+#endif
 
 struct VSInput {
 	float4 position : POSITION;
@@ -95,6 +111,9 @@ struct VSOutput {
 #if INTERACTION_RT
 	float4 worldPosition : TEXCOORD7;
 	float4 toEye : TEXCOORD8;			// world space, not normalized
+#endif
+#if PBR
+	float4 toView : TEXCOORD9;			// tangent space, not normalized
 #endif
 };
 
@@ -148,6 +167,10 @@ VSOutput VSMain( VSInput input ) {
 	output.specularUV.x = dot4( input.texcoord.xy, rpSpecularMatrixS );
 	output.specularUV.y = dot4( input.texcoord.xy, rpSpecularMatrixT );
 
+#if PBR
+	const float4 viewVector = rpLocalViewOrigin - modelPosition;
+	output.toView = float4( dot3( tangent, viewVector ), dot3( binormal, viewVector ), dot3( normal, viewVector ), 0.0 );
+#endif
 	toLight = normalize( toLight );
 	const float4 toView = normalize( rpLocalViewOrigin - modelPosition );
 	const float4 halfAngleVector = toLight + toView;
@@ -169,6 +192,15 @@ VSOutput VSMain( VSInput input ) {
 
 // What the light adds to the pixel, before SceneOutput.
 float4 InteractionColor( VSOutput input ) {
+#if PBR
+	const uint flags = uint( rpPbrParms.x );
+	if ( ( flags & PBR_HEIGHT ) != 0 ) {
+		const float2 shift = PbrParallax( heightMap, heightSampler, input.diffuseUV.xy, input.toView.xyz, rpPbrParms.y );
+		input.bumpUV.xy += shift;
+		input.diffuseUV.xy += shift;
+		input.specularUV.xy += shift;
+	}
+#endif
 	const float4 bump = bumpMap.Sample( bumpSampler, input.bumpUV.xy );
 	const float4 lightFalloff = DecodeColor( SampleProjected( lightFalloffMap, lightFalloffSampler, input.lightFalloff ) );
 	const float4 lightProjection = DecodeColor( SampleProjected( lightProjectionMap, lightProjectionSampler, input.lightProjection ) );
@@ -187,8 +219,26 @@ float4 InteractionColor( VSOutput input ) {
 	const float hDotN = dot3( normalize( input.halfAngle.xyz ), localNormal );
 	const float3 specularContribution = pow( abs( hDotN ), specularPower );	// an even power: GL's pow of a negative base
 
+#if PBR
+	float3 diffuseColor = diffuse * rpDiffuseModifier.xyz;
+	float3 specularTint = specMap.xyz * rpSpecularModifier.xyz;
+	float3 lobe = specularContribution;
+	if ( ( flags & PBR_ROUGHNESS ) != 0 ) {
+		const float roughness = roughnessMap.Sample( roughnessSampler, input.diffuseUV.xy ).g;
+		const float3 halfVector = normalize( input.halfAngle.xyz );
+		lobe = PbrLobe( roughness, saturate( dot3( halfVector, localNormal ) ), saturate( dot3( halfVector, lightVector ) ) );
+	}
+	if ( ( flags & PBR_METALNESS ) != 0 ) {
+		// a metal reflects in its own colour and scatters nothing; 2 is the specular modifier's
+		const float metal = metalnessMap.Sample( metalnessSampler, input.diffuseUV.xy ).g;
+		specularTint = lerp( specularTint, diffuseColor * 2.0, metal );
+		diffuseColor *= 1.0 - metal;
+	}
+	const float3 specularColor = specularTint * lobe;
+#else
 	const float3 diffuseColor = diffuse * rpDiffuseModifier.xyz;
 	const float3 specularColor = specMap.xyz * specularContribution * rpSpecularModifier.xyz;
+#endif
 	const float3 lightColor = dot3( lightVector, localNormal ) * lightProjection.xyz * lightFalloff.xyz;
 
 	return float4( ( diffuseColor + specularColor ) * lightColor * input.color.xyz, 1.0 );

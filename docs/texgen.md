@@ -48,7 +48,7 @@ the material's line is rewritten to the new image, applied and saved into <proje
 - `<image>.texgen.json` remembers the material, the slot, the model, the line before (`source`, `hadLine`), the image the model read (`madeFrom`) and the size. Revert writes the line before back (or takes the line away); the files stay. An upscale of an upscaled map reads `madeFrom` again: after a change of the scale `source` is itself an upscale.
 - A `.bimage` made of a loose source is stale when the source's time differs, also with the retail resources loaded (`BinaryImage.cpp`): a map generated a second time under the same name is taken. `WriteGeneratedFile` writes into `fs_savepath`.
 - `editor/mtr/MtrSlots.h` finds a slot in the text: the body line of its key (`diffusemap`, `bumpmap`, `specularmap`, `roughnessmap`, `metalnessmap`, `aomap`, `parallaxmap`) or the `map` line of a stage with that `blend`. A new line goes first in the body. `editorCheckMaterials` runs every slot of every retail material through it.
-- `roughnessmap`, `metalnessmap`, `aomap` and `parallaxmap <image> [scale]` are parsed and kept by the material (`GetExtraMap`); the renderer does not read them yet, and the panel says so in their rows.
+- `roughnessmap`, `metalnessmap`, `aomap` and `parallaxmap <image> [scale]` are parsed and kept by the material (`GetExtraMap`, `GetExtraImage`) and drawn by the renderer: "Material maps" in `ray-tracing.md`.
 - The engine takes a new material text between two frames only. A job's end can arrive inside one (the engine pumps the Qt events), and the console runs `editorTexGen` inside one: both wait and try again.
 
 ## The panel and the console

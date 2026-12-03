@@ -1,0 +1,212 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_pbrlab.py: the surfaces of the lab of roughness and metalness maps, see there
+
+textures/rt/pbr_rough000
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v000.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_rough025
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_rough050
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v050.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_rough075
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v075.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_rough100
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v100.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_metal000
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_v000.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_metal025
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_v025.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_metal050
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_v050.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_metal075
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_v075.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_metal100
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_v100.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_rough_mask
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_mask.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/pbr_metal_mask
+{
+	qer_editorimage textures/rt/white.tga
+	roughnessmap textures/rt/pbr_v025.tga
+	metalnessmap textures/rt/pbr_mask.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 1, 0.78, 0.34, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.221
+	}
+}
+
+textures/rt/pbr_brick
+{
+	qer_editorimage textures/rt/pbr_brick_d.tga
+	roughnessmap textures/rt/pbr_v075.tga
+	aomap textures/rt/pbr_brick_ao.tga
+	parallaxmap textures/rt/pbr_brick_h.tga 0.04
+	bumpmap textures/rt/pbr_brick_local.tga
+	diffusemap textures/rt/pbr_brick_d.tga
+}

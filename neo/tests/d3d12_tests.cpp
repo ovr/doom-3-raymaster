@@ -1848,7 +1848,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 47, va( "renderProgInfo.txt has %d programs, 47 expected", programs ) );
+	Check( programs == 53, va( "renderProgInfo.txt has %d programs, 53 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -6293,6 +6293,145 @@ void GBuffer( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// gbuffer_pbr against gbuffer: without a map it writes the same texels; with a roughness, a metalness and an
+// occlusion map the roughness is the map's, F0 the albedo, the albedo black and its alpha the occlusion's.
+void GBufferPbr( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
+	constexpr byte BUMP[4] = { 0, 128, 0, 204 };
+	constexpr byte SPECULAR[4] = { 128, 128, 128, 255 };
+	constexpr byte DIFFUSE[4] = { 160, 112, 0, 200 };
+	constexpr byte ROUGHNESS[4] = { 0, 64, 0, 255 };
+	constexpr byte METALNESS[4] = { 0, 255, 0, 255 };
+	constexpr byte OCCLUSION[4] = { 0, 128, 0, 255 };
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t depth = fixture.Program( "depth" );
+	const programHandle_t plain = fixture.Program( "gbuffer" );
+	const programHandle_t pbr = fixture.Program( "gbuffer_pbr" );
+	const d3d12Program_t * linked = fixture.shaders.FindProgram( pbr );
+	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( plain ) != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "the programs" )
+		|| !Check( linked->info.samplerMask == 0x7F, va( "gbuffer_pbr samples slots 0 to 6, not %04x", linked->info.samplerMask ) ) ) {
+		return;
+	}
+	std::vector<textureHandle_t> made;
+	const auto texture = [&]( const byte texel[4], const char * name ) {
+		const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, name );
+		gpu.textures.Upload( handle, 0, 0, 1, 1, texel, 0 );
+		made.push_back( handle );
+		return handle;
+	};
+	const gbufferQuads_t quads;
+	fixture.NewList();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.verts ) ),
+		quads.verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
+		quads.indexes.data() );
+	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE,
+			 "the HDR scene and the quads" ) ) {
+		return;
+	}
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+		parms[RENDERPARM_PREVMVPMATRIX_X + row][row] = 1.0f;
+		parms[RENDERPARM_MODELMATRIX_X + Min( row, 2 )][Min( row, 2 )] = 1.0f;
+	}
+	parms[RENDERPARM_BUMPMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_BUMPMATRIX_T].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_SPECULARMATRIX_S] = parms[RENDERPARM_BUMPMATRIX_S];
+	parms[RENDERPARM_SPECULARMATRIX_T] = parms[RENDERPARM_BUMPMATRIX_T];
+	parms[RENDERPARM_DIFFUSEMATRIX_S] = parms[RENDERPARM_BUMPMATRIX_S];
+	parms[RENDERPARM_DIFFUSEMATRIX_T] = parms[RENDERPARM_BUMPMATRIX_T];
+	parms[RENDERPARM_GLOBALEYEPOS].Set( 0.0f, 0.0f, 10.0f, 1.0f );
+	parms[RENDERPARM_SPECULARMODIFIER].Set( 1.0f, 0.5f, 0.25f, 1.0f );
+	parms[RENDERPARM_DIFFUSEMODIFIER].Set( 0.5f, 1.0f, 0.25f, 1.0f );
+	const float halfSize = SIZE * 0.5f;
+	parms[RENDERPARM_GBUFFER].Set( 1.2f, 1.0f, halfSize, halfSize );
+	renderLatch_t latch;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	const textureHandle_t images[7] = { texture( BUMP, "test bump" ), texture( SPECULAR, "test specular" ), texture( DIFFUSE, "test diffuse" ),
+		texture( ROUGHNESS, "test roughness" ), texture( METALNESS, "test metalness" ), texture( OCCLUSION, "test occlusion" ),
+		texture( OCCLUSION, "test height" ) };
+	for ( int slot = 0; slot < 7; slot++ ) {
+		latch.textures[slot][static_cast<size_t>( textureKind_t::TEX_2D )] = images[slot];
+	}
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits ) {
+		latch.program = program;
+		latch.stateBits = stateBits;
+		pipelineKey_t key = {};
+		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+		key.layout = LAYOUT_DRAW_VERT;
+		dc.indexOffset = stripe * 6 * static_cast<int>( sizeof( triIndex_t ) );
+		fixture.recorder.Draw( latch, key, dc );
+	};
+	fixture.recorder.SetHdr( true, 1.0f );
+	clearDesc_t clear = {};
+	clear.rect = latch.viewport;
+	clear.color = clear.depth = clear.stencil = true;
+	clear.colorWriteMask = 0xF;
+	renderLatch_t clearLatch = latch;
+	clearLatch.stateBits = 0;
+	fixture.recorder.Clear( clearLatch, clear );
+	for ( int stripe = 0; stripe < 3; stripe++ ) {
+		draw( stripe, depth, GLS_DEFAULT );
+	}
+	if ( !BeginTestGBuffer( gpu, fixture ) ) {
+		return;
+	}
+	constexpr uint64 EQUAL = GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL;
+	draw( 0, plain, EQUAL );
+	draw( 1, pbr, EQUAL ); // rpPbrParms 0: no map
+	parms[RENDERPARM_PBR].Set( 8.0f + 16.0f + 32.0f, 0.0f, 0.0f, 0.0f );
+	draw( 2, pbr, EQUAL );
+	fixture.recorder.SetGBuffer( false );
+
+	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
+	if ( !Check( texels.material.size() == static_cast<size_t>( SIZE ) * SIZE && texels.albedo.size() == texels.material.size(), "the G-buffer is read" ) ) {
+		return;
+	}
+	const auto channel = []( uint32 texel, int index ) { return static_cast<int>( ( texel >> ( index * 8 ) ) & 0xFF ); };
+	const size_t middle = static_cast<size_t>( SIZE / 2 ) * SIZE + STRIPE / 2;
+	const uint32 plainMaterial = texels.material[middle];
+	const uint32 plainAlbedo = texels.albedo[middle];
+	Check( channel( plainAlbedo, 3 ) == 255 && ( plainAlbedo & 0xFFFFFF ) != 0 && ( plainMaterial & 0xFFFFFF ) != 0, va( "gbuffer drew: %08x %08x", plainMaterial, plainAlbedo ) );
+	Check( texels.material[middle + STRIPE] == plainMaterial && texels.albedo[middle + STRIPE] == plainAlbedo
+			&& texels.normal[middle + STRIPE] == texels.normal[middle],
+		va( "gbuffer_pbr without a map: %08x %08x, not gbuffer's %08x %08x", texels.material[middle + STRIPE], texels.albedo[middle + STRIPE],
+			plainMaterial, plainAlbedo ) );
+	const uint32 material = texels.material[middle + 2 * STRIPE];
+	const uint32 albedo = texels.albedo[middle + 2 * STRIPE];
+	Check( std::abs( channel( material, 3 ) - ROUGHNESS[1] ) <= 1, va( "the roughness is the map's %d, not %d", ROUGHNESS[1], channel( material, 3 ) ) );
+	for ( int i = 0; i < 3; i++ ) {
+		Check( std::abs( channel( material, i ) - channel( plainAlbedo, i ) ) <= 1, va( "a metal's F0 is its albedo: channel %d is %d, not %d", i, channel( material, i ), channel( plainAlbedo, i ) ) );
+	}
+	Check( ( albedo & 0xFFFFFF ) == 0, va( "a metal scatters nothing: %06x", albedo & 0xFFFFFF ) );
+	const int occluded = static_cast<int>( idMath::Floor( ( 1.0f - 0.1875f * ( 1.0f - OCCLUSION[1] / 255.0f ) ) * 255.0f + 0.5f ) );
+	Check( std::abs( channel( albedo, 3 ) - occluded ) <= 1, va( "the alpha holds the occlusion: %d, not %d", channel( albedo, 3 ), occluded ) );
+
+	fixture.recorder.SetHdr( false, 1.0f );
+	fixture.recorder.EndPass();
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	for ( const textureHandle_t handle : made ) {
+		gpu.textures.Destroy( handle );
+	}
+	CheckNoLayerErrors( gpu );
+}
+
 /*
 	gbuffer_skinned depth-equal over the depth of depth_skinned with the same joints, so the two skin to the bit.
 	One block of the most joints a skinned program takes, laid out as the front end does (R_JointMotionLayout): the
@@ -7577,6 +7716,7 @@ void RtSkin( idTestGpu & gpu ) {
 // normal; face normal, area; the diffuse's uv, footprint; RtDiffuse, its alpha; specular; RtOccluded for a surface that
 // is not local and for a local one, RtShadowMask of both), then the record DUMP_RECORD.
 constexpr const char * RT_HIT_COMPUTE =
+	"#define RT_PBR 1\n"
 	"#include \"../include/raytracing.hlsli\"\n"
 	"cbuffer Parms : register( b0 ) { uint results; uint tlas; uint records; uint instances; uint vertices; uint indexes;\n"
 	"	uint skinned; uint linearSampler; uint dumpRecord; uint3 unused; };\n"
@@ -7593,7 +7733,7 @@ constexpr const char * RT_HIT_COMPUTE =
 	"		output.Store4( at, uint4( g.vertexOffset, g.indexOffset, g.numIndexes, g.numVerts ) );\n"
 	"		output.Store4( at + 16, uint4( g.flags, g.skinnedOffset, 0, 0 ) );\n"
 	"		output.Store4( at + 32, uint4( g.textures[0], g.textures[1], g.textures[2], g.textures[3] ) );\n"
-	"		output.Store4( at + 48, uint4( g.textures[4], 0, 0, 0 ) );\n"
+	"		output.Store4( at + 48, uint4( g.textures[4], g.roughnessMap, g.metalnessMap, 0 ) );\n"
 	"		for ( uint c = 0; c < 3; c++ ) { output.Store4( at + 64 + c * 16, asuint( g.colors[c] ) ); }\n"
 	"		for ( uint t = 0; t < RT_TEXTURES; t++ ) {\n"
 	"			output.Store4( at + 112 + t * 32, asuint( g.matrices[t][0] ) );\n"
@@ -13717,6 +13857,7 @@ constexpr testCase_t TESTS[] = {
 #endif
 	{ "Warp_HdrScene", OnWarp<HdrScene> },
 	{ "Warp_GBuffer", OnWarp<GBuffer> },
+	{ "Warp_GBufferPbr", OnWarp<GBufferPbr> },
 	{ "Warp_LightTarget", OnWarp<LightTarget> },
 	{ "Gpu_LightTarget", OnGpu<LightTarget> },
 	{ "Warp_MotionVectors", OnWarp<MotionVectors> },

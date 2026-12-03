@@ -55,6 +55,8 @@ public:
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
 	[[nodiscard]] d3d12Descriptor_t LightBufferSrv() const { return lightSrv; }
 	[[nodiscard]] int NumLights() const { return numLights; }
+	// A record written since the last full update has a roughness or a metalness map: the passes that read them.
+	[[nodiscard]] bool HasPbr() const { return pbr; }
 	[[nodiscard]] const stats_t & LastStats() const { return stats; }
 	// Before a pass traces: a texture leaves COPY_DEST only when bound, and a record's may be bound by no draw, or
 	// uploaded again (a video) since. Batched transitions of every texture a record names.
@@ -86,8 +88,9 @@ private:
 	d3d12Descriptor_t srv;
 	int capacity = 0;
 	std::vector<gpuSceneGeometry_t> mirror;
-	std::vector<std::array<textureHandle_t, GPU_SCENE_TEXTURES>> recordTextures; // by record, the SAMPLED textures it views
-	std::map<textureHandle_t, int> textureUses;									 // of recordTextures: what MakeTexturesReadable walks
+	bool pbr = false;
+	std::vector<std::array<textureHandle_t, GPU_SCENE_IMAGES>> recordTextures; // by record, the SAMPLED textures it views
+	std::map<textureHandle_t, int> textureUses;								   // of recordTextures: what MakeTexturesReadable walks
 	std::vector<gpuSceneInstance_t> instances;
 	std::vector<byte> scratch;
 

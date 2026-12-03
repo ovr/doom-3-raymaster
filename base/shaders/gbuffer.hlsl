@@ -4,10 +4,14 @@
 
 // The thin G-buffer (include/gbuffer.hlsli), drawn depth-equal after the depth pass, so the clip position is
 // the depth program's to the bit. SKINNED=1 is gbuffer_skinned: rpJointMotion.x is the row of the previous
-// frame's joints in the same block, 0 when the model has none.
+// frame's joints in the same block, 0 when the model has none. PBR=1 is gbuffer_pbr, for a material with maps
+// of its own (include/pbr.hlsli): its roughness, metalness, occlusion and the parallax of its height.
 
 #include "include/common.hlsli"
 #include "include/gbuffer.hlsli"
+#if PBR
+#include "include/pbr.hlsli"
+#endif
 #if SKINNED
 #define JOINT_VECTORS 816
 #include "include/skinning.hlsli"
@@ -42,6 +46,9 @@ cbuffer PixelParms : register( b1 ) {
 	float4 rpDiffuseModifier;
 	float4 rpSpecularModifier;
 	float4 rpGBufferParms;
+#if PBR
+	float4 rpPbrParms;
+#endif
 };
 
 TEXTURE2D( Texture2D, bumpMap, 0 );
@@ -50,6 +57,16 @@ TEXTURE2D( Texture2D, diffuseMap, 2 );
 SAMPLER( bumpSampler, 0 );
 SAMPLER( specularSampler, 1 );
 SAMPLER( diffuseSampler, 2 );
+#if PBR
+TEXTURE2D( Texture2D, roughnessMap, 3 );
+TEXTURE2D( Texture2D, metalnessMap, 4 );
+TEXTURE2D( Texture2D, occlusionMap, 5 );
+TEXTURE2D( Texture2D, heightMap, 6 );
+SAMPLER( roughnessSampler, 3 );
+SAMPLER( metalnessSampler, 4 );
+SAMPLER( occlusionSampler, 5 );
+SAMPLER( heightSampler, 6 );
+#endif
 
 struct VSInput {
 	float4 position : POSITION;
@@ -137,6 +154,15 @@ struct PSOutput {
 };
 
 PSOutput PSMain( VSOutput input ) {
+#if PBR
+	const uint pbr = uint( rpPbrParms.x );
+	if ( ( pbr & PBR_HEIGHT ) != 0 ) {
+		const float3 toView = float3( dot( input.toEye, input.tangent ), dot( input.toEye, input.binormal ), dot( input.toEye, input.normal ) );
+		const float2 shift = PbrParallax( heightMap, heightSampler, input.diffuseUV, toView, rpPbrParms.y );
+		input.uv += shift.xyxy;
+		input.diffuseUV += shift;
+	}
+#endif
 	const float4 bump = bumpMap.Sample( bumpSampler, input.uv.xy );
 	const float4 specMap = DecodeColor( specularMap.Sample( specularSampler, input.uv.zw ) );
 	const uint flags = uint( rpGBufferParms.y );
@@ -156,13 +182,35 @@ PSOutput PSMain( VSOutput input ) {
 	PSOutput output;
 	output.normal = EncodeOctahedral( normalize( worldNormal ) );
 
-	const float3 f0 = ( ( flags & 1 ) != 0 ) ? saturate( specMap.rgb * rpSpecularModifier.rgb ) : float3( 0.0, 0.0, 0.0 );
+	float3 f0 = ( ( flags & 1 ) != 0 ) ? saturate( specMap.rgb * rpSpecularModifier.rgb ) : float3( 0.0, 0.0, 0.0 );
 	const float gloss = saturate( sqrt( dot( f0, float3( 0.2126, 0.7152, 0.0722 ) ) ) * rpGBufferParms.x );
-	output.material = float4( f0, 1.0 - gloss );
+	float roughness = 1.0 - gloss;
 
 	// interaction.hlsl's diffuse without the light; the vertex colour white, as for a traced hit
 	const float3 diffuse = DecodeColor( ConvertYCoCgToRGB( diffuseMap.Sample( diffuseSampler, input.diffuseUV ) ) );
-	output.albedo = float4( saturate( diffuse * rpDiffuseModifier.rgb ), ( ( flags & 4 ) != 0 ) ? GBUFFER_WEAPON : 1.0 );
+	float3 albedo = saturate( diffuse * rpDiffuseModifier.rgb );
+#if PBR
+	if ( ( pbr & PBR_ROUGHNESS ) != 0 ) {
+		roughness = roughnessMap.Sample( roughnessSampler, input.diffuseUV ).g;
+	}
+	if ( ( pbr & PBR_METALNESS ) != 0 ) {
+		// a metal reflects in its own colour and scatters nothing
+		const float metal = metalnessMap.Sample( metalnessSampler, input.diffuseUV ).g;
+		if ( ( flags & 1 ) != 0 ) {
+			f0 = lerp( f0, albedo, metal );
+		}
+		albedo *= 1.0 - metal;
+	}
+	float occlusion = 1.0;
+	if ( ( pbr & PBR_OCCLUSION ) != 0 ) {
+		occlusion = occlusionMap.Sample( occlusionSampler, input.diffuseUV ).g;
+	}
+	output.material = float4( f0, roughness );
+	output.albedo = float4( albedo, GBufferAlpha( ( flags & 4 ) != 0, occlusion ) );
+#else
+	output.material = float4( f0, roughness );
+	output.albedo = float4( albedo, ( ( flags & 4 ) != 0 ) ? GBUFFER_WEAPON : 1.0 );
+#endif
 
 	output.motion = float2( 0.0, 0.0 );
 	if ( input.prevClip.z > 0.0 ) {
