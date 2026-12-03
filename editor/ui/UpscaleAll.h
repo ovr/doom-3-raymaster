@@ -52,6 +52,7 @@ class UpscaleAll final : public QWidget {
 	Q_PROPERTY( int maps READ Maps )		 // of the last scan: the maps to do
 	Q_PROPERTY( int upscaled READ Upscaled ) // of the last scan: the maps that are upscaled already
 	Q_PROPERTY( int creates READ Creates )	 // of the last scan: the maps to create
+	Q_PROPERTY( int missing READ Missing )	 // of the last scan: the maps whose texture the game does not have
 	Q_PROPERTY( QString lastResult READ LastResult )
 
 public:
@@ -69,6 +70,7 @@ public:
 	[[nodiscard]] int Maps() const { return scannedMaps; }
 	[[nodiscard]] int Upscaled() const { return scannedUpscaled; }
 	[[nodiscard]] int Creates() const { return scannedCreates; }
+	[[nodiscard]] int Missing() const { return scannedMissing; }
 	[[nodiscard]] QString LastResult() const { return lastResult; }
 
 signals:
@@ -133,6 +135,7 @@ private:
 	int scannedMaps = 0;
 	int scannedUpscaled = 0;
 	int scannedCreates = 0;
+	int scannedMissing = 0;
 
 	bool running = false;
 	bool paused = false;

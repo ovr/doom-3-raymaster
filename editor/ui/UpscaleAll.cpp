@@ -349,6 +349,7 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 	scannedMaps = 0;
 	scannedUpscaled = 0;
 	scannedCreates = 0;
+	scannedMissing = 0;
 	idEditorEngine * const engine = client->Engine();
 	// what a created map is made from depends on the model chosen for it
 	const texgenui::Settings & settings = maps->GeneratorSettings();
@@ -390,6 +391,17 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 	const QString part = filter->text().trimmed();
 	// materials share images: an image is looked up once
 	QHash<QString, bool> upscaledImages;
+	// The game's materials name many textures its data does not have: a third of the maps.
+	// The key is the image with its slot's usage, which names the file.
+	QHash<QString, bool> existingImages;
+	const auto exists = [&]( const QString & image, int slot ) {
+		const QString key = image + QLatin1Char( '#' ) + QString::number( qMin( slot, static_cast<int>( mtr::SLOT_ROUGHNESS ) ) );
+		auto found = existingImages.constFind( key );
+		if ( found == existingImages.constEnd() ) {
+			found = existingImages.insert( key, IsBuiltIn( image ) || maps->ImageExists( image, slot ) );
+		}
+		return *found;
+	};
 	for ( const found_t & material : std::as_const( found ) ) {
 		if ( ( !part.isEmpty() && !material.name.contains( part, Qt::CaseInsensitive ) ) || ( mapOnly && !mapMaterials.contains( material.name.toLower() ) ) ) {
 			continue;
@@ -412,7 +424,9 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 		// The maps the material lacks, before its upscales: they are made from the maps as they are.
 		// A material without the maps one is made from is left alone.
 		const auto has = [&]( int slot ) { return !images[slot].isEmpty(); };
-		const bool heightSource = classicHeight ? has( mtr::SLOT_NORMAL ) : has( mtr::SLOT_DIFFUSE );
+		// a map another one can be made from: the material names it and its texture is there
+		const auto source = [&]( int slot ) { return has( slot ) && exists( images[slot], slot ); };
+		const bool heightSource = classicHeight ? source( mtr::SLOT_NORMAL ) : source( mtr::SLOT_DIFFUSE );
 		for ( const int slot : CREATE_SLOTS ) {
 			if ( !createChecks[slot]->isChecked() ) {
 				continue;
@@ -422,10 +436,10 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 				wanted = has( slot ) && maps->IsCreated( images[slot] );
 			} else if ( !has( slot ) ) {
 				switch ( slot ) {
-					case mtr::SLOT_ROUGHNESS: wanted = classicRoughness ? has( mtr::SLOT_SPECULAR ) : has( mtr::SLOT_DIFFUSE ); break;
-					case mtr::SLOT_METALNESS: wanted = has( mtr::SLOT_DIFFUSE ) && has( mtr::SLOT_SPECULAR ); break;
+					case mtr::SLOT_ROUGHNESS: wanted = classicRoughness ? source( mtr::SLOT_SPECULAR ) : source( mtr::SLOT_DIFFUSE ); break;
+					case mtr::SLOT_METALNESS: wanted = source( mtr::SLOT_DIFFUSE ) && source( mtr::SLOT_SPECULAR ); break;
 					case mtr::SLOT_HEIGHT:	  wanted = heightSource; break;
-					default:				  wanted = has( mtr::SLOT_HEIGHT ) || heightSource; break;
+					default:				  wanted = source( mtr::SLOT_HEIGHT ) || heightSource; break;
 				}
 			}
 			if ( wanted ) {
@@ -441,6 +455,10 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 			}
 			const QString & image = images[slot];
 			if ( image.isEmpty() || IsBuiltIn( image ) ) {
+				continue;
+			}
+			if ( !exists( image, slot ) ) {
+				scannedMissing++;
 				continue;
 			}
 			auto upscaled = upscaledImages.constFind( image );
@@ -473,12 +491,16 @@ void UpscaleAll::ShowScan() {
 		return;
 	}
 	summary->setText( tr( "%1 materials: %2 maps to upscale, %3 to create, %4 upscaled already. %5" )
-			.arg( scannedMaterials )
-			.arg( scannedMaps )
-			.arg( scannedCreates )
-			.arg( scannedUpscaled )
-			.arg( ModelLine() ) );
+						  .arg( scannedMaterials )
+						  .arg( scannedMaps )
+						  .arg( scannedCreates )
+						  .arg( scannedUpscaled )
+						  .arg( ModelLine() )
+		+ ( scannedMissing > 0 ? tr( " Left out: %n maps that name textures the game's data does not have.", nullptr, scannedMissing ) : QString() ) );
 	lastResult = QStringLiteral( "scanned %1 materials %2 maps %3 upscaled" ).arg( scannedMaterials ).arg( scannedMaps ).arg( scannedUpscaled );
+	if ( scannedMissing > 0 ) {
+		lastResult += QStringLiteral( " %1 missing" ).arg( scannedMissing );
+	}
 	if ( scannedCreates > 0 ) {
 		lastResult += QStringLiteral( " %1 to create" ).arg( scannedCreates );
 	}

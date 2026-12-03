@@ -94,6 +94,7 @@ public:
 	void UpscaleAll( const char * action, const char * scope, const char * filter ) { ui->OnUpscaleAll( action, scope, filter ); }
 	[[nodiscard]] const char * ProjectFolder() override;
 	[[nodiscard]] bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) override;
+	[[nodiscard]] bool ImageExists( const char * image, int usage ) override;
 	void ReloadImage( const char * name ) override;
 	void PlaySound( const char * name ) override;
 	void DuplicateSelection() override;

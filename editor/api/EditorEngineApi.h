@@ -21,7 +21,7 @@
 	the engine may call the host back from inside Init() and Frame().
 */
 
-constexpr int EDITOR_API_VERSION = 15;
+constexpr int EDITOR_API_VERSION = 16;
 
 // what the content browser lists
 enum editorAssetKind_t : int {
@@ -468,6 +468,9 @@ public:
 	// names (an image program too), usage an editorImageUsage_t, file relative to ProjectFolder().
 	// The retail images exist only compressed: they are decoded, with their alpha where they have one.
 	[[nodiscard]] virtual bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) = 0;
+	// False: ExportImage() would find no pixels. The game's materials name many images its data
+	// does not have.
+	[[nodiscard]] virtual bool ImageExists( const char * image, int usage ) = 0;
 	// Reads again the loaded images whose name holds the text and whose file was written since.
 	virtual void ReloadImage( const char * name ) = 0;
 

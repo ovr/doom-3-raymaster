@@ -79,6 +79,8 @@ public:
 	[[nodiscard]] Bulk RunBulk( const QString & material, int slot, const QString & action, QString & message );
 	// the image is the result of an upscale
 	[[nodiscard]] bool IsUpscaled( const QString & image ) const;
+	// false: the game's data has no picture for the image a material names for the slot
+	[[nodiscard]] bool ImageExists( const QString & image, int slot ) const;
 	// the image is a map the generator created for a material that had none
 	[[nodiscard]] bool IsCreated( const QString & image ) const;
 	[[nodiscard]] const texgenui::Settings & GeneratorSettings() const { return settings; }

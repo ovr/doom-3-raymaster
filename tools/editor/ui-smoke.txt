@@ -387,6 +387,10 @@ expect upscaleAll lastResult scanned 1 materials 3 maps 0 upscaled
 engine editorUpscaleAll revert
 wait 1500
 expect upscaleAll lastResult nothing to do
+# a material whose textures the game's data does not have is left out of the run
+engine editorUpscaleAll scan all textures/base_wall/stewall3bdecwall
+wait 1500
+expect upscaleAll lastResult scanned 0 materials 0 maps 0 upscaled 3 missing
 # the line of the generator's adapter: no job ran, so it holds no model
 expectcontains upscaleAllGpu text no model in memory
 # the maps of one model, and of the materials under models/
@@ -396,7 +400,7 @@ expect upscaleAllScope currentText The chosen model
 expect upscaleAll lastResult scanned 4 materials 11 maps 0 upscaled
 engine editorUpscaleAll scan models monsters/zombie/fatty
 wait 1500
-expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled
+expect upscaleAll lastResult scanned 3 materials 7 maps 0 upscaled 2 missing
 expect upscaleAll state idle
 
 # Cancel: the compile of a retail map takes a minute, the Build menu stays alive in it

@@ -398,7 +398,7 @@ bool MaterialMaps::Export( const QString & image, int slot, const QString & rela
 	editorImageInfo_t info = {};
 	QDir().mkpath( QFileInfo( ProjectFile( relativeFile ) ).absolutePath() );
 	if ( !client->Engine()->ExportImage( image.toLocal8Bit().constData(), SlotUsage( slot ), relativeFile.toLocal8Bit().constData(), info ) ) {
-		error = tr( "The image '%1' has no pixels to read." ).arg( image );
+		error = tr( "The game's data has no picture for '%1': the material names a texture that is not there." ).arg( image );
 		return false;
 	}
 	if ( exported != nullptr ) {
@@ -613,6 +613,10 @@ bool MaterialMaps::IsUpscaled( const QString & image ) const {
 	}
 	const Sidecar sidecar = ReadSidecar( ProjectFile( WithoutExtension( image ) + QStringLiteral( ".texgen.json" ) ) );
 	return sidecar.valid && sidecar.action == QLatin1String( "upscale" );
+}
+
+bool MaterialMaps::ImageExists( const QString & image, int slot ) const {
+	return client->Engine()->ImageExists( image.toLocal8Bit().constData(), SlotUsage( slot ) );
 }
 
 bool MaterialMaps::IsCreated( const QString & image ) const {

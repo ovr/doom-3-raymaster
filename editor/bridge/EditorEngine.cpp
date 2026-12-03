@@ -743,6 +743,11 @@ bool idEditorEngineLocal::ExportImage( const char * image, int usage, const char
 	return R_ExportImage( image, usages[usage], file, info.width, info.height, info.compressed );
 }
 
+bool idEditorEngineLocal::ImageExists( const char * image, int usage ) {
+	const textureUsage_t usages[] = { TD_DIFFUSE, TD_BUMP, TD_SPECULAR, TD_DEFAULT };
+	return started && usage >= 0 && usage < static_cast<int>( std::size( usages ) ) && R_ImageHasPixels( image, usages[usage] );
+}
+
 void idEditorEngineLocal::ReloadImage( const char * name ) {
 	// between two frames, as ApplyMaterialText
 	if ( started && !inFrame ) {
