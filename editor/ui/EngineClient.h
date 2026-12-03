@@ -70,7 +70,7 @@ public:
 		emit texGenRequested( QString::fromLocal8Bit( material ), QString::fromLatin1( slot ), QString::fromLatin1( action ) );
 	}
 	void OnShowAsset( int kind, const char * name ) override { emit showAssetRequested( kind, QString::fromLocal8Bit( name ) ); }
-	void OnViewportMenu() override { emit viewportMenuRequested(); }
+	void OnViewportMenu( bool hit ) override { emit viewportMenuRequested( hit ); }
 	void OnUpscaleAll( const char * action, const char * scope, const char * filter ) override {
 		emit upscaleAllRequested( QString::fromLatin1( action ), QString::fromLatin1( scope ), QString::fromLocal8Bit( filter ) );
 	}
@@ -87,7 +87,7 @@ signals:
 	// the console's editorShowModel: an asset in the Content Browser
 	void showAssetRequested( int kind, const QString & name );
 	// a right click in the viewport; it comes from the engine window's message, so connect it queued
-	void viewportMenuRequested();
+	void viewportMenuRequested( bool hit );
 	// the console's editorUpscaleAll
 	void upscaleAllRequested( const QString & action, const QString & scope, const QString & filter );
 	// inside a build, which blocks the frame: these arrive from the engine's pumping

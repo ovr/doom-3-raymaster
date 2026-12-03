@@ -86,9 +86,11 @@ void Runner::Cancel() {
 }
 
 void Runner::Unload() {
+	// a session's end takes long: outside the lock, which LoadedModels waits for
+	std::vector<std::unique_ptr<Session>> dropped;
 	const std::scoped_lock lock( sessionMutex );
 	active = nullptr;
-	sessions.clear();
+	dropped.swap( sessions );
 }
 
 std::vector<std::string> Runner::LoadedModels() {
@@ -122,7 +124,9 @@ void Runner::MakeRoom() {
 		if ( keepLoaded && sessions.size() < MAX_LOADED_MODELS && RoomForAnother() ) {
 			return;
 		}
+		std::unique_ptr<Session> dropped;
 		const std::scoped_lock lock( sessionMutex );
+		dropped = std::move( sessions.front() );
 		sessions.erase( sessions.begin() );
 	}
 }

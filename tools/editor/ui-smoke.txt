@@ -266,7 +266,7 @@ expect contentKind currentText Models
 # the materials of a model: of an md5 mesh they are its meshes
 engine editorModelMaterials monster_zombie_fat_1
 wait 300
-expectcontains outputView plainText editorModelMaterials: monster_zombie_fat_1 has 4 materials
+expectcontains outputView plainText editorModelMaterials: monster_zombie_fat_1 has 2 materials
 expectcontains outputView plainText models/monsters/zombie/fatty/fatty
 # Play builds nothing now and Stop comes back to the compiled map
 trigger actionPlay

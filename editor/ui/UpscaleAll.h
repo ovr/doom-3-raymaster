@@ -5,9 +5,12 @@
 
 #include <QElapsedTimer>
 #include <QList>
+#include <QMutex>
 #include <QSet>
 #include <QString>
+#include <QThread>
 #include <QTimer>
+#include <QWaitCondition>
 #include <QWidget>
 
 #include "../mtr/MtrSlots.h"
@@ -23,6 +26,31 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QTreeWidget;
+
+// The generator's adapter sampled once a second on a thread of its own: Windows' counters and
+// DXGI take milliseconds, which the thread of the panel owes to the engine's frames.
+class GpuSampler final : public QThread {
+	Q_OBJECT
+
+public:
+	~GpuSampler() override;
+	// samples that adapter from now on
+	void Start( int adapter );
+	void Stop();
+
+signals:
+	// load: 0 .. 100, -1 not known yet; used: by every process, 0 not known
+	void sampled( bool ok, const QString & name, float load, quint64 used, quint64 dedicated, quint64 processUsage );
+
+protected:
+	void run() override;
+
+private:
+	QMutex mutex;
+	QWaitCondition wake;
+	bool quit = false;
+	int adapter = 0;
+};
 
 /*
 	The maps of many materials upscaled in one run: every material of the game, the ones of its
@@ -99,7 +127,7 @@ private:
 	void Cancel();
 	void Pump();
 	void Finish();
-	void MapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message );
+	void MapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message, bool bulk );
 	void Record( const Item & item, MaterialMaps::Bulk outcome, const QString & message );
 	void UpdateView();
 	void SetStatus( const QString & text );
@@ -120,8 +148,11 @@ private:
 	QLabel * summary;
 	QLabel * status;
 	QLabel * gpu;
-	texgen::GpuMonitor gpuMonitor;
-	QTimer gpuTimer;
+	GpuSampler gpuSampler;
+	QString gpuText; // of the last sample, without the models
+	QTimer gpuTimer; // the models in memory change between two samples
+	// the sampler follows the device of the generator's settings
+	void WatchGpu();
 	QPushButton * scanButton;
 	QPushButton * startButton;
 	QPushButton * pauseButton;

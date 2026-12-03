@@ -175,7 +175,15 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	connect( client, &EngineClient::showAssetRequested, this, &MainWindow::ShowAsset );
 	// queued: the engine window's message must return before a menu runs its own loop
 	connect(
-		client, &EngineClient::viewportMenuRequested, this, [this] { QTimer::singleShot( VIEWPORT_MENU_MSEC, this, &MainWindow::ViewportMenu ); }, Qt::QueuedConnection );
+		client, &EngineClient::viewportMenuRequested, this,
+		[this]( bool hit ) {
+			if ( hit ) {
+				QTimer::singleShot( VIEWPORT_MENU_MSEC, this, &MainWindow::ViewportMenu );
+			} else {
+				statusBar()->showMessage( tr( "Nothing is under the cursor: a right click opens the menu of an entity or a brush." ), STATUS_MESSAGE_MSEC );
+			}
+		},
+		Qt::QueuedConnection );
 	connect( outliner, &Outliner::findModelRequested, this, &MainWindow::FindModel );
 	connect( outliner, &Outliner::entityMenuRequested, this, [this]( QMenu * menu, int index ) {
 		QStringList materials;

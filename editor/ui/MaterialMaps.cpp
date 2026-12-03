@@ -92,15 +92,15 @@ const SlotTitle SLOT_TITLES[mtr::SLOT_COUNT] = {
 // a number nor a bracket.
 [[nodiscard]] QStringList ProgramFiles( const QString & program ) {
 	QStringList files;
-	const QStringList words = program.split( QRegularExpression( QStringLiteral( "[\\s(),]+" ) ), Qt::SkipEmptyParts );
-	for ( qsizetype i = 0; i < words.size(); i++ ) {
+	QRegularExpressionMatchIterator words = QRegularExpression( QStringLiteral( "[^\\s(),]+" ) ).globalMatch( program );
+	while ( words.hasNext() ) {
+		const QRegularExpressionMatch word = words.next();
 		bool number = false;
-		static_cast<void>( words[i].toDouble( &number ) );
+		static_cast<void>( word.captured().toDouble( &number ) );
 		// a function stands before a bracket; a file may have no folder
-		const qsizetype at = program.indexOf( words[i] ) + words[i].size();
-		const bool function = program.mid( at ).trimmed().startsWith( QLatin1Char( '(' ) );
-		if ( !number && !function && !files.contains( words[i] ) ) {
-			files.append( words[i] );
+		const bool function = QStringView( program ).mid( word.capturedEnd() ).trimmed().startsWith( QLatin1Char( '(' ) );
+		if ( !number && !function && !files.contains( word.captured() ) ) {
+			files.append( word.captured() );
 		}
 	}
 	return files;
@@ -673,6 +673,7 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 	pending.material = name;
 	pending.slot = slot;
 	pending.action = action;
+	pending.bulk = bulk != nullptr;
 	// a start that fails leaves no exported input in the cache
 	auto dropInputs = qScopeGuard( [&pending] {
 		for ( const QString & file : std::as_const( pending.tempFiles ) ) {
@@ -762,6 +763,13 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 		job.input = QDir::toNativeSeparators( ProjectFile( relative ) ).toStdString();
 		job.scale = settings.scale;
 	} else {
+		// an occlusion waits for its material's height: started before the line is there, it makes a height of its own
+		if ( bulk != nullptr && slot == mtr::SLOT_OCCLUSION && std::ranges::any_of( jobs, [&name]( const Job & other ) {
+				 return other.slot == mtr::SLOT_HEIGHT && other.material == name && !other.outputImage.isEmpty();
+			 } ) ) {
+			*bulk = Bulk::LATER;
+			return false;
+		}
 		job.scale = 1;
 		pending.outputImage = safeMaterial + QLatin1String( mtr::SLOT_NAMES[slot].suffix );
 		pending.sourceImage = slotImage( slot );
@@ -924,7 +932,7 @@ void MaterialMaps::Finished( int id, bool ok, const QString & error, const texge
 		done = Complete( job, result, message );
 	}
 	if ( !job.outputImage.isEmpty() ) {
-		emit mapFinished( job.material, job.slot, job.action, done, message );
+		emit mapFinished( job.material, job.slot, job.action, done, message, job.bulk );
 	}
 	PumpBatch();
 }

@@ -78,6 +78,51 @@ constexpr int CREATE_SLOTS[] = { mtr::SLOT_ROUGHNESS, mtr::SLOT_METALNESS, mtr::
 
 } // namespace
 
+GpuSampler::~GpuSampler() {
+	Stop();
+}
+
+void GpuSampler::Start( int index ) {
+	{
+		const QMutexLocker lock( &mutex );
+		quit = false;
+		adapter = index;
+	}
+	if ( !isRunning() ) {
+		start();
+	}
+}
+
+void GpuSampler::Stop() {
+	{
+		const QMutexLocker lock( &mutex );
+		quit = true;
+	}
+	wake.wakeAll();
+	wait();
+}
+
+void GpuSampler::run() {
+	texgen::GpuMonitor monitor;
+	for ( ;; ) {
+		int index = 0;
+		{
+			const QMutexLocker lock( &mutex );
+			if ( quit ) {
+				return;
+			}
+			index = adapter;
+		}
+		texgen::GpuStatus now;
+		const bool ok = monitor.Sample( index, now );
+		emit sampled( ok, QString::fromStdString( now.name ), now.load, now.used, now.dedicated, now.processUsage );
+		const QMutexLocker lock( &mutex );
+		if ( !quit ) {
+			wake.wait( &mutex, GPU_SAMPLE_MSEC );
+		}
+	}
+}
+
 UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps, QWidget * parent )
 	: QWidget( parent ), client( engineClient ), maps( materialMaps ) {
 	scope = new QComboBox( this );
@@ -230,12 +275,33 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 		running = false;
 		todo.clear();
 		retry.stop();
+		gpuSampler.Stop();
+	} );
+	connect( &gpuSampler, &GpuSampler::sampled, this, [this]( bool ok, const QString & name, float load, quint64 used, quint64 dedicated, quint64 processUsage ) {
+		const auto gb = []( quint64 bytes ) { return QString::number( static_cast<double>( bytes ) / BYTES_PER_GB, 'f', 1 ); };
+		QStringList parts;
+		if ( ok ) {
+			parts.append( name );
+			if ( load >= 0.0f ) {
+				parts.append( tr( "load %1 %" ).arg( qRound( load ) ) );
+			}
+			parts.append( used > 0 ? tr( "video memory %1 of %2 GB, the editor %3 GB" ).arg( gb( used ), gb( dedicated ), gb( processUsage ) )
+								   : tr( "video memory: the editor %1 of %2 GB" ).arg( gb( processUsage ), gb( dedicated ) ) );
+		}
+		gpuText = parts.join( QStringLiteral( "  |  " ) );
+		UpdateGpu();
+	} );
+	connect( maps, &MaterialMaps::settingsChanged, this, [this] {
+		if ( isVisible() ) {
+			WatchGpu();
+		}
 	} );
 	UpdateView();
 }
 
 void UpscaleAll::showEvent( QShowEvent * event ) {
 	QWidget::showEvent( event );
+	WatchGpu();
 	UpdateGpu();
 	gpuTimer.start();
 }
@@ -243,33 +309,27 @@ void UpscaleAll::showEvent( QShowEvent * event ) {
 void UpscaleAll::hideEvent( QHideEvent * event ) {
 	QWidget::hideEvent( event );
 	gpuTimer.stop();
+	gpuSampler.Stop();
+}
+
+void UpscaleAll::WatchGpu() {
+	const texgen::DeviceDesc device = maps->GeneratorSettings().Device();
+	gpuText.clear();
+	if ( device.kind == texgen::DeviceKind::CPU ) {
+		gpuSampler.Stop();
+	} else {
+		gpuSampler.Start( ( device.kind == texgen::DeviceKind::AUTO ) ? texgen::BestAdapter() : device.adapter );
+	}
 }
 
 void UpscaleAll::UpdateGpu() {
-	const texgen::DeviceDesc device = maps->GeneratorSettings().Device();
 	const QStringList loaded = maps->LoadedModels();
 	const QString models = loaded.isEmpty() ? tr( "no model in memory" ) : tr( "in memory: %1" ).arg( loaded.join( QStringLiteral( ", " ) ) );
-	texgen::GpuStatus now;
-	if ( device.kind == texgen::DeviceKind::CPU ) {
+	if ( maps->GeneratorSettings().Device().kind == texgen::DeviceKind::CPU ) {
 		gpu->setText( tr( "The models run on the CPU; %1." ).arg( models ) );
-		return;
-	}
-	if ( !gpuMonitor.Sample( ( device.kind == texgen::DeviceKind::AUTO ) ? texgen::BestAdapter() : device.adapter, now ) ) {
-		gpu->setText( models );
-		return;
-	}
-	const auto gb = []( uint64_t bytes ) { return QString::number( static_cast<double>( bytes ) / BYTES_PER_GB, 'f', 1 ); };
-	QStringList parts{ QString::fromStdString( now.name ) };
-	if ( now.load >= 0.0f ) {
-		parts.append( tr( "load %1 %" ).arg( qRound( now.load ) ) );
-	}
-	if ( now.used > 0 ) {
-		parts.append( tr( "video memory %1 of %2 GB, the editor %3 GB" ).arg( gb( now.used ), gb( now.dedicated ), gb( now.processUsage ) ) );
 	} else {
-		parts.append( tr( "video memory: the editor %1 of %2 GB" ).arg( gb( now.processUsage ), gb( now.dedicated ) ) );
+		gpu->setText( gpuText.isEmpty() ? models : gpuText + QStringLiteral( "  |  " ) + models );
 	}
-	parts.append( models );
-	gpu->setText( parts.join( QStringLiteral( "  |  " ) ) );
 }
 
 QString UpscaleAll::State() const {
@@ -398,7 +458,7 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 		const QString key = image + QLatin1Char( '#' ) + QString::number( qMin( slot, static_cast<int>( mtr::SLOT_ROUGHNESS ) ) );
 		auto found = existingImages.constFind( key );
 		if ( found == existingImages.constEnd() ) {
-			found = existingImages.insert( key, IsBuiltIn( image ) || maps->ImageExists( image, slot ) );
+			found = existingImages.insert( key, maps->ImageExists( image, slot ) );
 		}
 		return *found;
 	};
@@ -425,7 +485,7 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 		// A material without the maps one is made from is left alone.
 		const auto has = [&]( int slot ) { return !images[slot].isEmpty(); };
 		// a map another one can be made from: the material names it and its texture is there
-		const auto source = [&]( int slot ) { return has( slot ) && exists( images[slot], slot ); };
+		const auto source = [&]( int slot ) { return has( slot ) && !IsBuiltIn( images[slot] ) && exists( images[slot], slot ); };
 		const bool heightSource = classicHeight ? source( mtr::SLOT_NORMAL ) : source( mtr::SLOT_DIFFUSE );
 		for ( const int slot : CREATE_SLOTS ) {
 			if ( !createChecks[slot]->isChecked() ) {
@@ -691,7 +751,11 @@ void UpscaleAll::Pump() {
 	UpdateView();
 }
 
-void UpscaleAll::MapFinished( const QString & material, int slot, const QString &, bool ok, const QString & message ) {
+void UpscaleAll::MapFinished( const QString & material, int slot, const QString &, bool ok, const QString & message, bool bulk ) {
+	// a row of the Material Maps panel may run the same map of the same material
+	if ( !bulk ) {
+		return;
+	}
 	const auto found = std::ranges::find_if( inFlight, [&]( const Item & item ) { return item.material == material && item.slot == slot; } );
 	if ( found == inFlight.end() ) {
 		return;

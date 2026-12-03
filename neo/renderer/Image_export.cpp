@@ -196,7 +196,8 @@ bool R_ImageHasPixels( const char * imageName, textureUsage_t usage ) {
 	ID_TIME_T sourceFileTime = FILE_NOT_FOUND_TIMESTAMP;
 	textureUsage_t programUsage = usage;
 	R_LoadImageProgram( name, nullptr, nullptr, nullptr, &sourceFileTime, &programUsage );
-	if ( sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0 ) {
+	// the time of a program is that of any one of its files: only a single file is known by it
+	if ( name.Find( '(' ) == -1 && sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0 ) {
 		return true;
 	}
 	idStrStatic<MAX_OSPATH> generatedName = name;

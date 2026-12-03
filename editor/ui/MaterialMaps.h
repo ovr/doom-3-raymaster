@@ -90,7 +90,8 @@ public:
 
 signals:
 	// the job of a material's map ended; not told for a job that only feeds another one
-	void mapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message );
+	// bulk: the job was RunBulk's. A row of the panel may run the same map of the same material.
+	void mapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message, bool bulk );
 	void settingsChanged();
 
 private:
@@ -122,6 +123,7 @@ private:
 		QString model;
 		int inputWidth = 0;	   // of an upscale's input, for the scale that came of it
 		QStringList tempFiles; // deleted when the job ends
+		bool bulk = false;	   // started by RunBulk: the run's, not a row's or a batch's
 	};
 	struct BatchItem {
 		QString material;

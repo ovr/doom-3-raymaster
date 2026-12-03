@@ -555,14 +555,15 @@ static void DeclText( const idDecl * decl, idList<char> & text ) {
 // the images loaded while it lives are a bulk run's, when one is on
 class bulkImageMark_t {
 public:
-	explicit bulkImageMark_t( bool on_ ) : on( on_ ) {
+	explicit bulkImageMark_t( bool on_ ) : on( on_ ), before( globalImages->LoadMark() ) {
 		if ( on ) {
 			globalImages->SetLoadMark( BULK_LOAD_MARK );
 		}
 	}
+	// the mark of a preview that is being drawn spans frames: it comes back
 	~bulkImageMark_t() {
 		if ( on ) {
-			globalImages->SetLoadMark( 0 );
+			globalImages->SetLoadMark( before );
 		}
 	}
 	bulkImageMark_t( const bulkImageMark_t & ) = delete;
@@ -570,6 +571,7 @@ public:
 
 private:
 	bool on;
+	int before;
 };
 
 void idEditorEngineLocal::PurgeBulkImages() {
@@ -631,7 +633,8 @@ void idEditorEngineLocal::EnumEntityMaterials( int index, editorAssetVisitor_t v
 	}
 	idStrList seen;
 	VisitModelMaterials( entity.renderEntity.hModel, entity.renderEntity.customSkin, entity.renderEntity.customShader, [&]( const char * name ) {
-		if ( seen.AddUnique( name ) == seen.Num() - 1 ) {
+		if ( seen.FindIndex( name ) == -1 ) {
+			seen.Append( name );
 			visitor( context, name );
 		}
 	} );
@@ -644,7 +647,8 @@ void idEditorEngineLocal::EnumModelMaterials( const char * modelName, editorAsse
 	}
 	idStrList seen;
 	VisitModelMaterials( model, nullptr, nullptr, [&]( const char * name ) {
-		if ( seen.AddUnique( name ) == seen.Num() - 1 ) {
+		if ( seen.FindIndex( name ) == -1 ) {
+			seen.Append( name );
 			visitor( context, name );
 		}
 	} );
@@ -975,7 +979,8 @@ void idEditorEngineLocal::ViewContextMenu( int x, int y ) {
 	if ( changed ) {
 		ui->OnSelectionChanged();
 	}
-	ui->OnViewportMenu();
+	// a click on nothing opens no menu: its Delete would take what the cursor is not on
+	ui->OnViewportMenu( pick.entity > 0 || ( pick.entity == 0 && world.Primitive( 0, pick.primitive ) != nullptr ) );
 }
 
 void idEditorEngineLocal::ViewMouseMove( int x, int y ) {

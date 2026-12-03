@@ -21,7 +21,7 @@
 	the engine may call the host back from inside Init() and Frame().
 */
 
-constexpr int EDITOR_API_VERSION = 16;
+constexpr int EDITOR_API_VERSION = 17;
 
 // what the content browser lists
 enum editorAssetKind_t : int {
@@ -286,8 +286,9 @@ public:
 	virtual void OnTexGen( const char * material, const char * slot, const char * action ) = 0;
 
 	// The console asked for the maps of many materials at once (editorUpscaleAll). action: "scan",
-	// "start", "pause", "cancel", "revert"; scope: "all", "map" or "" for the panel's own; filter: a
-	// part of the materials' names, "" for every one.
+	// "start", "pause", "cancel", "revert"; scope: "all", "models", "map", "chosen" or "" for the panel's
+	// own; filter: a part of the materials' names, "" for every one; with "chosen" the materials
+	// themselves, with ';' between them.
 	virtual void OnUpscaleAll( const char * action, const char * scope, const char * filter ) = 0;
 
 	// The console asked for an asset in the Content Browser (editorShowModel): kind is an
@@ -296,7 +297,7 @@ public:
 
 	// A right click in the viewport that was no look around: the button came up where it went
 	// down. An entity under the cursor is the selection by now; the UI opens its menu.
-	virtual void OnViewportMenu() = 0;
+	virtual void OnViewportMenu( bool hit ) = 0;
 
 	// A picture asked for with RequestPreview(): RGB8, tightly packed, top row first, valid during
 	// the call. It can be smaller than asked when the viewport is. width 0 and rgb nullptr: the
