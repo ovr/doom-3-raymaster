@@ -75,10 +75,12 @@ public:
 		LATER,	 // a job that runs makes the same file: ask again after a mapFinished()
 		FAILED
 	};
-	// "upscale" or "revert" for a run over many materials. Not inside the engine's pumping.
+	// "upscale", "generate" or "revert" for a run over many materials. Not inside the engine's pumping.
 	[[nodiscard]] Bulk RunBulk( const QString & material, int slot, const QString & action, QString & message );
 	// the image is the result of an upscale
 	[[nodiscard]] bool IsUpscaled( const QString & image ) const;
+	// the image is a map the generator created for a material that had none
+	[[nodiscard]] bool IsCreated( const QString & image ) const;
 	[[nodiscard]] const texgenui::Settings & GeneratorSettings() const { return settings; }
 	[[nodiscard]] const texgenui::ModelRegistry & Models() const { return registry; }
 

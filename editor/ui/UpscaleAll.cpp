@@ -53,6 +53,9 @@ const char * const SLOT_TITLES[mtr::SLOT_COUNT] = {
 	QT_TRANSLATE_NOOP( "UpscaleAll", "Height" )
 };
 
+// the maps a material may lack, in the order they are made: the occlusion takes the height
+constexpr int CREATE_SLOTS[] = { mtr::SLOT_ROUGHNESS, mtr::SLOT_METALNESS, mtr::SLOT_HEIGHT, mtr::SLOT_OCCLUSION };
+
 [[nodiscard]] texgenui::Task SlotTask( int slot ) {
 	return ( slot == mtr::SLOT_NORMAL ) ? texgenui::Task::UPSCALE_NORMAL : texgenui::Task::UPSCALE_COLOR;
 }
@@ -113,7 +116,17 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 	options->addWidget( keep );
 	options->addStretch( 1 );
 
-	summary = new QLabel( tr( "Scan counts the maps of the choice; Start upscales them one after another." ), this );
+	auto * const creates = new QHBoxLayout;
+	creates->addWidget( new QLabel( tr( "Create the missing" ), this ) );
+	for ( const int slot : { mtr::SLOT_ROUGHNESS, mtr::SLOT_METALNESS, mtr::SLOT_OCCLUSION, mtr::SLOT_HEIGHT } ) {
+		createChecks[slot] = new QCheckBox( tr( SLOT_TITLES[slot] ), this );
+		createChecks[slot]->setObjectName( QStringLiteral( "upscaleAll_%1_create" ).arg( QLatin1String( mtr::SLOT_NAMES[slot].id ) ) );
+		createChecks[slot]->setToolTip( tr( "A material without this map gets one, made from its other maps as Create does in the Material Maps panel" ) );
+		creates->addWidget( createChecks[slot] );
+	}
+	creates->addStretch( 1 );
+
+	summary = new QLabel( tr( "Scan counts the maps of the choice; Start upscales and creates them one after another." ), this );
 	summary->setObjectName( QStringLiteral( "upscaleAllSummary" ) );
 	summary->setWordWrap( true );
 
@@ -162,6 +175,7 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 	layout->setSpacing( 4 );
 	layout->addLayout( top );
 	layout->addLayout( options );
+	layout->addLayout( creates );
 	layout->addWidget( summary );
 	layout->addLayout( buttons );
 	layout->addWidget( results, 1 );
@@ -183,11 +197,11 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 		QList<Item> items;
 		QString error;
 		if ( !Scan( true, items, error ) || items.isEmpty() ) {
-			SetStatus( error.isEmpty() ? tr( "No map of the choice is upscaled." ) : error );
+			SetStatus( error.isEmpty() ? tr( "No map of the choice is upscaled or created." ) : error );
 			return;
 		}
 		QMessageBox box( QMessageBox::Question, tr( "Revert All" ),
-			tr( "%n upscaled maps name the images they had before again. The upscaled files stay in the project folder.", nullptr, static_cast<int>( items.size() ) ),
+			tr( "%n maps name the images they had before again; a created one leaves its material. The files stay in the project folder.", nullptr, static_cast<int>( items.size() ) ),
 			QMessageBox::Yes | QMessageBox::Cancel, this );
 		box.setObjectName( QStringLiteral( "upscaleAllRevertDialog" ) );
 		box.setDefaultButton( QMessageBox::Cancel );
@@ -237,6 +251,19 @@ QString UpscaleAll::MissingModel() const {
 				.arg( texgenui::TaskTitle( task ), id.isEmpty() ? tr( "none chosen" ) : id );
 		}
 	}
+	// a created map: the metalness needs no model, the occlusion takes the height's
+	for ( const int slot : CREATE_SLOTS ) {
+		if ( !createChecks[slot]->isChecked() || slot == mtr::SLOT_METALNESS ) {
+			continue;
+		}
+		const texgenui::Task task = ( slot == mtr::SLOT_ROUGHNESS ) ? texgenui::Task::ROUGHNESS : texgenui::Task::HEIGHT;
+		const QString id = settings.ModelFor( task, maps->Models() );
+		const texgenui::ModelInfo * const model = maps->Models().Find( id );
+		if ( id != texgenui::CLASSIC_MODEL && ( model == nullptr || !model->installed ) ) {
+			return tr( "The model for '%1' (%2) is not installed: see Texture AI... for the models and their folder." )
+				.arg( texgenui::TaskTitle( task ), id.isEmpty() ? tr( "none chosen" ) : id );
+		}
+	}
 	return QString();
 }
 
@@ -259,6 +286,10 @@ QString UpscaleAll::ModelLine() const {
 			models.append( title );
 		}
 	}
+	// only maps to create: no upscale is told
+	if ( models.isEmpty() ) {
+		return QString();
+	}
 	return tr( "x%1 with %2, a result at most %3 pixels wide." ).arg( settings.scale ).arg( models.join( tr( " and " ) ) ).arg( settings.maxSize );
 }
 
@@ -267,7 +298,12 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 	scannedMaterials = 0;
 	scannedMaps = 0;
 	scannedUpscaled = 0;
+	scannedCreates = 0;
 	idEditorEngine * const engine = client->Engine();
+	// what a created map is made from depends on the model chosen for it
+	const texgenui::Settings & settings = maps->GeneratorSettings();
+	const bool classicRoughness = settings.ModelFor( texgenui::Task::ROUGHNESS, maps->Models() ) == texgenui::CLASSIC_MODEL;
+	const bool classicHeight = settings.ModelFor( texgenui::Task::HEIGHT, maps->Models() ) == texgenui::CLASSIC_MODEL;
 
 	const QString scopeId = scope->currentData().toString();
 	const bool modelsOnly = scopeId == QLatin1String( "models" );
@@ -318,12 +354,42 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 			continue;
 		}
 		bool counted = false;
+		QString images[mtr::SLOT_COUNT];
+		for ( int slot = 0; slot < mtr::SLOT_COUNT; slot++ ) {
+			const mtr::slot_t map = mtr::FindSlot( material.text, decl, slot );
+			images[slot] = map.found ? QString::fromLatin1( map.image.data(), static_cast<qsizetype>( map.image.size() ) ) : QString();
+		}
+		// The maps the material lacks, before its upscales: they are made from the maps as they are.
+		// A material without the maps one is made from is left alone.
+		const auto has = [&]( int slot ) { return !images[slot].isEmpty(); };
+		const bool heightSource = classicHeight ? has( mtr::SLOT_NORMAL ) : has( mtr::SLOT_DIFFUSE );
+		for ( const int slot : CREATE_SLOTS ) {
+			if ( !createChecks[slot]->isChecked() ) {
+				continue;
+			}
+			bool wanted = false;
+			if ( revert ) {
+				wanted = has( slot ) && maps->IsCreated( images[slot] );
+			} else if ( !has( slot ) ) {
+				switch ( slot ) {
+					case mtr::SLOT_ROUGHNESS: wanted = classicRoughness ? has( mtr::SLOT_SPECULAR ) : has( mtr::SLOT_DIFFUSE ); break;
+					case mtr::SLOT_METALNESS: wanted = has( mtr::SLOT_DIFFUSE ) && has( mtr::SLOT_SPECULAR ); break;
+					case mtr::SLOT_HEIGHT:	  wanted = heightSource; break;
+					default:				  wanted = has( mtr::SLOT_HEIGHT ) || heightSource; break;
+				}
+			}
+			if ( wanted ) {
+				scannedMaterials += counted ? 0 : 1;
+				counted = true;
+				scannedCreates++;
+				items.append( { material.name, slot, !revert } );
+			}
+		}
 		for ( int slot = 0; slot < mtr::SLOT_COUNT; slot++ ) {
 			if ( !slotChecks[slot]->isChecked() ) {
 				continue;
 			}
-			const mtr::slot_t map = mtr::FindSlot( material.text, decl, slot );
-			const QString image = map.found ? QString::fromLatin1( map.image.data(), static_cast<qsizetype>( map.image.size() ) ) : QString();
+			const QString & image = images[slot];
 			if ( image.isEmpty() || IsBuiltIn( image ) ) {
 				continue;
 			}
@@ -342,7 +408,7 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 			}
 		}
 	}
-	scannedMaps = static_cast<int>( items.size() );
+	scannedMaps = static_cast<int>( items.size() ) - scannedCreates;
 	return true;
 }
 
@@ -356,12 +422,16 @@ void UpscaleAll::ShowScan() {
 		summary->setText( error );
 		return;
 	}
-	summary->setText( tr( "%1 materials: %2 maps to upscale, %3 upscaled already. %4" )
+	summary->setText( tr( "%1 materials: %2 maps to upscale, %3 to create, %4 upscaled already. %5" )
 			.arg( scannedMaterials )
 			.arg( scannedMaps )
+			.arg( scannedCreates )
 			.arg( scannedUpscaled )
 			.arg( ModelLine() ) );
 	lastResult = QStringLiteral( "scanned %1 materials %2 maps %3 upscaled" ).arg( scannedMaterials ).arg( scannedMaps ).arg( scannedUpscaled );
+	if ( scannedCreates > 0 ) {
+		lastResult += QStringLiteral( " %1 to create" ).arg( scannedCreates );
+	}
 }
 
 void UpscaleAll::Choose( const QStringList & materials, const QString & what ) {
@@ -435,21 +505,21 @@ void UpscaleAll::Start( bool revert ) {
 	}
 	if ( items.isEmpty() ) {
 		lastResult = QStringLiteral( "nothing to do" );
-		SetStatus( revert ? tr( "No map of the choice is upscaled." ) : tr( "Every map of the choice is upscaled already." ) );
+		SetStatus( revert ? tr( "No map of the choice is upscaled or created." ) : tr( "Every map of the choice is made already." ) );
 		return;
 	}
 	action = revert ? QStringLiteral( "revert" ) : QStringLiteral( "upscale" );
 	todo = items;
 	inFlight.clear();
 	total = static_cast<int>( todo.size() );
-	done = reused = skipped = failed = sincePurge = 0;
+	done = created = reused = skipped = failed = sincePurge = 0;
 	activeMsec = 0;
 	results->clear();
 	running = true;
 	paused = false;
 	clock.start();
 	client->Engine()->SetBulkImages( true );
-	SetStatus( revert ? tr( "Reverting %n maps...", nullptr, total ) : tr( "Upscaling %n maps. %1", nullptr, total ).arg( ModelLine() ) );
+	SetStatus( revert ? tr( "Reverting %n maps...", nullptr, total ) : tr( "Making %n maps. %1", nullptr, total ).arg( ModelLine() ) );
 	Pump();
 }
 
@@ -522,7 +592,7 @@ void UpscaleAll::Pump() {
 		}
 		const Item item = todo.first();
 		QString message;
-		const MaterialMaps::Bulk outcome = maps->RunBulk( item.material, item.slot, action, message );
+		const MaterialMaps::Bulk outcome = maps->RunBulk( item.material, item.slot, item.create ? QStringLiteral( "generate" ) : action, message );
 		if ( outcome == MaterialMaps::Bulk::LATER ) {
 			wait = true;
 			break;
@@ -571,7 +641,7 @@ void UpscaleAll::MapFinished( const QString & material, int slot, const QString 
 void UpscaleAll::Record( const Item & item, MaterialMaps::Bulk outcome, const QString & message ) {
 	QString text = message;
 	switch ( outcome ) {
-		case MaterialMaps::Bulk::QUEUED: done++; break; // a job that ended well
+		case MaterialMaps::Bulk::QUEUED: ( item.create ? created : done )++; break; // a job that ended well
 		case MaterialMaps::Bulk::DONE:	 ( action == QLatin1String( "revert" ) ? done : reused )++; break;
 		case MaterialMaps::Bulk::SKIPPED:
 			skipped++;
@@ -589,7 +659,7 @@ void UpscaleAll::Record( const Item & item, MaterialMaps::Bulk outcome, const QS
 }
 
 void UpscaleAll::Finish() {
-	const bool cancelled = done + reused + skipped + failed < total;
+	const bool cancelled = done + created + reused + skipped + failed < total;
 	running = false;
 	paused = false;
 	idEditorEngine * const engine = client->Engine();
@@ -597,7 +667,7 @@ void UpscaleAll::Finish() {
 	engine->SetBulkImages( false );
 	const QString counts = ( action == QLatin1String( "revert" ) )
 		? tr( "%1 reverted, %2 failed" ).arg( done ).arg( failed )
-		: tr( "%1 upscaled, %2 taken from another material, %3 skipped, %4 failed" ).arg( done ).arg( reused ).arg( skipped ).arg( failed );
+		: tr( "%1 upscaled, %2 created, %3 taken from another material, %4 skipped, %5 failed" ).arg( done ).arg( created ).arg( reused ).arg( skipped ).arg( failed );
 	SetStatus( tr( "%1: %2 of %3 maps in %4." ).arg( cancelled ? tr( "Cancelled" ) : tr( "Done" ), counts ).arg( total ).arg( Duration( activeMsec ) ) );
 	lastResult = QStringLiteral( "%1 %2 done %3 reused %4 skipped %5 failed %6" )
 					 .arg( cancelled ? QStringLiteral( "cancelled" ) : QStringLiteral( "finished" ), action )
@@ -605,6 +675,9 @@ void UpscaleAll::Finish() {
 					 .arg( reused )
 					 .arg( skipped )
 					 .arg( failed );
+	if ( created > 0 ) {
+		lastResult += QStringLiteral( " created %1" ).arg( created );
+	}
 	UpdateView();
 }
 
@@ -615,6 +688,11 @@ void UpscaleAll::UpdateView() {
 	for ( QCheckBox * const check : slotChecks ) {
 		check->setEnabled( !running );
 	}
+	for ( QCheckBox * const check : createChecks ) {
+		if ( check != nullptr ) {
+			check->setEnabled( !running );
+		}
+	}
 	pauseButton->setEnabled( running );
 	pauseButton->setText( paused ? tr( "Resume" ) : tr( "Pause" ) );
 	cancelButton->setEnabled( running );
@@ -622,13 +700,13 @@ void UpscaleAll::UpdateView() {
 	if ( !running ) {
 		return;
 	}
-	const int processed = done + reused + skipped + failed;
+	const int processed = done + created + reused + skipped + failed;
 	progress->setRange( 0, total );
 	progress->setValue( processed );
 	QString format = QStringLiteral( "%v / %m" );
 	// what a job takes: the maps that needed none are no measure
-	if ( !paused && done >= ETA_AFTER && action == QLatin1String( "upscale" ) ) {
-		const qint64 perMap = ( activeMsec + clock.elapsed() ) / done;
+	if ( !paused && done + created >= ETA_AFTER && action == QLatin1String( "upscale" ) ) {
+		const qint64 perMap = ( activeMsec + clock.elapsed() ) / ( done + created );
 		format += tr( ", about %1 left" ).arg( Duration( perMap * ( total - processed ) ) );
 	}
 	progress->setFormat( format );

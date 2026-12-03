@@ -588,6 +588,14 @@ bool MaterialMaps::IsUpscaled( const QString & image ) const {
 	return sidecar.valid && sidecar.action == QLatin1String( "upscale" );
 }
 
+bool MaterialMaps::IsCreated( const QString & image ) const {
+	if ( !IsPlainImage( image ) ) {
+		return false;
+	}
+	const Sidecar sidecar = ReadSidecar( ProjectFile( WithoutExtension( image ) + QStringLiteral( ".texgen.json" ) ) );
+	return sidecar.valid && sidecar.action == QLatin1String( "generate" );
+}
+
 bool MaterialMaps::Start( const QString & name, int slot, const QString & action, QString & error, Bulk * bulk ) {
 	if ( action != QLatin1String( "upscale" ) && action != QLatin1String( "generate" ) ) {
 		error = tr( "'%1' is no action: upscale, generate or revert." ).arg( action );

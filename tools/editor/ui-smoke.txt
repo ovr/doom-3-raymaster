@@ -369,6 +369,14 @@ expect texGen_metalness_revert enabled false
 engine editorUpscaleAll scan all textures/base_wall/lfwall13f
 wait 1500
 expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled
+# the maps the materials lack are counted to be created
+click upscaleAll_metalness_create
+click upscaleAll_ao_create
+engine editorUpscaleAll scan
+wait 1500
+expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled 6 to create
+click upscaleAll_metalness_create
+click upscaleAll_ao_create
 engine editorUpscaleAll scan map
 wait 1500
 expect upscaleAll lastResult scanned 1 materials 3 maps 0 upscaled

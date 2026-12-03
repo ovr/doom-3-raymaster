@@ -29,6 +29,7 @@ class QTreeWidget;
 
 	  Scope [All materials | Model materials | The open map | The chosen model]   Filter [...]
 	  Maps  [x] Diffuse [x] Normal [x] Specular [ ] Roughness ...   [x] Keep the upscaled ones
+	  Create the missing  [ ] Roughness [ ] Metalness [ ] Occlusion [ ] Height
 	  1204 materials, 2890 maps: 2500 to upscale, 390 upscaled already.
 	  [Scan] [Start] [Pause] [Cancel] [Revert All...]              312 / 2500, about 40 min left
 	  material                        map       result
@@ -48,6 +49,7 @@ class UpscaleAll final : public QWidget {
 	Q_PROPERTY( int materials READ Materials )
 	Q_PROPERTY( int maps READ Maps )		 // of the last scan: the maps to do
 	Q_PROPERTY( int upscaled READ Upscaled ) // of the last scan: the maps that are upscaled already
+	Q_PROPERTY( int creates READ Creates )	 // of the last scan: the maps to create
 	Q_PROPERTY( QString lastResult READ LastResult )
 
 public:
@@ -64,6 +66,7 @@ public:
 	[[nodiscard]] int Materials() const { return scannedMaterials; }
 	[[nodiscard]] int Maps() const { return scannedMaps; }
 	[[nodiscard]] int Upscaled() const { return scannedUpscaled; }
+	[[nodiscard]] int Creates() const { return scannedCreates; }
 	[[nodiscard]] QString LastResult() const { return lastResult; }
 
 signals:
@@ -74,9 +77,10 @@ private:
 	struct Item {
 		QString material;
 		int slot = 0;
+		bool create = false; // a map the material lacks is made, not one it has upscaled
 	};
 
-	// the maps of the choice: the ones to upscale, or with revert the ones that are upscaled
+	// the maps of the choice: the ones to upscale and to create, or with revert the ones that were
 	[[nodiscard]] bool Scan( bool revert, QList<Item> & items, QString & error );
 	void ShowScan();
 	void Start( bool revert );
@@ -101,6 +105,7 @@ private:
 	QSet<QString> chosen; // lower case
 	QLineEdit * filter;
 	QCheckBox * slotChecks[mtr::SLOT_COUNT];
+	QCheckBox * createChecks[mtr::SLOT_COUNT] = {}; // nullptr for the maps that are never created
 	QCheckBox * keep;
 	QLabel * summary;
 	QLabel * status;
@@ -116,6 +121,7 @@ private:
 	int scannedMaterials = 0;
 	int scannedMaps = 0;
 	int scannedUpscaled = 0;
+	int scannedCreates = 0;
 
 	bool running = false;
 	bool paused = false;
@@ -125,6 +131,7 @@ private:
 	QList<Item> inFlight; // jobs of the generator's queue
 	int total = 0;
 	int done = 0;
+	int created = 0;
 	int reused = 0;
 	int skipped = 0;
 	int failed = 0;
