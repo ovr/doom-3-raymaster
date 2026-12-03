@@ -29,6 +29,8 @@ public:
 signals:
 	// "Find Model in Content Browser" of a row's menu
 	void findModelRequested( int entityIndex );
+	// the row's menu is about to open: more rows for the entity may be added
+	void entityMenuRequested( QMenu * menu, int entityIndex );
 
 private:
 	void ApplyFilter( const QString & text );

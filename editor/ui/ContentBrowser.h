@@ -38,6 +38,8 @@ signals:
 	void applyMaterialRequested( const QString & name );
 	// the texture generator for the selected materials: upscale the maps they have, create the ones they lack
 	void texGenRequested( const QStringList & names, bool upscale, bool create );
+	// the menu of a model is about to open: rows for its materials may be added
+	void modelMenuRequested( QMenu * menu, const QString & model );
 
 private:
 	void ShowKind( int kind );

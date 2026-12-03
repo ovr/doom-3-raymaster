@@ -207,6 +207,10 @@ public:
 
 	virtual bool				SupportsBinaryModel() { return true; }
 
+	// the materials of the meshes, for a tool: the model has no surface until it is instantiated
+	int							NumMeshes() const { return meshes.Num(); }
+	const idMaterial *			MeshMaterial( int mesh ) const { return meshes[mesh].shader; }
+
 private:
 	idList<idMD5Joint, TAG_MODEL>	joints;
 	idList<idJointQuat, TAG_MODEL>	defaultPose;

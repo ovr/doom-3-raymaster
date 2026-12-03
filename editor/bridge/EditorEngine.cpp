@@ -12,6 +12,7 @@
 #include "sys/sys_window.h"
 #include "sys/win32/win_entry.h"
 #include "renderer/Image.h"
+#include "renderer/Model_local.h"
 
 #include "../mtr/MtrSlots.h"
 #include "../mtr/MtrText.h"
@@ -592,6 +593,63 @@ void idEditorEngineLocal::EnumMaterialTexts( editorMaterialTextVisitor_t visitor
 	}
 }
 
+// The materials a model is drawn with, through a skin. An md5 model has no surface until it is
+// instantiated: its meshes hold them.
+template<typename visit_t>
+static void VisitModelMaterials( const idRenderModel * model, const idDeclSkin * skin, const idMaterial * custom, visit_t && visit ) {
+	if ( custom != nullptr ) {
+		visit( custom->GetName() );
+		return;
+	}
+	const auto one = [&]( const idMaterial * shader ) {
+		if ( shader != nullptr && skin != nullptr ) {
+			shader = skin->RemapShaderBySkin( shader );
+		}
+		if ( shader != nullptr ) {
+			visit( shader->GetName() );
+		}
+	};
+	if ( model->IsDynamicModel() == DM_CACHED && idStr::CheckExtension( model->Name(), ".md5mesh" ) ) {
+		const idRenderModelMD5 * const md5 = static_cast<const idRenderModelMD5 *>( model );
+		for ( int mesh = 0; mesh < md5->NumMeshes(); mesh++ ) {
+			one( md5->MeshMaterial( mesh ) );
+		}
+		return;
+	}
+	for ( int surface = 0; surface < model->NumSurfaces(); surface++ ) {
+		one( model->Surface( surface )->shader );
+	}
+}
+
+void idEditorEngineLocal::EnumEntityMaterials( int index, editorAssetVisitor_t visitor, void * context ) {
+	if ( !IsEntity( index ) || world.HasPrimitives( index ) ) {
+		return;
+	}
+	const editorMapEntity_t & entity = world.Entity( index );
+	if ( entity.modelHandle == -1 || entity.renderEntity.hModel == nullptr ) {
+		return;
+	}
+	idStrList seen;
+	VisitModelMaterials( entity.renderEntity.hModel, entity.renderEntity.customSkin, entity.renderEntity.customShader, [&]( const char * name ) {
+		if ( seen.AddUnique( name ) == seen.Num() - 1 ) {
+			visitor( context, name );
+		}
+	} );
+}
+
+void idEditorEngineLocal::EnumModelMaterials( const char * modelName, editorAssetVisitor_t visitor, void * context ) {
+	const idRenderModel * const model = started ? renderModelManager->CheckModel( modelName ) : nullptr;
+	if ( model == nullptr || model->IsDefaultModel() ) {
+		return;
+	}
+	idStrList seen;
+	VisitModelMaterials( model, nullptr, nullptr, [&]( const char * name ) {
+		if ( seen.AddUnique( name ) == seen.Num() - 1 ) {
+			visitor( context, name );
+		}
+	} );
+}
+
 void idEditorEngineLocal::EnumMapMaterials( editorAssetVisitor_t visitor, void * context ) {
 	if ( !started || !world.IsOpen() ) {
 		return;
@@ -623,19 +681,7 @@ void idEditorEngineLocal::EnumMapMaterials( editorAssetVisitor_t visitor, void *
 		if ( entity.modelHandle == -1 || renderEntity.hModel == nullptr ) {
 			continue;
 		}
-		if ( renderEntity.customShader != nullptr ) {
-			visit( renderEntity.customShader->GetName() );
-			continue;
-		}
-		for ( int surface = 0; surface < renderEntity.hModel->NumSurfaces(); surface++ ) {
-			const idMaterial * shader = renderEntity.hModel->Surface( surface )->shader;
-			if ( shader != nullptr && renderEntity.customSkin != nullptr ) {
-				shader = renderEntity.customSkin->RemapShaderBySkin( shader );
-			}
-			if ( shader != nullptr ) {
-				visit( shader->GetName() );
-			}
-		}
+		VisitModelMaterials( renderEntity.hModel, renderEntity.customSkin, renderEntity.customShader, visit );
 	}
 }
 
@@ -1235,6 +1281,24 @@ CONSOLE_COMMAND_SHIP( editorShowModel, "shows the model of an entity of the open
 		return;
 	}
 	editorEngine->ShowAsset( EDITOR_ASSET_MODEL, model.c_str() );
+}
+
+CONSOLE_COMMAND_SHIP( editorModelMaterials, "prints the materials a model is drawn with: editorModelMaterials <entity name | model file>", nullptr ) {
+	if ( args.Argc() != 2 || !Editor_NeedEngine() ) {
+		common->Printf( "usage: editorModelMaterials <entity name | model file>\n" );
+		return;
+	}
+	idStrList materials;
+	const auto add = []( void * context, const char * name ) { static_cast<idStrList *>( context )->Append( name ); };
+	if ( idStr( args.Argv( 1 ) ).Find( '/' ) != -1 ) {
+		editorEngine->EnumModelMaterials( args.Argv( 1 ), add, &materials );
+	} else if ( const int index = editorEngine->FindEntity( args.Argv( 1 ) ); index != -1 ) {
+		editorEngine->EnumEntityMaterials( index, add, &materials );
+	}
+	common->Printf( "editorModelMaterials: %s has %d materials\n", args.Argv( 1 ), materials.Num() );
+	for ( int i = 0; i < materials.Num(); i++ ) {
+		common->Printf( "  %s\n", materials[i].c_str() );
+	}
 }
 
 CONSOLE_COMMAND_SHIP( editorUpscaleAll, "upscales the maps of many materials at once, as the Upscale All panel does: editorUpscaleAll <scan|start|pause|cancel|revert> [all|map] [part of the materials' names]", nullptr ) {

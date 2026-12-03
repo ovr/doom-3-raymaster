@@ -167,6 +167,7 @@ void Outliner::ShowMenu( const QPoint & position ) {
 	find->setEnabled( !model.isEmpty() );
 	find->setToolTip( model );
 	connect( find, &QAction::triggered, this, [this, index] { emit findModelRequested( index ); } );
+	emit entityMenuRequested( &menu, index );
 	menu.setToolTipsVisible( true );
 	menu.exec( tree->viewport()->mapToGlobal( position ) );
 }

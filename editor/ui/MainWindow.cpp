@@ -177,6 +177,16 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	connect(
 		client, &EngineClient::viewportMenuRequested, this, [this] { QTimer::singleShot( VIEWPORT_MENU_MSEC, this, &MainWindow::ViewportMenu ); }, Qt::QueuedConnection );
 	connect( outliner, &Outliner::findModelRequested, this, &MainWindow::FindModel );
+	connect( outliner, &Outliner::entityMenuRequested, this, [this]( QMenu * menu, int index ) {
+		QStringList materials;
+		engine->EnumEntityMaterials( index, []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &materials );
+		AddMaterialActions( menu, materials );
+	} );
+	connect( contentBrowser, &ContentBrowser::modelMenuRequested, this, [this]( QMenu * menu, const QString & model ) {
+		QStringList materials;
+		engine->EnumModelMaterials( model.toLocal8Bit().constData(), []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &materials );
+		AddMaterialActions( menu, materials );
+	} );
 	connect( client, &EngineClient::selectionChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
 	connect( client, &EngineClient::documentChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
 	connect( contentBrowser, &ContentBrowser::texGenRequested, this, [this]( const QStringList & names, bool upscale, bool create ) {
@@ -691,6 +701,31 @@ void MainWindow::EditMaterial( const QString & name ) {
 	materialEditor->Open( name );
 }
 
+void MainWindow::ShowMaterialMaps( const QString & name ) {
+	materialEditor->Open( name );
+	materialDock->show();
+	mapsDock->show();
+	mapsDock->raise();
+}
+
+void MainWindow::AddMaterialActions( QMenu * menu, const QStringList & materials ) {
+	const auto add = [this]( QMenu * to, const QString & material, bool named ) {
+		QAction * const open = to->addAction( named ? tr( "Open Material and Textures: %1" ).arg( material ) : tr( "Open Material and Textures" ) );
+		connect( open, &QAction::triggered, this, [this, material] { ShowMaterialMaps( material ); } );
+		QAction * const find = to->addAction( named ? tr( "Find Material: %1" ).arg( material ) : tr( "Find in Content Browser" ) );
+		connect( find, &QAction::triggered, this, [this, material] { ShowAsset( EDITOR_ASSET_MATERIAL, material ); } );
+	};
+	if ( materials.size() == 1 ) {
+		add( menu, materials.first(), true );
+	} else if ( materials.size() > 1 ) {
+		QMenu * const all = menu->addMenu( tr( "Materials and Textures (%1)" ).arg( materials.size() ) );
+		all->setObjectName( QStringLiteral( "materialsMenu" ) );
+		for ( const QString & material : materials ) {
+			add( all->addMenu( material ), material, false );
+		}
+	}
+}
+
 void MainWindow::ShowAsset( int kind, const QString & name ) {
 	if ( contentBrowser->ShowAsset( kind, name ) ) {
 		contentDock->show();
@@ -819,10 +854,7 @@ void MainWindow::ViewportMenu() {
 	title->setObjectName( QStringLiteral( "viewportMenuTitle" ) );
 	title->setEnabled( false );
 	menu.addSeparator();
-	for ( const QString & material : std::as_const( materials ) ) {
-		connect( menu.addAction( tr( "Find Material: %1" ).arg( material ) ), &QAction::triggered, this, [this, material] { ShowAsset( EDITOR_ASSET_MATERIAL, material ); } );
-		connect( menu.addAction( tr( "Edit Material: %1" ).arg( material ) ), &QAction::triggered, this, [this, material] { EditMaterial( material ); } );
-	}
+	AddMaterialActions( &menu, materials );
 	if ( !materials.isEmpty() ) {
 		menu.addSeparator();
 	}
@@ -833,6 +865,9 @@ void MainWindow::ViewportMenu() {
 		find->setToolTip( model );
 		connect( find, &QAction::triggered, this, [this, model] { ShowAsset( EDITOR_ASSET_MODEL, model ); } );
 		connect( menu.addAction( tr( "Copy Model Name" ) ), &QAction::triggered, this, [model] { QApplication::clipboard()->setText( model ); } );
+		QStringList modelMaterials;
+		engine->EnumEntityMaterials( selected.first(), []( void * context, const char * name ) { static_cast<QStringList *>( context )->append( QString::fromLocal8Bit( name ) ); }, &modelMaterials );
+		AddMaterialActions( &menu, modelMaterials );
 		menu.addSeparator();
 	}
 	if ( selected.size() == 1 ) {

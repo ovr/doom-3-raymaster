@@ -301,6 +301,9 @@ void ContentBrowser::ShowMenu( const QPoint & position ) {
 		connect( ai->addAction( tr( "Create Missing PBR Maps" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, false, true ); } );
 		connect( ai->addAction( tr( "Upscale and Create" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, true, true ); } );
 	}
+	if ( model->Kind() == EDITOR_ASSET_MODEL ) {
+		emit modelMenuRequested( &menu, name );
+	}
 	if ( PreviewKind( model->Kind() ) != NO_PREVIEW ) {
 		connect( menu.addAction( tr( "Make the Picture Again" ) ), &QAction::triggered, this, [this, name, index] {
 			thumbnails->Invalidate( PreviewKind( model->Kind() ), name );

@@ -47,6 +47,8 @@ public:
 	void EnumEntities( editorEntityVisitor_t visitor, void * context ) override;
 	void LookAtEntity( int index ) override;
 	[[nodiscard]] const char * EntityModel( int index ) override;
+	void EnumEntityMaterials( int index, editorAssetVisitor_t visitor, void * context ) override;
+	void EnumModelMaterials( const char * model, editorAssetVisitor_t visitor, void * context ) override;
 	void ShowAsset( int kind, const char * name ) { ui->OnShowAsset( kind, name ); }
 	void SelectEntity( int index, bool add ) override;
 	void EnumSelection( editorSelectionVisitor_t visitor, void * context ) override;

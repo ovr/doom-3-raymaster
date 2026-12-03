@@ -21,7 +21,7 @@
 	the engine may call the host back from inside Init() and Frame().
 */
 
-constexpr int EDITOR_API_VERSION = 14;
+constexpr int EDITOR_API_VERSION = 15;
 
 // what the content browser lists
 enum editorAssetKind_t : int {
@@ -346,6 +346,11 @@ public:
 	// The model file the entity is drawn with, as the Content Browser lists it: "models/.../x.lwo",
 	// for a modelDef its mesh. "" for an entity of brushes or without a model. Valid until the next call.
 	[[nodiscard]] virtual const char * EntityModel( int index ) = 0;
+	// The materials the entity's model is drawn with, through its skin, in the order of its surfaces,
+	// each once. None for an entity of brushes.
+	virtual void EnumEntityMaterials( int index, editorAssetVisitor_t visitor, void * context ) = 0;
+	// The same for a model file as the Content Browser lists it, with no skin. Loads the model.
+	virtual void EnumModelMaterials( const char * model, editorAssetVisitor_t visitor, void * context ) = 0;
 
 	// The selection. In the viewport: a click selects, Ctrl+click adds or removes.
 	// add = false replaces the selection; index 0 or less with add = false clears it.
