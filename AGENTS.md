@@ -14,6 +14,11 @@ This file holds what applies to every change. Before you change one of these are
 
 Keep them current: a change of what they describe changes their text in the same commit.
 
+## Shell
+
+- Run commands in Bash (Git Bash) by default. Use PowerShell only where Bash can't do the job: Windows cmdlets and the repository's own `.ps1` tools (`tools\vdemo\*.ps1`, `tools\d3d12\install-d3d12-sdk.ps1`, ...).
+- Git Bash rewrites arguments that look like paths: a `<ref>:<path>` such as `origin/master:.github/workflows/ci.yml` needs `MSYS_NO_PATHCONV=1`.
+
 ## Build
 
 ```
