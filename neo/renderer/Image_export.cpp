@@ -20,8 +20,8 @@
 	    specular  DXT1
 	    default   DXT5, RGBA
 
-	R_ReadImagePixels undoes that into plain RGBA. An image without a .bimage, or with one older
-	than its source file, is read from the source through its image program.
+	R_ReadImagePixels undoes that into plain RGBA. An image that has a source file is read from
+	it through its image program, never from the .bimage made of it.
 */
 
 namespace {
@@ -130,7 +130,7 @@ const imageUsageName_t imageUsageNames[] = {
 R_ReadImagePixels
 
 RGBA, rows from the top, to be freed with Mem_Free; nullptr when the image has neither a
-.bimage of the usage nor a source. binary: the pixels went through a block compression.
+source nor a .bimage of the usage. binary: the pixels went through a block compression.
 ========================
 */
 byte * R_ReadImagePixels( const char * imageName, textureUsage_t usage, int & width, int & height, bool & binary ) {
@@ -146,7 +146,18 @@ byte * R_ReadImagePixels( const char * imageName, textureUsage_t usage, int & wi
 	textureUsage_t programUsage = usage;
 	R_LoadImageProgram( name, nullptr, nullptr, nullptr, &sourceFileTime, &programUsage );
 
-	byte * rgba = ReadBinaryPixels( name, usage, sourceFileTime, width, height );
+	// a source that exists is the picture; its .bimage is a lossy copy of it
+	byte * rgba = nullptr;
+	if ( sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0 ) {
+		R_LoadImageProgram( name, &rgba, &width, &height, &sourceFileTime, &programUsage );
+		if ( rgba != nullptr ) {
+			return rgba;
+		}
+		width = 0;
+		height = 0;
+	}
+
+	rgba = ReadBinaryPixels( name, usage, sourceFileTime, width, height );
 	if ( rgba != nullptr ) {
 		binary = true;
 		if ( usage == TD_DIFFUSE ) {

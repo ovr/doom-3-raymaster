@@ -71,7 +71,8 @@ std::string runtimeVersion;
 	if ( exponent >= 31 ) {
 		return static_cast<uint16_t>( sign | 0x7c00u );
 	}
-	return static_cast<uint16_t>( sign | ( static_cast<uint32_t>( exponent ) << 10 ) | ( ( mantissa + 0x1000u ) >> 13 ) );
+	// added, not or-ed: a mantissa that rounds up to 0x400 carries into the exponent
+	return static_cast<uint16_t>( sign | ( ( static_cast<uint32_t>( exponent ) << 10 ) + ( ( mantissa + 0x1000u ) >> 13 ) ) );
 }
 
 [[nodiscard]] float HalfToFloat( uint16_t half ) {

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <numbers>
 
@@ -18,16 +19,21 @@ struct FileCloser {
 };
 using File = std::unique_ptr<FILE, FileCloser>;
 
-[[nodiscard]] File OpenFile( const std::string & path, const char * mode ) {
+// the paths are UTF-8, which the CRT's narrow calls would read in the ANSI code page
+[[nodiscard]] std::filesystem::path WidePath( const std::string & utf8 ) {
+	return std::filesystem::path( std::u8string( utf8.begin(), utf8.end() ) );
+}
+
+[[nodiscard]] File OpenFile( const std::string & path, const wchar_t * mode ) {
 	FILE * file = nullptr;
-	if ( fopen_s( &file, path.c_str(), mode ) != 0 ) {
+	if ( _wfopen_s( &file, WidePath( path ).c_str(), mode ) != 0 ) {
 		return nullptr;
 	}
 	return File( file );
 }
 
 [[nodiscard]] bool ReadWhole( const std::string & path, std::vector<uint8_t> & data ) {
-	File file = OpenFile( path, "rb" );
+	File file = OpenFile( path, L"rb" );
 	if ( !file ) {
 		return false;
 	}
@@ -285,14 +291,16 @@ bool SaveTGA( const std::string & path, const Image & image, std::string & error
 	// a reader never meets half a file: written beside it, then renamed over it
 	const std::string partial = path + ".part";
 	{
-		File file = OpenFile( partial, "wb" );
+		File file = OpenFile( partial, L"wb" );
 		if ( !file || fwrite( out.data(), 1, out.size(), file.get() ) != out.size() ) {
 			error = "cannot write " + partial;
 			return false;
 		}
 	}
-	remove( path.c_str() );
-	if ( rename( partial.c_str(), path.c_str() ) != 0 ) {
+	// takes the place of a file that is there
+	std::error_code failed;
+	std::filesystem::rename( WidePath( partial ), WidePath( path ), failed );
+	if ( failed ) {
 		error = "cannot rename " + partial;
 		return false;
 	}

@@ -117,6 +117,16 @@ void Test_Tga() {
 		CHECK( bytes.size() == sizeof( expected ) && memcmp( bytes.data(), expected, sizeof( expected ) ) == 0 );
 	}
 
+	// a UTF-8 path outside every ANSI code page, written twice: the second takes the first's place
+	const std::filesystem::path folder = TempDir() / std::wstring{ L'\x043f', L'\x0430', L'-', L'\x8cea', L'\x611f' };
+	std::filesystem::create_directories( folder );
+	const std::u8string wide = ( folder / "roundtrip.tga" ).u8string();
+	const std::string utf8( wide.begin(), wide.end() );
+	const Image picture = Noise( 5, 3, 3, 99u );
+	Image again;
+	CHECK( SaveTGA( utf8, picture, error ) && SaveTGA( utf8, picture, error ) );
+	CHECK( LoadTGA( utf8, again, error ) && SameBytes( picture, again ) );
+
 	Image none;
 	CHECK( !LoadTGA( TempFile( "absent.tga" ), none, error ) );
 	CHECK( !error.empty() );

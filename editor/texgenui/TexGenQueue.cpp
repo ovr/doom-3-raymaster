@@ -6,6 +6,9 @@
 
 #include <QDir>
 
+#include <exception>
+#include <new>
+
 namespace texgenui {
 
 namespace {
@@ -143,7 +146,16 @@ void JobQueue::run() {
 				}
 				emit jobProgress( id, fraction, QString::fromLatin1( stage ) );
 			};
-			ok = runner.Run( entry.job, progress, result, error );
+			// an exception that leaves run() ends the process, the unsaved map with it
+			try {
+				ok = runner.Run( entry.job, progress, result, error );
+			} catch ( const std::bad_alloc & ) {
+				ok = false;
+				error = "not enough memory for a picture of this size";
+			} catch ( const std::exception & e ) {
+				ok = false;
+				error = e.what();
+			}
 		}
 		{
 			const QMutexLocker lock( &mutex );

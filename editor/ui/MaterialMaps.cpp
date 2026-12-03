@@ -15,9 +15,12 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "../api/EditorEngineApi.h"
 #include "../texgenui/CompareView.h"
@@ -97,6 +100,7 @@ struct Sidecar {
 	QString action;
 	QString model;
 	QString source;		  // the image the line named before
+	QString madeFrom;	  // the image the model read
 	bool hadLine = false; // false: the material had no line of the slot
 	int scale = 1;
 };
@@ -115,6 +119,7 @@ struct Sidecar {
 	sidecar.action = object.value( QLatin1String( "action" ) ).toString();
 	sidecar.model = object.value( QLatin1String( "model" ) ).toString();
 	sidecar.source = object.value( QLatin1String( "source" ) ).toString();
+	sidecar.madeFrom = object.value( QLatin1String( "madeFrom" ) ).toString();
 	sidecar.hadLine = object.value( QLatin1String( "hadLine" ) ).toBool();
 	sidecar.scale = object.value( QLatin1String( "scale" ) ).toInt( 1 );
 	return sidecar;
@@ -397,6 +402,7 @@ void MaterialMaps::Refresh() {
 		for ( int slot = 0; slot < mtr::SLOT_COUNT; slot++ ) {
 			rows[slot].found = false;
 			rows[slot].generated = false;
+			rows[slot].shownImage = QStringLiteral( "\n" ); // the next text that parses is shown, the same image or not
 			rows[slot].picture->clear();
 			rows[slot].image->clear();
 			rows[slot].info->clear();
@@ -531,6 +537,14 @@ void MaterialMaps::RunBatch( const QStringList & materials, bool upscale, bool c
 
 void MaterialMaps::PumpBatch() {
 	while ( !batch.isEmpty() && queue.Pending() < BATCH_AHEAD ) {
+		// an occlusion waits for its material's height: started before the line is there, it makes a height of its own
+		const BatchItem & next = batch.first();
+		const bool heightRuns = next.slot == mtr::SLOT_OCCLUSION && std::ranges::any_of( jobs, [&next]( const Job & job ) {
+			return job.slot == mtr::SLOT_HEIGHT && job.material == next.material && !job.outputImage.isEmpty();
+		} );
+		if ( heightRuns ) {
+			break;
+		}
 		const BatchItem item = batch.takeFirst();
 		QString error;
 		if ( !Start( item.material, item.slot, item.action, error ) ) {
@@ -595,6 +609,12 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 	pending.material = name;
 	pending.slot = slot;
 	pending.action = action;
+	// a start that fails leaves no exported input in the cache
+	auto dropInputs = qScopeGuard( [&pending] {
+		for ( const QString & file : std::as_const( pending.tempFiles ) ) {
+			QFile::remove( file );
+		}
+	} );
 	texgen::Job job;
 	job.kind = SlotKind( slot );
 	job.maxSize = settings.maxSize;
@@ -623,11 +643,12 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 			return false;
 		}
 		QString source = slotImage( slot );
-		// an upscaled map is made again from what it was made from, not from itself
+		// an upscaled map is made again from what it was made from, not from itself;
+		// the line before (source) is another upscale after a change of the scale
 		if ( IsPlainImage( source ) ) {
 			const Sidecar sidecar = ReadSidecar( ProjectFile( WithoutExtension( source ) + QStringLiteral( ".texgen.json" ) ) );
-			if ( sidecar.valid && sidecar.action == QLatin1String( "upscale" ) && !sidecar.source.isEmpty() ) {
-				source = sidecar.source;
+			if ( sidecar.valid && sidecar.action == QLatin1String( "upscale" ) && !sidecar.madeFrom.isEmpty() ) {
+				source = sidecar.madeFrom;
 			}
 		}
 		if ( !taskModel( slot == mtr::SLOT_NORMAL ? texgenui::Task::UPSCALE_NORMAL : texgenui::Task::UPSCALE_COLOR, job.model, pending.model ) ) {
@@ -649,6 +670,18 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 		pending.sourceImage = slotImage( slot );
 		switch ( slot ) {
 			case mtr::SLOT_NORMAL: {
+				if ( settings.ModelFor( texgenui::Task::NORMAL, registry ) == texgenui::CLASSIC_MODEL ) {
+					if ( !document.maps[mtr::SLOT_HEIGHT].found ) {
+						error = tr( "%1: without a model a normal map is made from the height map, which the material does not have. Choose a model for '%2' in Texture AI..." )
+									.arg( name, texgenui::TaskTitle( texgenui::Task::NORMAL ) );
+						return false;
+					}
+					job.operation = texgen::Operation::NORMAL_FROM_HEIGHT;
+					if ( !inputFrom( mtr::SLOT_HEIGHT, "in", job.input ) ) {
+						return false;
+					}
+					break;
+				}
 				if ( !taskModel( texgenui::Task::NORMAL, job.model, pending.model ) || !inputFrom( mtr::SLOT_DIFFUSE, "in", job.input ) ) {
 					return false;
 				}
@@ -737,6 +770,7 @@ bool MaterialMaps::Start( const QString & name, int slot, const QString & action
 	QDir().mkpath( QFileInfo( pending.outputFile ).absolutePath() );
 	job.output = QDir::toNativeSeparators( pending.outputFile ).toStdString();
 	jobs.insert( queue.Add( job ), pending );
+	dropInputs.dismiss();
 	SetStatus( tr( "%1: %2 %3 queued." ).arg( name, action, slotId ) );
 	return true;
 }
@@ -795,6 +829,10 @@ void MaterialMaps::Finished( int id, bool ok, const QString & error, const texge
 
 void MaterialMaps::Complete( const Job & job, const texgen::JobResult & result ) {
 	const QString slotId = QString::fromLatin1( mtr::SLOT_NAMES[job.slot].id );
+	// what was typed while the job ran would be lost when the editor reads the new text
+	if ( editor->Name() == job.material ) {
+		editor->ApplyEdits();
+	}
 	Document document;
 	QString error;
 	if ( !ReadDocument( job.material, document, error ) ) {

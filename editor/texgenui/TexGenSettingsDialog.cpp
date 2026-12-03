@@ -207,7 +207,9 @@ void SettingsDialog::FillTaskCombos() {
 				combo->addItem( model.installed ? model.title : tr( "%1 (not installed)" ).arg( model.title ), model.id );
 			}
 		}
-		if ( task == Task::ROUGHNESS ) {
+		if ( task == Task::NORMAL ) {
+			combo->addItem( tr( "From the height map (no model)" ), CLASSIC_MODEL );
+		} else if ( task == Task::ROUGHNESS ) {
 			combo->addItem( tr( "From the specular map (no model)" ), CLASSIC_MODEL );
 		} else if ( task == Task::HEIGHT ) {
 			combo->addItem( tr( "From the normal map (no model)" ), CLASSIC_MODEL );
