@@ -1064,6 +1064,11 @@ void idGameLocal::ClientRunFrame( idUserCmdMgr & cmdMgr, bool lastPredictFrame, 
 	slow.Set( time, previousTime, realClientTime );
 	fast.Set( time, previousTime, realClientTime );
 
+	// once per tic, not per re-predicted frame: it frees the particles of the tic before
+	if ( isNewFrame ) {
+		fxSystem->RunFrame();
+	}
+
 	// run prediction on all active entities
 	for( ent = activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() ) {
 		ent->thinkFlags |= TH_PHYSICS;

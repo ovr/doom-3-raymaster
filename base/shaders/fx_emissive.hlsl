@@ -4,7 +4,7 @@
 
 // The light of the game's effect system (idFxSystem): glows, sparks, flashes and hot marks, drawn from the quad's
 // coordinates alone and added to the scene as HDR radiance. The vertex carries the particle in the bytes an unlit
-// surface leaves free: NORMAL = age, seed, heat, kind; TANGENT = intensity, depth fade, two spares.
+// surface leaves free: NORMAL = age, seed, heat, kind; TANGENT = intensity, depth fade, the view's time.
 
 #include "include/common.hlsli"
 #include "include/noise.hlsli"
@@ -50,7 +50,7 @@ struct VSOutput {
 	float4 particle : TEXCOORD1;	// age, seed, heat, kind
 	float4 light : TEXCOORD2;		// the tint in linear times the intensity, the envelope
 	float fadeScale : TEXCOORD3;	// 1 / the depth over which it fades at geometry, 0 = no fade
-	float time : TEXCOORD4;			// seconds, wraps at 256
+	float time : TEXCOORD4;			// seconds, the low 16 bits of the clock: 0 .. 256
 };
 
 VSOutput VSMain( VSInput input ) {
@@ -117,7 +117,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		radiance = ( input.light.rgb + core * 0.8 * dot( input.light.rgb, 0.3333 ) ) * shape;
 	} else if ( kind == KIND_ORB ) {
 		// a ball of plasma marched through as a volume; heat: the BFG's, a deeper breath and arcs that reach further
-		const float t = input.time + float( seed ) * 7.31;
+		// an orb's age byte is the clock's third: the time wraps after 18 hours, not 256 s
+		const float t = input.time + round( age * 255.0 ) * 256.0 + float( seed ) * 7.31;
 		const float breath = sin( t * 2.4 ) * ( 0.04 + 0.1 * heat );
 		const float pulse = ValueNoise( float2( t * 11.0, 0.5 ), seed + 11 );
 		const float radius = ( 0.3 + 0.012 * pulse ) * ( 1.0 + breath ) * ( 1.0 - 0.2 * heat );

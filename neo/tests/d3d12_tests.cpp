@@ -4555,10 +4555,9 @@ static_assert( GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) == so
 	&& GLS_SoftParticleMode( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) == softParticleMode_t::FILTER
 	&& GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) == softParticleMode_t::NONE );
 
-// texture_color_soft at window z 0.8 over a depth copy of eight row bands: the particle's own depth (fade 0), a quarter,
-// half and three quarters of the fade depth behind it, twice, the far clear (past the plane of GL's infinite projection)
-// and two z of the weapon's squeezed range (both fade 1); a column per GLS_SoftParticleMode. The bands are rows of the
-// copy in GL's order, as the depth-copy pass writes them.
+// texture_color_soft at window z 0.8 over a depth copy of eight row bands (GL's row order): the particle's own depth
+// (fade 0), a quarter, half and three quarters of the fade depth behind it, twice, the far clear and two z of the
+// weapon's squeezed range (both fade 1); a column per GLS_SoftParticleMode.
 void SoftParticle( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int BANDS = 8;

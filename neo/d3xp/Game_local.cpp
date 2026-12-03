@@ -223,7 +223,7 @@ void idGameLocal::Clear() {
 	sessionCommand.Clear();
 	locationEntities = NULL;
 	smokeParticles = NULL;
-	fxSystem = NULL;
+	fxSystem = nullptr;
 	editEntities = NULL;
 	entityHash.Clear( 1024, MAX_GENTITIES );
 	inCinematic = false;
@@ -405,7 +405,7 @@ void idGameLocal::Shutdown() {
 	delete smokeParticles;
 	smokeParticles = NULL;
 	delete fxSystem;
-	fxSystem = NULL;
+	fxSystem = nullptr;
 
 	idClass::Shutdown();
 
