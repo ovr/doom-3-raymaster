@@ -14,6 +14,8 @@
 #include "MaterialMaps.h"
 
 class EngineClient;
+class QHideEvent;
+class QShowEvent;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -73,7 +75,13 @@ signals:
 	// a double click on a row of the results
 	void materialActivated( const QString & name );
 
+protected:
+	void showEvent( QShowEvent * event ) override;
+	void hideEvent( QHideEvent * event ) override;
+
 private:
+	// the line of the generator's adapter: its load, its memory, the models in memory
+	void UpdateGpu();
 	struct Item {
 		QString material;
 		int slot = 0;
@@ -109,6 +117,9 @@ private:
 	QCheckBox * keep;
 	QLabel * summary;
 	QLabel * status;
+	QLabel * gpu;
+	texgen::GpuMonitor gpuMonitor;
+	QTimer gpuTimer;
 	QPushButton * scanButton;
 	QPushButton * startButton;
 	QPushButton * pauseButton;

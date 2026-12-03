@@ -42,6 +42,9 @@ constexpr qint64 MIN_FREE_BYTES = 2LL * 1024 * 1024 * 1024;
 // a time left is told once it rests on this many maps
 constexpr int ETA_AFTER = 3;
 constexpr int MSEC_PER_MINUTE = 60 * 1000;
+// the adapter's load is a rate between two samples
+constexpr int GPU_SAMPLE_MSEC = 1000;
+constexpr double BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0;
 
 const char * const SLOT_TITLES[mtr::SLOT_COUNT] = {
 	QT_TRANSLATE_NOOP( "UpscaleAll", "Diffuse" ),
@@ -170,6 +173,12 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 	status->setWordWrap( true );
 	status->setTextInteractionFlags( Qt::TextSelectableByMouse );
 
+	gpu = new QLabel( this );
+	gpu->setObjectName( QStringLiteral( "upscaleAllGpu" ) );
+	gpu->setWordWrap( true );
+	gpu->setToolTip( tr( "The adapter the models run on: how busy it is, its video memory with every program's share and the editor's own, "
+						 "and the models the generator holds in memory. They stay while 3 GB of video memory are free beside them, four at most." ) );
+
 	auto * const layout = new QVBoxLayout( this );
 	layout->setContentsMargins( 4, 4, 4, 4 );
 	layout->setSpacing( 4 );
@@ -180,7 +189,10 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 	layout->addLayout( buttons );
 	layout->addWidget( results, 1 );
 	layout->addWidget( status );
+	layout->addWidget( gpu );
 
+	gpuTimer.setInterval( GPU_SAMPLE_MSEC );
+	connect( &gpuTimer, &QTimer::timeout, this, &UpscaleAll::UpdateGpu );
 	retry.setSingleShot( true );
 	connect( &retry, &QTimer::timeout, this, &UpscaleAll::Pump );
 	connect( scanButton, &QPushButton::clicked, this, &UpscaleAll::ShowScan );
@@ -220,6 +232,44 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 		retry.stop();
 	} );
 	UpdateView();
+}
+
+void UpscaleAll::showEvent( QShowEvent * event ) {
+	QWidget::showEvent( event );
+	UpdateGpu();
+	gpuTimer.start();
+}
+
+void UpscaleAll::hideEvent( QHideEvent * event ) {
+	QWidget::hideEvent( event );
+	gpuTimer.stop();
+}
+
+void UpscaleAll::UpdateGpu() {
+	const texgen::DeviceDesc device = maps->GeneratorSettings().Device();
+	const QStringList loaded = maps->LoadedModels();
+	const QString models = loaded.isEmpty() ? tr( "no model in memory" ) : tr( "in memory: %1" ).arg( loaded.join( QStringLiteral( ", " ) ) );
+	texgen::GpuStatus now;
+	if ( device.kind == texgen::DeviceKind::CPU ) {
+		gpu->setText( tr( "The models run on the CPU; %1." ).arg( models ) );
+		return;
+	}
+	if ( !gpuMonitor.Sample( ( device.kind == texgen::DeviceKind::AUTO ) ? texgen::BestAdapter() : device.adapter, now ) ) {
+		gpu->setText( models );
+		return;
+	}
+	const auto gb = []( uint64_t bytes ) { return QString::number( static_cast<double>( bytes ) / BYTES_PER_GB, 'f', 1 ); };
+	QStringList parts{ QString::fromStdString( now.name ) };
+	if ( now.load >= 0.0f ) {
+		parts.append( tr( "load %1 %" ).arg( qRound( now.load ) ) );
+	}
+	if ( now.used > 0 ) {
+		parts.append( tr( "video memory %1 of %2 GB, the editor %3 GB" ).arg( gb( now.used ), gb( now.dedicated ), gb( now.processUsage ) ) );
+	} else {
+		parts.append( tr( "video memory: the editor %1 of %2 GB" ).arg( gb( now.processUsage ), gb( now.dedicated ) ) );
+	}
+	parts.append( models );
+	gpu->setText( parts.join( QStringLiteral( "  |  " ) ) );
 }
 
 QString UpscaleAll::State() const {

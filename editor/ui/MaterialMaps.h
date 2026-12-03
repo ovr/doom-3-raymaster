@@ -83,6 +83,8 @@ public:
 	[[nodiscard]] bool IsCreated( const QString & image ) const;
 	[[nodiscard]] const texgenui::Settings & GeneratorSettings() const { return settings; }
 	[[nodiscard]] const texgenui::ModelRegistry & Models() const { return registry; }
+	// the ids of the models the generator holds in memory now
+	[[nodiscard]] QStringList LoadedModels() { return queue.LoadedModels(); }
 
 signals:
 	// the job of a material's map ended; not told for a job that only feeds another one

@@ -79,7 +79,7 @@ SettingsDialog::SettingsDialog( QWidget * parent ) : QDialog( parent ) {
 		tileCombo->addItem( QString::number( size ), size );
 	}
 	tileCombo->setToolTip( tr( "The side of the piece a model sees at once. Smaller needs less video memory and takes longer." ) );
-	keepLoadedCheck = new QCheckBox( tr( "Keep the model in memory between jobs (it is freed after a minute without one)" ), this );
+	keepLoadedCheck = new QCheckBox( tr( "Keep the models in memory between jobs, as many as the video memory holds (freed after a minute without a job)" ), this );
 	detailCheck = new QCheckBox( tr( "A created normal map is laid over the material's own as detail" ), this );
 	detailCheck->setObjectName( QStringLiteral( "texGenDetail" ) );
 	form->addRow( tr( "Upscale by" ), scaleCombo );

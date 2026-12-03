@@ -383,6 +383,8 @@ expect upscaleAll lastResult scanned 1 materials 3 maps 0 upscaled
 engine editorUpscaleAll revert
 wait 1500
 expect upscaleAll lastResult nothing to do
+# the line of the generator's adapter: no job ran, so it holds no model
+expectcontains upscaleAllGpu text no model in memory
 # the maps of one model, and of the materials under models/
 engine editorUpscaleAll scan model models/md5/monsters/zfat/zfat.md5mesh
 wait 1500

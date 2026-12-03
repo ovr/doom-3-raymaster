@@ -100,6 +100,14 @@ int JobQueue::Pending() const {
 	return static_cast<int>( waiting.size() ) + ( runningId != 0 ? 1 : 0 );
 }
 
+QStringList JobQueue::LoadedModels() {
+	QStringList ids;
+	for ( const std::string & id : runner.LoadedModels() ) {
+		ids.append( QString::fromStdString( id ) );
+	}
+	return ids;
+}
+
 void JobQueue::run() {
 	for ( ;; ) {
 		Entry entry;

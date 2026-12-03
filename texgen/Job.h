@@ -74,7 +74,7 @@ void OutputSize( const Job & job, int inputWidth, int inputHeight, int & width, 
 
 class Runner {
 public:
-	// keepLoaded: the last model stays in memory between jobs that use the same one
+	// keepLoaded: the models stay in memory between the jobs, as many as the memory holds
 	explicit Runner( const DeviceDesc & device = {}, bool keepLoaded = true );
 	~Runner();
 
@@ -82,8 +82,10 @@ public:
 	[[nodiscard]] bool Run( const Job & job, const Progress & progress, JobResult & result, std::string & error );
 	// from any thread: the job in Run stops at its next tile
 	void Cancel();
-	// frees the model's memory; not while Run is in progress
+	// frees the models' memory; not while Run is in progress
 	void Unload();
+	// the ids of the models in memory, the last used last; from any thread
+	[[nodiscard]] std::vector<std::string> LoadedModels();
 	void SetDevice( const DeviceDesc & device, bool keepLoaded );
 
 private:
@@ -92,8 +94,13 @@ private:
 
 	DeviceDesc device;
 	bool keepLoaded = true;
-	std::mutex sessionMutex; // the pointer, not the session's work
-	std::unique_ptr<Session> session;
+	// before another model is loaded: the ones not used for the longest go while the memory is short
+	void MakeRoom();
+	[[nodiscard]] bool RoomForAnother() const;
+
+	std::mutex sessionMutex;						// the list and the pointer, not a session's work
+	std::vector<std::unique_ptr<Session>> sessions; // the last used at the back
+	Session * active = nullptr;						// the one of the Run in progress
 	std::atomic<bool> cancel = false;
 };
 
