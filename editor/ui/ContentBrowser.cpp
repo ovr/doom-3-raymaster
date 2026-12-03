@@ -168,6 +168,8 @@ ContentBrowser::ContentBrowser( EngineClient * engineClient, QWidget * parent ) 
 	} );
 
 	view = new QListView( this );
+	// several materials at once for the texture generator
+	view->setSelectionMode( QAbstractItemView::ExtendedSelection );
 	view->setObjectName( QStringLiteral( "contentView" ) );
 	view->setModel( model );
 	view->setViewMode( QListView::IconMode );
@@ -248,6 +250,18 @@ void ContentBrowser::ShowMenu( const QPoint & position ) {
 	connect( menu.addAction( tr( "Copy Name" ) ), &QAction::triggered, this, [name] { QApplication::clipboard()->setText( name ); } );
 	if ( model->Kind() == EDITOR_ASSET_MATERIAL ) {
 		connect( menu.addAction( tr( "Apply to Selection" ) ), &QAction::triggered, this, [this, name] { emit applyMaterialRequested( name ); } );
+		// every selected material, or the one under the cursor
+		QStringList names;
+		for ( const QModelIndex & selected : view->selectionModel()->selectedIndexes() ) {
+			names.append( selected.data( FULL_NAME_ROLE ).toString() );
+		}
+		if ( !names.contains( name ) ) {
+			names = { name };
+		}
+		QMenu * const ai = menu.addMenu( names.size() > 1 ? tr( "Texture AI (%1 materials)" ).arg( names.size() ) : tr( "Texture AI" ) );
+		connect( ai->addAction( tr( "Upscale Maps" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, true, false ); } );
+		connect( ai->addAction( tr( "Create Missing PBR Maps" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, false, true ); } );
+		connect( ai->addAction( tr( "Upscale and Create" ) ), &QAction::triggered, this, [this, names] { emit texGenRequested( names, true, true ); } );
 	}
 	if ( PreviewKind( model->Kind() ) != NO_PREVIEW ) {
 		connect( menu.addAction( tr( "Make the Picture Again" ) ), &QAction::triggered, this, [this, name, index] {

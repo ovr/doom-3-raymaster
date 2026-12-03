@@ -1,0 +1,142 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+#pragma once
+
+#include <QHash>
+#include <QImage>
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <QWidget>
+
+#include "../mtr/MtrSlots.h"
+#include "../texgenui/TexGenQueue.h"
+#include "../texgenui/TexGenSettings.h"
+
+class EngineClient;
+class MaterialEditor;
+class QCheckBox;
+class QLabel;
+class QProgressBar;
+class QPushButton;
+class ThumbnailCache;
+
+namespace texgenui {
+class CompareDialog;
+}
+
+/*
+	The maps of the material that is open in the Material Editor, one row each, and what the
+	texture generator can do to each one alone:
+
+	  [x] [picture]  Diffuse    textures/base_wall/lfwall13f3_d      [Upscale] [Create] [Revert] [Show]
+	                            512 x 512, retail (compressed)
+	  [x] [picture]  Normal     addnormals( ... )                    ...
+	  [ ]            Roughness  none                                           [Create]
+
+	A job goes
+
+	  the engine exports the input (its .bimage decoded) ──► a TGA in <project>/texgen/cache
+	  the queue's thread runs the model or the arithmetic ──► <project>/<image>.tga and a
+	                                                          <image>.texgen.json beside it
+	  the material's line is rewritten to the new image, applied and saved; Revert writes back
+	  what the .texgen.json remembers
+
+	Nothing of the game install changes: the files and the .mtr go into the project folder.
+*/
+class MaterialMaps final : public QWidget {
+	Q_OBJECT
+	// for the UI tests: how many jobs wait or run
+	Q_PROPERTY( int pending READ Pending )
+	Q_PROPERTY( QString lastResult READ LastResult )
+
+public:
+	MaterialMaps( EngineClient * client, MaterialEditor * editor, ThumbnailCache * thumbnails, QWidget * parent = nullptr );
+
+	// action: "upscale", "generate", "revert"; false with the reason in the status line
+	bool Run( const QString & material, int slot, const QString & action );
+	// every map of the materials that is there (upscale) or is not (create), one material after another
+	void RunBatch( const QStringList & materials, bool upscale, bool create );
+	void CancelAll();
+	void ShowSettings();
+	[[nodiscard]] int Pending() const;
+	[[nodiscard]] QString LastResult() const { return lastResult; }
+
+private:
+	struct Row {
+		QCheckBox * check = nullptr;
+		QLabel * picture = nullptr;
+		QLabel * image = nullptr;
+		QLabel * info = nullptr;
+		QPushButton * upscale = nullptr;
+		QPushButton * create = nullptr;
+		QPushButton * revert = nullptr;
+		QPushButton * show = nullptr;
+		// what the row shows, so that a refresh exports a picture once
+		QString shownImage;
+		int width = 0;
+		int height = 0;
+		bool compressed = false;
+		bool found = false;
+		bool generated = false; // the image has a .texgen.json
+	};
+	// a job that runs or waits, and what to do with its result
+	struct Job {
+		QString material;
+		int slot = 0;
+		QString action;
+		QString outputImage; // "": the file is another job's input, no line is rewritten
+		QString outputFile;
+		QString sourceImage; // what the result was made from, for Revert and Show
+		QString model;
+		int inputWidth = 0;	   // of an upscale's input, for the scale that came of it
+		QStringList tempFiles; // deleted when the job ends
+	};
+	struct BatchItem {
+		QString material;
+		int slot = 0;
+		QString action;
+	};
+	struct Document;
+
+	void SetMaterial( const QString & name );
+	void Refresh();
+	void RefreshRow( int slot, const Document & document );
+	void UpdateButtons();
+	[[nodiscard]] bool Start( const QString & material, int slot, const QString & action, QString & error );
+	[[nodiscard]] bool Revert( const QString & material, int slot, QString & error );
+	void Finished( int id, bool ok, const QString & error, const texgen::JobResult & result );
+	void Complete( const Job & job, const texgen::JobResult & result );
+	void PumpBatch();
+	void ShowMap( int slot );
+	void Configure();
+	void SetStatus( const QString & text );
+	[[nodiscard]] bool ReadDocument( const QString & material, Document & document, QString & error ) const;
+	[[nodiscard]] bool WriteDocument( const QString & material, const std::string & text, QString & error );
+	[[nodiscard]] bool Export( const QString & image, int slot, const QString & relativeFile, QString & error, int * width = nullptr ) const;
+	[[nodiscard]] QString ProjectFile( const QString & relative ) const;
+
+	EngineClient * client;
+	MaterialEditor * editor;
+	ThumbnailCache * thumbnails;
+	texgenui::JobQueue queue;
+	texgenui::Settings settings;
+	texgenui::ModelRegistry registry;
+	texgenui::CompareDialog * compare = nullptr;
+
+	QLabel * title;
+	QLabel * status;
+	QProgressBar * progress;
+	QPushButton * cancelButton;
+	QPushButton * upscaleAllButton;
+	QPushButton * createAllButton;
+	Row rows[mtr::SLOT_COUNT];
+
+	QString material;
+	bool implicit = false;
+	QHash<int, Job> jobs;
+	QList<BatchItem> batch;
+	int tempCounter = 0;
+	QString lastResult;
+};

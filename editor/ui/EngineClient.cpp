@@ -45,7 +45,9 @@ void EngineClient::Tick() {
 		return;
 	}
 	sincePump.restart();
+	inFrame = true;
 	engine->Frame();
+	inFrame = false;
 	FlushPrints();
 }
 

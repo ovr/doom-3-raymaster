@@ -79,6 +79,10 @@ idMaterial::CommonInit
 void idMaterial::CommonInit() {
 	desc = "<none>";
 	renderBump = "";
+	for ( idStr & map : extraMaps ) {
+		map = "";
+	}
+	parallaxScale = 0.02f;
 	contentFlags = CONTENTS_SOLID;
 	surfaceFlags = SURFTYPE_NONE;
 	materialFlags = 0;
@@ -2107,6 +2111,17 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			newSrc.SetFlags( LEXFL_NOFATALERRORS | LEXFL_NOSTRINGCONCAT | LEXFL_NOSTRINGESCAPECHARS | LEXFL_ALLOWPATHNAMES );
 			ParseStage( newSrc, trpDefault );
 			newSrc.FreeSource();
+			continue;
+		}
+		// the maps of a physically based surface
+		else if ( !token.Icmp( "roughnessmap" ) || !token.Icmp( "metalnessmap" ) || !token.Icmp( "aomap" ) || !token.Icmp( "parallaxmap" ) ) {
+			const materialExtraMap_t map = !token.Icmp( "roughnessmap" ) ? MXM_ROUGHNESS : !token.Icmp( "metalnessmap" ) ? MXM_METALNESS
+				: !token.Icmp( "aomap" ) ? MXM_OCCLUSION : MXM_HEIGHT;
+			extraMaps[map] = R_ParsePastImageProgram( src );
+			// parallaxmap <image> [scale]
+			if ( map == MXM_HEIGHT && src.ReadTokenOnLine( &token ) ) {
+				parallaxScale = token.GetFloatValue();
+			}
 			continue;
 		}
 		// DECAL_MACRO for backwards compatibility with the preprocessor macros

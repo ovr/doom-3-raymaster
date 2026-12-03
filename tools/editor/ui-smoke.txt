@@ -336,6 +336,21 @@ wait 300
 expect faceList isPatch true
 expect orthoView numSelected 1
 
+# the texture generator on one map of a material, with arithmetic and no model: a metalness map
+# of the diffuse and the specular map gets a line, Revert takes the line away again
+engine editorTexGen textures/base_wall/lfwall13f3 metalness generate
+wait 2500
+waitfor materialMaps pending 60000 0
+expectcontains materialMaps lastResult done textures/base_wall/lfwall13f3 generate metalness
+expect texGen_metalness_image text textures/base_wall/lfwall13f3_gen_m
+expect texGen_metalness_revert enabled true
+expect texGen_diffuse_revert enabled false
+engine editorTexGen textures/base_wall/lfwall13f3 metalness revert
+wait 2500
+expect materialMaps lastResult reverted textures/base_wall/lfwall13f3 metalness
+expect texGen_metalness_image text none
+expect texGen_metalness_revert enabled false
+
 # Cancel: the compile of a retail map takes a minute, the Build menu stays alive in it
 engine editorOpenMap game/mc_underground
 waitfor window windowTitle 120000 game/mc_underground*

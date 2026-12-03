@@ -336,6 +336,17 @@ typedef enum {
 
 class idSoundEmitter;
 
+// The maps of a physically based surface, which a material names beside its stages:
+//   roughnessmap <image>   metalnessmap <image>   aomap <image>   parallaxmap <image> [scale]
+// The texture generator writes them; the renderer does not sample them yet.
+enum materialExtraMap_t {
+	MXM_ROUGHNESS,
+	MXM_METALNESS,
+	MXM_OCCLUSION,
+	MXM_HEIGHT,
+	MXM_COUNT
+};
+
 class idMaterial : public idDecl {
 public:
 						idMaterial();
@@ -488,6 +499,11 @@ public:
 						// returns the renderbump command line for this shader, or an empty string if not present
 	const char *		GetRenderBump() const { return renderBump; };
 
+						// the image program of a map the material names, "" when it names none
+	const char *		GetExtraMap( materialExtraMap_t map ) const { return extraMaps[map]; }
+						// how deep the height map goes, in repeats of the texture
+	float				GetParallaxScale() const { return parallaxScale; }
+
 						// set specific material flag(s)
 	void				SetMaterialFlag( const int flag ) const { materialFlags |= flag; }
 
@@ -635,6 +651,8 @@ private:
 private:
 	idStr				desc;				// description
 	idStr				renderBump;			// renderbump command options, without the "renderbump" at the start
+	idStr				extraMaps[MXM_COUNT];
+	float				parallaxScale;
 
 	idImage	*			lightFalloffImage;	// only for light shaders
 

@@ -351,6 +351,7 @@ set(ENGINE_SOURCES
 	renderer/GLMatrix.cpp
 	renderer/GpuScene.cpp
 	renderer/GuiModel.cpp
+	renderer/Image_export.cpp
 	renderer/Image_files.cpp
 	renderer/Image_intrinsic.cpp
 	renderer/Image_load.cpp

@@ -26,6 +26,7 @@ set(EDITOR_BRIDGE_SOURCES
 	bridge/EditorView.h
 	bridge/EditorWorld.cpp
 	bridge/EditorWorld.h
+	mtr/MtrSlots.h
 	mtr/MtrText.h
 )
 
@@ -77,11 +78,14 @@ set(EDITOR_UI_SOURCES
 	ui/EngineClient.h
 	ui/Inspector.cpp
 	ui/Inspector.h
+	mtr/MtrSlots.h
 	mtr/MtrText.h
 	ui/MainWindow.cpp
 	ui/MainWindow.h
 	ui/MaterialEditor.cpp
 	ui/MaterialEditor.h
+	ui/MaterialMaps.cpp
+	ui/MaterialMaps.h
 	ui/OutputLog.cpp
 	ui/OutputLog.h
 	ui/OrthoView.cpp
@@ -97,4 +101,16 @@ set(EDITOR_UI_SOURCES
 	ui/UiScript.h
 	ui/ViewportHost.cpp
 	ui/ViewportHost.h
+)
+
+# the texture generator's Qt side, shared by the editor's panel and the standalone tool: Qt and texgen/, no engine header
+set(TEXGEN_UI_SOURCES
+	texgenui/CompareView.cpp
+	texgenui/CompareView.h
+	texgenui/TexGenQueue.cpp
+	texgenui/TexGenQueue.h
+	texgenui/TexGenSettings.cpp
+	texgenui/TexGenSettings.h
+	texgenui/TexGenSettingsDialog.cpp
+	texgenui/TexGenSettingsDialog.h
 )

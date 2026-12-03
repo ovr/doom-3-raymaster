@@ -35,6 +35,17 @@ public:
 	MaterialEditor( EngineClient * client, ThumbnailCache * thumbnails, QWidget * parent = nullptr );
 
 	void Open( const QString & name );
+	// "" while no material is open
+	[[nodiscard]] const QString & Name() const { return name; }
+	// gives what was typed to the engine, before something else rewrites the material's text
+	void ApplyEdits();
+	// reads the material from the engine again: something else changed its text
+	void Reload();
+
+signals:
+	void materialOpened( const QString & name );
+	// the engine has a new text of the open material
+	void materialApplied();
 
 private:
 	void RebuildKeys();

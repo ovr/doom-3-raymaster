@@ -9,6 +9,7 @@ class ContentBrowser;
 class EngineClient;
 class Inspector;
 class MaterialEditor;
+class MaterialMaps;
 class Outliner;
 class Palette;
 class OutputLog;
@@ -57,6 +58,8 @@ private:
 	[[nodiscard]] bool ConfirmDiscard();
 	void AssetActivated( int kind, const QString & name );
 	void EditMaterial( const QString & name );
+	// the console's editorTexGen: a map of a material, or "cancel"
+	void TexGen( const QString & material, const QString & slot, const QString & action );
 
 	idEditorEngine * engine;
 	ViewportHost * viewport;
@@ -76,6 +79,8 @@ private:
 	QDockWidget * contentDock = nullptr;
 	MaterialEditor * materialEditor = nullptr;
 	QDockWidget * materialDock = nullptr;
+	MaterialMaps * materialMaps = nullptr;
+	QDockWidget * mapsDock = nullptr;
 	QAction * playAction = nullptr;
 	QAction * stopAction = nullptr;
 	bool wasPlaying = false;

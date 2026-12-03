@@ -114,9 +114,11 @@ R_ListImages_f
 ===============
 */
 void R_ListImages_f( const idCmdArgs &args ) {
-	int		i, partialSize;
+	int		i;
 	idImage	*image;
-	int		totalSize;
+	// 64 bit: a level of 4096 textures is more than an int of bytes
+	int64	partialSize;
+	int64	totalSize;
 	int		count = 0;
 	bool	uncompressedOnly = false;
 	bool	unloaded = false;
@@ -613,6 +615,8 @@ void idImageManager::Init() {
 
 	cmdSystem->AddCommand( "reloadImages", R_ReloadImages_f, CMD_FL_RENDERER, "reloads images" );
 	cmdSystem->AddCommand( "listImages", R_ListImages_f, CMD_FL_RENDERER, "lists images" );
+	cmdSystem->AddCommand( "exportImage", R_ExportImage_f, CMD_FL_RENDERER, "writes an image's pixels, its .bimage decoded, as a TGA into fs_savepath" );
+	cmdSystem->AddCommand( "reloadImage", R_ReloadImage_f, CMD_FL_RENDERER, "reads again the images of a name whose source file changed" );
 	cmdSystem->AddCommand( "combineCubeImages", R_CombineCubeImages_f, CMD_FL_RENDERER, "combines six images for roq compression" );
 
 	// should forceLoadImages be here?

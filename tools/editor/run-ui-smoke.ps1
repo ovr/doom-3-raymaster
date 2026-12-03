@@ -21,8 +21,9 @@ $game = ( Resolve-Path $Game ).Path
 $save = Join-Path $root 'build\ui-smoke-save'
 $base = Join-Path $save 'base'
 
-# a map left by the run before would make New Map ask; its config would keep the cvars it was given (+set r_rayTracing 0)
-foreach ( $dir in 'maps', 'generated', 'D3BFGConfig.cfg' ) {
+# a map left by the run before would make New Map ask; its config would keep the cvars it was given (+set r_rayTracing 0);
+# its materials and generated textures would be the start of this one
+foreach ( $dir in 'maps', 'generated', 'D3BFGConfig.cfg', 'materials', 'textures', 'texgen' ) {
 	$path = Join-Path $base $dir
 	if ( Test-Path $path ) { Remove-Item $path -Recurse -Force }
 }
