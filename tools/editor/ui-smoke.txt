@@ -362,6 +362,10 @@ engine editorTexGen textures/base_wall/lfwall13f3 metalness revert
 wait 2500
 expect materialMaps lastResult reverted textures/base_wall/lfwall13f3 metalness
 expect texGen_metalness_image text none
+# a map the material computes is told by its files, not as the program's text
+engine editorEditMaterial textures/decals/crack
+wait 1500
+expect texGen_normal_image text computed from textures/decals/crack_bmp
 expect texGen_metalness_revert enabled false
 
 # Upscale All: the scans count the maps of a part of the names and of the open map, without a model;

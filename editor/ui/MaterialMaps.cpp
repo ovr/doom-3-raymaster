@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QTimer>
@@ -85,6 +86,24 @@ const SlotTitle SLOT_TITLES[mtr::SLOT_COUNT] = {
 // an image that is one file, not a program of several
 [[nodiscard]] bool IsPlainImage( const QString & image ) {
 	return !image.isEmpty() && !image.contains( QLatin1Char( '(' ) ) && !image.contains( QLatin1Char( ' ' ) ) && !image.startsWith( QLatin1Char( '_' ) );
+}
+
+// The files of an image program, "heightmap (textures/a_bmp.tga, 4)": what is neither a function,
+// a number nor a bracket.
+[[nodiscard]] QStringList ProgramFiles( const QString & program ) {
+	QStringList files;
+	const QStringList words = program.split( QRegularExpression( QStringLiteral( "[\\s(),]+" ) ), Qt::SkipEmptyParts );
+	for ( qsizetype i = 0; i < words.size(); i++ ) {
+		bool number = false;
+		static_cast<void>( words[i].toDouble( &number ) );
+		// a function stands before a bracket; a file may have no folder
+		const qsizetype at = program.indexOf( words[i] ) + words[i].size();
+		const bool function = program.mid( at ).trimmed().startsWith( QLatin1Char( '(' ) );
+		if ( !number && !function && !files.contains( words[i] ) ) {
+			files.append( words[i] );
+		}
+	}
+	return files;
 }
 
 [[nodiscard]] QString WithoutExtension( QString image ) {
@@ -437,8 +456,16 @@ void MaterialMaps::RefreshRow( int slot, const Document & document ) {
 	row.width = 0;
 	row.height = 0;
 	row.picture->clear();
-	row.image->setText( found.found ? image : tr( "none" ) );
-	row.image->setToolTip( found.found ? image : QString() );
+	// a program reads as a broken path: "..._bmp.tga, 4)". Its files are told, the text is the tooltip.
+	const bool program = found.found && image.contains( QLatin1Char( '(' ) );
+	row.image->setText( !found.found ? tr( "none" ) : program ? tr( "computed from %1" ).arg( ProgramFiles( image ).join( QStringLiteral( " + " ) ) )
+															  : image );
+	row.image->setToolTip( program ? tr( "The material computes this map from files, as the game always did:\n%1\n\n"
+										 "heightmap (file, N) makes a normal map of a height map, N is its strength;\n"
+										 "addnormals (a, b) lays one normal map over another.\n"
+										 "An upscale takes the computed picture and puts one file in its place." )
+										 .arg( image )
+								   : image );
 	if ( !found.found ) {
 		row.info->setText( SLOT_TITLES[slot].drawn ? QString() : tr( "not drawn by the game yet" ) );
 		return;
