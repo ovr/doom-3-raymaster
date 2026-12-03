@@ -8,6 +8,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QSet>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -46,6 +47,8 @@ Outliner::Outliner( idEditorEngine * engine_, QWidget * parent ) : QWidget( pare
 	tree->setSelectionMode( QAbstractItemView::ExtendedSelection );
 	connect( tree, &QTreeWidget::itemSelectionChanged, this, &Outliner::SelectionEdited );
 	connect( tree, &QTreeWidget::itemActivated, this, &Outliner::Activate );
+	tree->setContextMenuPolicy( Qt::CustomContextMenu );
+	connect( tree, &QTreeWidget::customContextMenuRequested, this, &Outliner::ShowMenu );
 
 	count = new QLabel( this );
 
@@ -149,6 +152,23 @@ void Outliner::SelectionEdited() {
 	for ( const QTreeWidgetItem * const item : items ) {
 		engine->SelectEntity( item->data( COLUMN_NAME, ENTITY_INDEX_ROLE ).toInt(), true );
 	}
+}
+
+void Outliner::ShowMenu( const QPoint & position ) {
+	const QTreeWidgetItem * const item = tree->itemAt( position );
+	if ( item == nullptr ) {
+		return;
+	}
+	const int index = item->data( COLUMN_NAME, ENTITY_INDEX_ROLE ).toInt();
+	const QString model = QString::fromLocal8Bit( engine->EntityModel( index ) );
+	QMenu menu( this );
+	connect( menu.addAction( tr( "Look At" ) ), &QAction::triggered, this, [this, index] { engine->LookAtEntity( index ); } );
+	QAction * const find = menu.addAction( tr( "Find Model in Content Browser" ) );
+	find->setEnabled( !model.isEmpty() );
+	find->setToolTip( model );
+	connect( find, &QAction::triggered, this, [this, index] { emit findModelRequested( index ); } );
+	menu.setToolTipsVisible( true );
+	menu.exec( tree->viewport()->mapToGlobal( position ) );
 }
 
 void Outliner::Activate( QTreeWidgetItem * item ) {

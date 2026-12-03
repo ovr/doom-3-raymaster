@@ -21,6 +21,7 @@ class QLabel;
 class QProgressBar;
 class QPushButton;
 class ThumbnailCache;
+struct editorImageInfo_t;
 
 namespace texgenui {
 class CompareDialog;
@@ -44,6 +45,9 @@ class CompareDialog;
 	  what the .texgen.json remembers
 
 	Nothing of the game install changes: the files and the .mtr go into the project folder.
+
+	The panel also runs the maps of others: the Content Browser's selection (RunBatch) and the
+	Upscale All panel's run over many materials (RunBulk, mapFinished).
 */
 class MaterialMaps final : public QWidget {
 	Q_OBJECT
@@ -62,6 +66,26 @@ public:
 	void ShowSettings();
 	[[nodiscard]] int Pending() const;
 	[[nodiscard]] QString LastResult() const { return lastResult; }
+
+	// how one map of a run over many materials went
+	enum class Bulk {
+		QUEUED,	 // a job runs: mapFinished() tells its end
+		DONE,	 // without a job: a revert, or the result another material made of the same image
+		SKIPPED, // nothing to do, the message says why
+		LATER,	 // a job that runs makes the same file: ask again after a mapFinished()
+		FAILED
+	};
+	// "upscale" or "revert" for a run over many materials. Not inside the engine's pumping.
+	[[nodiscard]] Bulk RunBulk( const QString & material, int slot, const QString & action, QString & message );
+	// the image is the result of an upscale
+	[[nodiscard]] bool IsUpscaled( const QString & image ) const;
+	[[nodiscard]] const texgenui::Settings & GeneratorSettings() const { return settings; }
+	[[nodiscard]] const texgenui::ModelRegistry & Models() const { return registry; }
+
+signals:
+	// the job of a material's map ended; not told for a job that only feeds another one
+	void mapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message );
+	void settingsChanged();
 
 private:
 	struct Row {
@@ -104,17 +128,18 @@ private:
 	void Refresh();
 	void RefreshRow( int slot, const Document & document );
 	void UpdateButtons();
-	[[nodiscard]] bool Start( const QString & material, int slot, const QString & action, QString & error );
+	// bulk: a run over many materials, which takes a result that is there and skips what cannot grow
+	[[nodiscard]] bool Start( const QString & material, int slot, const QString & action, QString & error, Bulk * bulk = nullptr );
 	[[nodiscard]] bool Revert( const QString & material, int slot, QString & error );
 	void Finished( int id, bool ok, const QString & error, const texgen::JobResult & result );
-	void Complete( const Job & job, const texgen::JobResult & result );
+	[[nodiscard]] bool Complete( const Job & job, const texgen::JobResult & result, QString & message );
 	void PumpBatch();
 	void ShowMap( int slot );
 	void Configure();
 	void SetStatus( const QString & text );
 	[[nodiscard]] bool ReadDocument( const QString & material, Document & document, QString & error ) const;
 	[[nodiscard]] bool WriteDocument( const QString & material, const std::string & text, QString & error );
-	[[nodiscard]] bool Export( const QString & image, int slot, const QString & relativeFile, QString & error, int * width = nullptr ) const;
+	[[nodiscard]] bool Export( const QString & image, int slot, const QString & relativeFile, QString & error, editorImageInfo_t * exported = nullptr ) const;
 	[[nodiscard]] QString ProjectFile( const QString & relative ) const;
 
 	EngineClient * client;

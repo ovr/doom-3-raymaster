@@ -28,6 +28,7 @@ The level and material editor (`editor/`) in detail: read it before changing the
 
 - Preview pictures (`idEditorEngine::RequestPreview`, `editor/bridge/EditorPreview`) are frames nobody sees: a world of one model and two lights is drawn into a corner of the output (`CropRenderSize`; a cropped `RenderScene` fills the crop and skips the post process), read back with `idRenderSystem::ReadLastFrame( ..., discard )` and never shown (`presentMode_t::NONE`), so the screen keeps the frame before. One picture a frame, every other frame while a map is open. `editorPreviewTest material|model|class <name> [size]` writes one to `editor_preview.tga` in `fs_savepath`.
 - The Content Browser (`editor/ui/ContentBrowser`, `ThumbnailCache`) lists materials, models, entity classes, sounds and maps (`idEditorEngine::EnumAssets`; the retail models exist only as `generated/rendermodels/*.b*` in the resource files, `idFileSystem::ListResourceFiles`). Its pictures are previews, kept as PNG files in the user's cache folder; only what is seen is asked for.
+- The model of an entity is found from the map: a right click on it in the viewport (the button up where it went down, so no look around; the entity becomes the selection), a row's menu in the Outliner, Edit > Find Model in Content Browser (Ctrl+B) or `editorShowModel <entity>` show the Models with the entity's model file selected and in sight (`idEditorEngine::EntityModel`, `ContentBrowser::ShowAsset`). The viewport's menu also has Look At, Duplicate, Delete and Deselect.
 - Images loaded for a preview carry `idImageManager`'s load mark and are purged every 64 pictures, so memory stays flat over the whole game data; a purged image loads again when something binds it. `editorPreviewSweep material|model|class [first] [count]` makes every picture and throws it away (the memory and crash test).
 - An asset can stop its frame with an engine error (a material whose program does not exist): the preview is dropped (`OnPreviewReady` with width 0) and the next one waits 250 ms, because several errors within 100 ms become a fatal one. A material with a deform is shown on a quad: a tube deform on other geometry is a `common->Error` on a job thread, which ends the process.
 
@@ -39,6 +40,7 @@ The level and material editor (`editor/`) in detail: read it before changing the
 ## Material maps and the texture generator
 
 - The dock "Material Maps" (`editor/ui/MaterialMaps`) shows the maps of the open material as slots (`editor/mtr/MtrSlots.h`) and upscales or creates each one alone with the texture generator: `docs/texgen.md` has the models, the files a job writes and the checks.
+- The dock "Upscale All" (`editor/ui/UpscaleAll`) upscales the maps of every material of the game or of the open map in one run, through the same jobs.
 
 ## Play in Editor
 

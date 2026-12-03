@@ -1,0 +1,131 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+#pragma once
+
+#include <QElapsedTimer>
+#include <QList>
+#include <QString>
+#include <QTimer>
+#include <QWidget>
+
+#include "../mtr/MtrSlots.h"
+#include "MaterialMaps.h"
+
+class EngineClient;
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QProgressBar;
+class QPushButton;
+class QTreeWidget;
+
+/*
+	The maps of many materials upscaled in one run: every material of the game, or the ones the
+	open map draws with, narrowed by a part of their names.
+
+	  Scope [All materials | The open map]   Filter [textures/base_wall        ]
+	  Maps  [x] Diffuse [x] Normal [x] Specular [ ] Roughness ...   [x] Keep the upscaled ones
+	  1204 materials, 2890 maps: 2500 to upscale, 390 upscaled already.
+	  [Scan] [Start] [Pause] [Cancel] [Revert All...]              312 / 2500, about 40 min left
+	  material                        map       result
+	  textures/base_wall/lfwall13f3   diffuse   textures/base_wall/lfwall13f3_d_up4, 2048 x 2048
+
+	The panel only chooses and counts. Every map is one MaterialMaps::RunBulk, so a result is the
+	same files and the same Revert as a row of the Material Maps panel:
+
+	  Scan    the texts of the materials, unparsed (no image is loaded) ──► the list of maps
+	  Pump    feeds the list a few maps ahead of the generator's queue; mapFinished() takes the next
+	  every few maps the images the run made the engine load are freed again
+*/
+class UpscaleAll final : public QWidget {
+	Q_OBJECT
+	// for the UI tests
+	Q_PROPERTY( QString state READ State ) // "idle", "running", "paused"
+	Q_PROPERTY( int materials READ Materials )
+	Q_PROPERTY( int maps READ Maps )		 // of the last scan: the maps to do
+	Q_PROPERTY( int upscaled READ Upscaled ) // of the last scan: the maps that are upscaled already
+	Q_PROPERTY( QString lastResult READ LastResult )
+
+public:
+	UpscaleAll( EngineClient * client, MaterialMaps * maps, QWidget * parent = nullptr );
+
+	// The console's editorUpscaleAll. action: "scan", "start", "pause", "cancel", "revert";
+	// scope: "all", "map" or "" for the panel's; filter is set when the scope is.
+	void Command( const QString & action, const QString & scope, const QString & filter );
+
+	[[nodiscard]] QString State() const;
+	[[nodiscard]] int Materials() const { return scannedMaterials; }
+	[[nodiscard]] int Maps() const { return scannedMaps; }
+	[[nodiscard]] int Upscaled() const { return scannedUpscaled; }
+	[[nodiscard]] QString LastResult() const { return lastResult; }
+
+signals:
+	// a double click on a row of the results
+	void materialActivated( const QString & name );
+
+private:
+	struct Item {
+		QString material;
+		int slot = 0;
+	};
+
+	// the maps of the choice: the ones to upscale, or with revert the ones that are upscaled
+	[[nodiscard]] bool Scan( bool revert, QList<Item> & items, QString & error );
+	void ShowScan();
+	void Start( bool revert );
+	void Pause( const QString & why );
+	void Resume();
+	void Cancel();
+	void Pump();
+	void Finish();
+	void MapFinished( const QString & material, int slot, const QString & action, bool ok, const QString & message );
+	void Record( const Item & item, MaterialMaps::Bulk outcome, const QString & message );
+	void UpdateView();
+	void SetStatus( const QString & text );
+	// "" when every chosen map has an installed model
+	[[nodiscard]] QString MissingModel() const;
+	[[nodiscard]] QString ModelLine() const;
+	[[nodiscard]] bool EngineBusy() const;
+
+	EngineClient * client;
+	MaterialMaps * maps;
+
+	QComboBox * scope;
+	QLineEdit * filter;
+	QCheckBox * slotChecks[mtr::SLOT_COUNT];
+	QCheckBox * keep;
+	QLabel * summary;
+	QLabel * status;
+	QPushButton * scanButton;
+	QPushButton * startButton;
+	QPushButton * pauseButton;
+	QPushButton * cancelButton;
+	QPushButton * revertButton;
+	QPushButton * settingsButton;
+	QProgressBar * progress;
+	QTreeWidget * results;
+
+	int scannedMaterials = 0;
+	int scannedMaps = 0;
+	int scannedUpscaled = 0;
+
+	bool running = false;
+	bool paused = false;
+	bool pumping = false;
+	QString action; // of the run: "upscale" or "revert"
+	QList<Item> todo;
+	QList<Item> inFlight; // jobs of the generator's queue
+	int total = 0;
+	int done = 0;
+	int reused = 0;
+	int skipped = 0;
+	int failed = 0;
+	int sincePurge = 0;
+	// the time the run was not paused, for what is left
+	QElapsedTimer clock;
+	qint64 activeMsec = 0;
+	QTimer retry;
+	QString lastResult;
+};

@@ -46,6 +46,8 @@ public:
 	[[nodiscard]] const char * CurrentMap() const override { return world.Name(); }
 	void EnumEntities( editorEntityVisitor_t visitor, void * context ) override;
 	void LookAtEntity( int index ) override;
+	[[nodiscard]] const char * EntityModel( int index ) override;
+	void ShowAsset( int kind, const char * name ) { ui->OnShowAsset( kind, name ); }
 	void SelectEntity( int index, bool add ) override;
 	void EnumSelection( editorSelectionVisitor_t visitor, void * context ) override;
 	void SetGizmo( int gizmo ) override;
@@ -82,7 +84,12 @@ public:
 	[[nodiscard]] bool ApplyMaterialText( const char * name, const char * text ) override;
 	[[nodiscard]] bool SaveMaterial( const char * name ) override;
 	void EditMaterial( const char * name ) { ui->OnEditMaterial( name ); }
+	void EnumMaterialTexts( editorMaterialTextVisitor_t visitor, void * context ) override;
+	void EnumMapMaterials( editorAssetVisitor_t visitor, void * context ) override;
+	void SetBulkImages( bool on ) override { bulkImages = on; }
+	void PurgeBulkImages() override;
 	void TexGen( const char * material, const char * slot, const char * action ) { ui->OnTexGen( material, slot, action ); }
+	void UpscaleAll( const char * action, const char * scope, const char * filter ) { ui->OnUpscaleAll( action, scope, filter ); }
 	[[nodiscard]] const char * ProjectFolder() override;
 	[[nodiscard]] bool ExportImage( const char * image, int usage, const char * file, editorImageInfo_t & info ) override;
 	void ReloadImage( const char * name ) override;
@@ -138,6 +145,7 @@ public:
 	void ViewMouseDown( int x, int y, bool ctrl, bool shift ) override;
 	void ViewMouseMove( int x, int y ) override;
 	void ViewMouseUp() override;
+	void ViewContextMenu( int x, int y ) override;
 
 	// idEngineHost
 	void * ParentWindow() override { return ui->ViewportParent(); }
@@ -184,6 +192,7 @@ private:
 	idEditorHost * ui = nullptr;
 	bool started = false;
 	bool inFrame = false;
+	bool bulkImages = false; // SetBulkImages()
 	int lastFrameMsec = 0;
 	idEditorWorld world;
 	idEditorView view;

@@ -85,6 +85,7 @@ void idEditorView::StartLook() {
 		return;
 	}
 	looking = true;
+	lookMoved = false;
 	GetCursorPos( &lookAnchor );
 	SetCapture( window );
 	// the keys go to this window and are dropped, not typed into a panel
@@ -125,6 +126,7 @@ void idEditorView::Frame() {
 		angles.pitch = idMath::ClampFloat( -MAX_PITCH, MAX_PITCH, angles.pitch + static_cast<float>( cursor.y - lookAnchor.y ) * LOOK_DEGREES_PER_PIXEL );
 		angles.yaw = idMath::AngleNormalize360( angles.yaw );
 		SetCursorPos( lookAnchor.x, lookAnchor.y );
+		lookMoved = true;
 	}
 
 	const idMat3 axis = angles.ToMat3();
@@ -135,6 +137,7 @@ void idEditorView::Frame() {
 	if ( move.Normalize() > 0.0f ) {
 		const float speed = flySpeed * ( KeyDown( VK_SHIFT ) ? FAST_FACTOR : 1.0f );
 		origin += move * ( speed * seconds );
+		lookMoved = true;
 	}
 }
 
@@ -150,9 +153,17 @@ bool idEditorView::HandleMessage( UINT message, WPARAM wParam, LPARAM lParam, LR
 		case WM_RBUTTONDOWN:
 			StartLook();
 			return true;
-		case WM_RBUTTONUP:
+		case WM_RBUTTONUP: {
+			// the cursor of a look stands still, so the frames tell whether the mouse moved
+			POINT cursor;
+			GetCursorPos( &cursor );
+			const bool click = looking && !lookMoved && cursor.x == lookAnchor.x && cursor.y == lookAnchor.y;
 			StopLook();
+			if ( click && client != nullptr ) {
+				client->ViewContextMenu( GET_X_LPARAM( lParam ), GET_Y_LPARAM( lParam ) );
+			}
 			return true;
+		}
 		case WM_CAPTURECHANGED:
 			if ( reinterpret_cast<HWND>( lParam ) != window ) {
 				StopLook();

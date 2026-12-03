@@ -21,6 +21,7 @@ class QLabel;
 class QProgressBar;
 class QSpinBox;
 class UiScript;
+class UpscaleAll;
 struct BuildResult;
 class ViewportHost;
 class idEditorEngine;
@@ -58,6 +59,12 @@ private:
 	[[nodiscard]] bool ConfirmDiscard();
 	void AssetActivated( int kind, const QString & name );
 	void EditMaterial( const QString & name );
+	// the Content Browser with the asset selected and in sight; kind is an editorAssetKind_t
+	void ShowAsset( int kind, const QString & name );
+	// the model of an entity in the Content Browser; -1: of the one selected entity
+	void FindModel( int entityIndex );
+	// the menu of a right click in the viewport
+	void ViewportMenu();
 	// the console's editorTexGen: a map of a material, or "cancel"
 	void TexGen( const QString & material, const QString & slot, const QString & action );
 
@@ -81,7 +88,13 @@ private:
 	QDockWidget * materialDock = nullptr;
 	MaterialMaps * materialMaps = nullptr;
 	QDockWidget * mapsDock = nullptr;
+	UpscaleAll * upscaleAll = nullptr;
+	QDockWidget * upscaleDock = nullptr;
 	QAction * playAction = nullptr;
+	QAction * findModelAction = nullptr;
+	QAction * duplicateAction = nullptr;
+	QAction * deleteAction = nullptr;
+	QAction * deselectAction = nullptr;
 	QAction * stopAction = nullptr;
 	bool wasPlaying = false;
 	QAction * newMapAction = nullptr;

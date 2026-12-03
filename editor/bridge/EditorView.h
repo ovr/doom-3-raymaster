@@ -9,6 +9,7 @@
 	engine never becomes active (no mouse grab, no game keys).
 
 	  hold the right button   look around, and fly with W A S D, Q / E down and up, Shift faster
+	  right click             without a move in between: the client's menu
 	  left button             goes to the client: selection and the gizmo
 	  wheel                   forward and back
 	  wheel while flying      the flying speed
@@ -21,6 +22,8 @@ public:
 	virtual void ViewMouseDown( int x, int y, bool ctrl, bool shift ) = 0;
 	virtual void ViewMouseMove( int x, int y ) = 0;
 	virtual void ViewMouseUp() = 0;
+	// the right button went down and up with no look and no flight in between
+	virtual void ViewContextMenu( int x, int y ) = 0;
 
 protected:
 	~idEditorViewClient() = default;
@@ -58,6 +61,7 @@ private:
 	WNDPROC engineProc = nullptr;
 	bool editMode = false;
 	bool looking = false;
+	bool lookMoved = false; // the camera turned or flew since StartLook()
 	POINT lookAnchor = {};
 
 	idVec3 origin = vec3_origin;

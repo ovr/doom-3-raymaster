@@ -10,7 +10,9 @@
 #include <QLabel>
 #include <QToolBar>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -38,6 +40,7 @@
 #include "MaterialMaps.h"
 #include "OrthoView.h"
 #include "UiScript.h"
+#include "UpscaleAll.h"
 #include "Outliner.h"
 #include "Palette.h"
 #include "OutputLog.h"
@@ -46,7 +49,7 @@
 namespace {
 
 // bump when the set of docks changes in a way an old saved layout would break
-constexpr int LAYOUT_VERSION = 9;
+constexpr int LAYOUT_VERSION = 10;
 constexpr int ORTHO_DOCK_WIDTH = 420;
 constexpr float GRID_SIZES[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f };
 constexpr float ANGLE_SNAPS[] = { 1.0f, 5.0f, 15.0f, 45.0f, 90.0f };
@@ -168,10 +171,28 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	tabifyDockWidget( materialDock, mapsDock );
 	inspectorDock->raise();
 	connect( client, &EngineClient::texGenRequested, this, &MainWindow::TexGen );
+	connect( client, &EngineClient::showAssetRequested, this, &MainWindow::ShowAsset );
+	// queued: the engine window's message must return before a menu runs its own loop
+	connect( client, &EngineClient::viewportMenuRequested, this, &MainWindow::ViewportMenu, Qt::QueuedConnection );
+	connect( outliner, &Outliner::findModelRequested, this, &MainWindow::FindModel );
 	connect( contentBrowser, &ContentBrowser::texGenRequested, this, [this]( const QStringList & names, bool upscale, bool create ) {
 		mapsDock->show();
 		mapsDock->raise();
 		materialMaps->RunBatch( names, upscale, create );
+	} );
+	upscaleAll = new UpscaleAll( client, materialMaps, this );
+	upscaleAll->setObjectName( QStringLiteral( "upscaleAll" ) );
+	upscaleDock = new QDockWidget( tr( "Upscale All" ), this );
+	upscaleDock->setObjectName( QStringLiteral( "UpscaleAllDock" ) );
+	upscaleDock->setWidget( upscaleAll );
+	addDockWidget( Qt::BottomDockWidgetArea, upscaleDock );
+	tabifyDockWidget( contentDock, upscaleDock );
+	contentDock->raise();
+	connect( upscaleAll, &UpscaleAll::materialActivated, this, &MainWindow::EditMaterial );
+	connect( client, &EngineClient::upscaleAllRequested, this, [this]( const QString & action, const QString & scope, const QString & filter ) {
+		upscaleDock->show();
+		upscaleDock->raise();
+		upscaleAll->Command( action, scope, filter );
 	} );
 	CreateOrthoDock();
 	CreateStatusBar();
@@ -298,20 +319,25 @@ void MainWindow::CreateMenus() {
 	redoAction->setShortcuts( { QKeySequence( Qt::CTRL | Qt::Key_Y ), QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_Z ) } );
 	connect( redoAction, &QAction::triggered, this, [this] { engine->Redo(); } );
 	editMenu->addSeparator();
-	QAction * const duplicateAction = editMenu->addAction( tr( "D&uplicate" ) );
+	duplicateAction = editMenu->addAction( tr( "D&uplicate" ) );
 	duplicateAction->setShortcut( QKeySequence( Qt::CTRL | Qt::Key_D ) );
 	connect( duplicateAction, &QAction::triggered, this, [this] { engine->DuplicateSelection(); } );
-	QAction * const deleteAction = editMenu->addAction( tr( "De&lete" ) );
+	deleteAction = editMenu->addAction( tr( "De&lete" ) );
 	deleteAction->setShortcut( QKeySequence::Delete );
 	connect( deleteAction, &QAction::triggered, this, [this] { engine->DeleteSelection(); } );
-	QAction * const deselectAction = editMenu->addAction( tr( "&Deselect" ) );
+	deselectAction = editMenu->addAction( tr( "&Deselect" ) );
 	deselectAction->setShortcut( QKeySequence( Qt::Key_Escape ) );
 	deselectAction->setToolTip( tr( "The box tool goes back to selecting; a face to its brush; a selection to nothing (Esc)" ) );
 	connect( deselectAction, &QAction::triggered, this, &MainWindow::Deselect );
 	duplicateAction->setObjectName( QStringLiteral( "actionDuplicate" ) );
 	deleteAction->setObjectName( QStringLiteral( "actionDelete" ) );
 	deselectAction->setObjectName( QStringLiteral( "actionDeselect" ) );
-	editActions << duplicateAction << deleteAction;
+	findModelAction = editMenu->addAction( tr( "&Find Model in Content Browser" ) );
+	findModelAction->setObjectName( QStringLiteral( "actionFindModel" ) );
+	findModelAction->setShortcut( QKeySequence( Qt::CTRL | Qt::Key_B ) );
+	findModelAction->setToolTip( tr( "Shows the model of the selected entity in the Content Browser (Ctrl+B, or a right click in the viewport)" ) );
+	connect( findModelAction, &QAction::triggered, this, [this] { FindModel( -1 ); } );
+	editActions << duplicateAction << deleteAction << findModelAction;
 
 	// what the left button does in the viewport: Q selects, B draws boxes
 	QToolBar * const tools = addToolBar( tr( "Tools" ) );
@@ -450,6 +476,7 @@ void MainWindow::CreateMenus() {
 	viewMenu->addAction( contentDock->toggleViewAction() );
 	viewMenu->addAction( materialDock->toggleViewAction() );
 	viewMenu->addAction( mapsDock->toggleViewAction() );
+	viewMenu->addAction( upscaleDock->toggleViewAction() );
 	viewMenu->addAction( outputDock->toggleViewAction() );
 	viewMenu->addSeparator();
 	QAction * const consoleAction = viewMenu->addAction( tr( "&Console Command" ) );
@@ -656,6 +683,73 @@ void MainWindow::EditMaterial( const QString & name ) {
 	materialEditor->Open( name );
 }
 
+void MainWindow::ShowAsset( int kind, const QString & name ) {
+	if ( contentBrowser->ShowAsset( kind, name ) ) {
+		contentDock->show();
+		contentDock->raise();
+		statusBar()->showMessage( name, STATUS_MESSAGE_MSEC );
+	} else {
+		statusBar()->showMessage( tr( "The Content Browser does not list '%1'." ).arg( name ), STATUS_MESSAGE_MSEC );
+	}
+}
+
+void MainWindow::FindModel( int entityIndex ) {
+	if ( entityIndex == -1 ) {
+		struct selection_t {
+			int count = 0;
+			int entity = -1;
+		} selection;
+		engine->EnumSelection( []( void * context, int index ) {
+			auto * const found = static_cast<selection_t *>( context );
+			found->count++;
+			found->entity = index;
+		},
+			&selection );
+		if ( selection.count != 1 ) {
+			statusBar()->showMessage( tr( "Select one entity with a model first." ), STATUS_MESSAGE_MSEC );
+			return;
+		}
+		entityIndex = selection.entity;
+	}
+	const QString model = QString::fromLocal8Bit( engine->EntityModel( entityIndex ) );
+	if ( model.isEmpty() ) {
+		statusBar()->showMessage( tr( "The entity is drawn with no model file: it is made of brushes, or it is a light or a marker." ), STATUS_MESSAGE_MSEC );
+	} else {
+		ShowAsset( EDITOR_ASSET_MODEL, model );
+	}
+}
+
+void MainWindow::ViewportMenu() {
+	QList<int> selected;
+	engine->EnumSelection( []( void * context, int index ) { static_cast<QList<int> *>( context )->append( index ); }, &selected );
+	int brushes = 0;
+	engine->EnumBrushSelection( []( void * context, int, int, int ) { ( *static_cast<int *>( context ) )++; }, &brushes );
+	if ( selected.isEmpty() && brushes == 0 ) {
+		return;
+	}
+	QMenu menu( this );
+	menu.setObjectName( QStringLiteral( "viewportMenu" ) );
+	menu.setToolTipsVisible( true );
+	const QString model = ( selected.size() == 1 ) ? QString::fromLocal8Bit( engine->EntityModel( selected.first() ) ) : QString();
+	if ( !model.isEmpty() ) {
+		QAction * const find = menu.addAction( tr( "Find Model in Content Browser" ) );
+		find->setObjectName( QStringLiteral( "viewportFindModel" ) );
+		find->setShortcut( findModelAction->shortcut() );
+		find->setToolTip( model );
+		connect( find, &QAction::triggered, this, [this, model] { ShowAsset( EDITOR_ASSET_MODEL, model ); } );
+		connect( menu.addAction( tr( "Copy Model Name" ) ), &QAction::triggered, this, [model] { QApplication::clipboard()->setText( model ); } );
+		menu.addSeparator();
+	}
+	if ( selected.size() == 1 ) {
+		const int index = selected.first();
+		connect( menu.addAction( tr( "Look At" ) ), &QAction::triggered, this, [this, index] { engine->LookAtEntity( index ); } );
+	}
+	menu.addAction( duplicateAction );
+	menu.addAction( deleteAction );
+	menu.addAction( deselectAction );
+	menu.exec( QCursor::pos() );
+}
+
 void MainWindow::TexGen( const QString & material, const QString & slot, const QString & action ) {
 	if ( action == QLatin1String( "cancel" ) ) {
 		materialMaps->CancelAll();
@@ -774,7 +868,7 @@ void MainWindow::DocumentChanged() {
 	}
 	orthoView->Reload();
 	// the game or the compiler has the map: nothing of it can be edited, and the engine has no frame for a picture
-	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, mapsDock, orthoDock } ) {
+	for ( QDockWidget * const dock : { outlinerDock, inspectorDock, paletteDock, contentDock, materialDock, mapsDock, upscaleDock, orthoDock } ) {
 		dock->widget()->setEnabled( !busy );
 	}
 	if ( state.playing ) {

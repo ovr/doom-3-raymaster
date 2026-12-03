@@ -99,6 +99,8 @@ set(EDITOR_UI_SOURCES
 	ui/UiMain.cpp
 	ui/UiScript.cpp
 	ui/UiScript.h
+	ui/UpscaleAll.cpp
+	ui/UpscaleAll.h
 	ui/ViewportHost.cpp
 	ui/ViewportHost.h
 )
