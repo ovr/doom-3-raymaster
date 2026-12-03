@@ -904,13 +904,24 @@ void idEditorEngineLocal::ViewContextMenu( int x, int y ) {
 	if ( !world.IsOpen() || playing || building || tool.Dragging() || tool.DrawingBox() ) {
 		return;
 	}
-	// the menu is about what is under the cursor: an entity there becomes the selection
+	// the menu is about what is under the cursor: that becomes the selection, unless it is selected
 	const editorPick_t pick = world.Pick( view.Origin(), view.RayThroughPixel( x, y ), PICK_DISTANCE );
-	bool selected = false;
-	for ( int i = 0; i < tool.NumSelected(); i++ ) {
-		selected = selected || tool.Selected( i ) == pick.entity;
+	bool changed = false;
+	if ( pick.entity == 0 && world.Primitive( 0, pick.primitive ) != nullptr ) {
+		const brushRef_t brush = { 0, pick.primitive };
+		bool selected = false;
+		for ( int i = 0; i < tool.NumSelectedBrushes(); i++ ) {
+			selected = selected || tool.SelectedBrush( i ) == brush;
+		}
+		changed = !selected && tool.SelectBrush( brush, -1, false );
+	} else if ( pick.entity > 0 ) {
+		bool selected = false;
+		for ( int i = 0; i < tool.NumSelected(); i++ ) {
+			selected = selected || tool.Selected( i ) == pick.entity;
+		}
+		changed = !selected && tool.Select( pick.entity, false );
 	}
-	if ( pick.entity > 0 && !selected && tool.Select( pick.entity, false ) ) {
+	if ( changed ) {
 		ui->OnSelectionChanged();
 	}
 	ui->OnViewportMenu();

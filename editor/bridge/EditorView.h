@@ -62,6 +62,10 @@ private:
 	bool editMode = false;
 	bool looking = false;
 	bool lookMoved = false; // the camera turned or flew since StartLook()
+	// The right button went down here. A look may end before it is up: the window that
+	// becomes active with the press takes the capture. The click is still a click.
+	bool rightDown = false;
+	POINT rightDownAt = {}; // in the window
 	POINT lookAnchor = {};
 
 	idVec3 origin = vec3_origin;

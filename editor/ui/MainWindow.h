@@ -65,6 +65,10 @@ private:
 	void FindModel( int entityIndex );
 	// the menu of a right click in the viewport
 	void ViewportMenu();
+	// what is selected, for the status bar and the top of the viewport's menu: the entity's name,
+	// class and model, or the brush and its materials
+	[[nodiscard]] QString SelectionText( QString * model = nullptr, QStringList * materials = nullptr ) const;
+	void SelectionChanged();
 	// the console's editorTexGen: a map of a material, or "cancel"
 	void TexGen( const QString & material, const QString & slot, const QString & action );
 
@@ -113,6 +117,7 @@ private:
 	QAction * showGridAction = nullptr;
 	QSpinBox * boxHeightSpin = nullptr;
 	QLabel * docStateLabel = nullptr;
+	QLabel * selectionLabel = nullptr;
 	QLabel * buildResultLabel = nullptr;
 	QLabel * buildStageLabel = nullptr;
 	QProgressBar * buildProgressBar = nullptr;

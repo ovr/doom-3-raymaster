@@ -61,6 +61,8 @@ wait 300
 engine editorSelect light_1
 engine editorView -128 0 600 0 90
 wait 300
+# the status bar tells what is selected
+expectcontains selectionInfo text Selected: light_1 (light)
 engine editorDrag 0.5 0.44 0.5 0.3
 waitfor actionUndo text 5000 &Undo Move*
 trigger actionUndo
@@ -93,6 +95,7 @@ expect outlinerTree worldBrushes 6
 # a material and texture values through the Inspector, on one face
 engine editorSelectBrush world 1
 wait 300
+expectcontains selectionInfo text Selected: Brush 1: textures/
 expectitem faceList 2 1 textures/base_wall/lfwall13f3
 select faceList 2
 wait 200

@@ -55,6 +55,7 @@ constexpr float GRID_SIZES[] = { 0.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.
 constexpr float ANGLE_SNAPS[] = { 1.0f, 5.0f, 15.0f, 45.0f, 90.0f };
 constexpr int DEFAULT_ANGLE_SNAP = 2;
 constexpr int STATUS_MESSAGE_MSEC = 6000;
+constexpr int VIEWPORT_MENU_MSEC = 120;
 constexpr int BOX_HEIGHT_MAX = 4096;
 constexpr float HOLLOW_DEFAULT = 8.0f; // the wall's thickness when the grid is off
 constexpr int DEFAULT_GRID = 4;		   // index into GRID_SIZES
@@ -173,8 +174,11 @@ MainWindow::MainWindow( idEditorEngine * engine_, QWidget * parent ) : QMainWind
 	connect( client, &EngineClient::texGenRequested, this, &MainWindow::TexGen );
 	connect( client, &EngineClient::showAssetRequested, this, &MainWindow::ShowAsset );
 	// queued: the engine window's message must return before a menu runs its own loop
-	connect( client, &EngineClient::viewportMenuRequested, this, &MainWindow::ViewportMenu, Qt::QueuedConnection );
+	connect(
+		client, &EngineClient::viewportMenuRequested, this, [this] { QTimer::singleShot( VIEWPORT_MENU_MSEC, this, &MainWindow::ViewportMenu ); }, Qt::QueuedConnection );
 	connect( outliner, &Outliner::findModelRequested, this, &MainWindow::FindModel );
+	connect( client, &EngineClient::selectionChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
+	connect( client, &EngineClient::documentChanged, this, &MainWindow::SelectionChanged, Qt::QueuedConnection );
 	connect( contentBrowser, &ContentBrowser::texGenRequested, this, [this]( const QStringList & names, bool upscale, bool create ) {
 		mapsDock->show();
 		mapsDock->raise();
@@ -273,6 +277,10 @@ void MainWindow::CreateStatusBar() {
 	buildProgressBar->setTextVisible( false );
 	buildResultLabel = new QLabel( this );
 	buildResultLabel->setObjectName( QStringLiteral( "buildResult" ) );
+	selectionLabel = new QLabel( this );
+	selectionLabel->setObjectName( QStringLiteral( "selectionInfo" ) );
+	selectionLabel->setToolTip( tr( "What is selected. A right click in the viewport opens its menu." ) );
+	statusBar()->addPermanentWidget( selectionLabel );
 	docStateLabel = new QLabel( this );
 	docStateLabel->setObjectName( QStringLiteral( "docState" ) );
 	docStateLabel->setToolTip( tr( "Compiled: the viewport shows the world the game loads. Uncompiled: it shows the brushes as they are; Build (F7) compiles them." ) );
@@ -719,18 +727,105 @@ void MainWindow::FindModel( int entityIndex ) {
 	}
 }
 
-void MainWindow::ViewportMenu() {
+QString MainWindow::SelectionText( QString * model, QStringList * materials ) const {
 	QList<int> selected;
 	engine->EnumSelection( []( void * context, int index ) { static_cast<QList<int> *>( context )->append( index ); }, &selected );
-	int brushes = 0;
-	engine->EnumBrushSelection( []( void * context, int, int, int ) { ( *static_cast<int *>( context ) )++; }, &brushes );
-	if ( selected.isEmpty() && brushes == 0 ) {
+	if ( selected.size() > 1 ) {
+		return tr( "%n entities", nullptr, static_cast<int>( selected.size() ) );
+	}
+	if ( selected.size() == 1 ) {
+		struct found_t {
+			int index;
+			QString text;
+		} found = { selected.first(), QString() };
+		engine->EnumEntities( []( void * context, const editorEntityInfo_t & entity ) {
+			auto * const wanted = static_cast<found_t *>( context );
+			if ( entity.index == wanted->index ) {
+				const QString name = QString::fromLocal8Bit( entity.name );
+				const QString classname = QString::fromLocal8Bit( entity.classname );
+				wanted->text = name.isEmpty() ? classname : QStringLiteral( "%1 (%2)" ).arg( name, classname );
+			}
+		},
+			&found );
+		const QString file = QString::fromLocal8Bit( engine->EntityModel( found.index ) );
+		if ( model != nullptr ) {
+			*model = file;
+		}
+		return file.isEmpty() ? found.text : QStringLiteral( "%1: %2" ).arg( found.text, file );
+	}
+
+	struct brushes_t {
+		int count = 0;
+		int entity = 0;
+		int primitive = 0;
+		int face = -1;
+	} brushes;
+	engine->EnumBrushSelection( []( void * context, int entityIndex, int primitive, int face ) {
+		auto * const found = static_cast<brushes_t *>( context );
+		found->count++;
+		found->entity = entityIndex;
+		found->primitive = primitive;
+		found->face = face;
+	},
+		&brushes );
+	if ( brushes.count == 0 ) {
+		return QString();
+	}
+	if ( brushes.count > 1 ) {
+		return tr( "%n brushes", nullptr, brushes.count );
+	}
+	// the selected face's material, or every material of the brush
+	struct faces_t {
+		int face;
+		bool isPatch = false;
+		QStringList materials;
+	} faces = { brushes.face };
+	engine->EnumBrushFaces( brushes.entity, brushes.primitive, []( void * context, const editorFaceInfo_t & face ) {
+		auto * const found = static_cast<faces_t *>( context );
+		const QString material = QString::fromLocal8Bit( face.material );
+		found->isPatch = found->isPatch || face.isPatch;
+		if ( ( found->face == -1 || found->face == face.face ) && !found->materials.contains( material ) ) {
+			found->materials.append( material );
+		} }, &faces );
+	if ( materials != nullptr ) {
+		*materials = faces.materials;
+	}
+	const QString what = faces.isPatch ? tr( "Patch %1" ).arg( brushes.primitive )
+		: ( brushes.face == -1 )	   ? tr( "Brush %1" ).arg( brushes.primitive )
+									   : tr( "Brush %1, face %2" ).arg( brushes.primitive ).arg( brushes.face );
+	return faces.materials.isEmpty() ? what : QStringLiteral( "%1: %2" ).arg( what, faces.materials.join( QStringLiteral( ", " ) ) );
+}
+
+void MainWindow::SelectionChanged() {
+	const QString text = SelectionText();
+	selectionLabel->setText( text.isEmpty() ? QString() : tr( "Selected: %1" ).arg( text ) );
+}
+
+void MainWindow::ViewportMenu() {
+	QString model;
+	QStringList materials;
+	const QString text = SelectionText( &model, &materials );
+	if ( text.isEmpty() ) {
+		statusBar()->showMessage( tr( "Nothing is under the cursor: a right click opens the menu of an entity or a brush." ), STATUS_MESSAGE_MSEC );
 		return;
 	}
+	QList<int> selected;
+	engine->EnumSelection( []( void * context, int index ) { static_cast<QList<int> *>( context )->append( index ); }, &selected );
 	QMenu menu( this );
 	menu.setObjectName( QStringLiteral( "viewportMenu" ) );
 	menu.setToolTipsVisible( true );
-	const QString model = ( selected.size() == 1 ) ? QString::fromLocal8Bit( engine->EntityModel( selected.first() ) ) : QString();
+	// what the menu is about, as its first row
+	QAction * const title = menu.addAction( text );
+	title->setObjectName( QStringLiteral( "viewportMenuTitle" ) );
+	title->setEnabled( false );
+	menu.addSeparator();
+	for ( const QString & material : std::as_const( materials ) ) {
+		connect( menu.addAction( tr( "Find Material: %1" ).arg( material ) ), &QAction::triggered, this, [this, material] { ShowAsset( EDITOR_ASSET_MATERIAL, material ); } );
+		connect( menu.addAction( tr( "Edit Material: %1" ).arg( material ) ), &QAction::triggered, this, [this, material] { EditMaterial( material ); } );
+	}
+	if ( !materials.isEmpty() ) {
+		menu.addSeparator();
+	}
 	if ( !model.isEmpty() ) {
 		QAction * const find = menu.addAction( tr( "Find Model in Content Browser" ) );
 		find->setObjectName( QStringLiteral( "viewportFindModel" ) );
@@ -747,7 +842,8 @@ void MainWindow::ViewportMenu() {
 	menu.addAction( duplicateAction );
 	menu.addAction( deleteAction );
 	menu.addAction( deselectAction );
-	menu.exec( QCursor::pos() );
+	// beside the cursor: a row under it would take the button's release as a choice
+	menu.exec( QCursor::pos() + QPoint( 2, 2 ) );
 }
 
 void MainWindow::TexGen( const QString & material, const QString & slot, const QString & action ) {
