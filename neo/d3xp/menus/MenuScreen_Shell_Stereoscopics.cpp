@@ -44,6 +44,9 @@ static const char * stereoRender_enable_text[] = {
 };
 static const int NUM_STEREO_ENABLE = sizeof( stereoRender_enable_text ) / sizeof( stereoRender_enable_text[0] );
 
+// STEREO3D_HDMI_720 comes from the cvar alone: the menu shows it and steps from it into its own modes
+static const char * const stereoRender_hdmi720_text = "720p Frame Packed";
+
 /*
 ========================
 idMenuScreen_Shell_Stereoscopics::Initialize
@@ -342,9 +345,13 @@ void idMenuScreen_Shell_Stereoscopics::idMenuDataSource_StereoSettings::AdjustFi
 	
 	if ( fieldIndex == STEREO_FIELD_ENABLE ) {
 		const int numOptions = NUM_STEREO_ENABLE;
-		int adjusted = fields[ fieldIndex ].ToInteger() + adjustAmount;
-		adjusted += numOptions;
-		adjusted %= numOptions;
+		const int current = fields[ fieldIndex ].ToInteger();
+		int adjusted;
+		if ( current < 0 || current >= numOptions ) {
+			adjusted = ( adjustAmount > 0 ) ? 0 : numOptions - 1;
+		} else {
+			adjusted = ( current + adjustAmount % numOptions + numOptions ) % numOptions;
+		}
 		fields[fieldIndex].SetInteger( adjusted );
 		renderSystem->EnableStereoScopicRendering( (stereo3DMode_t)adjusted );
 
@@ -376,7 +383,11 @@ idMenuScreen_Shell_Stereoscopics::idMenuDataSource_StereoSettings::IsDataChanged
 */
 idSWFScriptVar idMenuScreen_Shell_Stereoscopics::idMenuDataSource_StereoSettings::GetField( const int fieldIndex ) const {
 	if ( fieldIndex == STEREO_FIELD_ENABLE ) {
-		return idSWFScriptVar( stereoRender_enable_text[fields[fieldIndex].ToInteger()] );
+		const int mode = fields[fieldIndex].ToInteger();
+		if ( mode == STEREO3D_HDMI_720 ) {
+			return idSWFScriptVar( stereoRender_hdmi720_text );
+		}
+		return idSWFScriptVar( stereoRender_enable_text[ ( mode >= 0 && mode < NUM_STEREO_ENABLE ) ? mode : 0 ] );
 	}
 	return fields[ fieldIndex ];
 }

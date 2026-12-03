@@ -2043,7 +2043,7 @@ void idWeapon::InitChargeLight() {
 	chargeLight.pointLight = true;
 	chargeLight.noShadows = true;
 	chargeLight.lightsWorldInView = true;
-	if ( owner != NULL ) {
+	if ( owner != nullptr ) {
 		chargeLight.allowLightInViewID = owner->entityNumber + 1;
 		chargeLight.viewAttachedID = owner->entityNumber + 1;
 	}

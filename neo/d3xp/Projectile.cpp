@@ -86,7 +86,7 @@ idProjectile::idProjectile() :
 	thrust_end			= 0;
 	smokeFly			= NULL;
 	smokeFlyTime		= 0;
-	smokeFlyFx			= NULL;
+	smokeFlyFx			= nullptr;
 	smokeFlyFxTime		= 0;
 	fxFly				= nullptr;
 	fxTravelled			= 0.0f;
@@ -203,8 +203,8 @@ void idProjectile::Restore( idRestoreGame *savefile ) {
 		gameLocal.smokeParticles->EmitSmoke( smokeFly, gameLocal.time, gameLocal.random.RandomFloat(), GetPhysics()->GetOrigin(), GetPhysics()->GetAxis(), timeGroup /*_D3XP*/ );
 	}
 	const char * smokeFxName = spawnArgs.GetString( "smoke_flyFx" );
-	smokeFlyFx = ( *smokeFxName != '\0' ) ? static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, smokeFxName ) ) : NULL;
-	smokeFlyFxTime = ( smokeFlyFx != NULL && state == LAUNCHED ) ? gameLocal.time : 0;
+	smokeFlyFx = ( *smokeFxName != '\0' ) ? static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, smokeFxName ) ) : nullptr;
+	smokeFlyFxTime = ( smokeFlyFx != nullptr && state == LAUNCHED ) ? gameLocal.time : 0;
 	fxFly = gameLocal.fxSystem->FindDef( spawnArgs.GetString( "fx_fly" ) );
 	fxTravelled = 0.0f;
 	fxLastOrigin = GetPhysics()->GetOrigin();
@@ -548,7 +548,7 @@ void idProjectile::AddParticlesAndLight() {
 			smokeFlyTime = gameLocal.time;
 		}
 	}
-	if ( smokeFlyFx != NULL && smokeFlyFxTime && !IsHidden() ) {
+	if ( smokeFlyFx != nullptr && smokeFlyFxTime && !IsHidden() ) {
 		idVec3 dir = -GetPhysics()->GetLinearVelocity();
 		dir.Normalize();
 		SetTimeState ts( originalTimeGroup );
@@ -557,7 +557,8 @@ void idProjectile::AddParticlesAndLight() {
 			smokeFlyFxTime = gameLocal.time;
 		}
 	}
-	if ( fxFly != nullptr && state == LAUNCHED && !IsHidden() ) {
+	// a re-predicted frame of a client emits nothing: the tic's particles are there already
+	if ( fxFly != nullptr && state == LAUNCHED && !IsHidden() && gameLocal.isNewFrame ) {
 		const idVec3 & origin = GetPhysics()->GetOrigin();
 		gameLocal.fxSystem->Trail( fxFly, fxLastOrigin, origin, GetPhysics()->GetLinearVelocity(), fxTravelled, entityNumber );
 		fxLastOrigin = origin;
