@@ -108,7 +108,7 @@ GitHub Actions, in `.github/`:
 - `sound/`: XAudio2.
 - `swf/`: the Flash-based UI.
 - `ui/`: legacy GUIs.
-- `sys/win32/`: the platform layer (the window in `win_window.cpp`, the WGL context in `win_glimp.cpp`, input, the wndproc, the sampling profiler `win_profiler.cpp`).
+- `sys/win32/`: the platform layer (the window in `win_window.cpp`, input, the wndproc, the sampling profiler `win_profiler.cpp`).
 
 **Threading and frame loop.**
 - With `com_smp 1` (the default), `idGameThread` (`framework/Common_local.h`) runs game logic and the renderer frontend, while the main thread runs the render backend for the previous frame.
@@ -129,7 +129,7 @@ GitHub Actions, in `.github/`:
 - `com_enhancedEffects` (`CVAR_INIT`, 1) applies the patches and the effect fixes of the game code: a projectile's flight light no longer comes back where it exploded, the BFG's beams widen at the explosion, particles get real bounds in resource builds. 0 is the retail game.
 - The patches of `base/def`, `base/particles` and `base/materials` (`weapons_fx.*`) give the plasma gun and the BFG lights and particles; `09_energy` shows them (run it at 0 and 1). Keys of our own: `flashLightsWorld` (the first-person muzzle flash lights the world, `renderLight_t::lightsWorldInView`, without shadows), `chargeLightRadius`/`Color`/`mtr_chargeLightShader` (a light at the muzzle as bright as the view model's shaderParm 0, which the BFG's script raises while it charges), a projectile's `light_noshadows` and `explode_light_noshadows`, and `smoke_flyFx`, a projectile's trail that draws none of the game's random numbers: `smoke_fly` draws one a tic, so a new one makes the monsters act otherwise after the shot.
 - `idFxSystem` (`d3xp/FxSystem.h`, `gameLocal.fxSystem`) draws the plasma bolt, its impact and the BFG's ball: no entities, an `idRandom` of its own, stepped once a tic before the entities think, not saved. An effect is an `entityDef fx_*` of `base/def/weapons_fx.def`: emitters `e<n>_kind` (glow, spark, mark, flash, orb) with the keys of `fxEmitter_t`, all loaded at the level load (the game thread may not load a decl). A projectile names them with `fx_fly` and `fx_impact`; its retail model is hidden by `fx_none.prt`. Sparks bounce off solid things (`gameLocal.clip.TracePoint`, 256 traces a tic at most).
-- One program, `fx_emissive.hlsl`, shapes every particle from its quad's coordinates and adds HDR radiance; the vertex carries the particle in the bytes an unlit surface leaves free (normal: age, seed, heat, kind; tangent: intensity exponent, fade depth, the view's time). An orb is marched through as a volume (`include/noise.hlsli`). A new-style stage that binds `_currentDepth` gets the view's depth copy and `RENDERPARM_SOFTPARTICLE` (`RB_CopyViewDepth`).
+- One program, `fx_emissive.hlsl`, shapes every particle from its quad's coordinates and adds HDR radiance; the vertex carries the particle in the bytes an unlit surface leaves free (normal: age, seed, heat, kind; tangent: intensity exponent, fade depth, the view's time; an orb's age byte is the third byte of that time). An orb is marched through as a volume (`include/noise.hlsli`). A new-style stage that binds `_currentDepth` gets the view's depth copy and `RENDERPARM_SOFTPARTICLE` (`RB_CopyViewDepth`).
 - `fxTest <fx def> [distance] [to the right]` (cheat) hangs a flight effect with its light in front of the view, up to four; without arguments it removes them. `10_plasmaball` shows both balls that way.
 
 ## Direct3D 12

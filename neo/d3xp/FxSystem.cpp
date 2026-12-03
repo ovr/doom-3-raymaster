@@ -437,8 +437,9 @@ bool idFxSystem::UpdateRenderEntity( renderEntity_s * entity, const renderView_t
 	tri->bounds[0].Set( -99999.0f, -99999.0f, -99999.0f );
 	tri->bounds[1].Set( 99999.0f, 99999.0f, 99999.0f );
 
-	// fx_emissive.hlsl: the view's time in 1/256 s, 16 bits
-	const int clock = ( static_cast<int64>( viewTime ) * 256 / 1000 ) & 0xFFFF;
+	// fx_emissive.hlsl: the view's time in 1/256 s; 16 bits wrap every 256 s, so an orb, the one kind
+	// that reads it, carries 8 more in place of its age: 18 hours
+	const int clock = ( static_cast<int64>( viewTime ) * 256 / 1000 ) & 0xFFFFFF;
 	const float lead = idMath::ClampFloat( -0.02f, 0.05f, MS2SEC( viewTime - simTime ) );
 	const idVec3 & viewLeft = renderView->viewaxis[1];
 	const idVec3 & viewUp = renderView->viewaxis[2];
@@ -505,13 +506,13 @@ bool idFxSystem::UpdateRenderEntity( renderEntity_s * entity, const renderView_t
 			v.color[1] = p.color[1];
 			v.color[2] = p.color[2];
 			v.color[3] = static_cast<byte>( idMath::Ftoi( idMath::ClampFloat( 0.0f, 1.0f, envelope ) * 255.0f + 0.5f ) );
-			v.normal[0] = static_cast<byte>( idMath::Ftoi( age * 255.0f ) );
+			v.normal[0] = ( kind == fxKind_t::ORB ) ? static_cast<byte>( clock >> 16 ) : static_cast<byte>( idMath::Ftoi( age * 255.0f ) );
 			v.normal[1] = p.seed;
 			v.normal[2] = p.heat;
 			v.normal[3] = p.kind;
 			v.tangent[0] = p.intensity;
 			v.tangent[1] = p.fadeDepth;
-			v.tangent[2] = static_cast<byte>( clock >> 8 );
+			v.tangent[2] = static_cast<byte>( ( clock >> 8 ) & 255 );
 			v.tangent[3] = static_cast<byte>( clock & 255 );
 		}
 		numVerts += 4;

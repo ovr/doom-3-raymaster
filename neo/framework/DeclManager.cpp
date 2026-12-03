@@ -227,6 +227,8 @@ public:
 	// "patch <type> <name> { ... }": the body goes before the decl's closing brace when it is parsed
 	void						AddPatch( declType_t type, const char * name, const idDeclFile * file, const char * body, int length );
 	void						RemovePatches( const idDeclFile * file );
+	// after the file's reload: the parsed decls whose patches from it differ, or that it defines, parse again
+	void						ReparsePatched( const idDeclFile * file );
 	[[nodiscard]] bool			AppendPatches( declType_t type, const char * name, idStr & text ) const;
 
 	void						ConvertPDAsToStrings( const idCmdArgs &args );
@@ -255,6 +257,7 @@ private:
 		idStr					body;
 	};
 	idList<declPatch_t>			patches;		// in the order of the files
+	idList<declPatch_t>			removedPatches;	// RemovePatches' ones, until ReparsePatched
 
 	static idCVar				decl_show;
 
@@ -824,6 +827,8 @@ int idDeclFile::LoadAndParse() {
 		}
 	}
 
+	declManagerLocal.ReparsePatched( this );
+
 	return checksum;
 }
 
@@ -848,10 +853,50 @@ void idDeclManagerLocal::AddPatch( declType_t type, const char * name, const idD
 }
 
 void idDeclManagerLocal::RemovePatches( const idDeclFile * file ) {
+	removedPatches.Clear();
 	for ( int i = patches.Num() - 1; i >= 0; i-- ) {
 		if ( patches[i].file == file ) {
+			removedPatches.Append( patches[i] );
 			patches.RemoveIndex( i );
 		}
+	}
+}
+
+void idDeclManagerLocal::ReparsePatched( const idDeclFile * file ) {
+	const auto same = []( const declPatch_t & a, const declPatch_t & b ) {
+		return a.type == b.type && a.name.Icmp( b.name ) == 0 && a.body.Cmp( b.body ) == 0;
+	};
+	const auto holds = [&same]( const idList<declPatch_t> & list, const idDeclFile * from, const declPatch_t & patch ) {
+		for ( int i = 0; i < list.Num(); i++ ) {
+			if ( list[i].file == from && same( list[i], patch ) ) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	idList<idDeclLocal *> stale;
+	const auto check = [&]( const declPatch_t & patch, const idList<declPatch_t> & others ) {
+		idDeclLocal * decl = FindTypeWithoutParsing( patch.type, patch.name, false );
+		if ( decl == nullptr || decl->declState == DS_UNPARSED ) {
+			return;
+		}
+		// a decl of the file itself was parsed before the patches below it were read
+		if ( decl->sourceFile == file || !holds( others, file, patch ) ) {
+			stale.AddUnique( decl );
+		}
+	};
+	for ( int i = 0; i < removedPatches.Num(); i++ ) {
+		check( removedPatches[i], patches );
+	}
+	for ( int i = 0; i < patches.Num(); i++ ) {
+		if ( patches[i].file == file ) {
+			check( patches[i], removedPatches );
+		}
+	}
+	removedPatches.Clear();
+	for ( int i = 0; i < stale.Num(); i++ ) {
+		stale[i]->ParseLocal();
 	}
 }
 
