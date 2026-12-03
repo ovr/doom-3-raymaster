@@ -375,6 +375,14 @@ expect upscaleAll lastResult scanned 1 materials 3 maps 0 upscaled
 engine editorUpscaleAll revert
 wait 1500
 expect upscaleAll lastResult nothing to do
+# the maps of one model, and of the materials under models/
+engine editorUpscaleAll scan model models/md5/monsters/zfat/zfat.md5mesh
+wait 1500
+expect upscaleAllScope currentText The chosen model
+expect upscaleAll lastResult scanned 4 materials 11 maps 0 upscaled
+engine editorUpscaleAll scan models monsters/zombie/fatty
+wait 1500
+expect upscaleAll lastResult scanned 3 materials 9 maps 0 upscaled
 expect upscaleAll state idle
 
 # Cancel: the compile of a retail map takes a minute, the Build menu stays alive in it

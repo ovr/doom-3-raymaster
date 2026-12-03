@@ -70,6 +70,8 @@ private:
 	// Rows that open a material with its textures or find it in the Content Browser: in the menu
 	// for one material, in a submenu of the materials for more.
 	void AddMaterialActions( QMenu * menu, const QStringList & materials );
+	// the materials into the Upscale All panel as its chosen ones, scanned and in front
+	void UpscaleMaterials( const QStringList & materials );
 	// what is selected, for the status bar and the top of the viewport's menu: the entity's name,
 	// class and model, or the brush and its materials
 	[[nodiscard]] QString SelectionText( QString * model = nullptr, QStringList * materials = nullptr ) const;

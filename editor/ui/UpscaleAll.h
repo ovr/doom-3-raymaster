@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
@@ -22,10 +23,11 @@ class QPushButton;
 class QTreeWidget;
 
 /*
-	The maps of many materials upscaled in one run: every material of the game, or the ones the
-	open map draws with, narrowed by a part of their names.
+	The maps of many materials upscaled in one run: every material of the game, the ones of its
+	models, the ones the open map draws with or the ones of a chosen model, narrowed by a part
+	of their names.
 
-	  Scope [All materials | The open map]   Filter [textures/base_wall        ]
+	  Scope [All materials | Model materials | The open map | The chosen model]   Filter [...]
 	  Maps  [x] Diffuse [x] Normal [x] Specular [ ] Roughness ...   [x] Keep the upscaled ones
 	  1204 materials, 2890 maps: 2500 to upscale, 390 upscaled already.
 	  [Scan] [Start] [Pause] [Cancel] [Revert All...]              312 / 2500, about 40 min left
@@ -52,8 +54,11 @@ public:
 	UpscaleAll( EngineClient * client, MaterialMaps * maps, QWidget * parent = nullptr );
 
 	// The console's editorUpscaleAll. action: "scan", "start", "pause", "cancel", "revert";
-	// scope: "all", "map" or "" for the panel's; filter is set when the scope is.
+	// scope: "all", "models", "map", "chosen" or "" for the panel's; filter is set when the scope is.
+	// With "chosen" the filter is the materials, with ';' between them.
 	void Command( const QString & action, const QString & scope, const QString & filter );
+	// The materials of a model or a brush become the "chosen" scope, and are scanned. what: for the user.
+	void Choose( const QStringList & materials, const QString & what );
 
 	[[nodiscard]] QString State() const;
 	[[nodiscard]] int Materials() const { return scannedMaterials; }
@@ -93,6 +98,7 @@ private:
 	MaterialMaps * maps;
 
 	QComboBox * scope;
+	QSet<QString> chosen; // lower case
 	QLineEdit * filter;
 	QCheckBox * slotChecks[mtr::SLOT_COUNT];
 	QCheckBox * keep;

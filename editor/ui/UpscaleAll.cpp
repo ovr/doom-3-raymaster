@@ -77,8 +77,11 @@ UpscaleAll::UpscaleAll( EngineClient * engineClient, MaterialMaps * materialMaps
 	scope = new QComboBox( this );
 	scope->setObjectName( QStringLiteral( "upscaleAllScope" ) );
 	scope->addItem( tr( "All materials" ), QStringLiteral( "all" ) );
+	scope->addItem( tr( "Model materials" ), QStringLiteral( "models" ) );
 	scope->addItem( tr( "The open map" ), QStringLiteral( "map" ) );
-	scope->setToolTip( tr( "Every material of the game, or the ones the open map's brushes, patches and models are drawn with" ) );
+	scope->addItem( tr( "The chosen model" ), QStringLiteral( "chosen" ) );
+	scope->setToolTip( tr( "Every material of the game; the ones of its models (models/...); the ones the open map's brushes, patches and models are drawn with; "
+						   "or the ones of a model chosen with Upscale Textures in its menu" ) );
 	filter = new QLineEdit( this );
 	filter->setObjectName( QStringLiteral( "upscaleAllFilter" ) );
 	filter->setPlaceholderText( tr( "A part of the materials' names: textures/base_wall" ) );
@@ -266,9 +269,17 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 	scannedUpscaled = 0;
 	idEditorEngine * const engine = client->Engine();
 
-	const bool mapOnly = scope->currentData().toString() == QLatin1String( "map" );
+	const QString scopeId = scope->currentData().toString();
+	const bool modelsOnly = scopeId == QLatin1String( "models" );
+	const bool mapOnly = scopeId == QLatin1String( "map" ) || scopeId == QLatin1String( "chosen" );
 	QSet<QString> mapMaterials;
-	if ( mapOnly ) {
+	if ( scopeId == QLatin1String( "chosen" ) ) {
+		if ( chosen.isEmpty() ) {
+			error = tr( "No model is chosen: the menu of a model or of an entity has Upscale Textures." );
+			return false;
+		}
+		mapMaterials = chosen;
+	} else if ( mapOnly ) {
 		if ( engine->CurrentMap()[0] == '\0' ) {
 			error = tr( "No map is open: open one, or choose All materials." );
 			return false;
@@ -295,6 +306,10 @@ bool UpscaleAll::Scan( bool revert, QList<Item> & items, QString & error ) {
 	QHash<QString, bool> upscaledImages;
 	for ( const found_t & material : std::as_const( found ) ) {
 		if ( ( !part.isEmpty() && !material.name.contains( part, Qt::CaseInsensitive ) ) || ( mapOnly && !mapMaterials.contains( material.name.toLower() ) ) ) {
+			continue;
+		}
+		// the game keeps the materials of its models under models/
+		if ( modelsOnly && !material.name.startsWith( QLatin1String( "models/" ), Qt::CaseInsensitive ) ) {
 			continue;
 		}
 		mtr::decl_t decl;
@@ -349,6 +364,21 @@ void UpscaleAll::ShowScan() {
 	lastResult = QStringLiteral( "scanned %1 materials %2 maps %3 upscaled" ).arg( scannedMaterials ).arg( scannedMaps ).arg( scannedUpscaled );
 }
 
+void UpscaleAll::Choose( const QStringList & materials, const QString & what ) {
+	if ( running ) {
+		SetStatus( tr( "A run is on: cancel it to choose other materials." ) );
+		return;
+	}
+	chosen.clear();
+	for ( const QString & material : materials ) {
+		chosen.insert( material.toLower() );
+	}
+	scope->setCurrentIndex( scope->findData( QStringLiteral( "chosen" ) ) );
+	filter->clear();
+	ShowScan();
+	SetStatus( tr( "Chosen: %1. Start upscales its maps." ).arg( what ) );
+}
+
 void UpscaleAll::Command( const QString & what, const QString & scopeId, const QString & part ) {
 	// the console runs this inside the engine's frame, where it takes no new material text
 	if ( client->InFrame() ) {
@@ -358,12 +388,20 @@ void UpscaleAll::Command( const QString & what, const QString & scopeId, const Q
 	if ( !scopeId.isEmpty() && !running ) {
 		const int index = scope->findData( scopeId );
 		if ( index == -1 ) {
-			SetStatus( tr( "'%1' is no scope: all or map." ).arg( scopeId ) );
+			SetStatus( tr( "'%1' is no scope: all, models, map or model." ).arg( scopeId ) );
 			lastResult = QStringLiteral( "failed: scope" );
 			return;
 		}
 		scope->setCurrentIndex( index );
-		filter->setText( part );
+		if ( scopeId == QLatin1String( "chosen" ) ) {
+			chosen.clear();
+			for ( const QString & material : part.split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+				chosen.insert( material.toLower() );
+			}
+			filter->clear();
+		} else {
+			filter->setText( part );
+		}
 	}
 	if ( what == QLatin1String( "scan" ) ) {
 		ShowScan();

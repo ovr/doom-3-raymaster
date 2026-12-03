@@ -40,7 +40,7 @@ The level and material editor (`editor/`) in detail: read it before changing the
 ## Material maps and the texture generator
 
 - The dock "Material Maps" (`editor/ui/MaterialMaps`) shows the maps of the open material as slots (`editor/mtr/MtrSlots.h`) and upscales or creates each one alone with the texture generator: `docs/texgen.md` has the models, the files a job writes and the checks.
-- The dock "Upscale All" (`editor/ui/UpscaleAll`) upscales the maps of every material of the game or of the open map in one run, through the same jobs.
+- The dock "Upscale All" (`editor/ui/UpscaleAll`) upscales the maps of every material of the game, of its models, of the open map or of one chosen model (Upscale Textures in a model's menu) in one run, through the same jobs.
 
 ## Play in Editor
 

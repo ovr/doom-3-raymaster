@@ -708,6 +708,12 @@ void MainWindow::ShowMaterialMaps( const QString & name ) {
 	mapsDock->raise();
 }
 
+void MainWindow::UpscaleMaterials( const QStringList & materials ) {
+	upscaleDock->show();
+	upscaleDock->raise();
+	upscaleAll->Choose( materials, ( materials.size() == 1 ) ? materials.first() : tr( "%n materials", nullptr, static_cast<int>( materials.size() ) ) );
+}
+
 void MainWindow::AddMaterialActions( QMenu * menu, const QStringList & materials ) {
 	const auto add = [this]( QMenu * to, const QString & material, bool named ) {
 		QAction * const open = to->addAction( named ? tr( "Open Material and Textures: %1" ).arg( material ) : tr( "Open Material and Textures" ) );
@@ -715,6 +721,12 @@ void MainWindow::AddMaterialActions( QMenu * menu, const QStringList & materials
 		QAction * const find = to->addAction( named ? tr( "Find Material: %1" ).arg( material ) : tr( "Find in Content Browser" ) );
 		connect( find, &QAction::triggered, this, [this, material] { ShowAsset( EDITOR_ASSET_MATERIAL, material ); } );
 	};
+	if ( !materials.isEmpty() ) {
+		QAction * const upscale = menu->addAction( tr( "Upscale Textures (%n materials)...", nullptr, static_cast<int>( materials.size() ) ) );
+		upscale->setObjectName( QStringLiteral( "upscaleTextures" ) );
+		upscale->setToolTip( tr( "Puts the materials into the Upscale All panel: it counts their maps, Start upscales them." ) );
+		connect( upscale, &QAction::triggered, this, [this, materials] { UpscaleMaterials( materials ); } );
+	}
 	if ( materials.size() == 1 ) {
 		add( menu, materials.first(), true );
 	} else if ( materials.size() > 1 ) {

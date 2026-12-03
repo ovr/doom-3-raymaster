@@ -1301,12 +1301,28 @@ CONSOLE_COMMAND_SHIP( editorModelMaterials, "prints the materials a model is dra
 	}
 }
 
-CONSOLE_COMMAND_SHIP( editorUpscaleAll, "upscales the maps of many materials at once, as the Upscale All panel does: editorUpscaleAll <scan|start|pause|cancel|revert> [all|map] [part of the materials' names]", nullptr ) {
+CONSOLE_COMMAND_SHIP( editorUpscaleAll, "upscales the maps of many materials at once, as the Upscale All panel does: editorUpscaleAll <scan|start|pause|cancel|revert> [all|models|map|model] [part of the materials' names, for model an entity or a model file]", nullptr ) {
 	if ( !Editor_NeedEngine() ) {
 		return;
 	}
 	if ( args.Argc() < 2 || args.Argc() > 4 ) {
-		common->Printf( "usage: editorUpscaleAll <scan|start|pause|cancel|revert> [all|map] [part of the materials' names]\n" );
+		common->Printf( "usage: editorUpscaleAll <scan|start|pause|cancel|revert> [all|models|map|model] [part of the materials' names, for model an entity or a model file]\n" );
+		return;
+	}
+	// one model: its materials go to the panel as the chosen ones
+	if ( idStr::Icmp( args.Argv( 2 ), "model" ) == 0 ) {
+		idStr materials;
+		const auto add = []( void * context, const char * name ) {
+			idStr & list = *static_cast<idStr *>( context );
+			list += name;
+			list += ";";
+		};
+		if ( idStr( args.Argv( 3 ) ).Find( '/' ) != -1 ) {
+			editorEngine->EnumModelMaterials( args.Argv( 3 ), add, &materials );
+		} else if ( const int index = editorEngine->FindEntity( args.Argv( 3 ) ); index != -1 ) {
+			editorEngine->EnumEntityMaterials( index, add, &materials );
+		}
+		editorEngine->UpscaleAll( args.Argv( 1 ), "chosen", materials.c_str() );
 		return;
 	}
 	editorEngine->UpscaleAll( args.Argv( 1 ), args.Argv( 2 ), args.Argv( 3 ) );
