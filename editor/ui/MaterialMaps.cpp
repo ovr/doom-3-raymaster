@@ -537,12 +537,11 @@ void MaterialMaps::RunBatch( const QStringList & materials, bool upscale, bool c
 
 void MaterialMaps::PumpBatch() {
 	while ( !batch.isEmpty() && queue.Pending() < BATCH_AHEAD ) {
-		// an occlusion waits for its material's height: started before the line is there, it makes a height of its own
+		// a map is made of the material's text as the jobs before it left it: the height of the new
+		// normal map, the occlusion of the new height
 		const BatchItem & next = batch.first();
-		const bool heightRuns = next.slot == mtr::SLOT_OCCLUSION && std::ranges::any_of( jobs, [&next]( const Job & job ) {
-			return job.slot == mtr::SLOT_HEIGHT && job.material == next.material && !job.outputImage.isEmpty();
-		} );
-		if ( heightRuns ) {
+		const bool sameMaterial = std::ranges::any_of( jobs, [&next]( const Job & job ) { return job.material == next.material; } );
+		if ( sameMaterial ) {
 			break;
 		}
 		const BatchItem item = batch.takeFirst();
@@ -836,6 +835,7 @@ void MaterialMaps::Complete( const Job & job, const texgen::JobResult & result )
 	Document document;
 	QString error;
 	if ( !ReadDocument( job.material, document, error ) ) {
+		lastResult = QStringLiteral( "failed: " ) + error;
 		SetStatus( error );
 		return;
 	}

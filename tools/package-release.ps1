@@ -66,10 +66,11 @@ Copy-Listed $BuildDir $stage 'Doom3BFG.exe', 'Doom3Editor.exe', 'dxcompiler.dll'
 Copy-Listed $BuildDir $stage -Optional 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
 	'avformat-61.dll', 'avcodec-61.dll', 'avutil-59.dll', 'editor'
 Copy-Listed $BuildDir $symbols 'Doom3BFG.pdb', 'Doom3Editor.pdb'
-$editorPdb = Join-Path $stage 'editor\Doom3EditorUI.pdb'
-if ( Test-Path $editorPdb ) {
+# every symbol file of the editor folder: Doom3EditorUI's, TexGenGui's
+$editorPdbs = @( Get-ChildItem ( Join-Path $stage 'editor' ) -Filter '*.pdb' -File -ErrorAction SilentlyContinue )
+if ( $editorPdbs.Count -gt 0 ) {
 	New-Item -ItemType Directory -Force ( Join-Path $symbols 'editor' ) | Out-Null
-	Move-Item $editorPdb ( Join-Path $symbols 'editor\Doom3EditorUI.pdb' )
+	$editorPdbs | Move-Item -Destination ( Join-Path $symbols 'editor' )
 }
 if ( -not ( Test-Path ( Join-Path $stage 'editor\Doom3EditorUI.dll' ) ) ) {
 	if ( $AllowIncomplete ) { Write-Warning 'left out: editor\Doom3EditorUI.dll' } else { $script:missing += 'editor\Doom3EditorUI.dll' }

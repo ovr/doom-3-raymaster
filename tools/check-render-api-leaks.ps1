@@ -4,8 +4,9 @@ Fails when a file uses the names of a graphics API outside the folder of that AP
 
 .DESCRIPTION
 Direct3D 12, DXGI and DXC belong to neo/renderer/D3D12/ and to the tests named neo/tests/d3d12_*, and
-so would D3DCompiler, which no code uses any more. Every other .cpp, .h and .inl file under neo/ and
-editor/ is shared code: there the script looks, outside comments and string literals, for
+so would D3DCompiler, which no code uses any more. texgen/Adapters.cpp alone may name DXGI: it lists
+the adapters for the texture generator. Every other .cpp, .h and .inl file under neo/, editor/ and
+texgen/ is shared code: there the script looks, outside comments and string literals, for
 
   - ID3D12*, IDXGI* and IDxc* interfaces, D3D12_*, DXGI_*, D3D_* and DXC_* names, D3DCompile*, Dxc*,
   - #include lines of d3d12*.h, dxgi*.h, d3dcompiler.h and dxcapi.h.
@@ -59,7 +60,7 @@ $apis = @(
 	@{
 		Name = 'D3D12'
 		AllowedDirs = @( 'neo/renderer/D3D12/' )
-		AllowedFiles = @()
+		AllowedFiles = @( 'texgen/Adapters.cpp' ) # DXGI lists the adapters for the texture generator
 		AllowedPrefixes = @( 'neo/tests/d3d12_' )
 		Hint = 'd3d|dxgi|dxc'
 		Includes = ( New-Object regex '(?im)^[ \t]*#[ \t]*include[ \t]*[<"][^>"\n]*\b(d3d12\w*\.h|dxgi\w*\.h|d3dcompiler\.h|dxcapi\.h)[>"]', $none )
@@ -87,7 +88,7 @@ function Test-Allowed( $api, [string] $relative ) {
 $latin1 = [System.Text.Encoding]::GetEncoding( 28591 )
 $counts = [ordered] @{}
 # the editor is shared code too: its bridge calls renderSystem and renderBackend only
-$files = Get-ChildItem $neoRoot, ( Join-Path $repoRoot 'editor' ) -Recurse -File | Where-Object { '.cpp', '.h', '.inl' -contains $_.Extension.ToLowerInvariant() }
+$files = Get-ChildItem $neoRoot, ( Join-Path $repoRoot 'editor' ), ( Join-Path $repoRoot 'texgen' ) -Recurse -File | Where-Object { '.cpp', '.h', '.inl' -contains $_.Extension.ToLowerInvariant() }
 foreach ( $file in ( $files | Sort-Object FullName ) ) {
 	$relative = $file.FullName.Substring( $repoRoot.Length + 1 ).Replace( '\', '/' )
 	$checked = @( $apis | Where-Object { -not ( Test-Allowed $_ $relative ) } )

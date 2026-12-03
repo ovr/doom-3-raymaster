@@ -43,7 +43,8 @@ class CompareDialog;
 	as one, and a height and an occlusion are made of it. Any other file is a colour map. The
 	specular map of a colour map is the file beside it with _s in place of _d: the classic
 	roughness and the metalness are made of it. A result is <name><suffix> in the format of the
-	input; a double click on a finished job shows before and after.
+	input, beside it or in the output folder, where a file of an added folder keeps its subfolder;
+	a double click on a finished job shows before and after.
 */
 class TexGenWindow final : public QMainWindow {
 	Q_OBJECT
@@ -92,7 +93,8 @@ private:
 	// the input as a TGA the core reads: the file itself, or a copy in the temporary folder; "" with the reason
 	[[nodiscard]] QString AsTga( const QString & file, QString & error );
 	[[nodiscard]] bool ModelFor( Task task, texgen::ModelDesc & desc, QString & error ) const;
-	[[nodiscard]] QString OutputBase( const QString & file ) const;
+	// the result's path without ending and suffix; root is the added folder the file came with, or ""
+	[[nodiscard]] QString OutputBase( const QString & file, const QString & root ) const;
 	void Queue( const texgen::Job & job, const QString & input, const QString & operation, const QString & output, bool temporary );
 
 	JobQueue queue;

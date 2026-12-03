@@ -83,18 +83,11 @@ void StoreNormal( float * out, float x, float y, float z ) {
 	out[2] = z * 0.5f + 0.5f;
 }
 
-// the periodic height of periodic slopes; gx along +x, gy along rows (down)
-[[nodiscard]] std::vector<double> Integrate( const std::vector<double> & gx, const std::vector<double> & gy, int width, int height ) {
-	const size_t count = static_cast<size_t>( width ) * height;
-	std::vector<Complex> fx( count );
-	std::vector<Complex> fy( count );
-	for ( size_t i = 0; i < count; i++ ) {
-		fx[i] = gx[i];
-		fy[i] = gy[i];
-	}
+// the periodic height of periodic slopes, left in fx's real parts; fx along +x, fy along rows (down).
+// In place: a 8192 x 8192 transform is 1 GB an array
+void Integrate( std::vector<Complex> & fx, std::vector<Complex> & fy, int width, int height ) {
 	Fft2D( fx, width, height, false );
 	Fft2D( fy, width, height, false );
-	std::vector<Complex> z( count );
 	for ( int v = 0; v < height; v++ ) {
 		// the transform of a central difference, so that the heights of NormalFromHeight come back
 		const double wy = std::sin( 2.0 * std::numbers::pi * v / height );
@@ -102,15 +95,11 @@ void StoreNormal( float * out, float x, float y, float z ) {
 			const double wx = std::sin( 2.0 * std::numbers::pi * u / width );
 			const double denom = wx * wx + wy * wy;
 			const size_t i = static_cast<size_t>( v ) * width + u;
-			z[i] = ( denom < 1e-12 ) ? Complex( 0.0, 0.0 ) : ( Complex( 0.0, -wx ) * fx[i] + Complex( 0.0, -wy ) * fy[i] ) / denom;
+			fx[i] = ( denom < 1e-12 ) ? Complex( 0.0, 0.0 ) : ( Complex( 0.0, -wx ) * fx[i] + Complex( 0.0, -wy ) * fy[i] ) / denom;
 		}
 	}
-	Fft2D( z, width, height, true );
-	std::vector<double> out( count );
-	for ( size_t i = 0; i < count; i++ ) {
-		out[i] = z[i].real();
-	}
-	return out;
+	fy = {};
+	Fft2D( fx, width, height, true );
 }
 
 } // namespace
@@ -150,8 +139,8 @@ Image HeightFromNormal( const Image & normal, Edge edge ) {
 	const int fullWidth = mirror ? width * 2 : width;
 	const int fullHeight = mirror ? height * 2 : height;
 	const size_t count = static_cast<size_t>( fullWidth ) * fullHeight;
-	std::vector<double> gx( count );
-	std::vector<double> gy( count );
+	std::vector<Complex> z( count );
+	std::vector<Complex> gy( count );
 	for ( int y = 0; y < fullHeight; y++ ) {
 		const bool flipY = y >= height;
 		const int sy = flipY ? fullHeight - 1 - y : y;
@@ -163,17 +152,17 @@ Image HeightFromNormal( const Image & normal, Edge edge ) {
 			Slopes( source.At( sx, sy ), slopeX, slopeY );
 			const size_t i = static_cast<size_t>( y ) * fullWidth + x;
 			// a mirrored half runs the other way; rows go down while +y is up
-			gx[i] = flipX ? -slopeX : slopeX;
+			z[i] = flipX ? -slopeX : slopeX;
 			gy[i] = flipY ? slopeY : -slopeY;
 		}
 	}
-	const std::vector<double> z = Integrate( gx, gy, fullWidth, fullHeight );
+	Integrate( z, gy, fullWidth, fullHeight );
 	Image big( width, height, 1 );
-	double low = z[0];
-	double high = z[0];
+	double low = z[0].real();
+	double high = z[0].real();
 	for ( int y = 0; y < height; y++ ) {
 		for ( int x = 0; x < width; x++ ) {
-			const double v = z[static_cast<size_t>( y ) * fullWidth + x];
+			const double v = z[static_cast<size_t>( y ) * fullWidth + x].real();
 			low = std::min( low, v );
 			high = std::max( high, v );
 		}
@@ -181,7 +170,7 @@ Image HeightFromNormal( const Image & normal, Edge edge ) {
 	const double range = ( high - low > 1e-9 ) ? high - low : 1.0;
 	for ( int y = 0; y < height; y++ ) {
 		for ( int x = 0; x < width; x++ ) {
-			big.At( x, y )[0] = static_cast<float>( ( z[static_cast<size_t>( y ) * fullWidth + x] - low ) / range );
+			big.At( x, y )[0] = static_cast<float>( ( z[static_cast<size_t>( y ) * fullWidth + x].real() - low ) / range );
 		}
 	}
 	return Resize( big, normal.width, normal.height, edge );

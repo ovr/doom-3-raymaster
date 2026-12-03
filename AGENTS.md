@@ -68,9 +68,9 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - The runner enables FTZ/DAZ by default, like the engine, and `noftz` turns that off.
 - Set `IDLIB_TESTS_VERBOSE=1` to print every failed check. By default each test prints its first 20.
 - `lcp_generic.cpp` recompiles `Lcp.cpp` under renamed classes (`idLCP_*_Generic`) with the SSE macros undefined, so the solvers can be compared. Right now both copies are the same code (see SIMD below).
-- `ctest` also runs `renderApiLeaks` (`tools/check-render-api-leaks.ps1`): it fails when any file uses an OpenGL name (the OpenGL backend is removed), or a file outside `neo/renderer/D3D12/` and `neo/tests/d3d12_*` a Direct3D 12, DXGI or DXC name. `precompiled.h` includes no API header, so their types don't compile there either. GL's conventions keep their names (`GLS_*`, `GLMatrix`, `GLClipToD3D`).
+- `ctest` also runs `renderApiLeaks` (`tools/check-render-api-leaks.ps1`): it fails when any file uses an OpenGL name (the OpenGL backend is removed), or a file outside `neo/renderer/D3D12/` and `neo/tests/d3d12_*` a Direct3D 12, DXGI or DXC name (`texgen/Adapters.cpp` alone may name DXGI, to list the adapters). `precompiled.h` includes no API header, so their types don't compile there either. GL's conventions keep their names (`GLS_*`, `GLMatrix`, `GLClipToD3D`).
 - `ctest` also runs `d3d12Tests` (see Direct3D 12 below).
-- `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` as well.
+- `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` and `texgen/` as well.
 - There is no other test suite. Game code is checked by running the game and the visual demos (below).
 
 ## Format
@@ -144,7 +144,7 @@ GitHub Actions, in `.github/`:
 - `d3d12Tests` (`neo/tests/d3d12_tests.cpp`, in ctest) runs the backend's parts without a window, on WARP with the debug layer; the `Gpu_` twins of the `Warp_` tests run on the GPU. `build/vs2022-x64/bin/Release/d3d12Tests.exe <filter>...` runs the tests whose names contain any of the filters, in the table's order, `all` every test (one process: a test runs after those before it, as in ctest).
 - The visual gate is `tools\vdemo\compare-apis.ps1 -Stage <name> -Demos <list> [-Gbv] [-Hdr] [-Warmup <demo>] [-ExtraArgs <cvars>] [-Baseline <run>]`. Two runs, with and without the debug layer, must give byte-identical frames and no layer message; `analyze.py` then holds the frames to `tools/vdemo/bars-d3d12.json`. Without `-Hdr` the runs get `r_hdr 0` and the baseline is `research/vdemo/gl-ref`, the last OpenGL run, which cannot be made again: keep it. Read `docs/d3d12.md` before you run it or judge a failure: some demos need flags of their own, and it lists the known noise (AMD's lone 2x2 and 4x2 blocks, `window: client`, `profile save failed`).
 - Direct3D 12 has to look no worse than OpenGL, not the same: driver filtering differences, compiler last-bit noise and thin edge lines are fine. Judge a bar miss by eye on the heat maps and contact sheets that `analyze.py` writes.
-- Names stay in their folder: Direct3D 12, DXGI and DXC names only in `neo/renderer/D3D12/` and `neo/tests/d3d12_*`, OpenGL names nowhere (`renderApiLeaks`). Shared code calls `renderBackend` only.
+- Names stay in their folder: Direct3D 12, DXGI and DXC names only in `neo/renderer/D3D12/` and `neo/tests/d3d12_*`, plus DXGI's adapter list in `texgen/Adapters.cpp`, OpenGL names nowhere (`renderApiLeaks`). Shared code calls `renderBackend` only.
 
 ## Editor
 

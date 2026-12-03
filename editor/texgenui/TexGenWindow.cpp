@@ -25,6 +25,7 @@
 #include <QMimeData>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSet>
 #include <QSplitter>
 #include <QTimer>
 #include <QTreeWidget>
@@ -235,7 +236,8 @@ TexGenWindow::TexGenWindow( QWidget * parent ) : QMainWindow( parent ) {
 	} );
 	connect( jobList, &QTreeWidget::itemDoubleClicked, this, [this]( QTreeWidgetItem * row ) { ShowJob( row ); } );
 	connect( &queue, &JobQueue::jobStarted, this, [this]( int id ) {
-		if ( const auto found = jobs.constFind( id ); found != jobs.constEnd() ) {
+		// a job that makes another's input has no row
+		if ( const auto found = jobs.constFind( id ); found != jobs.constEnd() && found->row != nullptr ) {
 			found->row->setText( 2, tr( "running..." ) );
 			jobList->scrollToItem( found->row );
 		}
@@ -276,21 +278,24 @@ void TexGenWindow::AddPaths( const QStringList & paths ) {
 	for ( int i = 0; i < files->count(); i++ ) {
 		have.append( files->item( i )->text() );
 	}
-	const auto add = [&]( const QString & file ) {
+	// root: the added folder the file was found under, "" for a file added by itself
+	const auto add = [&]( const QString & file, const QString & root ) {
 		const QString clean = QDir::cleanPath( QFileInfo( file ).absoluteFilePath() );
 		if ( IsPicture( clean ) && !have.contains( clean, Qt::CaseInsensitive ) ) {
 			have.append( clean );
 			files->addItem( clean );
+			files->item( files->count() - 1 )->setData( Qt::UserRole, root );
 		}
 	};
 	for ( const QString & path : paths ) {
 		if ( QFileInfo( path ).isDir() ) {
+			const QString root = QDir::cleanPath( QFileInfo( path ).absoluteFilePath() );
 			QDirIterator it( path, QDir::Files, QDirIterator::Subdirectories );
 			while ( it.hasNext() ) {
-				add( it.next() );
+				add( it.next(), root );
 			}
 		} else {
-			add( path );
+			add( path, QString() );
 		}
 	}
 	UpdateButtons();
@@ -350,7 +355,8 @@ QString TexGenWindow::AsTga( const QString & file, QString & error ) {
 		error = tr( "the picture cannot be read" );
 		return QString();
 	}
-	const int channels = picture.isGrayscale() ? 1 : picture.hasAlphaChannel() ? 4
+	// the alpha first: a grey picture with a cutout is grey by its colours too
+	const int channels = picture.hasAlphaChannel() ? 4 : picture.isGrayscale() ? 1
 																			   : 3;
 	picture = picture.convertToFormat( ( channels == 1 ) ? QImage::Format_Grayscale8 : ( channels == 4 ) ? QImage::Format_RGBA8888
 																										 : QImage::Format_RGB888 );
@@ -383,10 +389,15 @@ bool TexGenWindow::ModelFor( Task task, texgen::ModelDesc & desc, QString & erro
 	return true;
 }
 
-QString TexGenWindow::OutputBase( const QString & file ) const {
+QString TexGenWindow::OutputBase( const QString & file, const QString & root ) const {
 	const QFileInfo info( file );
-	const QString folder = outputFolder->text().trimmed().isEmpty() ? info.absolutePath() : outputFolder->text().trimmed();
-	return QDir( folder ).filePath( info.completeBaseName() );
+	const QString folder = outputFolder->text().trimmed();
+	if ( folder.isEmpty() ) {
+		return info.dir().filePath( info.completeBaseName() );
+	}
+	// under the output folder as under the added one: its subfolders may hold the same names
+	const QString sub = root.isEmpty() ? QString() : QDir( root ).relativeFilePath( info.absolutePath() );
+	return QDir::cleanPath( QDir( folder ).filePath( sub + QLatin1Char( '/' ) + info.completeBaseName() ) );
 }
 
 void TexGenWindow::Skip( const QString & file, const QString & operation, const QString & reason ) {
@@ -414,9 +425,7 @@ void TexGenWindow::Start() {
 	jobList->clear();
 	log.clear();
 	failures = 0;
-	if ( !outputFolder->text().trimmed().isEmpty() ) {
-		QDir().mkpath( outputFolder->text().trimmed() );
-	}
+	QSet<QString> taken; // the results' names without the operation's ending, lower case
 	for ( int i = 0; i < files->count(); i++ ) {
 		const QString file = files->item( i )->text();
 		const bool normalMap = IsNormalMap( file );
@@ -432,7 +441,15 @@ void TexGenWindow::Start() {
 		if ( suffix != QLatin1String( "tga" ) && suffix != QLatin1String( "png" ) && suffix != QLatin1String( "bmp" ) ) {
 			suffix = QStringLiteral( "png" );
 		}
-		const QString base = OutputBase( file );
+		// two pictures whose results would be one file (wall.jpg and wall.png, the same name dropped
+		// from two folders): the later one gets a number
+		const QString plainBase = OutputBase( file, files->item( i )->data( Qt::UserRole ).toString() );
+		QString base = plainBase;
+		for ( int n = 2; taken.contains( ( base + QLatin1Char( '.' ) + suffix ).toLower() ); n++ ) {
+			base = plainBase + QStringLiteral( "_%1" ).arg( n );
+		}
+		taken.insert( ( base + QLatin1Char( '.' ) + suffix ).toLower() );
+		QDir().mkpath( QFileInfo( base ).absolutePath() );
 		texgen::Job proto;
 		proto.maxSize = settings.maxSize;
 		// the job writes a TGA: the result itself, or the source of the picture in the input's format
