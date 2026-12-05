@@ -49,6 +49,16 @@ enum class hdrTonemapper_t : uint8 {
 	COUNT
 };
 
+// The display a resolve's curve ends on. SDR: sRGB with white at 1. HDR (R21 of RenderBackend.h): the curve reaches
+// peakNits, the scene's white is sceneWhiteNits, and 1.0 of the output is uiWhiteNits.
+struct hdrOutputDevice_t {
+	bool hdr = false;
+	float peakNits = 0.0f;
+	float sceneWhiteNits = 0.0f;
+	float uiWhiteNits = 200.0f;
+	bool operator==( const hdrOutputDevice_t & ) const = default;
+};
+
 // r_antiAliasing's NONE and TAA; FSR is r_fsr's.
 enum class antiAliasing_t : uint8 {
 	NONE,
@@ -98,7 +108,7 @@ struct postProcessSettings_t {
 	float meteringMask = 0.5f;	  // 0 every pixel alike .. 1 the corners weigh exp( -2 )
 	float histogramMinEV = -8.0f; // EV100 of the first bin's start and the last bin's end
 	float histogramMaxEV = 8.0f;
-	uint8 visualize = 0; // 1 the histogram and EVs, 2 false colour, 3 the bloom, 4 the local exposure
+	uint8 visualize = 0; // 1 the histogram and EVs, 2 false colour, 3 the bloom, 4 the local exposure, 5 nits
 	float whiteTemp = 6500.0f;
 	float whiteTint = 0.0f;
 	colorGrade_t global;
@@ -108,6 +118,7 @@ struct postProcessSettings_t {
 	float shadowsMax = 0.09f;
 	float highlightsMin = 0.5f;
 	hdrTonemapper_t tonemapper = hdrTonemapper_t::AGX;
+	hdrOutputDevice_t output; // the display the curve ends on
 	uint8 agxLook = 0;
 	bool dither = true;		// ±0.5 of the output's last bit before it is quantized
 	uint8 bloomQuality = 5; // 0 none, 1..5: 2..6 levels

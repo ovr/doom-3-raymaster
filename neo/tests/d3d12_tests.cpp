@@ -11348,6 +11348,107 @@ void CombineLut( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// The Combine LUT for an HDR display, into the float output: each curve is the SDR one up to its pivot and rises
+// past white from there, never past the peak; the clamp is the CPU's to the half.
+void CombineLutHdr( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr int GREYS = 32;
+	constexpr int WIDTH = SIZE / GREYS;
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12HdrPipeline hdr( gpu.device, gpu, computeRoot, fixture.passes, gpu.samplers, gpu.srvPool );
+	hdr.CreateDefaults();
+	fixture.scene.Create( SIZE, SIZE, true );
+	fixture.Bind();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && fixture.scene.OutputFloat(), "the HDR scene and a float output" ) ) {
+		return;
+	}
+	// a grey per LUT texel, in columns
+	const auto grey = []( int i ) { return d3d12Lut::Value( static_cast<float>( i ) / 31.0f ); };
+	using half4_t = std::array<uint16, 4>;
+	const auto run = [&]( const postProcessSettings_t & settings ) {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & scene = fixture.scene.Color( true );
+		gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Flush();
+		for ( int i = 0; i < GREYS; i++ ) {
+			const D3D12_RECT rect = { i * WIDTH, 0, ( i + 1 ) * WIDTH, SIZE };
+			const float rgba[4] = { grey( i ), grey( i ), grey( i ), 1.0f };
+			gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false, true ), rgba, 1, &rect );
+		}
+		hdr.Resolve( graph, fixture.scene, settings, { 0, 0, SIZE, SIZE }, 1.0f, hdrExposureStep_t(), nullptr, nullptr, nullptr );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
+		const std::vector<half4_t> texels = ReadTexels<half4_t>( gpu, *resolved.resource.Get(), resolved.state );
+		std::array<float, GREYS> shown = {};
+		for ( int i = 0; i < GREYS && texels.size() == static_cast<size_t>( SIZE ) * SIZE; i++ ) {
+			shown[i] = HalfToFloat( texels[static_cast<size_t>( SIZE / 2 ) * SIZE + i * WIDTH][1] );
+		}
+		return shown;
+	};
+	postProcessSettings_t sdr;
+	sdr.autoExposure = false;
+	sdr.bloomQuality = 0;
+	sdr.localExposure = false;
+	sdr.dither = false;
+	postProcessSettings_t wide = sdr;
+	wide.output.hdr = true;
+	wide.output.peakNits = 1000.0f;
+	wide.output.sceneWhiteNits = 200.0f;
+	wide.output.uiWhiteNits = 200.0f;
+	const float white = wide.output.peakNits / wide.output.sceneWhiteNits;
+	const float top = R_LinearToSRGB( white );
+
+	const struct {
+		const char * name;
+		hdrTonemapper_t tonemapper;
+		float pivot; // of the curve's input, combineLut.hlsl
+	} CURVES[] = { { "clamp", hdrTonemapper_t::CLAMP, 1.0f }, { "AgX", hdrTonemapper_t::AGX, 0.2074f }, { "filmic", hdrTonemapper_t::FILMIC, 0.4372f } };
+	for ( const auto & curve : CURVES ) {
+		sdr.tonemapper = wide.tonemapper = curve.tonemapper;
+		const std::array<float, GREYS> low = run( sdr );
+		const std::array<float, GREYS> high = run( wide );
+		const float scale = d3d12Lut::CurveScale( curve.tonemapper, 0 );
+		float below = 0.0f;
+		int falls = 0;
+		int over = 0;
+		for ( int i = 0; i < GREYS; i++ ) {
+			if ( grey( i ) * scale <= curve.pivot * 0.999f ) {
+				below = Max( below, idMath::Fabs( high[i] - low[i] ) );
+			}
+			falls += ( i > 0 && high[i] < high[i - 1] - 1e-4f ) ? 1 : 0;
+			over += ( high[i] > top * 1.001f ) ? 1 : 0;
+		}
+		Check( below < 0.002f, va( "%s: up to its pivot the curve is the SDR one (%.4f apart)", curve.name, below ) );
+		Check( falls == 0 && over == 0, va( "%s: %d greys fall, %d are above the peak's %.3f", curve.name, falls, over, top ) );
+		Check( low[GREYS - 1] <= 1.0f && high[GREYS - 1] > 1.6f, va( "%s: the brightest grey is %.3f for SDR and %.3f for HDR", curve.name, low[GREYS - 1], high[GREYS - 1] ) );
+		if ( curve.tonemapper == hdrTonemapper_t::CLAMP ) {
+			// linear to the knee halfway between white and the peak, an exponential roll-off above
+			const float knee = 0.5f * ( 1.0f + white );
+			float worst = 0.0f;
+			for ( int i = 0; i < GREYS; i++ ) {
+				const float c = grey( i );
+				const float display = ( c <= knee ) ? c : knee + ( white - knee ) * ( 1.0f - idMath::Exp( ( knee - c ) / ( white - knee ) ) );
+				worst = Max( worst, idMath::Fabs( high[i] - R_LinearToSRGB( display ) ) );
+			}
+			Check( worst < 0.006f, va( "clamp: %.4f from the CPU's roll-off", worst ) ); // a half holds 0.002 there
+		}
+	}
+	// the scene's white at twice the UI's: every value doubles before it is encoded
+	wide.tonemapper = hdrTonemapper_t::CLAMP;
+	wide.output.sceneWhiteNits = 400.0f;
+	wide.output.peakNits = 2000.0f;
+	const std::array<float, GREYS> doubled = run( wide );
+	Check( idMath::Fabs( doubled[17] - R_LinearToSRGB( 2.0f ) ) < 0.003f, va( "scene white 1.0 at twice the UI's white is %.3f, 2.0 encoded", doubled[17] ) );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 // The gamma composite's conversion: inside the rectangle the sRGB encoding (above 1 too), outside nothing, and
 // back to the values the scene had.
 void HdrEncode( idTestGpu & gpu ) {
@@ -14055,6 +14156,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_HdrScene", OnGpu<HdrScene> },
 	{ "Warp_HdrCopies", OnWarp<HdrCopies> },
 	{ "Warp_CombineLut", OnWarp<CombineLut> },
+	{ "Warp_CombineLutHdr", OnWarp<CombineLutHdr> },
 	{ "Warp_HdrEncode", OnWarp<HdrEncode> },
 	{ "Gpu_HdrEncode", OnGpu<HdrEncode> },
 	{ "Warp_Exposure", OnWarp<Exposure> },
@@ -14072,6 +14174,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Fsr", OnGpu<Fsr> },
 #endif
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
+	{ "Gpu_CombineLutHdr", OnGpu<CombineLutHdr> },
 };
 
 } // namespace

@@ -68,6 +68,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "showImage", shaderStageType_t::FRAGMENT, "internal_showImage_cube", "CUBE=1" },
 	{ "depthCopy", shaderStageType_t::FRAGMENT, "internal_depthCopy", nullptr },
 	{ "tonemap", shaderStageType_t::FRAGMENT, "internal_tonemap", nullptr },
+	{ "tonemap", shaderStageType_t::FRAGMENT, "internal_tonemap_float", "OUTPUT_FLOAT=1" },
 	{ "combineLut", shaderStageType_t::COMPUTE, "internal_combineLut", nullptr },
 	{ "exposureHistogram", shaderStageType_t::COMPUTE, "internal_exposureHistogram", nullptr },
 	{ "exposureAdapt", shaderStageType_t::COMPUTE, "internal_exposureAdapt", nullptr },

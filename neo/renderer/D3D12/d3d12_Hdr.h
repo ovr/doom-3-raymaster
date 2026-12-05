@@ -121,7 +121,7 @@ struct d3d12LutParms_t {
 	float grade[15][4] = {};	   // shadows, midtones, highlights x saturation .. offset
 	float options[4] = {};		   // shadowsMax, highlightsMin, tonemapper, AgX look
 	float encoding[4] = {};		   // K, L, white balance on, grade on
-	float curve[4] = {};		   // CurveScale; yzw unused
+	float curve[4] = {};		   // CurveScale; HDR display: peak / scene white, scene white / UI white; w unused
 	constexpr bool operator==( const d3d12LutParms_t & ) const = default;
 };
 [[nodiscard]] d3d12LutParms_t D3D12_LutParms( const postProcessSettings_t & settings );

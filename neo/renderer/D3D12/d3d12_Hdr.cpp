@@ -175,6 +175,11 @@ d3d12LutParms_t D3D12_LutParms( const postProcessSettings_t & settings ) {
 	parms.encoding[2] = whiteBalance ? 1.0f : 0.0f;
 	parms.encoding[3] = grade ? 1.0f : 0.0f;
 	parms.curve[0] = d3d12Lut::CurveScale( tonemapper, settings.agxLook );
+	if ( settings.output.hdr ) {
+		const float sceneWhite = Max( settings.output.sceneWhiteNits, 1.0f );
+		parms.curve[1] = Max( settings.output.peakNits / sceneWhite, 1.0f );
+		parms.curve[2] = sceneWhite / Max( settings.output.uiWhiteNits, 1.0f );
+	}
 	return parms;
 }
 
@@ -214,6 +219,7 @@ struct tonemapParms_t {
 	float gridInvLogRange;
 	float gridScaleX;
 	float gridScaleY;
+	float outputWhiteNits;
 };
 
 // b0 of internal/exposureHistogram.hlsl.
@@ -502,7 +508,7 @@ void idD3D12HdrPipeline::CreateDefaults() {
 ID3D12PipelineState * idD3D12HdrPipeline::Tonemap( bool floatOutput ) {
 	idComPtr<ID3D12PipelineState> & pso = tonemap[floatOutput ? 1 : 0];
 	if ( !pso ) {
-		pso = passes.CreatePipeline( passes.Stage( "internal_tonemap" ).code, d3d12TargetId_t::Output( false, floatOutput ).ColorView(),
+		pso = passes.CreatePipeline( passes.Stage( floatOutput ? "internal_tonemap_float" : "internal_tonemap" ).code, d3d12TargetId_t::Output( false, floatOutput ).ColorView(),
 			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 tonemap" );
 	}
 	return pso.Get();
@@ -652,7 +658,7 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const bool local = localExposureGrid && localExposureBlur && d3d12LocalExposure::Active( settings );
 	const auto [grid, blurred] = local ? AddLocalExposure( graph, settings, sceneColor, rect, invPreExposure ) : std::pair<d3d12GraphResource_t, d3d12GraphResource_t>();
 	const bool hidden = ( settings.visualize == 3 && bloomLevels == 0 ) || ( settings.visualize == 4 && !local );
-	const uint32 visualize = hidden ? 0u : Min( static_cast<uint32>( settings.visualize ), 4u );
+	const uint32 visualize = hidden ? 0u : Min( static_cast<uint32>( settings.visualize ), 5u );
 	const float bloomIntensity = ( bloomLevels > 0 ) ? idMath::ClampFloat( 0.0f, 1.0f, settings.bloomIntensity ) : 0.0f;
 	const uint32 tiles[2] = { ( static_cast<uint32>( rect.width ) + d3d12LocalExposure::TILE - 1 ) / d3d12LocalExposure::TILE,
 		( static_cast<uint32>( rect.height ) + d3d12LocalExposure::TILE - 1 ) / d3d12LocalExposure::TILE };
@@ -661,7 +667,8 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		1.0f / static_cast<float>( rect.width + ( rect.width & 1 ) ), 1.0f / static_cast<float>( rect.height + ( rect.height & 1 ) ), local ? 1u : 0u, 0, 0,
 		Max( settings.localHighlightContrast, 0.0f ), Max( settings.localShadowContrast, 0.0f ), Max( settings.localDetailStrength, 0.0f ),
 		idMath::ClampFloat( 0.0f, 1.0f, settings.localBlurredBlend ), GridMinLog( settings ), 1.0f / GridLogRange( settings ),
-		1.0f / static_cast<float>( tiles[0] * d3d12LocalExposure::TILE ), 1.0f / static_cast<float>( tiles[1] * d3d12LocalExposure::TILE ) };
+		1.0f / static_cast<float>( tiles[0] * d3d12LocalExposure::TILE ), 1.0f / static_cast<float>( tiles[1] * d3d12LocalExposure::TILE ),
+		settings.output.uiWhiteNits };
 	std::vector<d3d12GraphUse_t> uses = { { sceneColor, d3d12GraphAccess_t::SRV }, { lutTexture, d3d12GraphAccess_t::SRV }, { eye, d3d12GraphAccess_t::SRV },
 		{ target, d3d12GraphAccess_t::RTV, 0 } };
 	if ( bloom.IsValid() ) {
