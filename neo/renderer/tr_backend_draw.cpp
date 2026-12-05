@@ -2296,6 +2296,7 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 					parm[3] = regs[ newStage->vertexParms[j][3] ];
 					SetVertexParm( (renderParm_t)( RENDERPARM_USER + j ), parm );
 				}
+				SetFragmentParm( RENDERPARM_OUTPUT, R_OutputParm().ToFloatPtr() );
 
 				// set rpEnableSkinning if the shader has optional support for skinning
 				if ( surf->jointCache && renderProgManager.ShaderHasOptionalSkinning() ) {

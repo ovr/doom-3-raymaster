@@ -77,6 +77,7 @@ struct outputSettings_t {
 	outputMode_t	mode = outputMode_t::SDR;
 	float			uiWhiteNits = 200.0f;	// the nits of 1.0 in the output: the white of menus and the HUD
 	float			peakNits = 1000.0f;		// nothing brighter reaches the display
+	bool			unclamped = false;		// but now: the calibration pattern shows what the display does above the peak
 };
 
 // The display under most of the window, as the system describes it now.

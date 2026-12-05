@@ -160,6 +160,7 @@ idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL
 idCVar r_hdrOutputPeakNits( "r_hdrOutputPeakNits", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the brightest the display shows, in nits; 0 = what the display reports", 0.0f, 10000.0f );
 idCVar r_hdrOutputPaperWhite( "r_hdrOutputPaperWhite", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the scene's white, a lit white wall", 80.0f, 500.0f );
 idCVar r_hdrOutputUiNits( "r_hdrOutputUiNits", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the white of the menus and the HUD", 80.0f, 500.0f );
+idCVar r_hdrOutputCalibrate( "r_hdrOutputCalibrate", "0", CVAR_RENDERER | CVAR_BOOL, "HDR output: 1 = the frame is not cut at the peak, as the calibration screen needs for its pattern" );
 idCVar r_hdrOutputEmulate( "r_hdrOutputEmulate", "0", CVAR_RENDERER | CVAR_BOOL, "1 = the frame of the HDR output at a peak of 1000 nits in an ordinary window, cut at UI white: for tests and captures, no display is switched" );
 idCVar r_antiAliasing( "r_antiAliasing", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "the anti-aliasing of the HDR main view: 0 = none, 1 = TAA (temporal: the samples jitter, the frames before are blended in)", 0, 1 );
 idCVar r_taaSamples( "r_taaSamples", "8", CVAR_RENDERER | CVAR_INTEGER, "TAA: the jitter's positions before it starts again (Halton 2, 3)", 1, 64 );
@@ -1903,6 +1904,26 @@ bool idRenderSystemLocal::HasFsr() const {
 
 bool idRenderSystemLocal::HasFsr4() const {
 	return HasFsr() && renderBackend->Caps().fsr4;
+}
+
+// The display is asked each time: the menu calls this when it shows the row, not per frame.
+bool idRenderSystemLocal::HasHdrOutput() const {
+	if ( !HasHdrScene() || GetStereo3DMode() != STEREO3D_OFF || engineHost != nullptr ) {
+		return false;
+	}
+	if ( r_hdrOutputEmulate.GetBool() ) {
+		return true;
+	}
+	if ( !renderBackend->Caps().hdrOutput ) {
+		return false;
+	}
+	const displayHdrState_t state = Sys_DisplayHdrInfo( Sys_GetNativeWindow() ).state;
+	return state == displayHdrState_t::ON || state == displayHdrState_t::OFF;
+}
+
+float idRenderSystemLocal::HdrOutputPeakNits() const {
+	const outputSettings_t & output = R_OutputSettings();
+	return ( output.mode != outputMode_t::SDR ) ? output.peakNits : 0.0f;
 }
 
 const char * idRenderSystemLocal::FsrAutoVersion() const {

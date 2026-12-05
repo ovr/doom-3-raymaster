@@ -797,6 +797,8 @@ public:
 	bool					HasFsr() const override;
 	bool					HasFsr4() const override;
 	const char *			FsrAutoVersion() const override;
+	bool					HasHdrOutput() const override;
+	float					HdrOutputPeakNits() const override;
 	virtual bool			IsFullScreen() const;
 	virtual stereo3DMode_t	GetStereo3DMode() const;
 	virtual bool			IsStereoScopicRenderingSupported() const;
@@ -965,9 +967,12 @@ extern idCVar r_hdrOutputPeakNits;
 extern idCVar r_hdrOutputPaperWhite;
 extern idCVar r_hdrOutputUiNits;
 extern idCVar r_hdrOutputEmulate;
+extern idCVar r_hdrOutputCalibrate;
 
 // What the window shows (R21 of RenderBackend.h), as R_CheckCvars last set it from the r_hdrOutput* cvars.
 const outputSettings_t & R_OutputSettings();
+// RENDERPARM_OUTPUT of those settings
+[[nodiscard]] idVec4 R_OutputParm();
 
 // The r_hdr* cvars as settings, which RenderScene copies into the view.
 postProcessSettings_t R_DefaultPostProcessSettings();

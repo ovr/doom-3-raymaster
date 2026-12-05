@@ -80,6 +80,7 @@ Copy-Listed $repoRoot $stage 'base\shaders', 'base\vdemos', 'base\maps\rt', 'bas
 $materials = Join-Path $stage 'base\materials'
 New-Item -ItemType Directory -Force $materials | Out-Null
 Copy-Item ( Join-Path $repoRoot 'base\materials\rt_*.mtr' ) $materials -Force
+Copy-Item ( Join-Path $repoRoot 'base\materials\hdr.mtr' ) $materials -Force
 
 # the licenses: ours, and each third party's under its own name
 Copy-Listed $repoRoot $stage 'README.txt', 'COPYING.txt'

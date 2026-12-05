@@ -344,7 +344,7 @@ void idD3D12Context::BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back ) {
 	idD3D12SceneTarget::surface_t & source = scene.Color();
 	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	barriers.Transition( *back.resource.Get(), back.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	const d3d12Hdr10_t hdr10 = { shown.uiWhiteNits, shown.peakNits };
+	const d3d12Hdr10_t hdr10 = { shown.uiWhiteNits, shown.unclamped ? R_PQ_MAX_NITS : shown.peakNits };
 	passes.PresentBlit( source.srv, rtvPool.Cpu( back.rtv ), scene.Width(), scene.Height(), swapChain->Hdr10() ? &hdr10 : nullptr );
 	recorder.Invalidate();
 }

@@ -217,6 +217,7 @@ struct hdrOutputRequest_t {
 	outputMode_t mode = outputMode_t::SDR;
 	float uiWhiteNits = 0.0f;
 	float peakNits = 0.0f; // the cvar: 0 = the display's
+	bool unclamped = false;
 	bool operator==( const hdrOutputRequest_t & ) const = default;
 };
 
@@ -229,6 +230,14 @@ const outputSettings_t & R_OutputSettings() {
 	return r_output;
 }
 
+idVec4 R_OutputParm() {
+	if ( r_output.mode == outputMode_t::SDR ) {
+		return idVec4( 1.0f, 1.0f, 1.0f, 0.0f );
+	}
+	const float uiWhite = Max( r_output.uiWhiteNits, 1.0f );
+	return idVec4( r_output.peakNits / uiWhite, r_hdrOutputPaperWhite.GetFloat() / uiWhite, R_PQ_MAX_NITS / uiWhite, 1.0f );
+}
+
 // r_hdrOutput: Windows' HDR switch of the display first, then the backend's output. The display is switched on
 // only when the option asks for it, never because the window moved or the user switched it off meanwhile.
 static void R_UpdateHdrOutput() {
@@ -236,6 +245,7 @@ static void R_UpdateHdrOutput() {
 	const bool usable = caps.hdrScene && r_hdr.GetBool() && renderSystem->GetStereo3DMode() == STEREO3D_OFF && engineHost == nullptr;
 	hdrOutputRequest_t request;
 	request.uiWhiteNits = r_hdrOutputUiNits.GetFloat();
+	request.unclamped = r_hdrOutputCalibrate.GetBool();
 	if ( usable && r_hdrOutputEmulate.GetBool() ) {
 		request.mode = outputMode_t::HDR_EMULATED;
 		request.peakNits = HDR_EMULATED_PEAK_NITS;
@@ -256,6 +266,7 @@ static void R_UpdateHdrOutput() {
 	settings.mode = request.mode;
 	settings.uiWhiteNits = request.uiWhiteNits;
 	settings.peakNits = request.peakNits;
+	settings.unclamped = request.unclamped;
 	if ( request.mode == outputMode_t::HDR10 ) {
 		void * window = Sys_GetNativeWindow();
 		displayHdrInfo_t info = Sys_DisplayHdrInfo( window );

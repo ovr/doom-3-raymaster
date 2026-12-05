@@ -182,9 +182,11 @@ struct hdrExposure_t {
 	return ( c <= 0.04045f ) ? c * ( 1.0f / 12.92f ) : idMath::Pow( ( c + 0.055f ) * ( 1.0f / 1.055f ), 2.4f );
 }
 
+inline constexpr float R_PQ_MAX_NITS = 10000.0f;
+
 // nits, 0 .. 10000 → ST 2084 (PQ), 0 .. 1 (include/hdr10.hlsli).
 [[nodiscard]] inline float R_NitsToPQ( float nits ) {
-	const float y = idMath::Pow( idMath::ClampFloat( 0.0f, 1.0f, nits / 10000.0f ), 0.1593017578125f );
+	const float y = idMath::Pow( idMath::ClampFloat( 0.0f, 1.0f, nits / R_PQ_MAX_NITS ), 0.1593017578125f );
 	return idMath::Pow( ( 0.8359375f + 18.8515625f * y ) / ( 1.0f + 18.6875f * y ), 78.84375f );
 }
 

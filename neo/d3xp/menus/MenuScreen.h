@@ -1198,6 +1198,8 @@ public:
 			SYSTEM_FIELD_BRIGHTNESS,
 			SYSTEM_FIELD_TONEMAP,
 			SYSTEM_FIELD_COLORLOOK,
+			SYSTEM_FIELD_HDR_OUTPUT,
+			SYSTEM_FIELD_HDR_CALIBRATION,
 			SYSTEM_FIELD_RAYTRACING,
 			SYSTEM_FIELD_VOLUME,
 			MAX_SYSTEM_FIELDS
@@ -1233,6 +1235,7 @@ public:
 		float originalBrightness;
 		int originalTonemap;
 		int originalColorLook;
+		bool originalHdrOutput;
 		bool originalRayTracing;
 		int originalAntiAliasing;
 		int originalFsr;
@@ -1321,6 +1324,46 @@ private:
 	idMenuWidget_Button	*		btnBack;
 	const idMaterial *			leftEyeMat;
 	const idMaterial *			rightEyeMat;
+};
+
+// The nits of the HDR output (r_hdrOutput*), with the patterns of materials/hdr.mtr to set them by.
+class idMenuScreen_Shell_HdrCalibration : public idMenuScreen {
+public:
+	class idMenuDataSource_HdrSettings : public idMenuDataSource {
+	public:
+		// the order matches the order of the controls in the list
+		enum hdrSettingFields_t {
+			HDR_FIELD_PEAK,
+			HDR_FIELD_PAPER_WHITE,
+			HDR_FIELD_UI_WHITE,
+			HDR_FIELD_RESET,
+			MAX_HDR_FIELDS
+		};
+
+		void				LoadData() override;
+		void				CommitData() override;
+		bool				IsDataChanged() const override;
+		idSWFScriptVar		GetField( const int fieldIndex ) const override;
+		void				AdjustField( const int fieldIndex, const int adjustAmount ) override;
+
+	private:
+		float originalPeak = 0.0f;
+		float originalPaperWhite = 0.0f;
+		float originalUiWhite = 0.0f;
+	};
+
+	void				Initialize( idMenuHandler * data ) override;
+	void				Update() override;
+	void				ShowScreen( const mainMenuTransition_t transitionType ) override;
+	void				HideScreen( const mainMenuTransition_t transitionType ) override;
+	bool				HandleAction( idWidgetAction & action, const idWidgetEvent & event, idMenuWidget * widget, bool forceHandled = false ) override;
+
+private:
+	idMenuWidget_DynamicList *		options = nullptr;
+	idMenuDataSource_HdrSettings	hdrData;
+	idMenuWidget_Button *			btnBack = nullptr;
+	const idMaterial *				peakMat = nullptr;
+	const idMaterial *				whiteMat = nullptr;
 };
 
 //*

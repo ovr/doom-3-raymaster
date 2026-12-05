@@ -172,6 +172,7 @@ set(GAME_D3XP_SOURCES
 	d3xp/menus/MenuScreen_Shell_Difficulty.cpp
 	d3xp/menus/MenuScreen_Shell_GameLobby.cpp
 	d3xp/menus/MenuScreen_Shell_GameOptions.cpp
+	d3xp/menus/MenuScreen_Shell_HdrCalibration.cpp
 	d3xp/menus/MenuScreen_Shell_Gamepad.cpp
 	d3xp/menus/MenuScreen_Shell_Leaderboards.cpp
 	d3xp/menus/MenuScreen_Shell_Load.cpp
