@@ -46,6 +46,7 @@ enum class hdrTonemapper_t : uint8 {
 	CLAMP,
 	AGX,
 	FILMIC,
+	ACES2, // the ACES 2.0 output transform, Aces2.h
 	COUNT
 };
 

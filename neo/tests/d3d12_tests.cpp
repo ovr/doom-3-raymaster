@@ -6,6 +6,7 @@
 #include "../idlib/precompiled.h"
 
 #include "../renderer/tr_local.h"
+#include "../renderer/Aces2.h"
 #include "../renderer/BlueNoise.h"
 #include "../renderer/D3D12/d3d12_Buffers.h"
 #include "../renderer/D3D12/d3d12_Copies.h"
@@ -11319,6 +11320,15 @@ void CombineLut( idTestGpu & gpu ) {
 			static_cast<float>( SrgbEncodeRef( std::clamp( toned.z, 0.0f, 1.0f ) ) ) );
 	} );
 	Check( hdr.LutBuilds() == 4, va( "each new curve builds the LUT again (%d)", hdr.LutBuilds() ) );
+	settings.tonemapper = hdrTonemapper_t::ACES2;
+	const aces2Tables_t aces = Aces2_BuildTables( aces2Parms_t() );
+	compare( run( settings, whole ), "ACES 2.0", 32, [&aces]( const idVec3 & c ) {
+		const idVec3 scaled = c * d3d12Lut::CurveScale( hdrTonemapper_t::ACES2, 0 );
+		float toned[3];
+		Aces2_OutputTransform( aces, scaled.ToFloatPtr(), toned );
+		return idVec3( static_cast<float>( SrgbEncodeRef( std::clamp( toned[0], 0.0f, 1.0f ) ) ), static_cast<float>( SrgbEncodeRef( std::clamp( toned[1], 0.0f, 1.0f ) ) ),
+			static_cast<float>( SrgbEncodeRef( std::clamp( toned[2], 0.0f, 1.0f ) ) ) );
+	} );
 
 	settings.tonemapper = hdrTonemapper_t::CLAMP;
 	const renderRect_t inner = { 16, 8, 24, 40 };
@@ -11445,6 +11455,19 @@ void CombineLutHdr( idTestGpu & gpu ) {
 	wide.output.peakNits = 2000.0f;
 	const std::array<float, GREYS> doubled = run( wide );
 	Check( idMath::Fabs( doubled[17] - R_LinearToSRGB( 2.0f ) ) < 0.003f, va( "scene white 1.0 at twice the UI's white is %.3f, 2.0 encoded", doubled[17] ) );
+	// ACES 2.0: the transform of 2000 nits with white at 400 is the one of 500 nits, twice as bright
+	wide.tonemapper = hdrTonemapper_t::ACES2;
+	const std::array<float, GREYS> aces = run( wide );
+	const aces2Tables_t tables = Aces2_BuildTables( { 500.0f, aces2Gamut_t::REC709 } );
+	float worst = 0.0f;
+	for ( int i = 0; i < GREYS; i++ ) {
+		const float c = grey( i ) * d3d12Lut::CurveScale( hdrTonemapper_t::ACES2, 0 );
+		const float in[3] = { c, c, c };
+		float toned[3];
+		Aces2_OutputTransform( tables, in, toned );
+		worst = Max( worst, idMath::Fabs( aces[i] - R_LinearToSRGB( Min( toned[1], 5.0f ) * 2.0f ) ) );
+	}
+	Check( worst < 0.01f && aces[GREYS - 1] > R_LinearToSRGB( 8.0f ), va( "ACES 2.0: %.4f from the CPU's, the brightest grey %.3f", worst, aces[GREYS - 1] ) );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }

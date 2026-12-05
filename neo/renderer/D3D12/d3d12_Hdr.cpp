@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "../tr_local.h"
+#include "../Aces2.h"
 #include "d3d12_Hdr.h"
 #include "d3d12_InternalPasses.h"
 #include "d3d12_Output.h"
@@ -25,6 +26,7 @@ float d3d12Lut::CurveScale( hdrTonemapper_t tonemapper, uint8 look ) {
 	switch ( tonemapper ) {
 		case hdrTonemapper_t::AGX:	  return std::exp2( ( look != 0 ) ? 1.27f : -0.31f );
 		case hdrTonemapper_t::FILMIC: return std::exp2( 0.75f );
+		case hdrTonemapper_t::ACES2:  return std::exp2( 1.0f );
 		default:					  return 1.0f;
 	}
 }
@@ -179,6 +181,10 @@ d3d12LutParms_t D3D12_LutParms( const postProcessSettings_t & settings ) {
 		const float sceneWhite = Max( settings.output.sceneWhiteNits, 1.0f );
 		parms.curve[1] = Max( settings.output.peakNits / sceneWhite, 1.0f );
 		parms.curve[2] = sceneWhite / Max( settings.output.uiWhiteNits, 1.0f );
+	}
+	if ( tonemapper == hdrTonemapper_t::ACES2 ) {
+		// ACES counts white as 100 nits: the transform of the peak at that white, then scaled to the scene's
+		parms.aces2[0] = settings.output.hdr ? idMath::ClampFloat( 100.0f, 10000.0f, parms.curve[1] * 100.0f ) : 100.0f;
 	}
 	return parms;
 }
@@ -617,8 +623,19 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	if ( !lutParms || *lutParms != parms ) {
 		lutParms = parms;
 		lutBuilds++;
-		graph.AddPass( "Combine LUT", d3d12GraphPass_t::COMPUTE, { { lutTexture, d3d12GraphAccess_t::UAV, 0 } }, [this, parms, lutTexture]( idD3D12GraphContext & context ) {
-			const d3d12UploadSpan_t span = context.Parms( parms );
+		// b0: the parms, then the rows of ACES 2.0 when the curve is that
+		std::vector<byte> constants( sizeof( parms ) );
+		memcpy( constants.data(), &parms, sizeof( parms ) );
+		if ( parms.aces2[0] > 0.0f ) {
+			if ( aces2Peak != parms.aces2[0] ) {
+				aces2Peak = parms.aces2[0];
+				aces2Rows = Aces2_BuildTables( { aces2Peak, aces2Gamut_t::REC709 } ).rows;
+			}
+			constants.resize( sizeof( parms ) + aces2Rows.size() * sizeof( float ) );
+			memcpy( constants.data() + sizeof( parms ), aces2Rows.data(), aces2Rows.size() * sizeof( float ) );
+		}
+		graph.AddPass( "Combine LUT", d3d12GraphPass_t::COMPUTE, { { lutTexture, d3d12GraphAccess_t::UAV, 0 } }, [this, constants = std::move( constants ), lutTexture]( idD3D12GraphContext & context ) {
+			const d3d12UploadSpan_t span = context.Parms( std::span<const byte>( constants ) );
 			const uint32 uav = context.Uav( lutTexture );
 			context.Dispatch( combineLut, &span, d3d12Lut::SIZE, d3d12Lut::SIZE, d3d12Lut::SIZE, std::span( &uav, 1 ) );
 		} );

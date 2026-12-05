@@ -384,6 +384,7 @@ set(ENGINE_SOURCES
 	renderer/RenderProgTable.cpp
 	renderer/RenderProgs.cpp
 	renderer/RenderSystem.cpp
+	renderer/Aces2.cpp
 	renderer/RenderSystem_init.cpp
 	renderer/RenderWorld.cpp
 	renderer/RenderWorld_defs.cpp

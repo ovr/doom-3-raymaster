@@ -122,6 +122,7 @@ struct d3d12LutParms_t {
 	float options[4] = {};		   // shadowsMax, highlightsMin, tonemapper, AgX look
 	float encoding[4] = {};		   // K, L, white balance on, grade on
 	float curve[4] = {};		   // CurveScale; HDR display: peak / scene white, scene white / UI white; w unused
+	float aces2[4] = {};		   // x: the peak in nits of the ACES 2.0 tables that follow in b0, 0 = none; yzw unused
 	constexpr bool operator==( const d3d12LutParms_t & ) const = default;
 };
 [[nodiscard]] d3d12LutParms_t D3D12_LutParms( const postProcessSettings_t & settings );
@@ -213,6 +214,8 @@ private:
 	d3d12Descriptor_t lutUav;
 	uint32 lutSampler = 0;					 // linear, clamp: held for the context's life
 	std::optional<d3d12LutParms_t> lutParms; // what the LUT holds
+	std::vector<float> aces2Rows;			 // Aces2_BuildTables of aces2Peak
+	float aces2Peak = 0.0f;
 	int lutBuilds = 0;
 	idComPtr<ID3D12Resource> histogram; // BINS counts, empty between resolves
 	d3d12ResourceState_t histogramState;

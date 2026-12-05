@@ -11,14 +11,15 @@
 	  grade        saturation, contrast, gamma, gain and offset for shadows, midtones and
 	               highlights, the global values folded in on the CPU, weighted by luma
 	  curve        times the curve's scale (d3d12Lut::CurveScale), then 0 clamp, 1 AgX (minimal AgX, base or
-	               punchy look), 2 a film curve in ACEScg
+	               punchy look), 2 a film curve in ACEScg, 3 the ACES 2.0 output transform (include/aces2.hlsli)
 	  output       sRGB: AgX's curve is display-encoded already, the others go through the sRGB OETF
 
 	For an HDR display (curve.y, the display's peak over the scene's white, above 0) the curves keep going where
 	they would level off at white. Up to a pivot, where a curve's slope in log-log has fallen to 0.75, the
 	result is the SDR one; above it that slope goes on, and from halfway to the peak it rolls off toward the
 	peak. The output is then the display's linear value times curve.z (scene white over UI white), sRGB-encoded
-	with the same curve above 1: what internal/blit.hlsl turns into nits.
+	with the same curve above 1: what internal/blit.hlsl turns into nits. ACES 2.0 has a transform for every
+	peak instead: the one of the peak with white at its 100 nits, taken as the scene's white.
 */
 
 #include "../include/srgb.hlsli"
@@ -31,7 +32,12 @@ cbuffer LutParms : register( b0 ) {
 	float4 options;			// x shadowsMax, y highlightsMin, z tonemapper, w AgX look
 	float4 encoding;		// x k, y L, z white balance on, w grade on
 	float4 curve;			// x the scale before the curve; HDR display: y peak / scene white, z scene white / UI white
+	float4 aces2;			// x the peak of aces2Rows in nits, 0: they are not there
+	float4 aces2Rows[747];	// ACES2_ROW_COUNT, neo/renderer/Aces2.h
 };
+
+#define ACES2_ROWS_IN_CBUFFER 1
+#include "../include/aces2.hlsli"
 
 cbuffer LutTarget : register( b1 ) {
 	uint lutUav;
@@ -207,6 +213,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 			display = SRGBToLinear( max( AgxHdr( c, options.w != 0.0, white ), 0.0 ) );
 		} else if ( tonemapper == 2 ) {
 			display = Filmic( c, white );
+		} else if ( tonemapper == 3 ) {
+			display = Aces2OutputTransform( c, 0 );
 		} else {
 			display = ExtendCurve( c, c, 1.0, 1.0, 1.0, white );
 		}
@@ -217,6 +225,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		output = Agx( c, options.w != 0.0 );
 	} else if ( tonemapper == 2 ) {
 		output = LinearToSRGB( saturate( Filmic( c, 0.0 ) ) );
+	} else if ( tonemapper == 3 ) {
+		output = LinearToSRGB( saturate( Aces2OutputTransform( c, 0 ) ) );
 	} else {
 		output = LinearToSRGB( saturate( c ) );
 	}
