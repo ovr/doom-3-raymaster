@@ -4130,6 +4130,83 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 
 // The output as RGBA16F: a masked clear under its id writes values above 1, a colour copy of it is a float
 // surface in the output's encoding, and the readback cuts at white.
+// The present blit of a float output into a stand-in HDR10 back buffer: the nits of each texel, cut at the peak,
+// as ST 2084 over Rec.2020 in 10 bits, rows flipped.
+void PresentBlitHdr10( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr int SIZE = idTestCopies::SIZE;
+	idD3D12SceneTarget & scene = fixture.scene;
+	scene.Create( SIZE, SIZE, true );
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = SIZE;
+	desc.Height = SIZE;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = idD3D12SwapChain::HDR10_FORMAT;
+	desc.SampleDesc.Count = 1;
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	idComPtr<ID3D12Resource> back;
+	if ( !Check( SUCCEEDED( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+					 IID_PPV_ARGS( &back ) ) ),
+			 "the stand-in HDR10 back buffer" ) ) {
+		return;
+	}
+	d3d12ResourceState_t backState;
+	backState.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	const d3d12Descriptor_t rtv = gpu.rtvPool.Allocate();
+	gpu.device.Get().CreateRenderTargetView( back.Get(), nullptr, gpu.rtvPool.Cpu( rtv ) );
+
+	// memory rows: an overbright colour that the peak cuts below, UI white above
+	const float colors[2][4] = { { 2.5f, 0.5f, 0.25f, 1.0f }, { 1.0f, 1.0f, 1.0f, 1.0f } };
+	idD3D12SceneTarget::surface_t & source = scene.Color();
+	gpu.barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	fixture.Bind();
+	fixture.passes.MaskedClear( scene.Rtv( false ), scene.OutputId( false ), { 0, 0, SIZE, SIZE / 2 }, colors[0], 0xF );
+	fixture.passes.MaskedClear( scene.Rtv( false ), scene.OutputId( false ), { 0, SIZE / 2, SIZE, SIZE / 2 }, colors[1], 0xF );
+	gpu.barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+	gpu.barriers.Transition( *back.Get(), backState, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	const d3d12Hdr10_t hdr10 = { 200.0f, 1000.0f };
+	fixture.passes.PresentBlit( source.srv, gpu.rtvPool.Cpu( rtv ), SIZE, SIZE, &hdr10 );
+	const std::vector<uint32> texels = ReadTexels<uint32>( gpu, *back.Get(), backState );
+	if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the HDR10 back buffer is read" ) ) {
+		return;
+	}
+	float expected[2][3];
+	for ( int i = 0; i < 2; i++ ) {
+		float nits[3];
+		for ( int channel = 0; channel < 3; channel++ ) {
+			nits[channel] = Min( R_SRGBToLinear( colors[i][channel] ) * hdr10.uiWhiteNits, hdr10.peakNits );
+		}
+		for ( int channel = 0; channel < 3; channel++ ) {
+			const float * row = R_REC709_TO_REC2020[channel];
+			expected[i][channel] = R_NitsToPQ( row[0] * nits[0] + row[1] * nits[1] + row[2] * nits[2] ) * 1023.0f;
+		}
+	}
+	int wrong = 0;
+	float worst = 0.0f;
+	for ( int row = 0; row < SIZE; row++ ) {
+		const float * want = expected[( row < SIZE / 2 ) ? 1 : 0]; // back buffer row 0 is the top of the screen
+		for ( int column = 0; column < SIZE; column++ ) {
+			const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+			for ( int channel = 0; channel < 3; channel++ ) {
+				const float delta = idMath::Fabs( static_cast<float>( ( texel >> ( channel * 10 ) ) & 0x3FF ) - want[channel] );
+				worst = Max( worst, delta );
+				wrong += ( delta > 1.5f ) ? 1 : 0; // the dither's half step and the GPU's pow
+			}
+		}
+	}
+	Check( wrong == 0, va( "%d channels are not ST 2084 of the texel's nits in Rec.2020 (worst %.2f of 1023; white wants %.1f, the cut red %.1f)", wrong, worst, expected[1][0], expected[0][0] ) );
+	Check( expected[1][0] > 590.0f && expected[1][0] < 600.0f, "200 nits is ST 2084 code 594 of 1023" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 void OutputFloatTarget( idTestGpu & gpu ) {
 	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
@@ -13911,6 +13988,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Output_GammaIdentity", Test_GammaIdentity },
 	{ "Warp_PresentBlit", OnWarp<PresentBlitRamps> },
 	{ "Gpu_PresentBlit", OnGpu<PresentBlitRamps> },
+	{ "Warp_PresentBlitHdr10", OnWarp<PresentBlitHdr10> },
+	{ "Gpu_PresentBlitHdr10", OnGpu<PresentBlitHdr10> },
 	{ "Warp_DrawFrameBuffers", OnWarp<DrawFrameBufferPlacements> },
 	{ "Warp_DrawBindless", OnWarp<DrawBindless> },
 	{ "Gpu_DrawBindless", OnGpu<DrawBindless> },

@@ -46,6 +46,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../sys_local.h"
 #include "win_local.h"
+#include "win_hdr.h"
 #include "win_entry.h"
 #include "../../framework/EngineHost.h"
 #include "../../renderer/tr_local.h"
@@ -230,6 +231,8 @@ void Sys_Error( const char *error, ... ) {
 	Conbuf_AppendText( text );
 	Conbuf_AppendText( "\n" );
 
+	Sys_RestoreDisplayHdr(); // the display is not left in HDR behind an error box
+
 	// a host shows the error itself (and saves what it can); its message loop is not ours to run
 	if ( engineHost != nullptr ) {
 		engineHost->OnFatalError( text );
@@ -329,6 +332,7 @@ void Sys_Quit() {
 	timeEndPeriod( 1 );
 	Sys_ShutdownInput();
 	Sys_DestroyConsole();
+	Sys_RestoreDisplayHdr();
 	ExitProcess( 0 );
 }
 

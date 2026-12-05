@@ -459,6 +459,7 @@ set(ENGINE_SOURCES
 	sys/win32/win_achievements.cpp
 	sys/win32/win_cpu.cpp
 	sys/win32/win_font.cpp
+	sys/win32/win_hdr.cpp
 	sys/win32/win_input.cpp
 	sys/win32/win_localuser.cpp
 	sys/win32/win_main.cpp

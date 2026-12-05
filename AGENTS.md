@@ -8,7 +8,7 @@ The project is often open in a separate git worktree. What git does not track is
 
 This file holds what applies to every change. Before you change one of these areas, read its document:
 - `docs/d3d12.md`: the Direct3D 12 backend, its render programs, caches, descriptors, render graph, cvars, `d3d12Tests` and the visual gate.
-- `docs/hdr.md`: the HDR scene, its colours, the resolve, eye adaptation, bloom and local exposure.
+- `docs/hdr.md`: the HDR scene, its colours, the resolve, eye adaptation, bloom, local exposure and the output to an HDR display.
 - `docs/ray-tracing.md`: the ray traced passes (R14-R20): G-buffer, GPU scene, acceleration structures, traced shadows and their history, indirect light, reflections, debug views.
 - `docs/editor.md`: the editor's modules, hosting, document, previews, material editor, Play in Editor, brushes, and the map and AAS compilers.
 - `docs/texgen.md`: the texture generator (`texgen/`, `editor/texgenui/`): ONNX Runtime and the models, upscaling and PBR maps for a material, the panels (Material Maps, Upscale All), the checks.

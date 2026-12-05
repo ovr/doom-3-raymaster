@@ -55,6 +55,8 @@ public:
 	void ResizeOutput( int width, int height ) override;
 	void SetOption( renderOption_t option, bool enable ) override;
 	void SetGammaRamp( const unsigned short red[256], const unsigned short green[256], const unsigned short blue[256] ) override;
+	outputMode_t SetOutputMode( const outputSettings_t & settings ) override;
+	outputDisplay_t OutputDisplay() override;
 	void CheckErrors() override; // drains the info queues; reports a loss once
 	void PrintInfo() const override;
 	const char * OverlayStats() const override { return report.OverlayLine(); }

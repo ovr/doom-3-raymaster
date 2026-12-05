@@ -68,6 +68,25 @@ enum class textureRole_t : uint8 {
 enum class presentMode_t : uint8 { IMMEDIATE, ADAPTIVE, VSYNC, NONE };
 enum class presentResult_t : uint8 { OK, DEVICE_LOST };
 enum class renderOption_t : uint8 { SRGB_OUTPUT };	// a setting between frames
+
+// R21, what the window shows. HDR10: ST 2084 over Rec.2020 for a display whose HDR is on. HDR_EMULATED: the
+// same frame in an ordinary window, cut at UI white, for tests and captures.
+enum class outputMode_t : uint8 { SDR, HDR_EMULATED, HDR10 };
+
+struct outputSettings_t {
+	outputMode_t	mode = outputMode_t::SDR;
+	float			uiWhiteNits = 200.0f;	// the nits of 1.0 in the output: the white of menus and the HUD
+	float			peakNits = 1000.0f;		// nothing brighter reaches the display
+};
+
+// The display under most of the window, as the system describes it now.
+struct outputDisplay_t {
+	bool			valid = false;
+	bool			hdr = false;			// its HDR is on
+	float			minNits = 0.0f;
+	float			maxNits = 0.0f;			// of a small highlight
+	float			maxFullFrameNits = 0.0f;
+};
 enum class samplerFilter_t : uint8 { NEAREST, LINEAR, LINEAR_MIP_NEAREST, LINEAR_MIP_LINEAR };
 enum class samplerAddress_t : uint8 { REPEAT, CLAMP, BORDER_BLACK, BORDER_TRANSPARENT };	// border 0,0,0,1 and 0,0,0,0
 
@@ -165,6 +184,7 @@ struct renderCaps_t {
 	bool			timestamps;				// WriteTimestamp works
 	bool			debugGroups;
 	bool			hdrScene;				// BeginHdrScene .. ResolveHdrScene draw into a linear float scene
+	bool			hdrOutput;				// R21: SetOutputMode takes HDR10
 	bool			rayTracing;				// inline ray queries against the GPU scene (DXR 1.1)
 	bool			nrd;					// with rayTracing: the ray traced passes may denoise with NVIDIA NRD
 	bool			fsr;					// with hdrScene: AMD FSR may resolve the main view instead of TAA

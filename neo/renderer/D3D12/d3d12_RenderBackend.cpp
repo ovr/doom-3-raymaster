@@ -28,6 +28,8 @@ std::expected<void, idStr> idRenderBackendD3D12::Init( const renderBackendInit_t
 	caps.gpuTimer = context->timers.Available();
 	caps.timestamps = context->timers.Available();
 	caps.hdrScene = true;
+	caps.hdrOutput = !context->device.Features().warp;
+	outputMode = outputMode_t::SDR;
 	// FSR 3.1 or 4; the DLL also holds FSR 2, which is never asked for
 	const idD3D12Fsr::version_t * fsrAuto = context->fsr.Newest();
 	caps.fsr4 = context->fsr.Newest( 4 ) != nullptr;
@@ -92,6 +94,15 @@ void idRenderBackendD3D12::SetGammaRamp( const unsigned short red[256], const un
 	if ( context ) {
 		context->SetGamma( gamma );
 	}
+}
+
+outputMode_t idRenderBackendD3D12::SetOutputMode( const outputSettings_t & settings ) {
+	outputMode = context ? context->SetOutputMode( settings ) : outputMode_t::SDR;
+	return outputMode;
+}
+
+outputDisplay_t idRenderBackendD3D12::OutputDisplay() {
+	return context ? context->OutputDisplay() : outputDisplay_t();
 }
 
 void idRenderBackendD3D12::CheckErrors() {

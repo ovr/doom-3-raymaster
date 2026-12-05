@@ -51,7 +51,9 @@ public:
 	void CreateDefaults();
 	// Scene → back buffer (in RENDER_TARGET), the rows flipped. An exact Load and an identity gamma copy the bytes;
 	// any other ramp maps each channel through the LUT, as the hardware ramp of id's OpenGL renderer mapped the desktop.
-	void PresentBlit( d3d12Descriptor_t sceneSrv, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer, int width, int height );
+	// hdr10: the back buffer is idD3D12SwapChain::HDR10_FORMAT and the scene a float output
+	void PresentBlit( d3d12Descriptor_t sceneSrv, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer, int width, int height,
+		const d3d12Hdr10_t * hdr10 = nullptr );
 	// Between calls of the contract: the first ramp that is no identity creates the 256 x 1 LUT and its PSO.
 	void SetGamma( const d3d12GammaRamp_t & ramp );
 	[[nodiscard]] bool GammaIsIdentity() const { return gammaIdentity; }
@@ -105,7 +107,8 @@ private:
 	std::vector<d3d12HlslStage_t> stages;	 // every stage of INTERNAL_STAGES, in its order
 	d3d12Bytecode_t triangleVs, blitPs, blitGammaPs, clearPs, show2DPs, showCubePs, depthCopyPs;
 	idComPtr<ID3D12PipelineState> blit, blitGamma;
-	idComPtr<ID3D12Resource> gammaLut; // 256 x 1 R16G16B16A16_UNORM, the ramp by input byte
+	idComPtr<ID3D12PipelineState> blitHdr10; // on first use
+	idComPtr<ID3D12Resource> gammaLut;		 // 256 x 1 R16G16B16A16_UNORM, the ramp by input byte
 	d3d12ResourceState_t gammaLutState;
 	d3d12Descriptor_t gammaLutSrv;
 	d3d12GammaRamp_t gamma = D3D12_IdentityGamma();

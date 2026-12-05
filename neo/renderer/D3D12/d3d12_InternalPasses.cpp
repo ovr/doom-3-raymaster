@@ -93,6 +93,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "rtIndirect", shaderStageType_t::COMPUTE, "internal_rtIndirect_pbr", "RT_PBR=1" },
 	{ "rtUpsample", shaderStageType_t::FRAGMENT, "internal_rtUpsample", nullptr },
 	{ "sceneCopy", shaderStageType_t::FRAGMENT, "internal_sceneCopy", nullptr },
+	{ "blit", shaderStageType_t::FRAGMENT, "internal_blit_hdr10", "HDR10=1" },
 #if defined( USE_NRD )
 	{ "nrdGuides", shaderStageType_t::COMPUTE, "internal_nrdGuides", nullptr },
 	{ "nrdReflectPack", shaderStageType_t::COMPUTE, "internal_nrdReflectPack", nullptr },
@@ -253,8 +254,14 @@ void idD3D12InternalPasses::DrawTriangle( ID3D12GraphicsCommandList4 & list, ID3
 	list.DrawInstanced( 3, 1, 0, 0 );
 }
 
-void idD3D12InternalPasses::PresentBlit( d3d12Descriptor_t sceneSrv, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer, int width, int height ) {
-	const bool mapped = !gammaIdentity && blitGamma;
+void idD3D12InternalPasses::PresentBlit( d3d12Descriptor_t sceneSrv, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer, int width, int height,
+	const d3d12Hdr10_t * hdr10 ) {
+	if ( hdr10 != nullptr && !blitHdr10 ) {
+		blitHdr10 = CreatePipeline( Stage( "internal_blit_hdr10" ).code, idD3D12SwapChain::HDR10_FORMAT, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
+			L"doom3 present blit to HDR10" );
+	}
+	// the gamma ramp is a look of the SDR window; an HDR display shows the nits as they are
+	const bool mapped = hdr10 == nullptr && !gammaIdentity && blitGamma;
 	if ( mapped ) {
 		barriers.Transition( *gammaLut.Get(), gammaLutState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	}
@@ -265,8 +272,11 @@ void idD3D12InternalPasses::PresentBlit( d3d12Descriptor_t sceneSrv, D3D12_CPU_D
 	}
 	const d3d12UploadSpan_t parms = Parms();
 	const int32 sceneSize[4] = { width, height, 0, 0 };
+	const float nits[4] = { ( hdr10 != nullptr ) ? hdr10->uiWhiteNits : 0.0f, ( hdr10 != nullptr ) ? hdr10->peakNits : 0.0f, 0.0f, 0.0f };
 	memcpy( parms.cpu, sceneSize, sizeof( sceneSize ) );
-	Record( submitter.List(), backBuffer, mapped ? *blitGamma.Get() : *blit.Get(), { 0, 0, width, height }, parms, &resources );
+	memcpy( parms.cpu + sizeof( sceneSize ), nits, sizeof( nits ) );
+	ID3D12PipelineState & pso = ( hdr10 != nullptr ) ? *blitHdr10.Get() : ( mapped ? *blitGamma.Get() : *blit.Get() );
+	Record( submitter.List(), backBuffer, pso, { 0, 0, width, height }, parms, &resources );
 }
 
 // The upload goes into the open list, behind every blit that read the old ramp.

@@ -363,8 +363,28 @@ void idD3D12SwapChain::Resize( int newWidth, int newHeight ) {
 	}
 	width = Max( newWidth, 1 );
 	height = Max( newHeight, 1 );
-	device->Check( swapChain->ResizeBuffers( BUFFERS, static_cast<UINT>( width ), static_cast<UINT>( height ), FORMAT, flags ), "IDXGISwapChain::ResizeBuffers" );
+	device->Check( swapChain->ResizeBuffers( BUFFERS, static_cast<UINT>( width ), static_cast<UINT>( height ), hdr10 ? HDR10_FORMAT : FORMAT, flags ),
+		"IDXGISwapChain::ResizeBuffers" );
 	AcquireBuffers();
+}
+
+bool idD3D12SwapChain::SetHdr10( bool enable ) {
+	if ( enable == hdr10 ) {
+		return true;
+	}
+	hdr10 = enable;
+	Resize( width, height );
+	const DXGI_COLOR_SPACE_TYPE space = enable ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+	UINT support = 0;
+	if ( !device->IsLost() && SUCCEEDED( swapChain->CheckColorSpaceSupport( space, &support ) ) && ( support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) != 0 && SUCCEEDED( swapChain->SetColorSpace1( space ) ) ) {
+		return true;
+	}
+	if ( enable && !device->IsLost() ) {
+		hdr10 = false;
+		Resize( width, height );
+		swapChain->SetColorSpace1( DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 );
+	}
+	return !enable;
 }
 
 idD3D12SwapChain::backBuffer_t & idD3D12SwapChain::Current() {

@@ -171,6 +171,7 @@ constexpr struct {
 	{ "r_swapInterval",				"0" },
 	{ "rs_enable",					"0" },
 	{ "com_showFPS",				"0" },
+	{ "r_hdrOutput",				"0" },
 	{ "com_speeds",					"0" },
 	{ "con_noPrint",				"1" },
 	{ "com_wipeSeconds",			"0" },

@@ -188,8 +188,70 @@ std::expected<void, idStr> idD3D12Context::CreateOutput( HWND window, int width,
 		return std::unexpected( created.error() );
 	}
 	swapChain.emplace( std::move( *created ) );
+	outputWindow = window;
 	scene.Create( swapChain->Width(), swapChain->Height() );
 	return {};
+}
+
+void idD3D12Context::RecreateScene( bool floatOutput ) {
+	scene.Create( swapChain->Width(), swapChain->Height(), floatOutput );
+	recorder.Invalidate();
+	hdr.ResetExposure();
+	rtHistory.Drop();
+	nrd.Drop();
+	taaHistory.Drop();
+	fsr.Drop( PendingFence() );
+}
+
+// The swap chain and the device stay (R9): only the buffers and the scene target change their formats.
+outputMode_t idD3D12Context::SetOutputMode( const outputSettings_t & settings ) {
+	if ( !swapChain || device.IsLost() ) {
+		return outputMode_t::SDR;
+	}
+	shown = settings;
+	const bool hdr10 = ( settings.mode == outputMode_t::HDR10 );
+	if ( hdr10 != swapChain->Hdr10() || ( settings.mode != outputMode_t::SDR ) != scene.OutputFloat() ) {
+		WaitIdle();
+		if ( !swapChain->SetHdr10( hdr10 ) ) {
+			shown.mode = outputMode_t::SDR;
+		}
+		RecreateScene( shown.mode != outputMode_t::SDR );
+		common->Printf( "d3d12: the output is %s\n", swapChain->Hdr10() ? va( "HDR10, UI white %.0f nits, peak %.0f nits", shown.uiWhiteNits, shown.peakNits ) : ( scene.OutputFloat() ? "the HDR frame cut at UI white" : "SDR" ) );
+	}
+	return shown.mode;
+}
+
+// A factory of its own: the device's keeps the displays it saw when it was made.
+outputDisplay_t idD3D12Context::OutputDisplay() const {
+	outputDisplay_t display;
+	RECT window;
+	idComPtr<IDXGIFactory6> factory;
+	if ( outputWindow == nullptr || !GetWindowRect( outputWindow, &window ) || FAILED( library.createFactory2( 0, IID_PPV_ARGS( &factory ) ) ) ) {
+		return display;
+	}
+	int64 bestArea = 0;
+	idComPtr<IDXGIAdapter1> adapter;
+	for ( UINT adapterIndex = 0; SUCCEEDED( factory->EnumAdapters1( adapterIndex, &adapter ) ); adapterIndex++ ) {
+		idComPtr<IDXGIOutput> found;
+		for ( UINT outputIndex = 0; SUCCEEDED( adapter->EnumOutputs( outputIndex, &found ) ); outputIndex++ ) {
+			idComPtr<IDXGIOutput6> output6;
+			DXGI_OUTPUT_DESC1 desc;
+			RECT shared;
+			if ( FAILED( found.As( &output6 ) ) || FAILED( output6->GetDesc1( &desc ) ) || !IntersectRect( &shared, &window, &desc.DesktopCoordinates ) ) {
+				continue;
+			}
+			const int64 area = static_cast<int64>( shared.right - shared.left ) * ( shared.bottom - shared.top );
+			if ( area > bestArea ) {
+				bestArea = area;
+				display.valid = true;
+				display.hdr = ( desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 );
+				display.minNits = desc.MinLuminance;
+				display.maxNits = desc.MaxLuminance;
+				display.maxFullFrameNits = desc.MaxFullFrameLuminance;
+			}
+		}
+	}
+	return display;
 }
 
 void idD3D12Context::CreateDefaults() {
@@ -282,7 +344,8 @@ void idD3D12Context::BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back ) {
 	idD3D12SceneTarget::surface_t & source = scene.Color();
 	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	barriers.Transition( *back.resource.Get(), back.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.PresentBlit( source.srv, rtvPool.Cpu( back.rtv ), scene.Width(), scene.Height() );
+	const d3d12Hdr10_t hdr10 = { shown.uiWhiteNits, shown.peakNits };
+	passes.PresentBlit( source.srv, rtvPool.Cpu( back.rtv ), scene.Width(), scene.Height(), swapChain->Hdr10() ? &hdr10 : nullptr );
 	recorder.Invalidate();
 }
 
@@ -657,13 +720,7 @@ void idD3D12Context::Resize( int width, int height ) {
 	}
 	WaitIdle();
 	swapChain->Resize( width, height );
-	scene.Create( swapChain->Width(), swapChain->Height(), scene.OutputFloat() );
-	recorder.Invalidate();
-	hdr.ResetExposure();
-	rtHistory.Drop();
-	nrd.Drop();
-	taaHistory.Drop();
-	fsr.Drop( PendingFence() );
+	RecreateScene( scene.OutputFloat() );
 	// the old scene target dies after the next wait: a leak shows as memory that grows from resize to resize
 	const d3d12VideoMemory_t memory = device.VideoMemory();
 	common->DPrintf( "d3d12: output resized to %d x %d; %d graves, %.1f MB of video memory in use\n", width, height, graveyard.Pending(),
@@ -734,7 +791,8 @@ void idD3D12Context::PrintInfo() const {
 	common->Printf( "D3D12 GPU timers: %s, %.3f MHz; the frame timer and %d x %d r_pix slots\n", timers.Available() ? "on" : "off",
 		static_cast<double>( timers.Frequency() ) / 1.0e6, TIMESTAMP_SETS, idD3D12GpuTimers::SLOTS_PER_SET );
 	if ( swapChain ) {
-		common->Printf( "D3D12 swap chain: %d x %d, %u flip-discard buffers\n", swapChain->Width(), swapChain->Height(), idD3D12SwapChain::BUFFERS );
+		common->Printf( "D3D12 swap chain: %d x %d, %u flip-discard buffers, %s\n", swapChain->Width(), swapChain->Height(), idD3D12SwapChain::BUFFERS,
+			swapChain->Hdr10() ? "10-bit ST 2084 over Rec.2020" : "8-bit sRGB" );
 	}
 	common->Printf( "D3D12 scene target: %d x %d, %s + D24S8, %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
 		scene.Width(), scene.Height(), scene.OutputFloat() ? "RGBA16F" : "RGBA8",

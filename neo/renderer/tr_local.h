@@ -960,6 +960,14 @@ extern idCVar r_lightScale;					// all light intensities are multiplied by this,
 extern idCVar r_hdr;						// PostProcessSettings.h: the main view in linear HDR
 extern idCVar r_hdrDebug;
 extern idCVar r_hdrGammaBlend;
+extern idCVar r_hdrOutput;					// the frame as HDR10 on an HDR display
+extern idCVar r_hdrOutputPeakNits;
+extern idCVar r_hdrOutputPaperWhite;
+extern idCVar r_hdrOutputUiNits;
+extern idCVar r_hdrOutputEmulate;
+
+// What the window shows (R21 of RenderBackend.h), as R_CheckCvars last set it from the r_hdrOutput* cvars.
+const outputSettings_t & R_OutputSettings();
 
 // The r_hdr* cvars as settings, which RenderScene copies into the view.
 postProcessSettings_t R_DefaultPostProcessSettings();

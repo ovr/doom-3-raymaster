@@ -149,6 +149,7 @@ bool idPlayerProfile::Serialize( idSerializer & ser ) {
 		cvarDict.Delete( "r_vidMode" );
 		cvarDict.Delete( "r_borderless" );
 		cvarDict.Delete( "com_engineHz" );
+		cvarDict.Delete( "r_hdrOutput" );	// a setting of this machine's display
 		cvarSystem->SetCVarsFromDict( cvarDict );
 		common->StartupVariable( NULL );
 	}

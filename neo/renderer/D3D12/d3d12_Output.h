@@ -86,12 +86,19 @@ private:
 	bool outputFloat = false;
 };
 
+// What the present blit needs for an HDR10 back buffer: the nits of the output's 1.0 and the display's peak.
+struct d3d12Hdr10_t {
+	float uiWhiteNits;
+	float peakNits;
+};
+
 // Flip-model swap chain on the engine's window: 3 buffers, the frames in flight as its latency, tearing only at interval
-// 0, no Alt+Enter.
+// 0, no Alt+Enter. 8-bit sRGB, or 10-bit ST 2084 over Rec.2020 (SetHdr10) for a display whose HDR is on.
 class idD3D12SwapChain {
 public:
 	static constexpr UINT BUFFERS = 3;
 	static constexpr DXGI_FORMAT FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+	static constexpr DXGI_FORMAT HDR10_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
 
 	struct backBuffer_t {
 		idComPtr<ID3D12Resource> resource;
@@ -105,6 +112,9 @@ public:
 	void WaitForLatency();										 // the waitable object, at most 1 s
 	void SetLatency( UINT frames );								 // SetMaximumFrameLatency when it changes
 	void Resize( int newWidth, int newHeight );					 // GPU idle; ResizeBuffers with the creation flags
+	// GPU idle; the same swap chain with other buffers. False, and the 8-bit chain, when HDR10 is refused.
+	bool SetHdr10( bool enable );
+	[[nodiscard]] bool Hdr10() const { return hdr10; }
 	[[nodiscard]] backBuffer_t & Current();
 	[[nodiscard]] int Width() const { return width; }
 	[[nodiscard]] int Height() const { return height; }
@@ -122,6 +132,7 @@ private:
 	UINT maxLatency = 1;
 	int width = 0;
 	int height = 0;
+	bool hdr10 = false;
 };
 
 // A copy into a readback buffer with 256-byte rows, WaitIdle, RGBA → tight RGB, rows in memory order (GL's bottom-up).
