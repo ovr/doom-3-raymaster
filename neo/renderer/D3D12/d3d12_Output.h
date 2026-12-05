@@ -15,6 +15,7 @@
 // one more that the gamma composite draws into and then trades places with (OtherHdr, SwapHdr); the
 // G-buffer (R14) four more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
 // (R16) one more of RGBA16F, made at the first BeginTracedLights.
+// For an HDR display the colour is RGBA16F with one view (OutputFloat): encoded as before, white at 1, values above it.
 class idD3D12SceneTarget {
 public:
 	struct surface_t {
@@ -26,7 +27,10 @@ public:
 
 	idD3D12SceneTarget( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
 		idD3D12DescriptorPool & rtvPool, idD3D12DescriptorPool & dsvPool );
-	void Create( int width, int height ); // Init and Resize; the old resources are buried
+	void Create( int width, int height, bool floatOutput = false ); // Init and Resize; the old resources are buried
+	[[nodiscard]] bool OutputFloat() const { return outputFloat; }
+	// What a draw into Color() keys its PSO with; Rtv( srgb ) is its view.
+	[[nodiscard]] d3d12TargetId_t OutputId( bool srgb ) const { return d3d12TargetId_t::Output( srgb, outputFloat ); }
 	// The HDR scene, black, when it is missing: the clear goes into the open list.
 	void EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter );
 	// The G-buffer's surfaces when they are missing; false when one could not be made (a lost device).
@@ -79,6 +83,7 @@ private:
 	std::array<d3d12Descriptor_t, GBUFFER_TARGETS> rtvGBuffer;
 	int width = 0;
 	int height = 0;
+	bool outputFloat = false;
 };
 
 // Flip-model swap chain on the engine's window: 3 buffers, the frames in flight as its latency, tearing only at interval

@@ -41,6 +41,13 @@ struct d3d12UploadRecord_t {
 	bool uploaded = false;
 };
 
+// What the surface of a colour copy holds.
+enum class d3d12CopyColor_t : uint8 {
+	BYTES,		 // the texture's own format
+	FLOAT_GAMMA, // RGBA16F: the float output, encoded as the bytes are, with values above 1
+	FLOAT_LINEAR // RGBA16F: the HDR scene, radiance times PreExposure
+};
+
 struct d3d12TextureSurface_t {
 	idComPtr<ID3D12Resource> resource;
 	d3d12ResourceState_t state;
@@ -50,8 +57,10 @@ struct d3d12TextureSurface_t {
 	int height = 0;
 	int levels = 0;
 	int faces = 0;
-	uint64 bytes = 0;	 // GPU memory of the resource
-	bool linear = false; // a float copy of the HDR scene: radiance times PreExposure
+	uint64 bytes = 0; // GPU memory of the resource
+	d3d12CopyColor_t copy = d3d12CopyColor_t::BYTES;
+	[[nodiscard]] bool Float() const { return copy != d3d12CopyColor_t::BYTES; }
+	[[nodiscard]] bool Linear() const { return copy == d3d12CopyColor_t::FLOAT_LINEAR; }
 };
 
 // What a copy writes into its target.
@@ -97,9 +106,9 @@ public:
 	[[nodiscard]] textureHandle_t FindByName( const char * name ); // case-insensitive; NONE when there is none
 	// The surface a copy of a width x height box writes: the current one, the spare, or a new one-level surface.
 	// A colour copy sets LINEAR and CLAMP, as GL's copy does. nullptr for a dead handle or a texture of another kind.
-	// hdr: a colour copy of the HDR scene, into an RGBA16F surface.
+	// color: what a colour copy holds; a float one gets an RGBA16F surface.
 	[[nodiscard]] d3d12TextureSurface_t * PrepareCopyTarget( textureHandle_t texture, d3d12CopyKind_t kind, int width, int height,
-		bool hdr = false );
+		d3d12CopyColor_t color = d3d12CopyColor_t::BYTES );
 	// The texture's level 0 is a float copy of the HDR scene; false for NONE and a dead handle.
 	[[nodiscard]] bool IsLinear( textureHandle_t texture ) const;
 	// The view a slot of this kind samples: the texture's, or the black fallback for NONE, a dead handle, the

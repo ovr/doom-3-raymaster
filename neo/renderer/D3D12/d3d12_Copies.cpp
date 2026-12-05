@@ -19,7 +19,10 @@ idD3D12ScreenCopies::idD3D12ScreenCopies( idD3D12Submitter & submit, idD3D12Barr
 
 // Only the part of the box inside the scene is copied; it lands at its offset in the texture.
 void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int width, int height, bool hdr, std::optional<D3D12_RECT> gamma ) {
-	d3d12TextureSurface_t * target = textures.PrepareCopyTarget( texture, d3d12CopyKind_t::COLOR, width, height, hdr );
+	const d3d12CopyColor_t color = hdr ? d3d12CopyColor_t::FLOAT_LINEAR
+		: scene.OutputFloat()		   ? d3d12CopyColor_t::FLOAT_GAMMA
+									   : d3d12CopyColor_t::BYTES;
+	d3d12TextureSurface_t * target = textures.PrepareCopyTarget( texture, d3d12CopyKind_t::COLOR, width, height, color );
 	if ( target == nullptr ) {
 		return;
 	}

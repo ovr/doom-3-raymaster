@@ -168,7 +168,7 @@ public:
 
 private:
 	// on first use
-	[[nodiscard]] ID3D12PipelineState * Tonemap();
+	[[nodiscard]] ID3D12PipelineState * Tonemap( bool floatOutput );
 	[[nodiscard]] ID3D12PipelineState * EncodePipeline();
 	// The bloom chain's passes from input's viewport rect; returns the resource whose mip 0 holds the sum.
 	[[nodiscard]] d3d12GraphResource_t AddBloom( idD3D12RenderGraph & graph, const postProcessSettings_t & settings, d3d12GraphResource_t input,
@@ -205,7 +205,7 @@ private:
 	d3d12ComputePipeline_t sharpen;
 	d3d12ComputePipeline_t fsrInputs; // with USE_FSR only
 	d3d12ComputePipeline_t fsrOutput;
-	idComPtr<ID3D12PipelineState> tonemap;
+	std::array<idComPtr<ID3D12PipelineState>, 2> tonemap; // [the float output], on first use
 	idComPtr<ID3D12PipelineState> encode;
 	idComPtr<ID3D12Resource> lut;
 	d3d12ResourceState_t lutState;

@@ -48,6 +48,37 @@ constexpr uint32 AlignUp( uint32 value, uint32 align ) {
 	return ( value + align - 1 ) & ~( align - 1 );
 }
 
+// What a readback source may be: the RGBA8 output or back buffer, the float output, an HDR10 back buffer.
+[[nodiscard]] constexpr UINT TexelBytes( DXGI_FORMAT format ) {
+	return ( format == DXGI_FORMAT_R16G16B16A16_FLOAT ) ? 8 : 4;
+}
+
+[[nodiscard]] byte ToByte( float value ) {
+	return static_cast<byte>( idMath::ClampFloat( 0.0f, 1.0f, value ) * 255.0f + 0.5f );
+}
+
+// A float texel is cut at white, where the output's encoding is the bytes'; 10 bits are rounded to 8.
+void TexelToRgb( DXGI_FORMAT format, const byte * in, byte * out ) {
+	if ( format == DXGI_FORMAT_R16G16B16A16_FLOAT ) {
+		uint16 half[3];
+		memcpy( half, in, sizeof( half ) );
+		for ( int i = 0; i < 3; i++ ) {
+			const float value = F16toF32( half[i] );
+			out[i] = ( value == value ) ? ToByte( value ) : 0;
+		}
+	} else if ( format == DXGI_FORMAT_R10G10B10A2_UNORM ) {
+		uint32 packed;
+		memcpy( &packed, in, sizeof( packed ) );
+		for ( int i = 0; i < 3; i++ ) {
+			out[i] = static_cast<byte>( ( ( ( packed >> ( 10 * i ) ) & 0x3FF ) * 255 + 511 ) / 1023 );
+		}
+	} else {
+		out[0] = in[0];
+		out[1] = in[1];
+		out[2] = in[2];
+	}
+}
+
 } // namespace
 
 idD3D12SceneTarget::idD3D12SceneTarget( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
@@ -78,7 +109,7 @@ void idD3D12SceneTarget::Bury( surface_t & surface ) {
 
 // The RTVs and the DSV are rewritten in their slots, a recorded list keeps what it was given. A submitted list
 // reads the SRVs from the shader-visible heap when it runs: each new resource takes new SRV slots.
-void idD3D12SceneTarget::Create( int newWidth, int newHeight ) {
+void idD3D12SceneTarget::Create( int newWidth, int newHeight, bool floatOutput ) {
 	for ( surface_t * surface : { &color, &depth, &hdrColor, &hdrOther, &lights } ) {
 		Bury( *surface );
 	}
@@ -91,11 +122,12 @@ void idD3D12SceneTarget::Create( int newWidth, int newHeight ) {
 	}
 	width = Max( newWidth, 1 );
 	height = Max( newHeight, 1 );
+	outputFloat = floatOutput;
 
-	CreateColor( color, COLOR_RESOURCE, L"doom3 scene colour" );
+	CreateColor( color, outputFloat ? d3d12TargetId_t::HDR_FORMAT : COLOR_RESOURCE, L"doom3 scene colour" );
 	for ( const bool srgb : { false, true } ) {
 		D3D12_RENDER_TARGET_VIEW_DESC view = {};
-		view.Format = d3d12TargetId_t::Of( srgb ).ColorView();
+		view.Format = OutputId( srgb ).ColorView();
 		view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 		device.Get().CreateRenderTargetView( color.resource.Get(), &view, Rtv( srgb ) );
 	}
@@ -359,7 +391,8 @@ void idD3D12Readback::Read( ID3D12Resource & source, d3d12ResourceState_t & stat
 	}
 	const UINT copyWidth = static_cast<UINT>( x1 - x0 );
 	const UINT copyHeight = static_cast<UINT>( y1 - y0 );
-	const UINT rowPitch = AlignUp( copyWidth * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT );
+	const UINT texelBytes = TexelBytes( desc.Format );
+	const UINT rowPitch = AlignUp( copyWidth * texelBytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT );
 	const uint64 bytes = static_cast<uint64>( rowPitch ) * copyHeight;
 	if ( bytes > size ) {
 		graveyard.Bury( std::move( buffer ) );
@@ -395,10 +428,8 @@ void idD3D12Readback::Read( ID3D12Resource & source, d3d12ResourceState_t & stat
 		const int glRow = flipRows ? y1 - 1 - static_cast<int>( row ) : y0 + static_cast<int>( row );
 		const byte * in = mapped + static_cast<size_t>( row ) * rowPitch;
 		byte * out = rgb + ( static_cast<size_t>( glRow - y ) * width + ( x0 - x ) ) * 3;
-		for ( UINT column = 0; column < copyWidth; column++, in += 4, out += 3 ) {
-			out[0] = in[0];
-			out[1] = in[1];
-			out[2] = in[2];
+		for ( UINT column = 0; column < copyWidth; column++, in += texelBytes, out += 3 ) {
+			TexelToRgb( desc.Format, in, out );
 		}
 	}
 	const D3D12_RANGE nothingWritten = { 0, 0 };

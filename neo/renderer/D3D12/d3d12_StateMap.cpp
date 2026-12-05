@@ -224,7 +224,7 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 	target.DestBlendAlpha = AlphaFactor( target.DestBlend );
 	target.BlendOp = target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 	const d3d12TargetId_t targetId = D3D12_KeyTarget( key );
-	if ( targetId.Hdr() && target.BlendEnable && target.DestBlendAlpha == D3D12_BLEND_ONE ) {
+	if ( targetId.Float() && target.BlendEnable && target.DestBlendAlpha == D3D12_BLEND_ONE ) {
 		target.SrcBlendAlpha = D3D12_BLEND_ONE;
 		target.BlendOpAlpha = D3D12_BLEND_OP_MAX;
 	}

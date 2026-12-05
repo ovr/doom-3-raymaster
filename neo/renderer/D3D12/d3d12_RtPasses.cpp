@@ -276,12 +276,13 @@ void idD3D12RtPasses::DestroyDefaults() {
 	noise = textureHandle_t::NONE;
 }
 
-ID3D12PipelineState * idD3D12RtPasses::DebugPipeline() {
-	if ( !debug ) {
-		debug = passes.CreatePipeline( passes.Stage( "internal_rtDebug" ).code, d3d12TargetId_t::Of( false ).ColorView(),
+ID3D12PipelineState * idD3D12RtPasses::DebugPipeline( bool floatOutput ) {
+	idComPtr<ID3D12PipelineState> & pso = debug[floatOutput ? 1 : 0];
+	if ( !pso ) {
+		pso = passes.CreatePipeline( passes.Stage( "internal_rtDebug" ).code, d3d12TargetId_t::Output( false, floatOutput ).ColorView(),
 			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 ray tracing debug" );
 	}
-	return debug.Get();
+	return pso.Get();
 }
 
 ID3D12PipelineState * idD3D12RtPasses::CompositePipeline( bool add, bool nrdOutput ) {
@@ -383,7 +384,7 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	if ( mode == rtDebug_t::NONE || !output.resource || !depth.resource || rect.width <= 0 || rect.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ) {
 		return;
 	}
-	ID3D12PipelineState * pso = DebugPipeline();
+	ID3D12PipelineState * pso = DebugPipeline( scene.OutputFloat() );
 	if ( pso == nullptr || !Traceable( rt, gpuScene ) ) {
 		return;
 	}

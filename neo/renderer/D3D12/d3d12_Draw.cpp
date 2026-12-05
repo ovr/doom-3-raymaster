@@ -158,7 +158,7 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 	if ( mask != 0 && mask != 0xF ) {
 		idD3D12SceneTarget::surface_t & color = scene.Color( hdr );
 		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.MaskedClear( scene.Rtv( srgb, hdr ), d3d12TargetId_t::Of( srgb, hdr ), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
+		passes.MaskedClear( scene.Rtv( srgb, hdr ), ColorTarget(), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
 		Invalidate();
 	}
 }
@@ -209,7 +209,7 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	pipelineKey_t key = sharedKey;
 	key.program = program.dense;
 	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer() : lights ? d3d12TargetId_t::Lights()
-																 : d3d12TargetId_t::Of( srgb, hdr ) )
+																 : ColorTarget() )
 					 .value;
 	if ( ( latch.stateBits & GLS_POLYGON_OFFSET ) != 0 && dc.topology == primitive_t::TRIANGLES ) {
 		key.depthBias = pipelines.Bias().Slot( latch.polyOfsScale, latch.polyOfsBias );
@@ -248,7 +248,7 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 		if ( texture != nullptr && texture->kind == kind ) {
 			sampler = ( latch.lodBias != 0.0f ) ? samplers.Biased( texture->samplerSlot, latch.lodBias ) : texture->samplerSlot;
 			incomplete |= texture->IncompleteCopy();
-			colorFlags |= texture->surface.linear ? static_cast<uint32>( bit ) : 0u;
+			colorFlags |= texture->surface.Linear() ? static_cast<uint32>( bit ) : 0u;
 		} else {
 			handle = textureHandle_t::NONE;
 			sampler = samplers.FallbackSlot();

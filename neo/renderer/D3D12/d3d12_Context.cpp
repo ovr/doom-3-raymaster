@@ -362,7 +362,7 @@ void idD3D12Context::ShowImage( textureHandle_t handle ) {
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	passes.ShowImage( textures.SampledView( handle, texture->kind ), texture->kind, texture->surface.width, texture->surface.height,
-		scene.Rtv( false ), d3d12TargetId_t::Of( false ), scene.Width(), scene.Height() );
+		scene.Rtv( false ), scene.OutputId( false ), scene.Width(), scene.Height() );
 	recorder.Invalidate();
 }
 
@@ -615,7 +615,7 @@ void idD3D12Context::DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t &
 	}
 	idD3D12SceneTarget::surface_t & color = scene.Color();
 	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.GBufferDebug( views, mode, scene.Rtv( false ), d3d12TargetId_t::Of( false ), viewport );
+	passes.GBufferDebug( views, mode, scene.Rtv( false ), scene.OutputId( false ), viewport );
 	recorder.Invalidate();
 }
 
@@ -657,7 +657,7 @@ void idD3D12Context::Resize( int width, int height ) {
 	}
 	WaitIdle();
 	swapChain->Resize( width, height );
-	scene.Create( swapChain->Width(), swapChain->Height() );
+	scene.Create( swapChain->Width(), swapChain->Height(), scene.OutputFloat() );
 	recorder.Invalidate();
 	hdr.ResetExposure();
 	rtHistory.Drop();
@@ -736,8 +736,11 @@ void idD3D12Context::PrintInfo() const {
 	if ( swapChain ) {
 		common->Printf( "D3D12 swap chain: %d x %d, %u flip-discard buffers\n", swapChain->Width(), swapChain->Height(), idD3D12SwapChain::BUFFERS );
 	}
-	common->Printf( "D3D12 scene target: %d x %d, RGBA8 + D24S8, %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
-		scene.Width(), scene.Height(), recorder.Srgb() ? "sRGB" : "UNORM", passes.GammaIsIdentity() ? "identity" : "through the LUT",
+	common->Printf( "D3D12 scene target: %d x %d, %s + D24S8, %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
+		scene.Width(), scene.Height(), scene.OutputFloat() ? "RGBA16F" : "RGBA8",
+		scene.OutputFloat() ? "float" : recorder.Srgb() ? "sRGB"
+														: "UNORM",
+		passes.GammaIsIdentity() ? "identity" : "through the LUT",
 		static_cast<unsigned long long>( constants.Size() >> 20 ), static_cast<unsigned long long>( staging.Size() >> 20 ) );
 	common->Printf( "D3D12 buffers: %d, FRAME %.1f MB in %s, STATIC %.1f MB in DEFAULT heaps; %.1f MB CPU mirrors\n", buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),

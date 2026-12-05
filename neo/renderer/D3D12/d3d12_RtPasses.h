@@ -140,7 +140,7 @@ private:
 	// a mean nor a signal.
 	[[nodiscard]] d3d12GraphResource_t Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
 		rtHistorySlot_t slot, uint32 width, uint32 height, d3d12GraphResource_t signal, bool restart );
-	[[nodiscard]] ID3D12PipelineState * DebugPipeline();
+	[[nodiscard]] ID3D12PipelineState * DebugPipeline( bool floatOutput );
 	[[nodiscard]] ID3D12PipelineState * CompositePipeline( bool add, bool nrdOutput );
 	[[nodiscard]] ID3D12PipelineState * ShadowRatioPipeline();
 	[[nodiscard]] ID3D12PipelineState * ShadowApplyPipeline( bool show, bool nrdOutput );
@@ -159,7 +159,7 @@ private:
 	textureHandle_t noise = textureHandle_t::NONE;
 	// scene id, sequence and the store's state changes at the last MakeTexturesReadable: a draw asks per draw
 	std::optional<std::array<uint64, 3>> readable;
-	idComPtr<ID3D12PipelineState> debug;					// on first use, as all of them
+	std::array<idComPtr<ID3D12PipelineState>, 2> debug;		// [the float output]; on first use, as all of them
 	std::array<idComPtr<ID3D12PipelineState>, 4> composite; // by NRD's output, then add
 	d3d12ComputePipeline_t reflect;
 	d3d12ComputePipeline_t reflectPbr; // RT_PBR=1: a scene with a material that has maps of its own

@@ -499,12 +499,13 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	srvPool.CreateUav( lutUav, *lut.Get(), uav );
 }
 
-ID3D12PipelineState * idD3D12HdrPipeline::Tonemap() {
-	if ( !tonemap ) {
-		tonemap = passes.CreatePipeline( passes.Stage( "internal_tonemap" ).code, d3d12TargetId_t::Of( false ).ColorView(),
+ID3D12PipelineState * idD3D12HdrPipeline::Tonemap( bool floatOutput ) {
+	idComPtr<ID3D12PipelineState> & pso = tonemap[floatOutput ? 1 : 0];
+	if ( !pso ) {
+		pso = passes.CreatePipeline( passes.Stage( "internal_tonemap" ).code, d3d12TargetId_t::Output( false, floatOutput ).ColorView(),
 			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 tonemap" );
 	}
-	return tonemap.Get();
+	return pso.Get();
 }
 
 ID3D12PipelineState * idD3D12HdrPipeline::EncodePipeline() {
@@ -565,7 +566,7 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	const d3d12FsrInput_t * fsrInput, idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & hdrColor = scene.Color( true );
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
-	ID3D12PipelineState * tonemapPso = Tonemap();
+	ID3D12PipelineState * tonemapPso = Tonemap( scene.OutputFloat() );
 	const renderRect_t inputRect = SceneRect( scene, viewport );
 	// where TAA or FSR leaves the view and the rest works: under TAAU or FSR's upscale the output's rectangle
 	const renderRect_t rect = ( taaInput != nullptr && taaInput->output ) ? SceneRect( scene, *taaInput->output )

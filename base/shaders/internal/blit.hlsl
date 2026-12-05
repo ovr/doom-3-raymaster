@@ -19,7 +19,7 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	int2 pixel = int2( position.xy );
 	float4 texel = scene.Load( int3( pixel.x, sceneSize.y - 1 - pixel.y, 0 ) );
 #if GAMMA
-	int3 index = int3( texel.rgb * 255.0 + 0.5 );
+	int3 index = int3( saturate( texel.rgb ) * 255.0 + 0.5 );	// a float scene has values above 1
 	texel.rgb = float3( gammaLut.Load( int3( index.r, 0, 0 ) ).r, gammaLut.Load( int3( index.g, 0, 0 ) ).g, gammaLut.Load( int3( index.b, 0, 0 ) ).b );
 #endif
 	return texel;

@@ -197,7 +197,7 @@ private:
 	d3d12ComputePipeline_t indirectPack;
 	d3d12ComputePipeline_t indirectUnpack;
 	d3d12ComputePipeline_t shadowPack;
-	idComPtr<ID3D12PipelineState> validation; // on first use
+	std::array<idComPtr<ID3D12PipelineState>, 2> validation; // [the float output], on first use
 	uint64 bytes = 0;
 	uint32 creations = 0;
 	int validationEye = -1; // whose signal left a validation view to draw

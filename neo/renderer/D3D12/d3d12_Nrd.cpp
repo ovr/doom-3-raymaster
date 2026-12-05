@@ -1170,11 +1170,12 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 		|| viewport.x + viewport.width > scene.Width() || viewport.y + viewport.height > scene.Height() ) {
 		return;
 	}
-	if ( !validation ) {
+	idComPtr<ID3D12PipelineState> & pipeline = validation[scene.OutputFloat() ? 1 : 0];
+	if ( !pipeline ) {
 		constexpr uint8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-		validation = passes.CreatePipeline( passes.Stage( "internal_nrdValidation" ).code, d3d12TargetId_t::Of( false ).ColorView(), RGB,
+		pipeline = passes.CreatePipeline( passes.Stage( "internal_nrdValidation" ).code, scene.OutputId( false ).ColorView(), RGB,
 			L"doom3 nrd validation", d3d12PassBlend_t::ALPHA );
-		if ( !validation ) {
+		if ( !pipeline ) {
 			return;
 		}
 	}
@@ -1183,7 +1184,7 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 		denoiser->width, denoiser->height, imported );
 	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ), static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
 	const nrdValidationParms_t base = { { viewport.x, viewport.y }, { denoiser->rectWidth, denoiser->rectHeight }, 0, denoiser->stride, {} };
-	ID3D12PipelineState * state = validation.Get();
+	ID3D12PipelineState * state = pipeline.Get();
 	graph.AddPass( "nrd validation", d3d12GraphPass_t::RASTER, { { layer, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } },
 		[state, base, layer, target, viewport]( idD3D12GraphContext & context ) {
 			nrdValidationParms_t parms = base;
