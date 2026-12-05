@@ -123,7 +123,6 @@ enum renderParm_t {
 
 	RENDERPARM_OVERBRIGHT,
 	RENDERPARM_ALPHA_TEST,
-	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
 
 	// the G-buffer (R14): the previous frame's MVP, the viewport and the gloss
 	RENDERPARM_PREVMVPMATRIX_X,
@@ -145,6 +144,8 @@ enum renderParm_t {
 
 	// a draw from the GPU scene's tables (R21): x the bias of every mip level, y 1 when height maps shift the textures
 	RENDERPARM_SCENEDRAW,
+
+	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
 
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,

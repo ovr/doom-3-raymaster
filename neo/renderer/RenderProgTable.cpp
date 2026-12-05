@@ -158,7 +158,6 @@ constexpr const char * renderParmNames[] = {
 
 	"rpOverbright",
 	"rpAlphaTest",
-	"rpSoftParticle",
 
 	"rpPrevMVPmatrixX",
 	"rpPrevMVPmatrixY",
@@ -172,7 +171,9 @@ constexpr const char * renderParmNames[] = {
 	"rpPbrParms",
 
 	"rpOutput",
-	"rpSceneParms"
+	"rpSceneParms",
+
+	"rpSoftParticle"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 

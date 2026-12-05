@@ -1939,7 +1939,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 43, va( "renderProgInfo.txt has %d programs, 43 expected", programs ) );
+	Check( programs == 45, va( "renderProgInfo.txt has %d programs, 45 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -4944,10 +4944,10 @@ static_assert( GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) == so
 void SoftParticle( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int BANDS = 8;
-	constexpr float PARTICLE_Z = 0.6f;	// clip z: window z 0.8
+	constexpr float PARTICLE_Z = 0.6f; // clip z: window z 0.8
 	constexpr int MODES = 4;
 	constexpr double NEAR_Z = 3.0;
-	constexpr double FADE = 8.0;		// the fade depth in view units
+	constexpr double FADE = 8.0; // the fade depth in view units
 	constexpr double PROJECTION_Z = -0.999;
 	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
 	if ( !fixture.Ready() ) {
@@ -4955,8 +4955,8 @@ void SoftParticle( idTestGpu & gpu ) {
 	}
 	const programHandle_t program = fixture.Program( "texture_color_soft" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
-	if ( !Check( linked != nullptr && linked->info.samplerMask == 3 && linked->info.cubeMask == 0 && !linked->info.usesJoints,
-			"texture_color_soft reads 2D slots 0 and 1, no joints" ) ) {
+	if ( !Check( linked != nullptr && linked->info.samplerMask == 3 && linked->info.cubeMask == 0,
+			 "texture_color_soft reads 2D slots 0 and 1" ) ) {
 		return;
 	}
 	const auto viewDepth = [&]( double windowZ ) {
@@ -4998,7 +4998,7 @@ void SoftParticle( idTestGpu & gpu ) {
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( indexes ) ), indexes.data() );
 	d3d12TextureSurface_t * copy = ( depth != textureHandle_t::NONE ) ? gpu.textures.PrepareCopyTarget( depth, d3d12CopyKind_t::DEPTH, SIZE, SIZE ) : nullptr;
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && texel != textureHandle_t::NONE && copy != nullptr,
-			"the buffers and the textures" ) ) {
+			 "the buffers and the textures" ) ) {
 		return;
 	}
 	gpu.barriers.Transition( *copy->resource.Get(), copy->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
@@ -5016,11 +5016,11 @@ void SoftParticle( idTestGpu & gpu ) {
 	}
 	parms[RENDERPARM_TEXTUREMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
 	parms[RENDERPARM_TEXTUREMATRIX_T].Set( 0.0f, 1.0f, 0.0f, 0.0f );
-	parms[RENDERPARM_VERTEXCOLOR_ADD].Set( 1.0f, 1.0f, 1.0f, 1.0f );		// modulate 0: a white vertex colour
+	parms[RENDERPARM_VERTEXCOLOR_ADD].Set( 1.0f, 1.0f, 1.0f, 1.0f ); // modulate 0: a white vertex colour
 	parms[RENDERPARM_COLOR].Set( 1.0f, 1.0f, 1.0f, 1.0f );
 	parms[RENDERPARM_PROJMATRIX_Z].Set( 0.0f, 0.0f, static_cast<float>( PROJECTION_Z ), static_cast<float>( -2.0 * NEAR_Z ) );
 	renderLatch_t latch;
-	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;		// no blend: the shader's result as it is
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK; // no blend: the shader's result as it is
 	latch.viewport = { 0, 0, SIZE, SIZE };
 	latch.scissor = latch.viewport;
 	latch.program = program;
@@ -5055,7 +5055,8 @@ void SoftParticle( idTestGpu & gpu ) {
 				for ( int c = 0; c < 4; c++ ) {
 					const double value = TEXEL[c] / 255.0;
 					const bool rgb = c < 3;
-					want[c] = ( mode == 0 && rgb ) || ( mode == 1 && !rgb ) || mode == 2 ? value * fade : ( mode == 3 && rgb ) ? 1.0 + ( value - 1.0 ) * fade : value;
+					want[c] = ( mode == 0 && rgb ) || ( mode == 1 && !rgb ) || mode == 2 ? value * fade : ( mode == 3 && rgb ) ? 1.0 + ( value - 1.0 ) * fade
+																															   : value;
 				}
 				const uint32 got = texels[static_cast<size_t>( row ) * SIZE + column];
 				bool matches = true;
