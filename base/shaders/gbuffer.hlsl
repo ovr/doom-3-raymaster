@@ -194,12 +194,12 @@ PSOutput PSMain( VSOutput input ) {
 		roughness = roughnessMap.Sample( roughnessSampler, input.diffuseUV ).g;
 	}
 	if ( ( pbr & PBR_METALNESS ) != 0 ) {
-		// a metal reflects in its own colour and scatters nothing
+		// a metal reflects in its own colour and scatters nothing; one that does not reflect here keeps its albedo
 		const float metal = metalnessMap.Sample( metalnessSampler, input.diffuseUV ).g;
 		if ( ( flags & 1 ) != 0 ) {
 			f0 = lerp( f0, albedo, metal );
+			albedo *= 1.0 - metal;
 		}
-		albedo *= 1.0 - metal;
 	}
 	float occlusion = 1.0;
 	if ( ( pbr & PBR_OCCLUSION ) != 0 ) {

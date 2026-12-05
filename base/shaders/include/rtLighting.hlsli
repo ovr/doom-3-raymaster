@@ -170,10 +170,11 @@ float3 RtLit( RtLighting lighting, RtHit hit, RtShaded shaded, RtLight light, bo
 		if ( shaded.roughness >= 0.0 ) {
 			lobe = PbrLobe( shaded.roughness, saturate( dot( tangentHalfAngle, shaded.localNormal ) ), saturate( dot( tangentHalfAngle, lightVector ) ) );
 		}
+		// an ambient light reads no mask in the raster; without the highlight a metal scatters its colour, or it would bounce none
+		const float metal = ( ambient || !highlight ) ? 0.0 : shaded.metal;
 		float3 diffuseColor = shaded.diffuse * diffuseModifier;
-		const float3 metalTint = ( ambient || !highlight ) ? float3( 0.0, 0.0, 0.0 ) : diffuseColor * 2.0;
-		const float3 specularTint = lerp( shaded.specMap * specularModifier, metalTint, shaded.metal );
-		diffuseColor *= 1.0 - shaded.metal;
+		const float3 specularTint = lerp( shaded.specMap * specularModifier, diffuseColor * PBR_METAL_SPECULAR, metal );
+		diffuseColor *= 1.0 - metal;
 		return max( ( diffuseColor + specularTint * lobe ) * dot( lightVector, shaded.localNormal ) * filter, 0.0 );
 	}
 #endif

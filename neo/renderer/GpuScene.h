@@ -448,6 +448,7 @@ private:
 	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
 	bool full = true;		// the next gather drops every slot
+	bool pbrMaps = true;	// r_pbrMaps the records were built with
 	bool frameFull = false; // a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
 	int gatherCount = 0;

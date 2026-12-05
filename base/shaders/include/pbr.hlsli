@@ -18,6 +18,10 @@ static const uint PBR_HEIGHT = 64;
 // the least alpha (roughness squared) of a highlight: no narrower than a point light can show
 static const float PBR_ALPHA_LEAST = 0.05;
 
+// A metal's highlight over its diffuse colour: what the specular modifier, decoded as 2 x the colour, is over
+// the diffuse one (4.6 to 4.95 by the colour).
+static const float PBR_METAL_SPECULAR = 4.6;
+
 // GGX times pi, as the diffuse term has no 1 / pi, over the visibility 4 ( L.H )^2.
 float PbrLobe( float roughness, float nDotH, float lDotH ) {
 	const float alpha = max( roughness * roughness, PBR_ALPHA_LEAST );

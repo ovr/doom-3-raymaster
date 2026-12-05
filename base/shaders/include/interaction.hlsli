@@ -229,9 +229,9 @@ float4 InteractionColor( VSOutput input ) {
 		lobe = PbrLobe( roughness, saturate( dot3( halfVector, localNormal ) ), saturate( dot3( halfVector, lightVector ) ) );
 	}
 	if ( ( flags & PBR_METALNESS ) != 0 ) {
-		// a metal reflects in its own colour and scatters nothing; 2 is the specular modifier's
+		// a metal reflects in its own colour and scatters nothing
 		const float metal = metalnessMap.Sample( metalnessSampler, input.diffuseUV.xy ).g;
-		specularTint = lerp( specularTint, diffuseColor * 2.0, metal );
+		specularTint = lerp( specularTint, diffuseColor * PBR_METAL_SPECULAR, metal );
 		diffuseColor *= 1.0 - metal;
 	}
 	const float3 specularColor = specularTint * lobe;

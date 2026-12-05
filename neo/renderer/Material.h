@@ -501,8 +501,8 @@ public:
 
 						// the image program of a map the material names, "" when it names none
 	const char *		GetExtraMap( materialExtraMap_t map ) const { return extraMaps[map]; }
-						// its image, a mask read from the green channel; NULL when the material names none
-	idImage *			GetExtraImage( materialExtraMap_t map ) const { return extraImages[map]; }
+						// its image, a mask read from the green channel; NULL when the material names none or its file is missing
+	idImage *			GetExtraImage( materialExtraMap_t map ) const;
 						// how deep the height map goes, in repeats of the texture
 	float				GetParallaxScale() const { return parallaxScale; }
 

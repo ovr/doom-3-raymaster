@@ -395,6 +395,11 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	if ( gpuSceneLost.compare_exchange_strong( lost, 0 ) || staticGeneration != vertexCache.StaticGeneration() ) {
 		full = true;
 	}
+	// a record keeps the masks it was built with
+	if ( pbrMaps != r_pbrMaps.GetBool() ) {
+		pbrMaps = r_pbrMaps.GetBool();
+		full = true;
+	}
 	staticGeneration = vertexCache.StaticGeneration();
 	if ( full ) {
 		slots.Clear();
