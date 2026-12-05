@@ -9,9 +9,9 @@
 
 static const char * fxSystem_SnapshotName = "_FxSystem_Snapshot_";
 
-static constexpr float FX_REST_SPEED = 20.0f;		// a spark slower than this after a bounce lies still
-static constexpr float FX_SPARK_STREAK = 0.035f;	// seconds of flight a spark's streak covers
-static constexpr float FX_MARK_LIFT = 0.4f;			// a mark floats this far off its surface
+static constexpr float FX_REST_SPEED = 20.0f;	 // a spark slower than this after a bounce lies still
+static constexpr float FX_SPARK_STREAK = 0.035f; // seconds of flight a spark's streak covers
+static constexpr float FX_MARK_LIFT = 0.4f;		 // a mark floats this far off its surface
 
 /*
 ================
@@ -46,10 +46,10 @@ void idFxSystem::Init() {
 
 	memset( &renderEntity, 0, sizeof( renderEntity ) );
 	renderEntity.axis = mat3_identity;
-	renderEntity.shaderParms[ SHADERPARM_RED ] = 1.0f;
-	renderEntity.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
-	renderEntity.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
-	renderEntity.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
+	renderEntity.shaderParms[SHADERPARM_RED] = 1.0f;
+	renderEntity.shaderParms[SHADERPARM_GREEN] = 1.0f;
+	renderEntity.shaderParms[SHADERPARM_BLUE] = 1.0f;
+	renderEntity.shaderParms[SHADERPARM_ALPHA] = 1.0f;
 	renderEntity.hModel = renderModelManager->AllocModel();
 	renderEntity.hModel->InitEmpty( fxSystem_SnapshotName );
 	renderEntity.noShadow = 1;
@@ -131,7 +131,7 @@ void idFxSystem::LoadDef( const char * name ) {
 	def->name = name;
 	def->lightColor = dict->GetVector( "light_color", "0 0 0" );
 	def->lightRadius = dict->GetFloat( "light_radius", "0" );
-	for ( int n = 1; ; n++ ) {
+	for ( int n = 1;; n++ ) {
 		const idStr prefix = va( "e%d_", n );
 		const char * kindName = dict->GetString( prefix + "kind" );
 		if ( kindName[0] == '\0' ) {
@@ -331,7 +331,7 @@ void idFxSystem::Test( const char * name, const idVec3 & origin ) {
 		test.light.pointLight = true;
 		test.light.lightRadius.Set( def->lightRadius, def->lightRadius, def->lightRadius );
 		test.light.shader = testLightShader;
-		test.light.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
+		test.light.shaderParms[SHADERPARM_ALPHA] = 1.0f;
 		test.lightHandle = gameRenderWorld->AddLightDef( &test.light );
 	}
 }
@@ -367,7 +367,7 @@ void idFxSystem::RunFrame() {
 	for ( int i = particles.Num() - 1; i >= 0; i-- ) {
 		particle_t & p = particles[i];
 		if ( p.oneTic || time >= p.endTime ) {
-			p = particles[ particles.Num() - 1 ];
+			p = particles[particles.Num() - 1];
 			particles.SetNum( particles.Num() - 1 );
 			continue;
 		}
@@ -402,9 +402,9 @@ void idFxSystem::RunFrame() {
 		Trail( test.def, test.origin, test.origin, vec3_origin, test.travelled, 77 + i * 31 );
 		if ( test.lightHandle != -1 ) {
 			const float flicker = 0.75f + 0.5f * random.RandomFloat();
-			test.light.shaderParms[ SHADERPARM_RED ] = test.def->lightColor.x * flicker;
-			test.light.shaderParms[ SHADERPARM_GREEN ] = test.def->lightColor.y * flicker;
-			test.light.shaderParms[ SHADERPARM_BLUE ] = test.def->lightColor.z * flicker;
+			test.light.shaderParms[SHADERPARM_RED] = test.def->lightColor.x * flicker;
+			test.light.shaderParms[SHADERPARM_GREEN] = test.def->lightColor.y * flicker;
+			test.light.shaderParms[SHADERPARM_BLUE] = test.def->lightColor.z * flicker;
 			gameRenderWorld->UpdateLightDef( test.lightHandle, &test.light );
 		}
 	}
@@ -423,7 +423,7 @@ bool idFxSystem::UpdateRenderEntity( renderEntity_s * entity, const renderView_t
 		entity->hModel->InitEmpty( fxSystem_SnapshotName );
 		return false;
 	}
-	const int viewTime = renderView->time[ TIME_GROUP1 ];
+	const int viewTime = renderView->time[TIME_GROUP1];
 	if ( viewTime == builtViewTime && !renderView->forceUpdate ) {
 		return false;
 	}
@@ -524,12 +524,12 @@ bool idFxSystem::UpdateRenderEntity( renderEntity_s * entity, const renderView_t
 	}
 	int numIndexes = 0;
 	for ( int i = 0; i < numVerts; i += 4 ) {
-		tri->indexes[ numIndexes + 0 ] = static_cast<triIndex_t>( i );
-		tri->indexes[ numIndexes + 1 ] = static_cast<triIndex_t>( i + 2 );
-		tri->indexes[ numIndexes + 2 ] = static_cast<triIndex_t>( i + 3 );
-		tri->indexes[ numIndexes + 3 ] = static_cast<triIndex_t>( i );
-		tri->indexes[ numIndexes + 4 ] = static_cast<triIndex_t>( i + 3 );
-		tri->indexes[ numIndexes + 5 ] = static_cast<triIndex_t>( i + 1 );
+		tri->indexes[numIndexes + 0] = static_cast<triIndex_t>( i );
+		tri->indexes[numIndexes + 1] = static_cast<triIndex_t>( i + 2 );
+		tri->indexes[numIndexes + 2] = static_cast<triIndex_t>( i + 3 );
+		tri->indexes[numIndexes + 3] = static_cast<triIndex_t>( i );
+		tri->indexes[numIndexes + 4] = static_cast<triIndex_t>( i + 3 );
+		tri->indexes[numIndexes + 5] = static_cast<triIndex_t>( i + 1 );
 		numIndexes += 6;
 	}
 	tri->numVerts = numVerts;

@@ -123,7 +123,6 @@ enum renderParm_t {
 	RENDERPARM_OVERBRIGHT,
 	RENDERPARM_ENABLE_SKINNING,
 	RENDERPARM_ALPHA_TEST,
-	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
 
 	// the G-buffer (R14): the previous frame's MVP, the row of the previous joints, the viewport and the gloss
 	RENDERPARM_PREVMVPMATRIX_X,
@@ -140,6 +139,8 @@ enum renderParm_t {
 
 	// a material's own maps (include/pbr.hlsli): x which it has, y the depth of the parallax
 	RENDERPARM_PBR,
+
+	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
 
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,
