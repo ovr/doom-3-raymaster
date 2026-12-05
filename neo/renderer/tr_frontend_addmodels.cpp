@@ -801,6 +801,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			const bool ownMotion = ( renderEntity->hModel != nullptr && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS ) || shader->Deform() != DFRM_NONE;
 			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
 			baseDrawSurf->particleSize = tri->particleSize;
+			baseDrawSurf->particleGrid = tri->particleGrid;
 
 			R_SetupDrawSurfShader( baseDrawSurf, shader, renderEntity );
 

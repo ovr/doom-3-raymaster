@@ -161,11 +161,13 @@ if ( -not $NoDeploy ) {
 		}
 	}
 	[System.IO.File]::WriteAllLines( $declList, [string[]] $deployed, ( New-Object System.Text.UTF8Encoding $false ) )
-	# the textures of our effects: the folder textures\fire is ours alone
-	$fireTarget = Join-Path $GameDir 'base\textures\fire'
-	if ( Test-Path $fireTarget ) { Remove-Item -Recurse -Force $fireTarget }
-	$fireSource = Join-Path $repoRoot 'base\textures\fire'
-	if ( Test-Path $fireSource ) { Copy-Item $fireSource $fireTarget -Recurse -Force }
+	# the textures of our effects: the folders textures\fire and textures\lava are ours alone
+	foreach ( $effect in 'fire', 'lava' ) {
+		$effectTarget = Join-Path $GameDir "base\textures\$effect"
+		if ( Test-Path $effectTarget ) { Remove-Item -Recurse -Force $effectTarget }
+		$effectSource = Join-Path $repoRoot "base\textures\$effect"
+		if ( Test-Path $effectSource ) { Copy-Item $effectSource $effectTarget -Recurse -Force }
+	}
 	Write-Host "deployed $BuildDir, base\vdemos, base\shaders, base\maps\rt, base\textures\rt and the decl files of base to $GameDir"
 }
 

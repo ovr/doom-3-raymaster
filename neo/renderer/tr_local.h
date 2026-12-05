@@ -120,6 +120,7 @@ struct drawSurf_t {
 	bool					screenLit;			// of a view's draw surface, set by the back end: R23 lights it
 	bool					screenFogged;		// of a view's draw surface, set by the back end: R24 takes it
 	float					particleSize;		// frontEndGeo's, which the back end must not read
+	int						particleGrid;		// as particleSize
 };
 
 // areas have references to hold all the lights and entities in them
@@ -262,6 +263,8 @@ public:
 
 	idRenderWorldLocal *	world;
 	int						index;					// in world entityDefs
+	// the rayOnly def the world holds beside one that draws a particle with a "proxy" (UpdateFireProxy), or -1
+	qhandle_t				fireProxy = -1;
 
 	int						lastModifiedFrameNum;	// to determine if it is constantly changing,
 													// and should go in the dynamic frame memory, or kept
@@ -359,6 +362,7 @@ struct viewLight_t {
 	const float	*			shaderRegisters;			// shader registers used by backend
 	idImage *				falloffImage;				// falloff image used by backend
 	float					emitterRadius;				// R_LightEmitterRadius: the disk a ray traced shadow samples
+	float					pointRadius;				// a point light's largest radius, 0 for a projected light
 	bool					castsShadows;				// the lightDef's LightCastsShadows
 	bool					localSurfaces;				// a surface with MF_NOSELFSHADOW is local: not the lightDef's noShadows
 	bool					fillLight;					// R_FillLight: it stands in for bounced light
@@ -755,6 +759,7 @@ struct backEndState_t {
 	renderRect_t		taaOutput;				// what the HDR main view resolves into: its viewport, or under TAAU the larger output
 	const viewDef_t *	upscaledView;			// the view TAAU brought to its output this frame (or eye): RB_PostProcess leaves it
 	bool				softParticleDepth;		// the view's depth is copied for the soft particles
+	bool				emissiveDeferred;		// the view has emissive adds that wait for the linear pass
 	hdrLastResolve_t	hdrLastResolve;
 	gbufferLastView_t	gbufferLast[2];
 

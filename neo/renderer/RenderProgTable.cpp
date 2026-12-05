@@ -44,7 +44,8 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "texture", .builtin = TEXTURED },
 	{ .name = "texture_color", .builtin = TEXTURE_VERTEXCOLOR },
 	{ .name = "texture_color_texgen", .builtin = TEXTURE_TEXGEN_VERTEXCOLOR },
-	{ .name = "texture_color_soft", .builtin = TEXTURE_VERTEXCOLOR_SOFT },
+	{ .name = "particle", .builtin = PARTICLE },
+	{ .name = "lava", .builtin = LAVA, .traces = true },
 	{ .name = "interaction", .builtin = INTERACTION },
 	{ .name = "interactionAmbient", .builtin = INTERACTION_AMBIENT },
 	{ .name = "environment", .builtin = ENVIRONMENT },
@@ -75,6 +76,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "heatHaze" },
 	{ .name = "heatHazeWithMask" },
 	{ .name = "heatHazeWithMaskAndVertex" },
+	{ .name = "heatHazeSoft", .viewDepth = true },
 	{ .name = "bloodorb1_capture" },
 	{ .name = "bloodorb2_capture" },
 	{ .name = "bloodorb3_capture" },
@@ -170,7 +172,19 @@ constexpr const char * renderParmNames[] = {
 
 	"rpOutput",
 	"rpSceneParms",
-	"rpSoftParticle"
+	"rpSoftParticle",
+	"rpParticle",
+	"rpParticleGrid",
+	"rpLava",
+	"rpLavaDrift",
+	"rpParticleLightOrigin0",
+	"rpParticleLightOrigin1",
+	"rpParticleLightOrigin2",
+	"rpParticleLightOrigin3",
+	"rpParticleLightColor0",
+	"rpParticleLightColor1",
+	"rpParticleLightColor2",
+	"rpParticleLightColor3"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 

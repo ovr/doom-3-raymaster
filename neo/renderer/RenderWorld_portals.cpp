@@ -212,6 +212,10 @@ void idRenderWorldLocal::AddAreaViewEntities( int areaNum, const portalStack_t *
 		// remove decals that are completely faded away
 		R_FreeEntityDefFadedDecals( entity, tr.viewDef->renderView.time[0] );
 
+		if ( entity->parms.rayOnly ) {
+			continue;
+		}
+
 		// check for completely suppressing the model
 		if ( !r_skipSuppress.GetBool() ) {
 			if ( entity->parms.suppressSurfaceInViewID

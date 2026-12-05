@@ -58,4 +58,7 @@ at 2101 setviewpos 3072 2752 96 90
 capture 2201 2241 every=40 fps=60
 at 2251 setviewpos 3840 2752 96 90
 capture 2351 2391 every=40 fps=60
-end 2400
+# the same fire in mirrors, the wall and the floor: what the rays see of it
+at 2401 setviewpos 3660 2818 80 55
+capture 2501 2541 every=40 fps=60
+end 2550

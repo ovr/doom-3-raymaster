@@ -118,6 +118,14 @@ void idMaterial::CommonInit() {
 	spectrum = 0;
 	polygonOffset = 0;
 	hdrEmissive = 0.0f;
+	emissiveRamp = nullptr;
+	emissiveRampBoost = 0.0f;
+	flipbookMotion = nullptr;
+	flipbookMotionReach = 0.0f;
+	particleNearFade = 0.0f;
+	particleLit = -1.0f;
+	lavaFlow = nullptr;
+	lavaFlowParms.Zero();
 	suppressInSubview = false;
 	refCount = 0;
 	portalSky = false;
@@ -125,6 +133,7 @@ void idMaterial::CommonInit() {
 	fastPathDiffuseImage = NULL;
 	fastPathSpecularImage = NULL;
 	deformDecl = NULL;
+	deformColorWeight = 0;
 
 	decalInfo.stayTime = 10000;
 	decalInfo.fadeTime = 4000;
@@ -1722,6 +1731,15 @@ void idMaterial::ParseDeform( idLexer &src ) {
 			return;
 		}
 		deformDecl = declManager->FindType( DECL_PARTICLE, token.c_str(), true );
+		if ( src.ReadTokenOnLine( &token ) ) {
+			if ( !token.Icmp( "vertexColor" ) ) {
+				deformColorWeight = 1;
+			} else if ( !token.Icmp( "inverseVertexColor" ) ) {
+				deformColorWeight = -1;
+			} else {
+				src.Warning( "deform particle: unknown weight '%s'", token.c_str() );
+			}
+		}
 		return;
 	}
 	if ( !token.Icmp( "particle2" ) ) {
@@ -1912,6 +1930,33 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 		// polygonOffset
 		else if ( !token.Icmp( "hdrEmissive" ) ) {
 			hdrEmissive = idMath::ClampFloat( 0.0f, 64.0f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "emissiveRamp" ) ) {
+			src.ReadTokenOnLine( &token );
+			emissiveRamp = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
+			emissiveRampBoost = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 64.0f, token.GetFloatValue() ) : 0.0f;
+			continue;
+		}
+		else if ( !token.Icmp( "flipbookMotion" ) ) {
+			src.ReadTokenOnLine( &token );
+			flipbookMotion = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
+			flipbookMotionReach = idMath::ClampFloat( 0.0f, 0.5f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "particleLit" ) ) {
+			particleLit = Max( 0.0f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "particleNearFade" ) ) {
+			particleNearFade = Max( 0.0f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "lavaFlow" ) ) {
+			src.ReadTokenOnLine( &token );
+			lavaFlow = globalImages->ImageFromFile( token, TF_LINEAR, TR_REPEAT, TD_LOOKUP_TABLE_RGBA );
+			lavaFlowParms.x = idMath::ClampFloat( 0.0f, 4.0f, src.ParseFloat() );
+			lavaFlowParms.y = idMath::ClampFloat( 0.0f, 16.0f, src.ParseFloat() );
 			continue;
 		}
 		else if ( !token.Icmp( "polygonOffset" ) ) {

@@ -7,7 +7,7 @@ its one material of its own (base/materials/rt_firelab.mtr).
 
 Closed rooms that share no wall, each lit in a way of its own; a demo moves between them with
 setviewpos. The surfaces are those of make_lab_textures.py. Every flame, smoke and haze is a
-func_emitter with a retail particle: PARTICLES below names them all, so a new asset is one line.
+func_emitter: PARTICLES below names their particles, ours (make_fire_decls.py) and a few retail ones.
 
   station       room (x0 y0 x1 y1 h)        camera (setviewpos x y z yaw)   what
   sizes_dark    0 0 1536 768 640            768 80 140 90                   six flames from a candle to a wall of fire
@@ -52,16 +52,17 @@ from mapgen import T, Map, Room, bevel_box, box, sphere
 
 # retail particles (their .prt models); the only place that names them
 PARTICLES = {
-    'FLAME_CANDLE': 'smallfire',        # strips up to 15 units
-    'FLAME_SMALL': 'comm_fire2',        # 16 to 30
-    'FLAME_MEDIUM': 'comm_fire1',       # 40 to 50, a little smoke
-    'FLAME_LARGE': 'pfire',             # 80 to 90, smoke and embers
-    'FLAME_HUGE': 'hh_fire1',           # 128 to 250
-    'FLAME_WALL': 'hh_fire1huge',       # 330 to 550
-    'SMOKE': 'mc1_smoke1',              # puffs of 36 to 82 rising 170 units
-    'BRAZIER': 'mancroom_fire1',        # a fire of 75 units under its smoke
-    'HAZE': 'mc1_hotgrate',             # a heat haze quad and thin smoke
-    'HAZE_FLAME': 'caverns_enginefire',  # a small flame inside its haze
+    'FLAME_CANDLE': 'fire_candle',      # ours (tools/rt/make_fire_decls.py): flames 12 units high
+    'FLAME_SMALL': 'fire_small',        # 35
+    'FLAME_MEDIUM': 'fire_medium',      # 75, smoke and haze from here on
+    'FLAME_LARGE': 'fire_large',        # 160
+    'FLAME_HUGE': 'fire_huge',          # 320
+    'FLAME_WALL': 'fire_wall',          # 700
+    'SMOKE': 'fire_smoke',              # ours: puffs of 20 to 62 that the lights around them light (particleLit)
+    'BRAZIER': 'fire_medium',
+    'HAZE': 'mc1_hotgrate',             # retail: a heat haze quad and thin smoke
+    'HAZE_SOFT': 'fire_haze',           # ours: the haze alone, of the program that reads the depth
+    'HAZE_FLAME': 'caverns_enginefire',  # retail: a small flame inside its haze
 }
 # retail entityDefs
 ENTITIES = {
@@ -184,7 +185,9 @@ def haze(m):
     w.append(pole(1536, 3232, r.h, DARK, half=6))
     # the haze quad hangs 30 units under its emitter
     emitter(m, 'haze_1', 'HAZE', (1440, 3040, 110))
-    emitter(m, 'haze_2', 'HAZE', (1536, 3040, 110))
+    emitter(m, 'haze_2', 'HAZE_SOFT', (1536, 3040, 60))
+    # a thin pole before our haze: it must stay sharp, the wall behind must swim
+    w.append(pole(1536, 2990, 150, DARK, half=3))
     emitter(m, 'haze_flame', 'HAZE_FLAME', (1640, 3040, 80))
     w.append(pole(1640, 3040, 72, GREY))
     m.light('haze_light', (1536, 3000, 220), (360, 420, 300), (1, 1, 1))
@@ -209,9 +212,19 @@ def brazier(m, name, x0, lit):
     cx, cy = x0 + 256, 3008
     w.append(bevel_box((cx - 24, cy - 24, 0), (cx + 24, cy + 24, 40), 6, DARK))
     w.append(box((cx - 14, cy - 14, 40), (cx + 14, cy + 14, 42), COALS))
-    emitter(m, f'{name}_fire', 'BRAZIER', (cx, cy, 42 + FLAME_BASE))
+    emitter(m, f'{name}_fire', 'BRAZIER', (cx, cy, 48))
     if lit:
         m.light(f'{name}_light', (cx, 2880, 224), (400, 400, 300), (2, 2, 2))
+        # mirrors behind the fire and on the floor under it: the rays see the fire's proxy, not its particles
+        w.append(box((cx - 120, r.y1 - 4, 16), (cx + 120, r.y1, 200), DARK, {'-y': CHROME}))
+        w.append(box((cx - 110, cy - 110, 0), (cx + 110, cy + 110, 1), DARK, {"+z": CHROME}))
+    else:
+        # a pan that slides across the room (a bobber's reach is 0.64 of height times speed, both ways): the fire's light goes with the
+        # emitter bound to it
+        px, py = x0 + 256, 3120
+        m.add('func_bobbing', f'{name}_pan', [('x_axis', '1'), ('height', '38'), ('speed', '5')],
+              prims=[box((px - 12, py - 12, 60), (px + 12, py + 12, 64), DARK)], origin=(px, py, 62))
+        m.add('func_emitter', f'{name}_pan_fire', [('model', PARTICLES['FLAME_SMALL'] + '.prt'), ('bind', f'{name}_pan')], origin=(px, py, 68))
 
 
 def build():

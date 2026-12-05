@@ -148,6 +148,7 @@ void idRenderProgManager::LoadBuiltin( const renderProgDef_t & program, bool ski
 	int & index = builtinShaders[static_cast<size_t>( skinned ? program.skinned : program.builtin )];
 	vertexShader_t vertex;
 	vertex.name = name;
+	vertex.viewDepth = program.viewDepth;
 	index = vertexShaders.Append( vertex );
 	fragmentShader_t fragment;
 	fragment.name = name;
@@ -245,6 +246,9 @@ int idRenderProgManager::FindVertexShader( const char * name ) {
 	}
 	vertexShader_t shader;
 	shader.name = name;
+	if ( const std::optional<renderProgStage_t> found = R_FindRenderProg( name ) ) {
+		shader.viewDepth = found->program->viewDepth;
+	}
 	const int index = vertexShaders.Append( shader );
 	LoadVertexShader( index );
 	currentVertexShader = index;

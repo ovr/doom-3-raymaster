@@ -169,7 +169,7 @@ idSmokeParticles::EmitSmoke
 Called by game code to drop another particle into the list
 ================
 */
-bool idSmokeParticles::EmitSmoke( const idDeclParticle *smoke, const int systemStartTime, const float diversity, const idVec3 &origin, const idMat3 &axis, int timeGroup /*_D3XP*/ ) {
+bool idSmokeParticles::EmitSmoke( const idDeclParticle *smoke, const int systemStartTime, const float diversity, const idVec3 &origin, const idMat3 &axis, int timeGroup /*_D3XP*/, const idVec3 *travel ) {
 	bool	continues = false;
 	SetTimeState ts( timeGroup );
 
@@ -279,6 +279,11 @@ bool idSmokeParticles::EmitSmoke( const idDeclParticle *smoke, const int systemS
 			newSmoke->origin = origin;
 			newSmoke->random = steppingRandom;
 			newSmoke->privateStartTime = systemStartTime + prevCount * finalParticleTime / stage->totalParticles;
+			if ( travel != NULL && gameLocal.time > gameLocal.previousTime ) {
+				// born where the emitter was at its own time within the tic: a fast emitter leaves a line, not beads
+				const float late = idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( gameLocal.time - newSmoke->privateStartTime ) / ( gameLocal.time - gameLocal.previousTime ) );
+				newSmoke->origin -= *travel * late;
+			}
 			newSmoke->next = active->smokes;
 			active->smokes = newSmoke;
 
@@ -337,6 +342,7 @@ bool idSmokeParticles::UpdateRenderEntity( renderEntity_s *renderEntity, const r
 		int	quads = count * stage->NumQuadsPerParticle();
 		srfTriangles_t *tri = renderEntity->hModel->AllocSurfaceTriangles( quads * 4, quads * 6 );
 		tri->particleSize = stage->SoftParticleSize();
+		tri->particleGrid = stage->FlipbookGrid();
 		tri->numIndexes = quads * 6;
 		tri->numVerts = quads * 4;
 

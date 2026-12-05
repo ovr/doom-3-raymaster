@@ -140,7 +140,7 @@ static const uint64 GLS_PIPELINE_BITS					= ~( GLS_STENCIL_FUNC_REF_BITS | GLS_O
 
 static const uint64 GLS_DEFAULT = 0;
 
-// How texture_color_soft fades a particle where it meets the scene behind it (rpSoftParticle.y), so that a fade of 0
+// How the particle program fades a particle where it meets the scene behind it (rpSoftParticle.y), so that a fade of 0
 // leaves the target as it was: by the stage's blend. NONE: a blend that cannot fade.
 enum class softParticleMode_t : int { NONE = -1, COLOR = 0, ALPHA = 1, PREMULTIPLIED = 2, FILTER = 3 };
 

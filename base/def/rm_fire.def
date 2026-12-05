@@ -1,0 +1,44 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_fire_decls.py: change the script, never this file
+
+patch entityDef projectile_impfireball {
+	"model"				"fire_ball_imp.prt"
+	"smoke_fly"			"fire_trail_imp.prt"
+	"model_detonate"	"fire_explosion_imp.prt"
+	"explode_light_color"	"1.5 0.95 0.25"
+	"explode_light_fadetime"	"0.4"
+	"proxy_size"			"32"
+	"proxy_color"		"1 0.5 0.12"
+	"explode_proxy_size"	"90"
+}
+
+patch entityDef projectile_fireball_hellknight {
+	"model"				"fire_ball_hellknight.prt"
+	"smoke_fly"			"fire_trail_hellknight.prt"
+	"model_detonate"	"fire_explosion_hellknight.prt"
+	"explode_light_color"	"0.1 0.6 0.9"
+	"explode_light_fadetime"	"0.4"
+	"proxy_size"			"38"
+	"proxy_color"		"0.15 0.6 1"
+	"explode_proxy_size"	"110"
+}
+
+patch entityDef projectile_mancubus_rocket {
+	"model"				"fire_ball_mancubus.prt"
+	"model_detonate"	"fire_explosion_mancubus.prt"
+	"proxy_size"			"38"
+	"proxy_color"		"1 0.4 0.08"
+	"explode_proxy_size"	"100"
+}
+
+patch entityDef projectile_cacodemon_fireball {
+	"proxy_size"			"34"
+	"proxy_color"		"1 0.4 0.1"
+}
+
+patch entityDef projectile_maledict_fireball {
+	"proxy_size"			"44"
+	"proxy_color"		"1 0.45 0.1"
+}
