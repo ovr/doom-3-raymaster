@@ -159,6 +159,17 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 			}
 		}
 	}
+	// its own masks, as the raster reads them (r_pbrMaps)
+	if ( r_pbrMaps.GetBool() ) {
+		if ( shader.GetExtraImage( MXM_ROUGHNESS ) != nullptr ) {
+			write.images[GPU_SCENE_ROUGHNESS] = shader.GetExtraImage( MXM_ROUGHNESS );
+			record.flags |= gpuSceneGeometry_t::GEO_ROUGHNESS;
+		}
+		if ( shader.GetExtraImage( MXM_METALNESS ) != nullptr ) {
+			write.images[GPU_SCENE_METALNESS] = shader.GetExtraImage( MXM_METALNESS );
+			record.flags |= gpuSceneGeometry_t::GEO_METALNESS;
+		}
+	}
 	// without an enabled alpha-tested stage the depth pass draws the surface solid
 	if ( perforated && !found[static_cast<int>( gpuSceneTexture_t::ALPHA )] ) {
 		record.flags |= gpuSceneGeometry_t::GEO_OPAQUE;
@@ -384,6 +395,11 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	if ( gpuSceneLost.compare_exchange_strong( lost, 0 ) || staticGeneration != vertexCache.StaticGeneration() ) {
 		full = true;
 	}
+	// a record keeps the masks it was built with
+	if ( pbrMaps != r_pbrMaps.GetBool() ) {
+		pbrMaps = r_pbrMaps.GetBool();
+		full = true;
+	}
 	staticGeneration = vertexCache.StaticGeneration();
 	if ( full ) {
 		slots.Clear();
@@ -540,7 +556,7 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	for ( int i = 0; i < frame.numWrites; i++ ) {
 		gpuSceneWrite_t & write = frame.writes[i];
 		const_cast<idMaterial *>( write.material )->EnsureNotPurged();
-		for ( int t = 0; t < GPU_SCENE_TEXTURES; t++ ) {
+		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
 			write.textures[t] = RB_GpuSceneTexture( write.images[t] );
 		}
 	}

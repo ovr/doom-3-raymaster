@@ -79,8 +79,9 @@ idMaterial::CommonInit
 void idMaterial::CommonInit() {
 	desc = "<none>";
 	renderBump = "";
-	for ( idStr & map : extraMaps ) {
-		map = "";
+	for ( int map = 0; map < MXM_COUNT; map++ ) {
+		extraMaps[map] = "";
+		extraImages[map] = NULL;
 	}
 	parallaxScale = 0.02f;
 	contentFlags = CONTENTS_SOLID;
@@ -2118,9 +2119,13 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			const materialExtraMap_t map = !token.Icmp( "roughnessmap" ) ? MXM_ROUGHNESS : !token.Icmp( "metalnessmap" ) ? MXM_METALNESS
 				: !token.Icmp( "aomap" ) ? MXM_OCCLUSION : MXM_HEIGHT;
 			extraMaps[map] = R_ParsePastImageProgram( src );
+			// a mask as a specular map is stored: DXT1, read from its green channel
+			extraImages[map] = globalImages->ImageFromFile( extraMaps[map], TF_DEFAULT, TR_REPEAT, TD_SPECULAR );
 			// parallaxmap <image> [scale]
 			if ( map == MXM_HEIGHT && src.ReadTokenOnLine( &token ) ) {
-				parallaxScale = token.GetFloatValue();
+				// a negative depth is two tokens
+				src.UnreadToken( &token );
+				parallaxScale = src.ParseFloat();
 			}
 			continue;
 		}
@@ -2853,6 +2858,23 @@ void idMaterial::ReloadImages( bool force ) const {
 			stages[i].texture.image->Reload( force );
 		}
 	}
+	for ( int map = 0; map < MXM_COUNT; map++ ) {
+		if ( extraImages[map] != NULL ) {
+			extraImages[map]->Reload( force );
+		}
+	}
+}
+
+/*
+=============
+idMaterial::GetExtraImage
+
+A missing file leaves the default image, all zero: asked at draw time, as a level load defers the images.
+=============
+*/
+idImage * idMaterial::GetExtraImage( materialExtraMap_t map ) const {
+	idImage * image = extraImages[map];
+	return ( image != NULL && !image->IsDefaulted() ) ? image : NULL;
 }
 
 /*

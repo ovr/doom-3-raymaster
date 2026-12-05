@@ -162,6 +162,8 @@ private:
 	idComPtr<ID3D12PipelineState> debug;					// on first use, as all of them
 	std::array<idComPtr<ID3D12PipelineState>, 4> composite; // by NRD's output, then add
 	d3d12ComputePipeline_t reflect;
+	d3d12ComputePipeline_t reflectPbr; // RT_PBR=1: a scene with a material that has maps of its own
+	d3d12ComputePipeline_t indirectPbr;
 	idComPtr<ID3D12PipelineState> shadowRatio;
 	std::array<idComPtr<ID3D12PipelineState>, 4> shadowApply; // by NRD's output, then show
 	d3d12ComputePipeline_t guides;

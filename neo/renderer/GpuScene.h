@@ -57,6 +57,10 @@ enum class gpuSceneTexture_t : uint8 {
 	COUNT
 };
 constexpr int GPU_SCENE_TEXTURES = static_cast<int>( gpuSceneTexture_t::COUNT );
+// after them the material's own masks, laid as its diffuse map: no matrix of their own
+constexpr int GPU_SCENE_ROUGHNESS = GPU_SCENE_TEXTURES;
+constexpr int GPU_SCENE_METALNESS = GPU_SCENE_TEXTURES + 1;
+constexpr int GPU_SCENE_IMAGES = GPU_SCENE_TEXTURES + 2;
 
 // One surface of an instance as include/raytracing.hlsli reads it. On the GPU textures[] are the backend's view
 // indices; shared code sends the textureHandle_t of each beside the record (gpuSceneWrite_t).
@@ -68,6 +72,8 @@ struct gpuSceneGeometry_t {
 	static constexpr uint32 GEO_CASTS_SHADOW = 1u << 4;	  // without it the BLAS holds the geometry not opaque: shadow rays skip it
 	static constexpr uint32 GEO_NO_SELF_SHADOW = 1u << 5; // MF_NOSELFSHADOW, a local surface: no shadow of or on another such
 	static constexpr uint32 GEO_SHADOW_ONLY = 1u << 6;	  // nothing draws it: its instance is not MASK_VISIBLE
+	static constexpr uint32 GEO_ROUGHNESS = 1u << 7;	  // textures[GPU_SCENE_ROUGHNESS] is its roughness
+	static constexpr uint32 GEO_METALNESS = 1u << 8;	  // textures[GPU_SCENE_METALNESS] is its metalness
 
 	uint32 vertexOffset; // bytes into the static vertex buffer: idDrawVert
 	uint32 indexOffset;	 // bytes into the static index buffer: triIndex_t
@@ -76,7 +82,7 @@ struct gpuSceneGeometry_t {
 	uint32 flags;		  // GEO_*
 	uint32 skinnedOffset; // GEO_SKINNED: the bytes of the instance's skinned vertices before this geometry's
 	uint32 unused[2];
-	uint32 textures[8];						// gpuSceneTexture_t, then unused
+	uint32 textures[8];						// gpuSceneTexture_t, the roughness and the metalness, then unused
 	idVec4 colors[3];						// diffuse, specular, emissive: the stage colours, clamped as the interactions clamp them
 	idVec4 matrices[GPU_SCENE_TEXTURES][2]; // the S and T rows of each texture's stage matrix
 	idVec4 alphaTest;						// x the reference, y the alpha stage's colour alpha
@@ -113,8 +119,8 @@ struct gpuSceneWrite_t {
 	int index; // of the geometry record
 	gpuSceneGeometry_t record;
 	const idMaterial * material; // EnsureNotPurged before its images are read
-	idImage * images[GPU_SCENE_TEXTURES];
-	textureHandle_t textures[GPU_SCENE_TEXTURES]; // filled by the back end
+	idImage * images[GPU_SCENE_IMAGES];
+	textureHandle_t textures[GPU_SCENE_IMAGES]; // filled by the back end
 };
 
 // A group of an entity's surfaces in this frame's acceleration structure: its geometries cull and cast alike.
@@ -422,7 +428,7 @@ private:
 	struct sent_t {
 		gpuSceneGeometry_t record;
 		const idMaterial * material = nullptr;
-		idImage * images[GPU_SCENE_TEXTURES] = {};
+		idImage * images[GPU_SCENE_IMAGES] = {};
 		bool valid = false;
 	};
 
@@ -442,6 +448,7 @@ private:
 	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
 	bool full = true;		// the next gather drops every slot
+	bool pbrMaps = true;	// r_pbrMaps the records were built with
 	bool frameFull = false; // a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
 	int gatherCount = 0;

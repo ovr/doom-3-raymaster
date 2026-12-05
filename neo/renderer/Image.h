@@ -132,6 +132,8 @@ public:
 	bool		IsCompressed() const { return ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ); }
 
 	bool		IsLoaded() const { return handle != textureHandle_t::NONE; }
+	// its file was not found: the default image stands in for it
+	bool		IsDefaulted() const { return defaulted; }
 	// of the newest source file it was made from; 0 or FILE_NOT_FOUND_TIMESTAMP for one without a source
 	ID_TIME_T	GetSourceFileTime() const { return sourceFileTime; }
 	textureHandle_t	Handle() const { return handle; }	// changes when the image is purged and loaded again

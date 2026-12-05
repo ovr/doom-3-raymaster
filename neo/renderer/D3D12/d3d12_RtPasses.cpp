@@ -448,7 +448,8 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	const bool reference = glossy && settings.reference;
 	const bool useNrd = glossy && !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
 	const bool checkerboard = useNrd && settings.checkerboard;
-	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( reflect, "internal_rtReflect", L"doom3 rt reflect" );
+	const d3d12ComputePipeline_t * tracePipeline = gpuScene.HasPbr() ? ComputePipeline( reflectPbr, "internal_rtReflect_pbr", L"doom3 rt reflect pbr" )
+																	 : ComputePipeline( reflect, "internal_rtReflect", L"doom3 rt reflect" );
 	if ( tracePipeline == nullptr ) {
 		return;
 	}
@@ -828,7 +829,8 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	}
 	const bool reference = settings.reference;
 	const bool useNrd = !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
-	const d3d12ComputePipeline_t * tracePipeline = ComputePipeline( indirect, "internal_rtIndirect", L"doom3 rt indirect" );
+	const d3d12ComputePipeline_t * tracePipeline = gpuScene.HasPbr() ? ComputePipeline( indirectPbr, "internal_rtIndirect_pbr", L"doom3 rt indirect pbr" )
+																	 : ComputePipeline( indirect, "internal_rtIndirect", L"doom3 rt indirect" );
 	if ( tracePipeline == nullptr ) {
 		return;
 	}
