@@ -1,0 +1,19 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_firelab.py: the surface the fire lab adds, see there
+
+textures/rt/firelab_coals
+{
+	qer_editorimage textures/rt/white.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.04
+	}
+	{
+		blend add
+		map _white
+		color 1, 0.35, 0.05, 1
+	}
+}

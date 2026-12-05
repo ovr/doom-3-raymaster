@@ -1,0 +1,48 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 37_fire_retail: retail fire on hell, 29 s. Close stops of 2.5 s by the map's own fires (the stops of 24_rt_hell, moved up
+# to the emitters): two fires by the start, the fires over the lava pool, a torch in the hall, a pillar fire by the
+# glowing pits, the lava path from above. Then the player stands at the start, an imp throws fireballs at him and
+# burns away, and a barrel goes off.
+map game/hell
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# the fires west and east of the start (func_emitter_47 and _50)
+at 1 setviewpos -163 132 70 237
+capture 61 141 every=40 fps=60
+at 151 setviewpos 278 134 70 318
+capture 211 291 every=40 fps=60
+# the fires over the lava pool (func_emitter_183 and _180)
+at 301 setviewpos 1688 -3740 -250 90
+move 301 302 pitch=600
+capture 361 441 every=40 fps=60
+# a torch in the hall (func_static_10110 with light_3679)
+at 451 setviewpos -947 -5302 -215 132
+capture 511 591 every=40 fps=60
+# a pillar fire by the glowing pits (func_emitter_193)
+at 601 setviewpos 208 -6155 -300 28
+move 601 602 pitch=1080
+capture 661 741 every=40 fps=60
+# the lava path, looking down
+at 751 setviewpos 142 -695 110 90
+move 751 752 pitch=1200
+move 752 900 forward=6
+capture 811 891 every=40 fps=60
+# on foot at the start: an imp attacks. No knockback: a hit would push the player off his spot
+at 901 setviewpos 0 384 102 270
+at 902 noclip
+at 902 notarget
+at 902 g_knockback 0
+at 910 spawn monster_demon_imp origin "0 200 40" angle 90 name fimp
+capture 960 1500 every=45 fps=60
+at 1520 damage fimp 1000
+at 1521 notarget
+# a barrel beside the burning imp
+at 1530 spawn moveable_explodingbarrel origin "48 250 40" angle 0 health 1 name fbarrel
+at 1640 damage fbarrel 1
+capture 1640 1700 every=10 fps=60
+at 1719 g_knockback 1000
+end 1720
