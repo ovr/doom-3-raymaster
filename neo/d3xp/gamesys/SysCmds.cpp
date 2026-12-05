@@ -1490,6 +1490,66 @@ static void Cmd_TestDamage_f( const idCmdArgs &args ) {
 
 /*
 ==================
+Cmd_TestProjectile_f
+
+Launches a projectile def from the local player's eye along the view.
+==================
+*/
+static void Cmd_TestProjectile_f( const idCmdArgs &args ) {
+	idPlayer * const player = gameLocal.GetLocalPlayer();
+	if ( player == nullptr || !gameLocal.CheatsOk() ) {
+		return;
+	}
+
+	if ( args.Argc() < 2 || args.Argc() > 3 ) {
+		gameLocal.Printf( "usage: testProjectile <entityDef> [speed]\n" );
+		return;
+	}
+
+	const char * const defName = args.Argv( 1 );
+	const idDict * const def = gameLocal.FindEntityDefDict( defName, false );
+	if ( def == nullptr ) {
+		gameLocal.Printf( "testProjectile: unknown entityDef '%s'\n", defName );
+		return;
+	}
+	// checked on the def, so that nothing of another class is spawned to find out
+	const idTypeInfo * const spawnClass = idClass::GetClass( def->GetString( "spawnclass" ) );
+	if ( spawnClass == nullptr || !spawnClass->IsType( idProjectile::Type ) ) {
+		gameLocal.Printf( "testProjectile: '%s' is not a projectile\n", defName );
+		return;
+	}
+
+	const idVec3 start = player->GetEyePosition();
+	const idVec3 dir = player->viewAngles.ToForward();
+
+	// a given speed scales the def's own; a def without a velocity gets it as a push
+	float launchPower = 1.0f;
+	idVec3 pushVelocity = vec3_origin;
+	if ( args.Argc() == 3 ) {
+		const float speed = static_cast<float>( atof( args.Argv( 2 ) ) );
+		const float defSpeed = def->GetVector( "velocity", "0 0 0" ).Length();
+		if ( defSpeed > 0.0f ) {
+			launchPower = speed / defSpeed;
+		} else {
+			pushVelocity = dir * speed;
+		}
+	}
+
+	idEntity * ent = nullptr;
+	gameLocal.SpawnEntityDef( *def, &ent, false );
+	if ( ent == nullptr || !ent->IsType( idProjectile::Type ) ) {
+		gameLocal.Printf( "testProjectile: could not spawn '%s'\n", defName );
+		delete ent;
+		return;
+	}
+
+	idProjectile * const projectile = static_cast<idProjectile *>( ent );
+	projectile->Create( player, start, dir );
+	projectile->Launch( start, dir, pushVelocity, 0.0f, launchPower );
+}
+
+/*
+==================
 Cmd_TestBoneFx_f
 ==================
 */
@@ -2389,6 +2449,7 @@ void idGameLocal::InitConsoleCommands() {
 	cmdSystem->AddCommand( "listAnims",				Cmd_ListAnims_f,			CMD_FL_GAME,				"lists all animations" );
 	cmdSystem->AddCommand( "aasStats",				Cmd_AASStats_f,				CMD_FL_GAME,				"shows AAS stats" );
 	cmdSystem->AddCommand( "testDamage",			Cmd_TestDamage_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"tests a damage def", idCmdSystem::ArgCompletion_Decl<DECL_ENTITYDEF> );
+	cmdSystem->AddCommand( "testProjectile",		Cmd_TestProjectile_f,		CMD_FL_GAME|CMD_FL_CHEAT,	"launches a projectile def from the eye along the view: <entityDef> [speed]", idCmdSystem::ArgCompletion_Decl<DECL_ENTITYDEF> );
 	cmdSystem->AddCommand( "weaponSplat",			Cmd_WeaponSplat_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"projects a blood splat on the player weapon" );
 	cmdSystem->AddCommand( "saveSelected",			Cmd_SaveSelected_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"saves the selected entity to the .map file" );
 	cmdSystem->AddCommand( "deleteSelected",		Cmd_DeleteSelected_f,		CMD_FL_GAME|CMD_FL_CHEAT,	"deletes selected entity" );
