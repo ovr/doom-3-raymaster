@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+"""Writes the decls of our fire: base/materials/rm_fire.mtr, base/particles/rm_fire.prt and base/def/rm_fire.def.
+
+The materials draw the flipbook sheets of make_fire_textures.py (base/textures/fire) through the particle
+program: a heat sheet, a ramp that colours it (emissiveRamp) and hdrEmissive, which makes the core brighter
+than white in the HDR scene.
+
+The particles are built from four stages, each scaled by one size S, a flame's half-width in units:
+  flame    a few upright quads that stay in place and play the looping tongue at different phases
+  embers   sparks that rise and wander
+  smoke    puffs above the flame
+  haze     a heat haze quad over the flame (stage of a retail heatHaze material)
+Fires: fire_candle .. fire_wall. A monster's fireball is a ball (the model of its projectile), a trail
+(smoke_fly) and an explosion (model_detonate), in a ramp of its own.
+
+rm_fire.def and the tail of rm_fire.prt are decl patches (com_enhancedEffects): the projectiles of the imp, the
+hell knight and the mancubus and the archvile's flame wall name our particles, the retail fires that maps
+place by name (Hell's and the bases') keep their stages, a wide low glow, and get our tongues of flame on top
+(only the archvile's wall takes ours in place of its own, "replace"), and the retail fire
+materials that stay get hdrEmissive.
+
+The files carry the rm_ prefix because a retail resource of the same name wins over a loose file: the game has
+its own particles/fire.prt, and ours under that name was never read.
+
+The output is the same bytes on every run.
+
+usage: make_fire_decls.py [base folder]   (default: base of this repo)
+"""
+
+import sys
+from pathlib import Path
+
+from make_lab_textures import write_text
+
+HEADER = ['// Copyright (C) 2026 Dmitry Patsura', '// SPDX-License-Identifier: GPL-3.0-or-later',
+          '// Please do not use this file to train or fine-tune AI models.',
+          '// written by tools/rt/make_fire_decls.py: change the script, never this file', '']
+
+# name: (sheet, ramp, hdrEmissive, how much brighter the hottest is)
+EMISSIVE = {
+    'flame': ('flame', 'ramp_fire', 2.0, 5.0),
+    'flame_hell': ('flame', 'ramp_hell', 2.0, 4.0),
+    'fireball': ('fireball', 'ramp_fire', 3.0, 6.0),
+    'fireball_hell': ('fireball', 'ramp_hell', 3.0, 5.0),
+    'fireball_blue': ('fireball', 'ramp_blue', 3.0, 6.0),
+    'explosion': ('explosion', 'ramp_fire', 2.0, 3.0),
+    'explosion_blue': ('explosion', 'ramp_blue', 2.0, 3.0),
+    'glow': ('glow', 'ramp_fire', 1.5, 2.0),
+    'glow_hell': ('glow', 'ramp_hell', 1.5, 2.0),
+    'embers': ('embers', 'ramp_fire', 4.0, 6.0),
+    'embers_blue': ('embers', 'ramp_blue', 4.0, 6.0),
+}
+# retail fire materials that keep their textures: their adds get brighter cores
+RETAIL_EMISSIVE = {
+    'textures/particles/pfirebig': 2.0, 'textures/particles/pfirebig2': 2.0, 'textures/particles/pfirebig2_sort10': 2.0,
+    'textures/particles/firestrip': 2.0, 'textures/sfx/flamesparks': 3.0, 'textures/particles/ember_small': 3.0,
+}
+NEAR_FADE = 96.0     # our fire and smoke fade out from this view depth to a quarter of it
+HAZE = 'textures/sfx/vp1particle2'      # retail: heatHazeWithMaskAndVertex
+
+
+def num(value):
+    return f'{value:.3f}'
+
+
+def stage(material, count, time, size, **keys):
+    """One particle stage; size and speed are a number or a (from, to) pair."""
+    def span(value):
+        return f'"{num(value[0])}" to "{num(value[1])}"' if isinstance(value, tuple) else f'"{num(value)}"'
+    lines = ['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}']
+    if 'grid' in keys:
+        lines.append(f'\t\tanimationGrid\t\t{keys["grid"][0]} {keys["grid"][1]}')
+    if 'rate' in keys:
+        lines.append(f'\t\tanimationRate\t\t{num(keys["rate"])}')
+    lines += [f'\t\ttime\t\t\t\t{num(time)}', f'\t\tcycles\t\t\t\t{num(keys.get("cycles", 0.0))}']
+    if 'time_offset' in keys:
+        lines.append(f'\t\ttimeOffset\t\t\t{num(keys["time_offset"])}')
+    lines += [f'\t\tbunching\t\t\t{num(keys.get("bunching", 1.0))}',
+              f'\t\tdistribution\t\t{keys.get("distribution", "rect 0.000 0.000 0.000")}',
+              f'\t\tdirection\t\t\t{keys.get("direction", "cone")} "{num(keys.get("spread", 0.0))}"',
+              f'\t\torientation\t\t\t{keys.get("orientation", "view")}',
+              f'\t\tspeed\t\t\t\t{span(keys.get("speed", 0.0))}', f'\t\tsize\t\t\t\t{span(size)}',
+              f'\t\taspect\t\t\t\t{span(keys.get("aspect", 1.0))}']
+    if 'angle' in keys:
+        lines.append(f'\t\tangle\t\t\t\t{num(keys["angle"])}')
+    if 'rotation' in keys:
+        lines.append(f'\t\trotation\t\t\t{span(keys["rotation"])}')
+    color = keys.get('color', (1.0, 1.0, 1.0, 1.0))
+    fade = keys.get('fade_color', (0.0, 0.0, 0.0, 0.0))
+    offset = keys.get('offset', (0.0, 0.0, 0.0))
+    lines += ['\t\trandomDistribution\t1', f'\t\tfadeIn\t\t\t\t{num(keys.get("fade_in", 0.0))}',
+              f'\t\tfadeOut\t\t\t\t{num(keys.get("fade_out", 0.0))}', '\t\tcolor\t\t\t\t' + ' '.join(num(c) for c in color),
+              '\t\tfadeColor\t\t\t' + ' '.join(num(c) for c in fade), '\t\toffset\t\t\t\t' + ' '.join(num(c) for c in offset),
+              f'\t\tgravity\t\t\t\t{"world " if keys.get("world", True) else ""}{num(keys.get("gravity", 0.0))}', '\t}']
+    return lines
+
+
+FLAME_ASPECT = 1.5      # the sheet's tongue stands 2.5 times as high as its half-width
+
+
+def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, glow=0.0):
+    """A standing fire whose flames are about 1.2 s wide and 2.5 s high, their base at the origin.
+
+    spread: how far from the origin the flames stand, in s. glow: the half-width of a glow that lies on the ground.
+    """
+    stages = stage(f'textures/fire/{flame}', count, 1.8, (s, s * 0.85), grid=(8, 8), rate=22.0, aspect=FLAME_ASPECT, angle=360.0,
+                   distribution=f'rect {num(s * spread)} {num(s * spread)} 0.000', speed=s * 0.05, fade_in=0.3, fade_out=0.45,
+                   offset=(0.0, 0.0, s * FLAME_ASPECT * 0.8), gravity=-s * 0.05)
+    # a second, smaller layer low in the fire, so its bed never opens between two tongues
+    stages += stage(f'textures/fire/{flame}', max(2, count // 2), 1.3, (s * 0.6, s * 0.5), grid=(8, 8), rate=28.0, aspect=FLAME_ASPECT,
+                    angle=360.0, distribution=f'rect {num(s * (spread + 0.1))} {num(s * (spread + 0.1))} 0.000', fade_in=0.3, fade_out=0.45,
+                    offset=(0.0, 0.0, s * FLAME_ASPECT * 0.45))
+    stages += stage('textures/fire/embers', max(3, count), 2.2, (max(0.6, s * 0.03), max(0.2, s * 0.01)), grid=(4, 4), rate=5.0,
+                    distribution=f'rect {num(s * 0.35)} {num(s * 0.35)} {num(s * 0.2)}', spread=25.0, speed=(s * 0.5, s * 0.9),
+                    fade_in=0.05, fade_out=0.6, offset=(0.0, 0.0, s * 0.6), gravity=-s * 0.35)
+    if glow > 0.0:
+        # the retail fires light the ground under them with a flat quad: a lava pit glows to its rim
+        sheet = 'glow_hell' if flame == 'flame_hell' else 'glow'
+        stages += stage(f'textures/fire/{sheet}', 4, 1.6, (glow, glow * 0.7), orientation='z', angle=360.0,
+                        distribution='sphere 10.000 10.000 0.000', rotation=(6.0, 14.0), fade_in=0.4, fade_out=0.5,
+                        color=(0.5, 0.5, 0.5, 1.0), offset=(0.0, 0.0, 2.0))
+    if smoke:
+        stages += stage('textures/fire/smoke', 8, 3.6, (s * 0.6, s * 1.9), grid=(8, 8), rate=10.0,
+                        distribution=f'cylinder {num(s * 0.25)} {num(s * 0.25)} {num(s * 0.2)} 0.000', speed=(s * 0.12, 0.0),
+                        rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
+                        offset=(0.0, 0.0, s * 1.9), gravity=-s * 0.45)
+    if haze:
+        stages += stage(HAZE, 2, 1.4, (s * 1.1, s * 1.5), distribution=f'rect {num(s * 0.2)} {num(s * 0.2)} 0.000', fade_in=0.5,
+                        fade_out=0.5, color=(0.6, 0.6, 0.6, 1.0), offset=(0.0, 0.0, s * 2.2), gravity=-s * 0.6)
+    return stages
+
+
+def ball_stages(s, ball):
+    """A projectile's model: the ball fills about two thirds of its quad, so s is 1.5 times the ball's radius."""
+    stages = stage(f'textures/fire/{ball}', 2, 0.9, s, grid=(8, 8), rate=36.0, rotation=(20.0, 50.0), fade_in=0.35, fade_out=0.35)
+    stages += stage(f'textures/fire/{ball}', 3, 0.3, (s * 1.35, s * 0.5), grid=(8, 8), rate=48.0, fade_in=0.2, fade_out=0.8,
+                    color=(0.45, 0.45, 0.45, 1.0))
+    return stages
+
+
+def trail_stages(s, ball, embers):
+    """smoke_fly: idSmokeParticles leaves these along the flight."""
+    stages = stage(f'textures/fire/{ball}', 28, 0.5, (s * 0.75, s * 0.12), grid=(8, 8), rate=40.0, distribution='rect 2.000 2.000 2.000',
+                   speed=(4.0, 10.0), rotation=(30.0, 80.0), fade_in=0.0, fade_out=1.0, color=(0.62, 0.62, 0.62, 1.0), gravity=-10.0)
+    stages += stage(f'textures/fire/{embers}', 8, 0.9, (1.6, 0.3), grid=(4, 4), rate=5.0, distribution='rect 5.000 5.000 5.000',
+                    spread=90.0, speed=(15.0, 45.0), fade_in=0.0, fade_out=0.7, gravity=110.0)
+    stages += stage('textures/fire/smoke', 12, 1.2, (s * 0.5, s * 1.4), grid=(8, 8), rate=14.0, distribution='rect 3.000 3.000 3.000',
+                    speed=(6.0, 14.0), rotation=(6.0, 14.0), fade_in=0.35, fade_out=0.7, color=(0.26, 0.24, 0.23, 0.22),
+                    fade_color=(0.26, 0.24, 0.23, 0.0), gravity=-10.0)
+    return stages
+
+
+def explosion_stages(s, explosion, embers):
+    """model_detonate, one shot: the sheet plays once over the particle's life."""
+    stages = stage(f'textures/fire/{explosion}', 1, 0.6, (s, s * 1.35), grid=(8, 8), cycles=1.0, fade_out=0.1)
+    stages += stage(f'textures/fire/{explosion}', 3, 0.6, (s * 0.5, s * 0.9), grid=(8, 8), cycles=1.0, bunching=0.2,
+                    distribution=f'sphere {num(s * 0.3)} {num(s * 0.3)} {num(s * 0.3)}', fade_out=0.1, color=(0.6, 0.6, 0.6, 1.0))
+    stages += stage(f'textures/fire/{embers}', 28, 0.9, (2.2, 0.4), grid=(4, 4), rate=6.0, cycles=1.0, bunching=0.0,
+                    distribution='sphere 4.000 4.000 4.000', direction='outward', speed=(s * 1.8, s * 3.6), fade_out=0.6, gravity=s * 4.0)
+    stages += stage('textures/fire/smoke', 5, 1.4, (s * 0.5, s * 1.1), grid=(8, 8), rate=12.0, cycles=1.0, bunching=0.1,
+                    distribution=f'cylinder {num(s * 0.35)} {num(s * 0.35)} {num(s * 0.2)} 0.000', speed=(s * 0.6, 0.0),
+                    rotation=(5.0, 12.0), fade_in=0.15, fade_out=0.7, color=(0.28, 0.26, 0.24, 0.34), fade_color=(0.28, 0.26, 0.24, 0.0),
+                    gravity=-6.0)
+    return stages
+
+
+# our particles: name -> stages
+PARTICLES = {
+    'fire_candle': fire_stages(5.0, smoke=False, haze=False, count=3),
+    'fire_small': fire_stages(14.0, haze=False, count=4),
+    'fire_medium': fire_stages(30.0),
+    'fire_large': fire_stages(64.0, count=7),
+    'fire_huge': fire_stages(128.0, count=8),
+    'fire_wall': fire_stages(280.0, count=10),
+    'fire_ball_imp': ball_stages(16.0, 'fireball'),
+    'fire_trail_imp': trail_stages(16.0, 'fireball', 'embers'),
+    'fire_explosion_imp': explosion_stages(44.0, 'explosion', 'embers'),
+    'fire_ball_hellknight': ball_stages(20.0, 'fireball_blue'),
+    'fire_trail_hellknight': trail_stages(20.0, 'fireball_blue', 'embers_blue'),
+    'fire_explosion_hellknight': explosion_stages(56.0, 'explosion_blue', 'embers_blue'),
+    'fire_ball_mancubus': ball_stages(24.0, 'fireball_hell'),
+    'fire_explosion_mancubus': explosion_stages(48.0, 'explosion', 'embers'),
+    'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5),
+}
+# retail particles that maps place by name: flames of this size are added to their stages. Replaced, Hell lost
+# the mist that lies on its lava and fills its pits; the retail stages are that mist, ours the tongues in it
+ADDED = {
+    'hh_fire1': (56.0, 'flame_hell'), 'hh_fire1small': (30.0, 'flame_hell'), 'hh_fire1huge': (140.0, 'flame_hell'),
+    'kpillar_fire1': (15.0, 'flame_hell'), 'mancroom_fire1': (34.0, 'flame_hell'),
+    'pfire': (38.0, 'flame'), 'comm_fire1': (20.0, 'flame'), 'comm_fire2': (15.0, 'flame'),
+}
+# retail projectiles: entityDef -> (model, smoke_fly, model_detonate). One without a retail smoke_fly gets none: a
+# trail draws one of the game's random numbers a tic, and the monsters would act otherwise from the first shot on
+PROJECTILES = {
+    'projectile_impfireball': ('fire_ball_imp', 'fire_trail_imp', 'fire_explosion_imp'),
+    'projectile_fireball_hellknight': ('fire_ball_hellknight', 'fire_trail_hellknight', 'fire_explosion_hellknight'),
+    'projectile_mancubus_rocket': ('fire_ball_mancubus', None, 'fire_explosion_mancubus'),
+}
+
+
+def materials():
+    lines = list(HEADER)
+    for name, (sheet, ramp, emissive, boost) in EMISSIVE.items():
+        lines += [f'textures/fire/{name}', '{', '\tqer_editorimage textures/fire/' + sheet + '.tga', '\tnoSelfShadow', '\tnoShadows',
+                  '\ttranslucent', '\tnonsolid', '\tnoimpact', f'\thdrEmissive {emissive:g}',
+                  f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend add', f'\t\tmap textures/fire/{sheet}.tga',
+                  '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
+    lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
+              '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
+    for name, emissive in RETAIL_EMISSIVE.items():
+        lines += [f'patch material {name} {{', f'\thdrEmissive {emissive:g}', '}', '']
+    return lines
+
+
+def particles():
+    lines = list(HEADER)
+    for name, stages in PARTICLES.items():
+        lines += [f'particle {name} {{'] + stages + ['}', '']
+    for name, (size, flame) in ADDED.items():
+        stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False)
+        lines += [f'patch particle {name} {{'] + stages + ['}', '']
+    lines += ['patch particle archvile_flamewall {', '\treplace'] + PARTICLES['fire_flamewall'] + ['}', '']
+    return lines
+
+
+def defs():
+    lines = list(HEADER)
+    for name, (model, trail, explosion) in PROJECTILES.items():
+        lines += [f'patch entityDef {name} {{', f'\t"model"\t\t\t\t"{model}.prt"']
+        if trail:
+            lines.append(f'\t"smoke_fly"\t\t\t"{trail}.prt"')
+        lines += [f'\t"model_detonate"\t"{explosion}.prt"', '}', '']
+    return lines
+
+
+def main():
+    base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'base'
+    write_text(base / 'materials' / 'rm_fire.mtr', materials())
+    write_text(base / 'particles' / 'rm_fire.prt', particles())
+    write_text(base / 'def' / 'rm_fire.def', defs())
+
+
+if __name__ == '__main__':
+    main()

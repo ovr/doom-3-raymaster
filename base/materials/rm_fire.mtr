@@ -1,0 +1,253 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_fire_decls.py: change the script, never this file
+
+textures/fire/flame
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_fire.tga 5
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flame_hell
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_hell.tga 4
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_fire.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball_hell
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 5
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball_blue
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_blue.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/explosion
+{
+	qer_editorimage textures/fire/explosion.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_fire.tga 3
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/explosion.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/explosion_blue
+{
+	qer_editorimage textures/fire/explosion.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_blue.tga 3
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/explosion.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/glow
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1.5
+	emissiveRamp textures/fire/ramp_fire.tga 2
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/glow_hell
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1.5
+	emissiveRamp textures/fire/ramp_hell.tga 2
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/embers
+{
+	qer_editorimage textures/fire/embers.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 4
+	emissiveRamp textures/fire/ramp_fire.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/embers.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/embers_blue
+{
+	qer_editorimage textures/fire/embers.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 4
+	emissiveRamp textures/fire/ramp_blue.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/embers.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/smoke
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	{
+		blend blend
+		map textures/fire/smoke.tga
+		vertexColor
+	}
+}
+
+patch material textures/particles/pfirebig {
+	hdrEmissive 2
+}
+
+patch material textures/particles/pfirebig2 {
+	hdrEmissive 2
+}
+
+patch material textures/particles/pfirebig2_sort10 {
+	hdrEmissive 2
+}
+
+patch material textures/particles/firestrip {
+	hdrEmissive 2
+}
+
+patch material textures/sfx/flamesparks {
+	hdrEmissive 3
+}
+
+patch material textures/particles/ember_small {
+	hdrEmissive 3
+}

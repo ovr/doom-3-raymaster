@@ -140,7 +140,9 @@ enum renderParm_t {
 	// a material's own maps (include/pbr.hlsli): x which it has, y the depth of the parallax
 	RENDERPARM_PBR,
 
-	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode, the viewport's origin
+	RENDERPARM_SOFTPARTICLE,		// 1 / fade depth, GLS_SoftParticleMode or -1, the viewport's origin
+	RENDERPARM_PARTICLE,			// x 1: the material's heat ramp, y its boost, z 1 / near fade distance, w that fade's mode
+	RENDERPARM_PARTICLE_GRID,		// the size of a flipbook cell in texture coordinates
 
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,

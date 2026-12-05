@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 idCVar r_drawEyeColor( "r_drawEyeColor", "0", CVAR_RENDERER | CVAR_BOOL, "Draw a colored box, red = left eye, blue = right eye, grey = non-stereo" );
 idCVar r_motionBlur( "r_motionBlur", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "1 - 5, log2 of the number of motion blur samples" );
 idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "fade particles out where they meet the scene behind them, instead of cutting them at a line" );
+idCVar r_hdrEmissiveLinear( "r_hdrEmissiveLinear", "1", CVAR_RENDERER | CVAR_BOOL, "the additive stages of hdrEmissive materials add in linear light, after the fog; 0: in gamma with the other unlit stages, where overlapping layers grow too bright" );
 idCVar r_softParticleScale( "r_softParticleScale", "0.1", CVAR_RENDERER | CVAR_FLOAT, "the depth a particle fades over, times its stage's largest size; more thins the big glows set into walls" );
 idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDERER | CVAR_BOOL, "force Z-pass rendering for performance testing" );
 idCVar r_useStencilShadowPreload( "r_useStencilShadowPreload", "1", CVAR_RENDERER | CVAR_BOOL, "use stencil shadow preload algorithm instead of Z-fail" );
@@ -2135,28 +2136,62 @@ static bool RB_TaaResponsive( const drawSurf_t & surf, const idMaterial & materi
 // The fade of a particle stage (GLS_SoftParticleMode), NONE where it keeps the hard line: a stage that writes or ignores
 // depth, the weapon's (its depth range is squeezed), or a blend that cannot fade.
 static softParticleMode_t RB_SoftParticleMode( const drawSurf_t * surf, uint64 stateBits ) {
-	if ( surf->particleSize <= 0.0f || !r_softParticles.GetBool() || r_softParticleScale.GetFloat() <= 0.0f || surf->jointCache != 0
+	if ( surf->particleSize <= 0.0f || !r_softParticles.GetBool() || r_softParticleScale.GetFloat() <= 0.0f
 		|| surf->space->weaponDepthHack || ( stateBits & GLS_DEPTHMASK ) == 0 || ( stateBits & GLS_DEPTHFUNC_BITS ) != GLS_DEPTHFUNC_LESS ) {
 		return softParticleMode_t::NONE;
 	}
 	return GLS_SoftParticleMode( stateBits );
 }
 
-// texture_color_soft over the view's depth, copied at the first soft particle: the copy ends the pass, so it comes
-// before the stage binds anything.
-static void RB_BindSoftParticle( const drawSurf_t * surf, softParticleMode_t mode ) {
+// What the particle program does for a stage; a stage with none of it keeps texture_color.
+struct particleStage_t {
+	softParticleMode_t	soft = softParticleMode_t::NONE;
+	idImage *			ramp = nullptr;
+	bool				flipbook = false;
+	softParticleMode_t	nearFade = softParticleMode_t::NONE;	// the material's particleNearFade, by the stage's blend
+	[[nodiscard]] bool	Any() const { return soft != softParticleMode_t::NONE || ramp != nullptr || flipbook || nearFade != softParticleMode_t::NONE; }
+};
+
+static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMaterial * shader, uint64 stateBits ) {
+	particleStage_t stage;
+	if ( surf->jointCache != 0 ) {
+		return stage;
+	}
+	stage.soft = RB_SoftParticleMode( surf, stateBits );
+	stage.ramp = shader->GetEmissiveRamp();
+	stage.flipbook = surf->particleGrid != 0;
+	if ( shader->GetParticleNearFade() > 0.0f && !surf->space->weaponDepthHack ) {
+		stage.nearFade = GLS_SoftParticleMode( stateBits );
+	}
+	return stage;
+}
+
+// The particle program; its soft fade reads the view's depth, copied at the first soft particle: the copy ends the
+// pass, so it comes before the stage binds anything.
+static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader, const particleStage_t & stage ) {
 	const idScreenRect & viewport = backEnd.viewDef->viewport;
-	if ( !backEnd.softParticleDepth ) {
+	const bool soft = stage.soft != softParticleMode_t::NONE;
+	if ( soft && !backEnd.softParticleDepth ) {
 		renderLog.OpenBlock( "RB_SoftParticleDepth" );
 		globalImages->currentDepthImage->CopyDepthbuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
 		renderLog.CloseBlock();
 		backEnd.softParticleDepth = true;
 	}
-	renderProgManager.BindShader_TextureVertexColorSoft();
-	const float parm[4] = { 1.0f / ( r_softParticleScale.GetFloat() * surf->particleSize ), static_cast<float>( mode ),
+	renderProgManager.BindShader_Particle();
+	const float fade[4] = { soft ? 1.0f / ( r_softParticleScale.GetFloat() * surf->particleSize ) : 0.0f, soft ? static_cast<float>( stage.soft ) : -1.0f,
 		static_cast<float>( viewport.x1 ), static_cast<float>( viewport.y1 ) };
-	SetFragmentParm( RENDERPARM_SOFTPARTICLE, parm );
-	globalImages->currentDepthImage->Bind( 1 );
+	SetFragmentParm( RENDERPARM_SOFTPARTICLE, fade );
+	const bool nearFade = stage.nearFade != softParticleMode_t::NONE;
+	const float ramp[4] = { stage.ramp != nullptr ? 1.0f : 0.0f, shader->GetEmissiveRampBoost(), nearFade ? 1.0f / shader->GetParticleNearFade() : 0.0f,
+		static_cast<float>( stage.nearFade ) };
+	SetFragmentParm( RENDERPARM_PARTICLE, ramp );
+	const int columns = surf->particleGrid & 255;
+	const int rows = surf->particleGrid >> 8;
+	const float grid[4] = { stage.flipbook ? 1.0f / columns : 0.0f, stage.flipbook ? 1.0f / rows : 0.0f, 0.0f, 0.0f };
+	SetVertexParm( RENDERPARM_PARTICLE_GRID, grid );
+	// a slot the stage does not read still holds a texture
+	( soft ? globalImages->currentDepthImage : globalImages->whiteImage )->Bind( 1 );
+	( stage.ramp != nullptr ? stage.ramp : globalImages->whiteImage )->Bind( 2 );
 }
 
 /*
@@ -2169,8 +2204,11 @@ If we are rendering Guis, the drawSurf_t::sort value is a depth offset that can
 be multiplied by guiEye for polarity and screenSeparation for scale.
 =====================
 */
+// Which stages a call draws: the adds of hdrEmissive materials go into the linear scene in a pass of their own.
+enum class shaderPassFilter_t { ALL, DEFER_EMISSIVE, ONLY_EMISSIVE };
+
 static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, const int numDrawSurfs, 
-									const float guiStereoScreenOffset, const int stereoEye ) {
+									const float guiStereoScreenOffset, const int stereoEye, const shaderPassFilter_t filter = shaderPassFilter_t::ALL ) {
 	// only obey skipAmbient if we are rendering a view
 	if ( backEnd.viewDef->viewEntitys && r_skipAmbient.GetBool() ) {
 		return numDrawSurfs;
@@ -2207,6 +2245,11 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 			if ( surf->space->entityDef->parms.xrayIndex != 2 ) {
 				continue;
 			}
+		}
+
+		const bool emissiveSurface = filter != shaderPassFilter_t::ALL && shader->GetHdrEmissive() > 0.0f && !surf->space->isGuiSurface;
+		if ( filter == shaderPassFilter_t::ONLY_EMISSIVE && !emissiveSurface && shader->GetSort() < static_cast<float>( SS_POST_PROCESS ) ) {
+			continue;
 		}
 
 		// we need to draw the post process shaders after we have drawn the fog lights
@@ -2306,6 +2349,15 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 
 			// skip if the stage is ( GL_ZERO, GL_ONE ), which is used for some alpha masks
 			if ( ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE ) ) {
+				continue;
+			}
+			// an add of an hdrEmissive material waits for the linear pass, where the other call draws nothing else
+			const bool emissiveStage = emissiveSurface && pStage->newStage == nullptr && ( stageGLState & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE;
+			if ( filter == shaderPassFilter_t::DEFER_EMISSIVE && emissiveStage ) {
+				backEnd.emissiveDeferred = true;
+				continue;
+			}
+			if ( filter == shaderPassFilter_t::ONLY_EMISSIVE && !emissiveStage ) {
 				continue;
 			}
 			stageGLState &= ~GLS_TAA_RESPONSIVE;
@@ -2430,8 +2482,8 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				renderProgManager.BindShader_TextureTexGenVertexColor();
 			} else if ( pStage->texture.cinematic ) {
 				renderProgManager.BindShader_Bink();
-			} else if ( const softParticleMode_t softMode = RB_SoftParticleMode( surf, stageGLState ); softMode != softParticleMode_t::NONE ) {
-				RB_BindSoftParticle( surf, softMode );
+			} else if ( const particleStage_t particle = RB_ParticleStage( surf, shader, stageGLState ); particle.Any() ) {
+				RB_BindParticle( surf, shader, particle );
 			} else {
 				if ( surf->jointCache ) {
 					renderProgManager.BindShader_TextureVertexColorSkinned();
@@ -2954,7 +3006,10 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		} else {
 			guiScreenOffset = stereoEye * viewDef->renderView.stereoScreenSeparation;
 		}
-		processed = RB_DrawShaderPasses( drawSurfs, numDrawSurfs, guiScreenOffset, stereoEye );
+		// the emissive adds wait only while the others blend in gamma: in a linear scene they are in place already
+		backEnd.emissiveDeferred = false;
+		const bool defer = backEnd.hdrPhase && backEnd.hdrGamma && viewDef->viewEntitys != nullptr && r_hdrEmissiveLinear.GetBool();
+		processed = RB_DrawShaderPasses( drawSurfs, numDrawSurfs, guiScreenOffset, stereoEye, defer ? shaderPassFilter_t::DEFER_EMISSIVE : shaderPassFilter_t::ALL );
 		renderLog.CloseMainBlock();
 	}
 
@@ -2963,6 +3018,19 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// so they are properly dimmed down
 	//-------------------------------------------------
 	RB_FogAllLights();
+
+	// fire and other emissive adds: light sums in linear, so layers that overlap grow by their count, not faster
+	if ( backEnd.emissiveDeferred ) {
+		RB_SetHdrGamma( false );
+		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES );
+		RB_DrawShaderPasses( drawSurfs, numDrawSurfs, 0.0f, stereoEye, shaderPassFilter_t::ONLY_EMISSIVE );
+		renderLog.CloseMainBlock();
+		backEnd.emissiveDeferred = false;
+		// the post-process surfaces blend in gamma as before
+		if ( processed < numDrawSurfs && !r_skipPostProcess.GetBool() ) {
+			RB_SetHdrGamma( r_hdrGammaBlend.GetBool() );
+		}
+	}
 	// the resolve decodes a scene still in gamma itself (R13), and so does a copy for the post-process surfaces,
 	// which blend in gamma too: only what draws after this in linear needs it
 	if ( r_motionBlur.GetInteger() > 0 || debugTools ) {

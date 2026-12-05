@@ -97,6 +97,7 @@ typedef struct {
 	float					age;				// in seconds, calculated as fraction * stage->particleLife
 	idRandom				originalRandom;		// needed so aimed particles can reset the random for another origin calculation
 	float					animationFrameFrac;	// set by ParticleTexCoords, used to make the cross faded version
+	int						animationFrame;		// set by ParticleTexCoords: the frame, not wrapped
 } particleGen_t;
 
 
@@ -115,6 +116,12 @@ public:
 	// the largest quad half-width over a particle's life, which scales its soft fade; 0 for a stage laid along an
 	// axis, whose quads lie on the surfaces they decorate (rings, ripples) and meet them at no line
 	[[nodiscard]] float		SoftParticleSize() const;
+	// the frames are blended by the particle program from one quad (r_particleFlipbook), not by a second quad
+	[[nodiscard]] bool		GpuFlipbook() const;
+	// columns + 256 * rows of a GpuFlipbook stage's sheet for its surface, 0 for any other stage
+	[[nodiscard]] int		FlipbookGrid() const { return GpuFlipbook() ? AnimationColumns() + 256 * AnimationRows() : 0; }
+	[[nodiscard]] int		AnimationRows() const { return ( animationGridRows > 1 ) ? animationGridRows : 1; }
+	[[nodiscard]] int		AnimationColumns() const { return ( animationFrames > 1 ) ? animationFrames / AnimationRows() : 1; }
 
 	void					ParticleOrigin( particleGen_t *g, idVec3 &origin ) const;
 	int						ParticleVerts( particleGen_t *g, const idVec3 origin, idDrawVert *verts ) const;
@@ -167,6 +174,7 @@ public:
 	idVec3					offset;				// offset from origin to spawn all particles, also applies to customPath
 	
 	int						animationFrames;	// if > 1, subdivide the texture S axis into frames and crossfade
+	int						animationGridRows;	// "animationGrid <columns> <rows>": the frames fill a grid row by row; 0: a strip
 	float					animationRate;		// frames per second
 
 	float					initialAngle;		// in degrees, random angle is used if zero ( default ) 

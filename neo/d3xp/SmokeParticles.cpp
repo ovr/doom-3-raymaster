@@ -337,6 +337,7 @@ bool idSmokeParticles::UpdateRenderEntity( renderEntity_s *renderEntity, const r
 		int	quads = count * stage->NumQuadsPerParticle();
 		srfTriangles_t *tri = renderEntity->hModel->AllocSurfaceTriangles( quads * 4, quads * 6 );
 		tri->particleSize = stage->SoftParticleSize();
+		tri->particleGrid = stage->FlipbookGrid();
 		tri->numIndexes = quads * 6;
 		tri->numVerts = quads * 4;
 

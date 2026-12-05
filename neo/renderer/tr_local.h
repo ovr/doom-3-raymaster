@@ -118,6 +118,7 @@ struct drawSurf_t {
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
 	int						renderZFail;
 	float					particleSize;		// frontEndGeo's, which the back end must not read
+	int						particleGrid;		// as particleSize
 	volatile shadowVolumeState_t shadowVolumeState;
 };
 
@@ -757,6 +758,7 @@ struct backEndState_t {
 	renderRect_t		taaOutput;				// what the HDR main view resolves into: its viewport, or under TAAU the larger output
 	const viewDef_t *	upscaledView;			// the view TAAU brought to its output this frame (or eye): RB_PostProcess leaves it
 	bool				softParticleDepth;		// the view's depth is copied for the soft particles
+	bool				emissiveDeferred;		// the view has emissive adds that wait for the linear pass
 	hdrLastResolve_t	hdrLastResolve;
 	gbufferLastView_t	gbufferLast[2];
 

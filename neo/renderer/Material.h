@@ -571,6 +571,15 @@ public:
 	// style stages add is scaled by it; 0 = off, the LDR frames never change
 	float				GetHdrEmissive() const { return hdrEmissive; }
 
+	// "emissiveRamp <image> [boost]": the particle program reads the stage texture's red times the vertex colour
+	// as a heat, takes its colour from the image's row and makes the hottest 1 + boost times brighter
+	idImage *			GetEmissiveRamp() const { return emissiveRamp; }
+	float				GetEmissiveRampBoost() const { return emissiveRampBoost; }
+
+	// "particleNearFade <distance>": a stage of the particle program fades out from that view depth to a quarter
+	// of it, so a fire or a smoke the eye is inside does not fill the screen
+	float				GetParticleNearFade() const { return particleNearFade; }
+
 	float				GetSurfaceArea() const { return surfaceArea; }
 	void				AddToSurfaceArea( float area ) { surfaceArea += area; }
 
@@ -677,6 +686,9 @@ private:
 
 	float				polygonOffset;
 	float				hdrEmissive;
+	idImage *			emissiveRamp;
+	float				emissiveRampBoost;
+	float				particleNearFade;
 
 	int					contentFlags;		// content flags
 	int					surfaceFlags;		// surface flags	

@@ -117,6 +117,9 @@ void idMaterial::CommonInit() {
 	spectrum = 0;
 	polygonOffset = 0;
 	hdrEmissive = 0.0f;
+	emissiveRamp = nullptr;
+	emissiveRampBoost = 0.0f;
+	particleNearFade = 0.0f;
 	suppressInSubview = false;
 	refCount = 0;
 	portalSky = false;
@@ -1910,6 +1913,16 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 		// polygonOffset
 		else if ( !token.Icmp( "hdrEmissive" ) ) {
 			hdrEmissive = idMath::ClampFloat( 0.0f, 64.0f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "emissiveRamp" ) ) {
+			src.ReadTokenOnLine( &token );
+			emissiveRamp = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
+			emissiveRampBoost = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 64.0f, token.GetFloatValue() ) : 0.0f;
+			continue;
+		}
+		else if ( !token.Icmp( "particleNearFade" ) ) {
+			particleNearFade = Max( 0.0f, src.ParseFloat() );
 			continue;
 		}
 		else if ( !token.Icmp( "polygonOffset" ) ) {

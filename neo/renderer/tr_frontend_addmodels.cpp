@@ -816,6 +816,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
 			baseDrawSurf->renderZFail = 0;
 			baseDrawSurf->particleSize = tri->particleSize;
+			baseDrawSurf->particleGrid = tri->particleGrid;
 
 			R_SetupDrawSurfShader( baseDrawSurf, shader, renderEntity );
 

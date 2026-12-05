@@ -1511,84 +1511,84 @@ brushDef3
 "classname" "func_emitter"
 "name" "sizes_dark_flame_candle"
 "origin" "128 560 10"
-"model" "smallfire.prt"
+"model" "fire_candle.prt"
 }
 // entity 2
 {
 "classname" "func_emitter"
 "name" "sizes_dark_flame_small"
 "origin" "288 560 28"
-"model" "comm_fire2.prt"
+"model" "fire_small.prt"
 }
 // entity 3
 {
 "classname" "func_emitter"
 "name" "sizes_dark_flame_medium"
 "origin" "480 560 28"
-"model" "comm_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 4
 {
 "classname" "func_emitter"
 "name" "sizes_dark_flame_large"
 "origin" "720 560 28"
-"model" "pfire.prt"
+"model" "fire_large.prt"
 }
 // entity 5
 {
 "classname" "func_emitter"
 "name" "sizes_dark_flame_huge"
 "origin" "1008 560 28"
-"model" "hh_fire1.prt"
+"model" "fire_huge.prt"
 }
 // entity 6
 {
 "classname" "func_emitter"
 "name" "sizes_dark_flame_wall"
 "origin" "1344 560 208"
-"model" "hh_fire1huge.prt"
+"model" "fire_wall.prt"
 }
 // entity 7
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_candle"
 "origin" "1920 560 10"
-"model" "smallfire.prt"
+"model" "fire_candle.prt"
 }
 // entity 8
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_small"
 "origin" "2080 560 28"
-"model" "comm_fire2.prt"
+"model" "fire_small.prt"
 }
 // entity 9
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_medium"
 "origin" "2272 560 28"
-"model" "comm_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 10
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_large"
 "origin" "2512 560 28"
-"model" "pfire.prt"
+"model" "fire_large.prt"
 }
 // entity 11
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_huge"
 "origin" "2800 560 28"
-"model" "hh_fire1.prt"
+"model" "fire_huge.prt"
 }
 // entity 12
 {
 "classname" "func_emitter"
 "name" "sizes_lit_flame_wall"
 "origin" "3136 560 208"
-"model" "hh_fire1huge.prt"
+"model" "fire_wall.prt"
 }
 // entity 13
 {
@@ -1603,21 +1603,21 @@ brushDef3
 "classname" "func_emitter"
 "name" "cross_floor"
 "origin" "192 1344 4"
-"model" "pfire.prt"
+"model" "fire_large.prt"
 }
 // entity 15
 {
 "classname" "func_emitter"
 "name" "cross_wall"
 "origin" "352 1528 40"
-"model" "pfire.prt"
+"model" "fire_large.prt"
 }
 // entity 16
 {
 "classname" "func_emitter"
 "name" "cross_pole"
 "origin" "576 1356 40"
-"model" "pfire.prt"
+"model" "fire_large.prt"
 }
 // entity 17
 {
@@ -1683,7 +1683,7 @@ brushDef3
 "classname" "func_emitter"
 "name" "smoke4_fire"
 "origin" "2680 1360 20"
-"model" "mancroom_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 26
 {
@@ -1804,35 +1804,35 @@ brushDef3
 "classname" "func_emitter"
 "name" "fog_flame_1"
 "origin" "2176 2976 20"
-"model" "comm_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 42
 {
 "classname" "func_emitter"
 "name" "fog_flame_2"
 "origin" "2304 3264 20"
-"model" "comm_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 43
 {
 "classname" "func_emitter"
 "name" "fog_flame_3"
 "origin" "2432 3552 20"
-"model" "comm_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 44
 {
 "classname" "func_emitter"
 "name" "brazier_dark_fire"
 "origin" "3072 3008 62"
-"model" "mancroom_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 45
 {
 "classname" "func_emitter"
 "name" "brazier_lit_fire"
 "origin" "3840 3008 62"
-"model" "mancroom_fire1.prt"
+"model" "fire_medium.prt"
 }
 // entity 46
 {

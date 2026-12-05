@@ -1,0 +1,21 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_fire_decls.py: change the script, never this file
+
+patch entityDef projectile_impfireball {
+	"model"				"fire_ball_imp.prt"
+	"smoke_fly"			"fire_trail_imp.prt"
+	"model_detonate"	"fire_explosion_imp.prt"
+}
+
+patch entityDef projectile_fireball_hellknight {
+	"model"				"fire_ball_hellknight.prt"
+	"smoke_fly"			"fire_trail_hellknight.prt"
+	"model_detonate"	"fire_explosion_hellknight.prt"
+}
+
+patch entityDef projectile_mancubus_rocket {
+	"model"				"fire_ball_mancubus.prt"
+	"model_detonate"	"fire_explosion_mancubus.prt"
+}

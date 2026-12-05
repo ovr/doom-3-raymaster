@@ -979,6 +979,7 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 		newTri->ambientCache = vertexCache.AllocVertex( newVerts, ALIGN( numVerts * sizeof( idDrawVert ), VERTEX_CACHE_ALIGN ) );
 		newTri->indexCache = vertexCache.AllocIndex( newIndexes, ALIGN( numIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
 		newTri->particleSize = stage->SoftParticleSize();
+		newTri->particleGrid = stage->FlipbookGrid();
 
 		drawSurf_t * drawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *drawSurf ), FRAME_ALLOC_DRAW_SURFACE );
 		drawSurf->frontEndGeo = newTri;
@@ -992,6 +993,7 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 		drawSurf->extraGLState = GLS_TAA_RESPONSIVE;	// R13: particles move on their own
 		drawSurf->renderZFail = 0;
 		drawSurf->particleSize = newTri->particleSize;
+		drawSurf->particleGrid = newTri->particleGrid;
 
 		R_SetupDrawSurfShader( drawSurf, stage->material, renderEntity );
 

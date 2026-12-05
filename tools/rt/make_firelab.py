@@ -7,7 +7,7 @@ its one material of its own (base/materials/rt_firelab.mtr).
 
 Closed rooms that share no wall, each lit in a way of its own; a demo moves between them with
 setviewpos. The surfaces are those of make_lab_textures.py. Every flame, smoke and haze is a
-func_emitter with a retail particle: PARTICLES below names them all, so a new asset is one line.
+func_emitter: PARTICLES below names their particles, ours (make_fire_decls.py) and a few retail ones.
 
   station       room (x0 y0 x1 y1 h)        camera (setviewpos x y z yaw)   what
   sizes_dark    0 0 1536 768 640            768 80 140 90                   six flames from a candle to a wall of fire
@@ -52,16 +52,16 @@ from mapgen import T, Map, Room, bevel_box, box, sphere
 
 # retail particles (their .prt models); the only place that names them
 PARTICLES = {
-    'FLAME_CANDLE': 'smallfire',        # strips up to 15 units
-    'FLAME_SMALL': 'comm_fire2',        # 16 to 30
-    'FLAME_MEDIUM': 'comm_fire1',       # 40 to 50, a little smoke
-    'FLAME_LARGE': 'pfire',             # 80 to 90, smoke and embers
-    'FLAME_HUGE': 'hh_fire1',           # 128 to 250
-    'FLAME_WALL': 'hh_fire1huge',       # 330 to 550
-    'SMOKE': 'mc1_smoke1',              # puffs of 36 to 82 rising 170 units
-    'BRAZIER': 'mancroom_fire1',        # a fire of 75 units under its smoke
-    'HAZE': 'mc1_hotgrate',             # a heat haze quad and thin smoke
-    'HAZE_FLAME': 'caverns_enginefire',  # a small flame inside its haze
+    'FLAME_CANDLE': 'fire_candle',      # ours (tools/rt/make_fire_decls.py): flames 12 units high
+    'FLAME_SMALL': 'fire_small',        # 35
+    'FLAME_MEDIUM': 'fire_medium',      # 75, smoke and haze from here on
+    'FLAME_LARGE': 'fire_large',        # 160
+    'FLAME_HUGE': 'fire_huge',          # 320
+    'FLAME_WALL': 'fire_wall',          # 700
+    'SMOKE': 'mc1_smoke1',              # retail: puffs of 36 to 82 rising 170 units
+    'BRAZIER': 'fire_medium',
+    'HAZE': 'mc1_hotgrate',             # retail: a heat haze quad and thin smoke
+    'HAZE_FLAME': 'caverns_enginefire',  # retail: a small flame inside its haze
 }
 # retail entityDefs
 ENTITIES = {
