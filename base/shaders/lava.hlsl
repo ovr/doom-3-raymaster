@@ -48,7 +48,7 @@ cbuffer VertexParms : register( b0 ) {
 cbuffer PixelParms : register( b1 ) {
 	float4 rpAlphaTest;
 	float4 rpLava;			// the flow's cycle count (wrapped to 0..64), its reach in texture repeats, the boost, 1: a ramp
-	float4 rpLavaDrift;		// xy the drift of the crust field, z the pulse's time (wrapped to 0..1)
+	float4 rpLavaDrift;		// xy the drift of the crust field, z the pulse's time (wrapped to 0..1: only whole multiples)
 };
 
 TEXTURE2D( Texture2D, textureMap, 0 );
@@ -235,7 +235,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 
 	// how thin the crust is here and now
 	const float one = flowMap.Sample( flowSampler, still * CRUST_SCALE + rpLavaDrift.xy ).b;
-	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx * 1.3 + 0.5 ).b;
+	// the drift wraps from 1 to 0: a reading takes whole multiples of it, or its picture jumps at the wrap
+	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx + 0.5 ).b;
 	const float pulse = sin( 6.2831853 * ( rpLavaDrift.z + start ) );
 	const float region = flowMap.Sample( flowSampler, still * REGION_SCALE + 0.63 ).b - flowMap.Sample( flowSampler, still.yx * REGION_SCALE * 1.37 + 0.11 ).b;
 	const float thin = saturate( one + two - 0.5 + PULSE * pulse + REGION * region + SHORE * max( input.shore, bank * bank ) );
@@ -257,7 +258,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 			const float threads = lerp( early, late, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
 			// wide bands of hotter and cooler melt drift with the crust field, and smears of crust float in it
 			// the bands are of two widths: the wider ones read as the lake's own slow swirls from afar
-			const float broad = flowMap.Sample( flowSampler, still * CRUST_SCALE * MELT_BROAD + rpLavaDrift.yx * 0.7 + 0.27 ).b;
+			const float broad = flowMap.Sample( flowSampler, still * CRUST_SCALE * MELT_BROAD + rpLavaDrift.yx * 2.0 + 0.27 ).b;
 			const float band = smoothstep( 0.25, 0.75, lerp( two, broad, 0.6 ) );
 			float melt = lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) * lerp( MELT_BANDS.x, MELT_BANDS.y, band );
 			melt *= 1.0 - MELT_SMEAR * smoothstep( 0.42, 0.2, patch ) * ( 0.6 + 0.4 * threads );
