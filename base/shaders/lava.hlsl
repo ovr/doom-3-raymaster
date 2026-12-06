@@ -199,7 +199,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float2 still = input.texcoord.zw;
 	const float4 flow = flowMap.Sample( flowSampler, still * FLOW_SCALE );
 	float2 run = ( flow.rg - 0.5 ) * 2.0;
-	// the flow does not run into the rock: what of it points there is taken away, so it turns along the bank.
+	// the flow does not run into the rock: what of it moves the picture there (a reading moves against its
+	// run) is taken away, so it turns along the bank.
 	// The rock's direction goes from the world to the texture by the pixel's own steps in both
 	const float xx = dot( alongX, alongX );
 	const float xy = dot( alongX, alongY );
@@ -212,7 +213,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		const float size = length( rock );
 		if ( size > 1e-12 ) {
 			const float2 against = rock / size;
-			run -= against * max( dot( run, against ), 0.0 ) * smoothstep( 0.0, BANK_TURN, bank );
+			run -= against * min( dot( run, against ), 0.0 ) * smoothstep( 0.0, BANK_TURN, bank );
 		}
 	}
 	const float2 reach = run * rpLava.y;
