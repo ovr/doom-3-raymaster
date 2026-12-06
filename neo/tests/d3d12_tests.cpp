@@ -4696,6 +4696,146 @@ void SoftParticle( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// The heat haze that reads depth, a quad at window z 0.8 that reads a quarter of the target to its right, over a depth copy
+// of four row bands: far (the full read), the haze's own depth (no read aside), half the fade depth behind it (half the
+// way), and far with an occluder before the haze over the right half (a read that would land on it stays at home).
+void HeatHazeDepth( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int BANDS = 4;
+	constexpr float HAZE_Z = 0.6f; // clip z: window z 0.8
+	constexpr double NEAR_Z = 3.0;
+	constexpr double FADE = 8.0;
+	constexpr double PROJECTION_Z = -0.999;
+	constexpr double DEFORM = 12.5; // times the shader's 0.02 and the mask's 0.99: 0.2475 of the target
+	constexpr byte LEFT[4] = { 200, 100, 50, 255 };
+	constexpr byte RIGHT[4] = { 50, 100, 200, 255 };
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t program = fixture.Program( "heatHazeSoft" );
+	if ( program == programHandle_t::NONE ) {
+		return;
+	}
+	const double hazeDepth = 2.0 * NEAR_Z / ( -PROJECTION_Z - HAZE_Z );
+	const auto windowZ = [&]( double depth ) {
+		return static_cast<float>( ( -PROJECTION_Z - 2.0 * NEAR_Z / depth + 1.0 ) * 0.5 );
+	};
+	const float occluderZ = windowZ( hazeDepth * 0.5 );
+	const std::array<float, BANDS> bandZ = { 1.0f, ( HAZE_Z + 1.0f ) * 0.5f, windowZ( hazeDepth + 0.5 * FADE ), 1.0f };
+	const std::array<double, BANDS> bandFade = { 1.0, 0.0, 0.5, 1.0 };
+
+	const textureHandle_t scene = gpu.textures.Create( Opts( FMT_RGBA8, 2, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze scene" );
+	const textureHandle_t bump = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze bump" );
+	const textureHandle_t mask = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze mask" );
+	const textureHandle_t depth = gpu.textures.Create( Opts( FMT_DEPTH, SIZE, SIZE, 1 ), textureRole_t::DEPTH_COPY, POINT_CLAMP, "test haze depth" );
+	if ( !Check( scene != textureHandle_t::NONE && bump != textureHandle_t::NONE && mask != textureHandle_t::NONE && depth != textureHandle_t::NONE,
+			 "the textures" ) ) {
+		return;
+	}
+	const byte sceneTexels[8] = { LEFT[0], LEFT[1], LEFT[2], LEFT[3], RIGHT[0], RIGHT[1], RIGHT[2], RIGHT[3] };
+	gpu.textures.Upload( scene, 0, 0, 2, 1, sceneTexels, 0 );
+	constexpr byte BUMP[4] = { 128, 128, 128, 255 }; // w 1: all the way to the right
+	gpu.textures.Upload( bump, 0, 0, 1, 1, BUMP, 0 );
+	constexpr byte MASK[4] = { 255, 255, 255, 255 };
+	gpu.textures.Upload( mask, 0, 0, 1, 1, MASK, 0 );
+
+	std::array<idDrawVert, 4> verts;
+	const float corners[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+	for ( int i = 0; i < 4; i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( corners[i][0], corners[i][1], HAZE_Z );
+		verts[i].SetTexCoord( 0.5f, 0.5f );
+		verts[i].color[0] = verts[i].color[1] = verts[i].color[2] = verts[i].color[3] = 255;
+	}
+	constexpr std::array<triIndex_t, 6> QUAD = { 0, 1, 2, 0, 2, 3 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( QUAD ) ), QUAD.data() );
+	d3d12TextureSurface_t * copy = gpu.textures.PrepareCopyTarget( depth, d3d12CopyKind_t::DEPTH, SIZE, SIZE );
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && copy != nullptr, "the buffers and the depth copy" ) ) {
+		return;
+	}
+	gpu.barriers.Transition( *copy->resource.Get(), copy->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	for ( int band = 0; band < BANDS; band++ ) {
+		const float clear[4] = { bandZ[band], 0.0f, 0.0f, 0.0f };
+		const D3D12_RECT rows = { 0, band * SIZE / BANDS, SIZE, ( band + 1 ) * SIZE / BANDS };
+		gpu.List().ClearRenderTargetView( gpu.rtvPool.Cpu( copy->rtv ), clear, 1, &rows );
+	}
+	const float occluder[4] = { occluderZ, 0.0f, 0.0f, 0.0f };
+	const D3D12_RECT before = { SIZE / 2, 3 * SIZE / BANDS, SIZE, SIZE };
+	gpu.List().ClearRenderTargetView( gpu.rtvPool.Cpu( copy->rtv ), occluder, 1, &before );
+
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	parms[RENDERPARM_PROJMATRIX_Y].Set( 0.0f, 1.0f, 0.0f, 0.0f ); // 0.43 over w 1: the shader's limit of 0.02
+	parms[RENDERPARM_PROJMATRIX_Z].Set( 0.0f, 0.0f, static_cast<float>( PROJECTION_Z ), static_cast<float>( -2.0 * NEAR_Z ) );
+	parms[RENDERPARM_WINDOWCOORD].Set( 1.0f / SIZE, 1.0f / SIZE, 0.0f, 0.0f );
+	parms[RENDERPARM_SOFTPARTICLE].Set( static_cast<float>( 1.0 / FADE ), 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_USER + 1].Set( static_cast<float>( DEFORM ), 0.0f, 0.0f, 0.0f );
+	renderLatch_t latch;
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = program;
+	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = scene;
+	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = bump;
+	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = depth;
+	latch.textures[3][static_cast<size_t>( textureKind_t::TEX_2D )] = mask;
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	fixture.recorder.Draw( latch, key, dc );
+
+	const std::vector<uint32> texels = fixture.ReadColor();
+	if ( Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+		int wrong = 0;
+		int checked = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			const int band = row * BANDS / SIZE;
+			for ( int column = 0; column < SIZE; column++ ) {
+				const double own = ( column + 0.5 ) / SIZE;
+				const bool behind = band == 3 && column >= SIZE / 2; // the occluder is before the haze: no fade in
+				const double there = own + ( behind ? 0.0 : bandFade[band] * 0.99 * 0.02 * DEFORM );
+				if ( std::abs( there - 0.5 ) < 0.03 ) {
+					continue; // within the rounding of the edge between the two texels
+				}
+				const bool leak = band == 3 && !behind && there >= 0.5;
+				const byte * want = ( ( leak ? own : there ) >= 0.5 ) ? RIGHT : LEFT;
+				const uint32 got = texels[static_cast<size_t>( row ) * SIZE + column];
+				bool matches = true;
+				for ( int c = 0; c < 4; c++ ) {
+					matches = matches && std::abs( static_cast<int>( ( got >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want[c] ) ) <= 1;
+				}
+				checked++;
+				if ( !matches && wrong++ == 0 ) {
+					first = va( "row %d column %d (band %d): 0x%08x", row, column, band, got );
+				}
+			}
+		}
+		Check( checked > SIZE * SIZE * 3 / 4 && wrong == 0, va( "%d of %d pixels read the wrong side, first %s", wrong, checked, first.c_str() ) );
+	}
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	gpu.textures.Destroy( scene );
+	gpu.textures.Destroy( bump );
+	gpu.textures.Destroy( mask );
+	gpu.textures.Destroy( depth );
+	CheckNoLayerErrors( gpu );
+}
+
 // The particle program without its soft fade, a column of the target per case: what ParticleColumns draws.
 struct particleCase_t {
 	byte color[4];	// the vertex colour
@@ -14258,6 +14398,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_HeatHazeViewports", OnGpu<HeatHazeViewports> },
 	{ "Warp_SoftParticle", OnWarp<SoftParticle> },
 	{ "Gpu_SoftParticle", OnGpu<SoftParticle> },
+	{ "Warp_HeatHazeDepth", OnWarp<HeatHazeDepth> },
+	{ "Gpu_HeatHazeDepth", OnGpu<HeatHazeDepth> },
 	{ "Warp_ParticleFlipbook", OnWarp<ParticleFlipbook> },
 	{ "Gpu_ParticleFlipbook", OnGpu<ParticleFlipbook> },
 	{ "Warp_ParticleRamp", OnWarp<ParticleRamp> },
