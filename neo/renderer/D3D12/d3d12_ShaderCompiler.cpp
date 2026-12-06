@@ -111,8 +111,10 @@ void ReadDrawResources( ID3D12ShaderReflection & reflection, const char * name, 
 			}
 		} else if ( index < d3d12DrawResources_t::SLOTS ) {
 			result.samplerReads = static_cast<uint16>( result.samplerReads | ( 1u << ( index - d3d12DrawResources_t::SAMPLERS ) ) );
-		} else {
+		} else if ( index < d3d12DrawResources_t::SCENE_SPACES ) {
 			result.colorConstants = true;
+		} else {
+			result.sceneRecords = true;
 		}
 	}
 }

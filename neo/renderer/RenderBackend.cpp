@@ -151,6 +151,8 @@ bool idDrawStreamCheck::Admit( const renderLatch_t & latch, const drawCall_t & d
 		h.Int( dc.layout | ( static_cast<int>( dc.topology ) << 8 ) | ( dc.reuseParms ? 1 << 16 : 0 ) | ( dc.jointBuffer != bufferHandle_t::NONE ? 1 << 17 : 0 ) );
 		h.Int( dc.numIndexes );
 		h.Int( dc.numJoints );
+		h.Word( dc.sceneRecord[0] );
+		h.Word( dc.sceneRecord[1] );
 		if ( dc.parms != nullptr ) {
 			for ( int i = 0; i < MAX_RENDER_PARMS; i++ ) {
 				for ( int j = 0; j < 4; j++ ) {

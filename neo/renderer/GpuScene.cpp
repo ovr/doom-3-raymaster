@@ -14,6 +14,15 @@ idCVar r_rtStats( "r_rtStats", "0", CVAR_RENDERER | CVAR_BOOL, "prints the GPU s
 
 // The scene whose last update the back end could not apply: its next Gather sends a full one.
 static std::atomic<uint32> gpuSceneLost = 0;
+static std::atomic<uint32> gpuSceneSamplerEpoch = 0;
+
+void R_GpuSceneSamplersChanged() {
+	gpuSceneSamplerEpoch++;
+}
+
+void R_GpuSceneMaterialFreed() {
+	gpuSceneSamplerEpoch++;
+}
 
 /*
 ================================================================================================
@@ -173,6 +182,8 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 	}
 
 	const bool perforated = ( shader.Coverage() == MC_PERFORATED );
+	int alphaStages = 0;
+	bool alphaPlain = false;
 	for ( int i = 0; i < shader.GetNumStages(); i++ ) {
 		const shaderStage_t & stage = *shader.GetStage( i );
 		if ( regs[stage.conditionRegister] == 0.0f || stage.texture.image == nullptr ) {
@@ -215,6 +226,8 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 			RB_SetupInteractionStage( &stage, regs, white, matrix, nullptr );
 			const float reference = regs[stage.alphaTestRegister];
 			const float scale = regs[stage.color.registers[3]];
+			alphaStages++;
+			alphaPlain = R_GpuScenePlainStage( stage, regs ) && scale > 0.0f && stage.privatePolygonOffset == 0.0f;
 			if ( !found[alpha] ) {
 				found[alpha] = true;
 				write.images[alpha] = stage.texture.image;
@@ -244,6 +257,9 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 			}
 		}
 		record.parallaxScale = ( record.flags & gpuSceneMaterial_t::MAT_HEIGHT ) != 0 ? shader.GetParallaxScale() : 0.0f;
+	}
+	if ( alphaStages == 1 && alphaPlain ) {
+		record.flags |= gpuSceneMaterial_t::MAT_ALPHA_TEST;
 	}
 	// without an enabled alpha-tested stage the depth pass draws the surface solid
 	solid = perforated && !found[static_cast<int>( gpuSceneTexture_t::ALPHA )];
@@ -302,6 +318,7 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 			| ( shader->SurfaceCastsShadow() ? gpuSceneGeometry_t::GEO_CASTS_SHADOW : 0 )
 			| ( shader->TestMaterialFlag( MF_NOSELFSHADOW ) ? gpuSceneGeometry_t::GEO_NO_SELF_SHADOW : 0 )
 			| ( hull ? gpuSceneGeometry_t::GEO_SHADOW_ONLY : 0 );
+		record.surface = static_cast<uint32>( i );
 		gpuSceneMaterialWrite_t material;
 		memset( &material, 0, sizeof( material ) );
 		material.material = shader;
@@ -491,6 +508,11 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		full = true;
 	}
 	traces = view.rayTracing.trace;
+	// a material record holds its stages and its textures' samplers as they were when it was written
+	if ( samplerEpoch != gpuSceneSamplerEpoch.load() ) {
+		samplerEpoch = gpuSceneSamplerEpoch.load();
+		full = true;
+	}
 	// a record keeps the masks it was built with
 	if ( pbrMaps != r_pbrMaps.GetBool() ) {
 		pbrMaps = r_pbrMaps.GetBool();
@@ -673,6 +695,73 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	view.gpuScene = out;
 }
 
+void idGpuScene::MapDraws( viewDef_t & view ) {
+	view.sceneDraws = nullptr;
+	view.sceneSpaces = nullptr;
+	view.numSceneSpaces = 0;
+	const gpuSceneFrame_t * frame = view.gpuScene;
+	if ( frame == nullptr || frame->sceneId != id || frame->sequence != sequence || gatherFrame != tr.frameCount
+		|| view.numDrawSurfs == 0 || !r_sceneDraw.GetBool() ) {
+		return;
+	}
+	gpuSceneDraw_t * draws = static_cast<gpuSceneDraw_t *>( R_ClearedFrameAlloc( view.numDrawSurfs * sizeof( gpuSceneDraw_t ), FRAME_ALLOC_GPU_SCENE ) );
+	drawSpaces.SetNum( 0 );
+	drawSpaceHash.Clear();
+	for ( int i = 0; i < view.numDrawSurfs; i++ ) {
+		const drawSurf_t & surf = *view.drawSurfs[i];
+		const viewEntity_t * space = surf.space;
+		const idMaterial * shader = surf.material;
+		if ( shader == nullptr || space == nullptr || space->entityDef == nullptr || space->isGuiSurface
+			|| shader->Coverage() == MC_TRANSLUCENT || shader->GetSort() == static_cast<float>( SS_SUBVIEW ) ) {
+			continue;
+		}
+		const int entity = space->entityDef->index;
+		if ( entity < 0 || entity >= slots.Num() || seen[entity] != gatherCount ) {
+			continue;
+		}
+		const slot_t & slot = slots[entity];
+		if ( slot.model == nullptr || slot.skinned != ( surf.jointCache != 0 ) ) {
+			continue;
+		}
+		int material = -1;
+		const int numSurfaces = slot.model->NumSurfaces();
+		for ( int g = slot.firstGeometry; g < slot.firstGeometry + slot.numGeometries; g++ ) {
+			const gpuSceneGeometry_t & record = sent[g].record;
+			// a model rebuilt in place may have fewer surfaces than the slot was built from
+			if ( ( record.flags & gpuSceneGeometry_t::GEO_SHADOW_ONLY ) == 0 && static_cast<int>( record.surface ) < numSurfaces
+				&& slot.model->Surface( static_cast<int>( record.surface ) )->geometry == surf.frontEndGeo ) {
+				material = owned[g];
+				break;
+			}
+		}
+		if ( material < 0 || material >= ( 1 << gpuSceneDraw_t::MATERIAL_BITS ) - 1 || materials[material].held.material != shader ) {
+			continue;
+		}
+		// a perforated surface only when the record says all of its depth
+		if ( shader->Coverage() == MC_PERFORATED && ( materials[material].held.record.flags & gpuSceneMaterial_t::MAT_ALPHA_TEST ) == 0 ) {
+			continue;
+		}
+		const int key = static_cast<int>( reinterpret_cast<uintptr_t>( space ) >> 6 ) & 0x7FFFFFFF;
+		int index = drawSpaceHash.First( key );
+		while ( index >= 0 && drawSpaces[index] != space ) {
+			index = drawSpaceHash.Next( index );
+		}
+		if ( index < 0 ) {
+			index = drawSpaces.Append( space );
+			drawSpaceHash.Add( key, index );
+		}
+		draws[i].space = static_cast<uint32>( index );
+		draws[i].material = static_cast<uint32>( material + 1 );
+	}
+	if ( drawSpaces.Num() == 0 ) {
+		return;
+	}
+	view.sceneDraws = draws;
+	view.numSceneSpaces = drawSpaces.Num();
+	view.sceneSpaces = static_cast<const viewEntity_t **>( R_FrameAlloc( drawSpaces.Num() * sizeof( const viewEntity_t * ), FRAME_ALLOC_GPU_SCENE ) );
+	memcpy( view.sceneSpaces, drawSpaces.Ptr(), drawSpaces.Num() * sizeof( const viewEntity_t * ) );
+}
+
 /*
 ================================================================================================
 
@@ -693,7 +782,7 @@ static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 	return image->Handle();
 }
 
-bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
+bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 	const uint64 updateStart = Sys_Microseconds();
 	for ( int i = 0; i < frame.numMaterialWrites; i++ ) {
 		gpuSceneMaterialWrite_t & write = frame.materialWrites[i];
@@ -718,7 +807,7 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	}
 	const gpuSceneUpdate_t update = { &frame, vertexCache.StaticVertexBuffer(), vertexCache.StaticIndexBuffer() };
 	gpuSceneStats_t stats;
-	const bool applied = renderBackend->UpdateGpuScene( update, stats );
+	applied = renderBackend->UpdateGpuScene( update, stats );
 	const uint64 updateMicroseconds = Sys_Microseconds() - updateStart;
 	static int refused = 0;
 	static gpuSceneRecovery_t recovery;

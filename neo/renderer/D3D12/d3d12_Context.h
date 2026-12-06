@@ -146,6 +146,7 @@ public:
 	void DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport );
 	// R15, in a frame: ends the pass; an applied update builds the acceleration structures.
 	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
+	[[nodiscard]] bool SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces );
 	// After the resolve: r_rtDebug's rays over viewport of the output, nothing while the last update was refused.
 	void DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase, after the G-buffer: the rays and filters that the Draw of viewport adds.

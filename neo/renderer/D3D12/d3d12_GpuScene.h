@@ -65,6 +65,11 @@ public:
 	[[nodiscard]] table_t & MaterialTable() { return materialTable; }
 	// gpuSceneInstanceRecord_t of Instances(), in their order; no buffer while there were none.
 	[[nodiscard]] table_t & InstanceTable() { return instanceTable; }
+	// R21: the view entities a view's draws name, whole; false when the table cannot hold them.
+	[[nodiscard]] bool WriteSpaces( std::span<const gpuSceneSpace_t> spaces );
+	[[nodiscard]] table_t & SpaceTable() { return spaceTable; }
+	// Before a draw reads the tables and a material's textures: their transitions, queued.
+	void UseDraw( uint32 material );
 	// The last update's lights (gpuSceneLight_t, views in projection and falloff); no buffer while there were none.
 	[[nodiscard]] ID3D12Resource * LightBuffer() const { return lightBuffer.Get(); }
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
@@ -117,6 +122,7 @@ private:
 	std::vector<std::array<uint32, GPU_SCENE_IMAGES>> recordSamplers;		   // by material, the slots it holds; NO_SAMPLER none
 	std::map<textureHandle_t, int> textureUses;								   // of recordTextures: what MakeTexturesReadable walks
 	table_t instanceTable;
+	table_t spaceTable;
 	std::vector<gpuSceneInstance_t> instances;
 	std::vector<gpuSceneInstanceRecord_t> instanceScratch;
 	std::vector<byte> scratch;

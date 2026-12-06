@@ -409,6 +409,14 @@ void R_RenderView( viewDef_t *parms ) {
 	// sort all the ambient surfaces for translucency ordering
 	R_SortDrawSurfs( tr.viewDef->drawSurfs, tr.viewDef->numDrawSurfs );
 
+	// the draws of the main view by the scene's tables, in their sorted order; a subview has a copy of its parent's
+	tr.viewDef->sceneDraws = nullptr;
+	tr.viewDef->numSceneSpaces = 0;
+	if ( tr.viewDef->rayTracing.scene && !tr.viewDef->isSubview ) {
+		idRenderWorldLocal * world = static_cast<idRenderWorldLocal *>( parms->renderWorld );
+		world->gpuScene.MapDraws( *tr.viewDef );
+	}
+
 	// r_showPortals, r_showNormals, r_showViewEntitys, r_showSurfaceInfo
 	R_AddViewDebugTools( tr.viewDef );
 

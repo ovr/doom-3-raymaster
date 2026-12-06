@@ -90,6 +90,7 @@ SURFACES
 class idRenderWorldLocal;
 struct viewEntity_t;
 struct gpuSceneFrame_t;
+struct gpuSceneDraw_t;
 struct viewLight_t;
 
 // drawSurf_t structures command the back end to render surfaces
@@ -464,6 +465,9 @@ struct viewDef_t {
 	postProcessSettings_t	postProcess;		// R_DefaultPostProcessSettings; the back end reads the main view's
 	rayTracingSettings_t	rayTracing;			// R_DefaultRayTracingSettings; the same
 	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame, traced or not
+	gpuSceneDraw_t *	sceneDraws;				// by drawSurfs index, of gpuScene's tables (idGpuScene::MapDraws); nullptr none
+	const viewEntity_t **	sceneSpaces;		// the view entities sceneDraws name
+	int					numSceneSpaces;
 
 	idScreenRect		scissor;
 	// for scissor clipping, local inside renderView viewport
@@ -736,6 +740,9 @@ struct backEndState_t {
 	bool				hdrGamma;				// in hdrPhase, the gamma composite: they do not
 	bool				gbufferView;			// the view being drawn is the HDR main view and writes the G-buffer (R14)
 	bool				gbufferWritten;			// and its BeginGBuffer took it: rtView_t::gbuffer
+	bool				sceneApplied;			// the view's update of the GPU scene was applied: its tables may be drawn from
+	bool				sceneDepth;				// r_sceneDraw 2: the depth pass left sceneDraws' surfaces to the G-buffer pass
+	const gpuSceneDraw_t *	sceneDraws;			// R21, of the view being drawn: by drawSurfs index, the surfaces the G-buffer pass draws from the tables with their depth
 	bool				tracedShadows;			// it is the HDR main view and its lights trace their shadows (R16, R17)
 	bool				tracedHeld;				// they have no volumes and the frame cannot trace: the history's shadows stand (R18)
 	rtShadowLatch_t		shadowLatch;			// of the frame being drawn
@@ -1071,6 +1078,7 @@ extern idCVar r_rtStats;					// GpuScene.cpp
 extern idCVar r_skipInteractionFastPath;	// tr_backend_draw.cpp
 extern idCVar r_pbrMaps;					// tr_backend_draw.cpp
 extern idCVar r_parallax;					// tr_backend_draw.cpp
+extern idCVar r_sceneDraw;					// tr_backend_draw.cpp
 
 /*
 ====================================================================
@@ -1402,7 +1410,9 @@ TR_BACKEND_DRAW
 ============================================================
 */
 
-void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology = primitive_t::TRIANGLES );
+// sceneRecord: drawCall_t's, of a program that draws from the GPU scene's tables; reuseParms: R7
+void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology = primitive_t::TRIANGLES, const uint32 * sceneRecord = nullptr,
+	bool reuseParms = false );
 // The texture matrix of a material stage and its colour times lightColor, clamped as the interactions clamp it.
 void RB_SetupInteractionStage( const shaderStage_t *surfaceStage, const float *surfaceRegs, const float lightColor[4],
 								idVec4 matrix[2], float color[4] );

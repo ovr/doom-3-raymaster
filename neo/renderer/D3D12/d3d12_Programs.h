@@ -29,6 +29,7 @@ struct d3d12Program_t {
 	shaderStageInfo_t fragmentInfo = {};
 	programInfo_t info = {};
 	bool colorConstants = false;			// a stage reads colorFlags or preExposure of b3
+	bool sceneRecords = false;				// a stage reads the scene members of b3: only a draw with sceneRecord set draws
 	bool traces = false;					// the pixel stage reads b4: a draw asks the trace source
 	uint16 dense = 0;						// pipelineKey_t::program
 	idStr journalName;						// "<vs>|<ps>": stable across runs, unlike handles
