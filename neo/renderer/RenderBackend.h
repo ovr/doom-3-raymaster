@@ -559,6 +559,8 @@ ID_INLINE void idRenderBackend::BindProgram( programHandle_t program ) {
 	latch.program = program;
 }
 
+void PC_CountDraw( int numIndexes ); // RenderLog.h, which not every user of this header includes
+
 ID_INLINE void idRenderBackend::DrawIndexed( const drawCall_t & dc ) {
 	assert( IsOwnerThread() && inFrame );
 	assert( latch.cull != CULL_UNSET );					// Cull() must follow SetViewMirror and SetDefaultState
@@ -566,6 +568,7 @@ ID_INLINE void idRenderBackend::DrawIndexed( const drawCall_t & dc ) {
 	if ( drawStream.Active() && !drawStream.Admit( latch, dc ) ) {
 		return;
 	}
+	PC_CountDraw( dc.numIndexes );
 	API_DrawIndexed( dc );
 }
 

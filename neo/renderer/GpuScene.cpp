@@ -384,6 +384,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		writes.SetNum( 0 );
 		frameBase = sequence;
 		frameFull = false;
+		frameGatherMicroseconds = 0;
 	}
 	for ( int i = 0; i < gathers.Num(); i++ ) {
 		if ( R_GpuSceneSameView( *gathers[i].view, view, world.numPortalAreas ) ) {
@@ -391,6 +392,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			return;
 		}
 	}
+	const uint64 gatherStart = Sys_Microseconds();
 	uint32 lost = id;
 	if ( gpuSceneLost.compare_exchange_strong( lost, 0 ) || staticGeneration != vertexCache.StaticGeneration() ) {
 		full = true;
@@ -527,6 +529,8 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	out->numLights = lights.Num();
 	out->lights = static_cast<gpuSceneLightWrite_t *>( R_FrameAlloc( Max( 1, lights.Num() ) * sizeof( gpuSceneLightWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
 	memcpy( out->lights, lights.Ptr(), lights.Num() * sizeof( gpuSceneLightWrite_t ) );
+	frameGatherMicroseconds += static_cast<uint32>( Sys_Microseconds() - gatherStart );
+	out->gatherMicroseconds = frameGatherMicroseconds;
 
 	gathers.Append( { &view, out } );
 	view.gpuScene = out;
@@ -553,6 +557,7 @@ static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 }
 
 bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
+	const uint64 updateStart = Sys_Microseconds();
 	for ( int i = 0; i < frame.numWrites; i++ ) {
 		gpuSceneWrite_t & write = frame.writes[i];
 		const_cast<idMaterial *>( write.material )->EnsureNotPurged();
@@ -577,6 +582,7 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	const gpuSceneUpdate_t update = { &frame, vertexCache.StaticVertexBuffer(), vertexCache.StaticIndexBuffer() };
 	gpuSceneStats_t stats;
 	const bool applied = renderBackend->UpdateGpuScene( update, stats );
+	const uint64 updateMicroseconds = Sys_Microseconds() - updateStart;
 	static int refused = 0;
 	static gpuSceneRecovery_t recovery;
 	if ( recovery.Asks( frame.sceneId, frame.full, applied ) ) {
@@ -591,11 +597,11 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
 		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
-						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame\n",
+						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
 			frame.sceneId, frame.sequence,
 			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
-			stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ) );
+			stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
 		refused = 0;
 	}
 	// what the full update could not build keeps the frame from tracing every caster, for a while (gpuSceneSettle_t)

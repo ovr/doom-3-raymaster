@@ -13,7 +13,7 @@
 		"and a named difference in the commit message. Stage 14 set the final bars: the plain bars of 01_camera,",
 		"_x1_resscale and _x5_tools take their O19 filtering difference (blob x 2).",
 		"_x3_perf has no bar: it only measures time.",
-		"20-33 and _x8, _x9, _xb, _xc have no OpenGL frames: their bars hold a run to the Direct3D 12 HDR frames of the last gate",
+		"20-35 and _x8, _x9, _xb, _xc have no OpenGL frames: their bars hold a run to the Direct3D 12 HDR frames of the last gate",
 		"(compare-apis.ps1 -Hdr, research/vdemo/d3d12-hdr-ref), which it equals but for lone driver blocks."
 	],
 	"demos": {
@@ -48,6 +48,7 @@
 		"32_aa_motion":       { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "TAA 116" },
 		"33_aa_taau":         { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "TAA 120" },
 		"34_pbr_lab":         { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "PBR maps" },
+		"35_light_grid":      { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "scene S0" },
 		"_x8_rtdebug":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_x9_gbuffer":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_xb_gbuffer_burn":   { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
