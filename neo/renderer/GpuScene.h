@@ -268,6 +268,7 @@ struct gpuSceneDraw_t {
 	uint32 space;
 	uint32 material;
 	uint32 id;
+	float bounds[2][3]; // the surface's in its model, for the GPU's culling (R25); min above max: never culled
 };
 
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).

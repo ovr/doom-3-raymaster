@@ -779,6 +779,9 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 		const bool noFog = !shader->ReceivesLighting() || shader->Spectrum() != 0 || space->weaponDepthHack || space->modelDepthHack != 0.0f
 			|| space->entityDef->parms.noDynamicInteractions;
 		draws[i].id = static_cast<uint32>( geometry + 1 ) | ( forward ? gpuSceneDraw_t::ID_FORWARD : 0 ) | ( noFog ? gpuSceneDraw_t::ID_NO_FOG : 0 );
+		// a skinned surface's bounds are its bind pose's
+		const idBounds bounds = ( surf.jointCache != 0 ) ? idBounds( idVec3( 1.0f, 1.0f, 1.0f ), vec3_zero ) : surf.frontEndGeo->bounds;
+		memcpy( draws[i].bounds, bounds.ToFloatPtr(), sizeof( draws[i].bounds ) );
 	}
 	if ( drawSpaces.Num() == 0 ) {
 		return;

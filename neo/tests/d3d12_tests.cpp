@@ -24,6 +24,7 @@
 #include "../renderer/D3D12/d3d12_RenderGraph.h"
 #include "../renderer/D3D12/d3d12_RtHistory.h"
 #include "../renderer/D3D12/d3d12_RtPasses.h"
+#include "../renderer/D3D12/d3d12_SceneDraws.h"
 #include "../renderer/D3D12/d3d12_ScreenFog.h"
 #include "../renderer/D3D12/d3d12_StateMap.h"
 #include "../renderer/D3D12/d3d12_Textures.h"
@@ -7857,6 +7858,428 @@ void GBufferScene( idTestGpu & gpu ) {
 	gpu.WaitIdle();
 	fixture.buffers.Destroy( vertexBuffer );
 	fixture.buffers.Destroy( indexBuffer );
+	for ( const textureHandle_t handle : made ) {
+		gpu.textures.Destroy( handle );
+	}
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	R25: GBufferScene's stripes as one list of commands (idD3D12SceneDraws), culled and drawn with ExecuteIndirect
+	as idD3D12Context does it, against the same commands drawn one by one (R21) under the same jitter:
+
+	  command  stripe  space         material
+	  0        0       1 still       1
+	  1        1       2 the weapon  1
+	  2        2       1             2, other colours
+	  3        3       1             3, alpha-tested: half the stripe
+
+	A culled command's geometry is on the screen, so only the cull keeps its stripe's clear. Space 3 is space 1 moved
+	4 to the right in clip space: a command in it lies past x = w by its view entity alone.
+*/
+void SceneIndirect( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int STRIPES = gbufferQuads_t::STRIPES;
+	constexpr int STRIPE = SIZE / STRIPES;
+	constexpr byte BUMP[4] = { 0, 128, 0, 204 };
+	constexpr byte SPECULAR[4] = { 128, 128, 128, 255 };
+	constexpr byte DIFFUSE[4] = { 160, 112, 0, 200 };
+	constexpr byte ALPHA[2][4] = { { 255, 255, 255, 128 }, { 255, 255, 255, 255 } }; // t below a half, then above
+	constexpr uint32 IDS[STRIPES] = { 0x00ABCDEu | GBUFFER_ID_FORWARD, ( 1u << gpuSceneDraw_t::ID_RECORD_BITS ) - 1, 1, 77 };
+	const size_t all = static_cast<size_t>( SIZE ) * SIZE;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t fromScene = fixture.Program( "gbuffer_scene" );
+	const d3d12Program_t * linked = fixture.shaders.FindProgram( fromScene );
+	if ( !Check( linked != nullptr && linked->sceneRecords, "gbuffer_scene reads the records" ) ) {
+		return;
+	}
+	std::vector<textureHandle_t> made;
+	const auto texture = [&]( const byte * texels, int height, const char * name ) {
+		const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 1, height, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, name );
+		gpu.textures.Upload( handle, 0, 0, 1, height, texels, 0 );
+		made.push_back( handle );
+		return handle;
+	};
+	const textureHandle_t bump = texture( BUMP, 1, "test bump" );
+	const textureHandle_t specular = texture( SPECULAR, 1, "test specular" );
+	const textureHandle_t diffuse = texture( DIFFUSE, 1, "test diffuse" );
+	const textureHandle_t alpha = texture( ALPHA[0], 2, "test alpha" );
+
+	gbufferQuads_t quads;
+	for ( int i = 0; i < 4; i++ ) {
+		quads.verts[3 * 4 + i].SetTexCoord( 0.5f, ( i < 2 ) ? 0.0f : 1.0f );
+	}
+	std::array<idVec4, 16> zeros; // a joint set's worth
+	zeros.fill( vec4_zero );
+	fixture.NewList();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	const auto create = [&]( bufferType_t type, const void * data, size_t bytes ) {
+		return fixture.buffers.Create( type, bufferUsage_t::FRAME, static_cast<int>( bytes ), data );
+	};
+	const bufferHandle_t vertexBuffer = create( bufferType_t::VERTEX, quads.verts.data(), sizeof( quads.verts ) );
+	const bufferHandle_t indexBuffer = create( bufferType_t::INDEX, quads.indexes.data(), sizeof( quads.indexes ) );
+	// the same quads under handles the list was not begun with
+	const bufferHandle_t otherVertices = create( bufferType_t::VERTEX, quads.verts.data(), sizeof( quads.verts ) );
+	const bufferHandle_t otherIndexes = create( bufferType_t::INDEX, quads.indexes.data(), sizeof( quads.indexes ) );
+	const bufferHandle_t joints = create( bufferType_t::JOINT, zeros.data(), sizeof( zeros ) );
+	const std::array<bufferHandle_t, 5> buffers = { vertexBuffer, indexBuffer, otherVertices, otherIndexes, joints };
+	if ( !Check( fixture.scene.Color( true ).resource != nullptr && std::ranges::none_of( buffers, []( bufferHandle_t handle ) { return handle == bufferHandle_t::NONE; } ),
+			 "the HDR scene and the buffers" ) ) {
+		return;
+	}
+
+	const std::array<float, 2> jitter = R_TaaJitterClip( R_TaaJitter( 2, 8 ), SIZE, SIZE );
+	idRenderMatrix jittered;
+	idRenderMatrix::Jitter( renderMatrix_identity, jitter[0], jitter[1], jittered );
+	std::array<gpuSceneSpace_t, 4> spaces;
+	memset( spaces.data(), 0, sizeof( spaces ) );
+	for ( size_t i = 1; i < spaces.size(); i++ ) {
+		gpuSceneSpace_t & space = spaces[i];
+		for ( int row = 0; row < 4; row++ ) {
+			space.mvp[row].Set( jittered[row][0], jittered[row][1], jittered[row][2], jittered[row][3] );
+		}
+		for ( int row = 0; row < 3; row++ ) {
+			space.model[row] = vec4_zero;
+			space.model[row][row] = 1.0f;
+		}
+		space.prevMvp[0] = space.mvp[0];
+		space.prevMvp[1] = space.mvp[1];
+		space.prevMvp[2] = space.mvp[3];
+	}
+	spaces[2].prevMvp[0].w -= 0.25f;
+	spaces[2].flags = gpuSceneSpace_t::SPACE_WEAPON;
+	spaces[3].mvp[0] += spaces[3].mvp[3] * 4.0f;
+
+	idD3D12GpuScene gpuScene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	idD3D12GpuScene bare( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	gpuSceneTestFrame_t frame( 25, 1, true, 8 );
+	frame.writes.reserve( 3 );
+	const auto material = [&]( int index, uint32 flags, const idVec4 & diffuseColor, const idVec4 & specularColor ) -> gpuSceneTestWrite_t & {
+		gpuSceneTestWrite_t & write = frame.writes.emplace_back();
+		memset( &write, 0, sizeof( write ) );
+		write.index = index;
+		write.record.flags = gpuSceneGeometry_t::GEO_OPAQUE;
+		write.material.flags = flags;
+		write.material.colors[0] = diffuseColor;
+		write.material.colors[1] = specularColor;
+		for ( int t = 0; t < GPU_SCENE_TEXTURES; t++ ) {
+			write.material.matrices[t][0].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+			write.material.matrices[t][1].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+		}
+		write.textures[static_cast<int>( gpuSceneTexture_t::BUMP )] = bump;
+		write.textures[static_cast<int>( gpuSceneTexture_t::SPECULAR )] = specular;
+		write.textures[static_cast<int>( gpuSceneTexture_t::DIFFUSE )] = diffuse;
+		return write;
+	};
+	material( 1, 0, idVec4( 0.5f, 1.0f, 0.25f, 1.0f ), idVec4( 1.0f, 0.5f, 0.25f, 1.0f ) );
+	material( 2, 0, idVec4( 1.0f, 0.25f, 0.5f, 1.0f ), idVec4( 0.25f, 0.75f, 1.0f, 1.0f ) );
+	gpuSceneTestWrite_t & tested = material( 3, gpuSceneMaterial_t::MAT_ALPHA_TEST, idVec4( 0.75f, 0.5f, 1.0f, 1.0f ), idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	tested.textures[static_cast<int>( gpuSceneTexture_t::ALPHA )] = alpha;
+	tested.material.alphaTest.Set( 0.3f, 0.5f, 0.0f, 0.0f ); // an alpha of 128 fails, one of 255 passes
+	// as UpdateGpuScene, then SetGpuSceneSpaces
+	if ( !Check( gpuScene.Update( frame.Update() ) && gpuScene.WriteSpaces( spaces ), "the scene's tables" ) ) {
+		return;
+	}
+	fixture.recorder.Invalidate();
+	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
+	fixture.recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
+
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12SceneDraws sceneDraws( gpu.device, fixture.root, computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool, fixture.buffers, gpu.uploader );
+	// the commands die with sceneDraws, the tables with the scenes: the GPU is done with them first, on every return
+	struct idle_t {
+		idTestGpu & gpu;
+		~idle_t() {
+			if ( !gpu.device.IsLost() ) {
+				gpu.WaitIdle();
+			}
+		}
+	};
+	const idle_t idle{ gpu };
+
+	const auto bounded = []( sceneDraw_t draw, const idVec3 & lo, const idVec3 & hi ) {
+		for ( int i = 0; i < 3; i++ ) {
+			draw.bounds[0][i] = lo[i];
+			draw.bounds[1][i] = hi[i];
+		}
+		return draw;
+	};
+	// a stripe's quad, with its own bounds
+	const auto command = [&]( int stripe, uint32 space, uint32 record, uint32 id ) {
+		sceneDraw_t draw;
+		draw.sceneRecord[0] = space;
+		draw.sceneRecord[1] = record;
+		draw.sceneRecord[2] = id;
+		draw.numIndexes = 6;
+		draw.indexOffset = stripe * 6 * static_cast<int>( sizeof( triIndex_t ) );
+		const float left = -1.0f + 2.0f * static_cast<float>( stripe ) / STRIPES;
+		return bounded( draw, idVec3( left, -1.0f, 0.0f ), idVec3( left + 2.0f / STRIPES, 1.0f, 0.0f ) );
+	};
+	const std::array<sceneDraw_t, STRIPES> listed = { command( 0, 1, 1, IDS[0] ), command( 1, 2, 1, IDS[1] ), command( 2, 1, 2, IDS[2] ),
+		command( 3, 1, 3, IDS[3] ) };
+
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	parms[RENDERPARM_GLOBALEYEPOS].Set( 0.0f, 0.0f, 10.0f, 1.0f );
+	parms[RENDERPARM_GBUFFER].Set( 1.2f, 0.0f, SIZE * 0.5f, SIZE * 0.5f );
+	renderLatch_t latch;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = fromScene;
+	latch.stateBits = GLS_DEPTHFUNC_LESS;
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	// dc of a command, or of a run from it as RB_DrawSceneRun sends it
+	const auto aim = [&dc]( const sceneDraw_t & draw, bufferHandle_t vertices, bufferHandle_t indexes ) {
+		dc.vertexBuffer = vertices;
+		dc.indexBuffer = indexes;
+		dc.numIndexes = draw.numIndexes;
+		dc.indexOffset = draw.indexOffset;
+		dc.baseVertex = draw.baseVertex;
+		memcpy( dc.sceneRecord, draw.sceneRecord, sizeof( dc.sceneRecord ) );
+	};
+	std::span<const sceneDraw_t> current; // the list Begin took last
+	// as idD3D12Context::BeginSceneDraws past its checks of the G-buffer and the tables
+	const auto begin = [&]( std::span<const sceneDraw_t> draws, idD3D12GpuScene & scene ) {
+		sceneDraws.End();
+		fixture.recorder.EndPass();
+		const bool taken = sceneDraws.Begin( graph, scene, draws, vertexBuffer, indexBuffer, nullptr );
+		fixture.recorder.Invalidate();
+		current = taken ? draws : std::span<const sceneDraw_t>();
+		return taken;
+	};
+	// as idD3D12Context::DrawSceneDraws
+	const auto drawRun = [&]( int first, int count, bufferHandle_t vertices, bufferHandle_t indexes ) {
+		aim( ( first >= 0 && first < static_cast<int>( current.size() ) ) ? current[static_cast<size_t>( first )] : sceneDraw_t(), vertices, indexes );
+		const std::optional<d3d12SceneRun_t> run = sceneDraws.Run( first, count, dc.vertexBuffer, dc.indexBuffer );
+		return run && fixture.recorder.GBuffer() && fixture.recorder.DrawScene( latch, key, dc, *run );
+	};
+
+	struct shot_t {
+		gbufferTexels_t gbuffer;
+		std::vector<uint64> scene;
+		std::vector<uint32> depth; // its 24 bits
+	};
+	// the scene and the depth cleared, then the G-buffer: what a pass left alone is told
+	const auto open = [&]() {
+		fixture.recorder.SetHdr( true, 1.0f );
+		clearDesc_t clear = {};
+		clear.rect = latch.viewport;
+		clear.color = clear.depth = clear.stencil = true;
+		clear.colorWriteMask = 0xF;
+		clear.rgba[0] = 0.25f;
+		clear.rgba[1] = 0.5f;
+		clear.rgba[2] = 0.75f;
+		clear.rgba[3] = 0.5f;
+		renderLatch_t clearLatch = latch;
+		clearLatch.stateBits = 0;
+		fixture.recorder.Clear( clearLatch, clear );
+		return BeginTestGBuffer( gpu, fixture );
+	};
+	// EndGBuffer as idD3D12Context's, then every target the pass writes
+	const auto shoot = [&]() {
+		sceneDraws.End();
+		fixture.recorder.SetGBuffer( false );
+		shot_t shot;
+		shot.gbuffer = ReadGBuffer( gpu, fixture );
+		idD3D12SceneTarget::surface_t & color = fixture.scene.Color( true );
+		shot.scene = ReadTexels<uint64>( gpu, *color.resource.Get(), color.state );
+		idD3D12SceneTarget::surface_t & depth = fixture.scene.Depth();
+		shot.depth = ReadTexels( gpu, *depth.resource.Get(), depth.state );
+		fixture.NewList();
+		for ( uint32 & value : shot.depth ) {
+			value &= 0xFFFFFFu;
+		}
+		std::vector<uint32> * const targets[] = { &shot.gbuffer.normal, &shot.gbuffer.material, &shot.gbuffer.motion, &shot.gbuffer.albedo, &shot.gbuffer.id, &shot.depth };
+		bool read = shot.scene.size() == all;
+		for ( std::vector<uint32> * target : targets ) {
+			read = read && target->size() == all;
+			target->resize( all );
+		}
+		shot.scene.resize( all );
+		Check( read, "the G-buffer, the scene and the depth are read" );
+		return shot;
+	};
+	// texels of stripes [first, last) unlike in two shots: normal, material, motion, albedo, id, scene, depth
+	using unlike_t = std::array<int, 7>;
+	const auto differ = [&]( const shot_t & a, const shot_t & b, int first, int last ) {
+		unlike_t unlike = {};
+		const std::vector<uint32> * const left[5] = { &a.gbuffer.normal, &a.gbuffer.material, &a.gbuffer.motion, &a.gbuffer.albedo, &a.gbuffer.id };
+		const std::vector<uint32> * const right[5] = { &b.gbuffer.normal, &b.gbuffer.material, &b.gbuffer.motion, &b.gbuffer.albedo, &b.gbuffer.id };
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = first * STRIPE; column < last * STRIPE; column++ ) {
+				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				for ( size_t t = 0; t < 5; t++ ) {
+					unlike[t] += ( ( *left[t] )[at] != ( *right[t] )[at] ) ? 1 : 0;
+				}
+				unlike[5] += ( a.scene[at] != b.scene[at] ) ? 1 : 0;
+				unlike[6] += ( a.depth[at] != b.depth[at] ) ? 1 : 0;
+			}
+		}
+		return unlike;
+	};
+	const auto same = []( const unlike_t & unlike ) { return std::ranges::all_of( unlike, []( int n ) { return n == 0; } ); };
+	const auto told = []( const unlike_t & u ) {
+		return va( "%d normals, %d materials, %d motions, %d albedos, %d ids, %d scene texels and %d depths differ", u[0], u[1], u[2], u[3], u[4], u[5], u[6] );
+	};
+	static_cast<void>( fixture.recorder.TakeStats() );
+
+	if ( !open() ) {
+		return;
+	}
+	const shot_t blank = shoot();
+
+	// the list in one run, then in runs of 1 and 3, then the R21 path: a DrawIndexed per command
+	if ( !open() ) {
+		return;
+	}
+	const bool once = begin( listed, gpuScene ) && drawRun( 0, STRIPES, vertexBuffer, indexBuffer );
+	d3d12DrawStats_t stats = fixture.recorder.TakeStats();
+	Check( once && stats.draws == 1 && stats.indirect == 1 && stats.sceneDraws == STRIPES && stats.skipped == 0,
+		va( "the list of 4 in one run: %d draws, %d of them indirect, %d commands counted, %d skipped", stats.draws, stats.indirect, stats.sceneDraws, stats.skipped ) );
+	const shot_t oneRun = shoot();
+	if ( !open() ) {
+		return;
+	}
+	const bool twice = begin( listed, gpuScene ) && drawRun( 0, 1, vertexBuffer, indexBuffer ) && drawRun( 1, STRIPES - 1, vertexBuffer, indexBuffer );
+	stats = fixture.recorder.TakeStats();
+	Check( twice && stats.draws == 2 && stats.indirect == 2 && stats.sceneDraws == STRIPES && stats.skipped == 0,
+		va( "in runs of 1 and 3: %d draws, %d of them indirect, %d commands counted, %d skipped", stats.draws, stats.indirect, stats.sceneDraws, stats.skipped ) );
+	const shot_t twoRuns = shoot();
+	if ( !open() ) {
+		return;
+	}
+	for ( const sceneDraw_t & draw : listed ) {
+		aim( draw, vertexBuffer, indexBuffer );
+		fixture.recorder.Draw( latch, key, dc );
+	}
+	stats = fixture.recorder.TakeStats();
+	Check( stats.draws == STRIPES && stats.indirect == 0 && stats.sceneDraws == STRIPES && stats.skipped == 0,
+		va( "one by one: %d draws, %d of them indirect, %d from the tables, %d skipped", stats.draws, stats.indirect, stats.sceneDraws, stats.skipped ) );
+	const shot_t each = shoot();
+	std::array<int, STRIPES> covered = {};
+	for ( size_t at = 0; at < all; at++ ) {
+		covered[( at % SIZE ) / STRIPE] += ( each.gbuffer.id[at] != 0 ) ? 1 : 0;
+	}
+	Check( covered[0] == SIZE * STRIPE && covered[1] == SIZE * STRIPE && covered[2] == SIZE * STRIPE && covered[3] > 0 && covered[3] < SIZE * STRIPE,
+		va( "one by one the stripes are drawn, the alpha-tested one in part: %d, %d, %d and %d of %d texels", covered[0], covered[1], covered[2], covered[3], SIZE * STRIPE ) );
+	const unlike_t oneRunUnlike = differ( oneRun, each, 0, STRIPES );
+	Check( same( oneRunUnlike ), va( "one run against the draws one by one: %s", told( oneRunUnlike ) ) );
+	const unlike_t twoRunsUnlike = differ( twoRuns, each, 0, STRIPES );
+	Check( same( twoRunsUnlike ), va( "two runs against them: %s", told( twoRunsUnlike ) ) );
+
+	// the instance count of each command of the list as the cull left it
+	const auto instances = [&]( int count ) -> idStr {
+		const std::optional<d3d12SceneRun_t> run = sceneDraws.Run( 0, count, vertexBuffer, indexBuffer );
+		if ( !run ) {
+			return "no list";
+		}
+		fixture.recorder.EndPass();
+		const uint64 bytes = static_cast<uint64>( count ) * sizeof( d3d12SceneCommand_t );
+		const std::vector<byte> written = gpu.Read( *run->commands, run->state, run->offset, bytes );
+		fixture.NewList();
+		if ( written.size() != bytes ) {
+			return "unread";
+		}
+		idStr counts;
+		for ( int i = 0; i < count; i++ ) {
+			d3d12SceneCommand_t culled;
+			memcpy( &culled, written.data() + static_cast<size_t>( i ) * sizeof( culled ), sizeof( culled ) );
+			counts += va( "%s%u", ( i > 0 ) ? " " : "", culled.draw.InstanceCount );
+		}
+		return counts;
+	};
+	// the list in one run: a stripe not drawn keeps the clear, a drawn one is the draw's one by one
+	const auto cullPass = [&]( const char * name, std::span<const sceneDraw_t> draws, const char * wantInstances, const std::array<bool, STRIPES> & drawn,
+							  const std::array<const char *, STRIPES> & why ) {
+		if ( !open() ) {
+			return;
+		}
+		const int count = static_cast<int>( draws.size() );
+		const bool ran = begin( draws, gpuScene ) && drawRun( 0, count, vertexBuffer, indexBuffer );
+		const d3d12DrawStats_t passStats = fixture.recorder.TakeStats();
+		Check( ran && passStats.draws == 1 && passStats.indirect == 1 && passStats.sceneDraws == count,
+			va( "%s: one run of %d commands, %d draws, %d of them indirect, %d commands counted", name, count, passStats.draws, passStats.indirect, passStats.sceneDraws ) );
+		const idStr got = instances( count );
+		Check( got.Cmp( wantInstances ) == 0, va( "%s: the cull leaves the instance counts %s, not %s", name, got.c_str(), wantInstances ) );
+		const shot_t shot = shoot();
+		for ( int stripe = 0; stripe < STRIPES; stripe++ ) {
+			const unlike_t unlike = differ( shot, drawn[stripe] ? each : blank, stripe, stripe + 1 );
+			Check( same( unlike ), va( "%s, stripe %d, %s: against %s, %s", name, stripe, why[stripe], drawn[stripe] ? "its draw one by one" : "the clear", told( unlike ) ) );
+		}
+	};
+	// bounds wholly past one side plane cull their command alone; min above max never does, nor do bounds past the
+	// far plane, which the cull leaves for the weapon's squeezed depth
+	const std::array<sceneDraw_t, STRIPES + 1> sides = {
+		bounded( listed[0], idVec3( 1.5f, -1.0f, 0.0f ), idVec3( 2.5f, 1.0f, 0.0f ) ),
+		listed[1],
+		bounded( listed[2], idVec3( 3.0f, 3.0f, 3.0f ), idVec3( 2.0f, 2.0f, 2.0f ) ),
+		bounded( listed[3], idVec3( 0.5f, -2.5f, 0.0f ), idVec3( 1.0f, -1.5f, 0.0f ) ),
+		command( 0, 3, 1, IDS[0] ),
+	};
+	cullPass( "x past w, y past -w, space 3", sides, "0 1 1 0 0", { false, true, true, false },
+		{ "bounds past x = w", "its own bounds", "min above max, all past x = w", "bounds past y = -w" } );
+	const std::array<sceneDraw_t, STRIPES> others = {
+		listed[0],
+		bounded( listed[1], idVec3( -2.5f, -1.0f, 0.0f ), idVec3( -1.5f, 1.0f, 0.0f ) ),
+		bounded( listed[2], idVec3( 0.0f, 1.5f, 0.0f ), idVec3( 0.5f, 2.5f, 0.0f ) ),
+		bounded( listed[3], idVec3( 0.5f, -1.0f, 2.0f ), idVec3( 1.0f, 1.0f, 3.0f ) ),
+	};
+	cullPass( "x past -w, y past w, z past w", others, "1 0 0 1", { true, false, false, true },
+		{ "its own bounds", "the weapon's, past x = -w", "bounds past y = w", "bounds past the far plane" } );
+
+	// runs that do not fit the list draw nothing, nor does the list after EndGBuffer
+	if ( !open() ) {
+		return;
+	}
+	const bool refusing = begin( listed, gpuScene );
+	Check( refusing && !drawRun( 1, STRIPES, vertexBuffer, indexBuffer ) && !drawRun( STRIPES, 1, vertexBuffer, indexBuffer )
+			&& !drawRun( -1, 2, vertexBuffer, indexBuffer ) && !drawRun( 0, 0, vertexBuffer, indexBuffer ),
+		"a run past the end of the list, before it or of no command is refused" );
+	Check( refusing && !drawRun( 0, STRIPES, otherVertices, indexBuffer ), "so is one from another vertex buffer than the list's" );
+	Check( refusing && !drawRun( 0, STRIPES, vertexBuffer, otherIndexes ), "and one from another index buffer" );
+	const shot_t refused = shoot();
+	Check( !sceneDraws.Run( 0, STRIPES, vertexBuffer, indexBuffer ).has_value() && !drawRun( 0, STRIPES, vertexBuffer, indexBuffer ),
+		"after EndGBuffer the list is gone" );
+	stats = fixture.recorder.TakeStats();
+	Check( stats.draws == 0 && stats.indirect == 0 && stats.sceneDraws == 0 && stats.skipped == 0,
+		va( "the refused runs: %d draws, %d of them indirect, %d commands counted, %d skipped", stats.draws, stats.indirect, stats.sceneDraws, stats.skipped ) );
+	const unlike_t refusedUnlike = differ( refused, blank, 0, STRIPES );
+	Check( same( refusedUnlike ), va( "and leave the clear: %s", told( refusedUnlike ) ) );
+
+	// what Begin itself refuses; a refused Begin drops the list before
+	Check( begin( listed, gpuScene ) && !begin( {}, gpuScene ) && !sceneDraws.Run( 0, STRIPES, vertexBuffer, indexBuffer ).has_value(),
+		"no commands are not taken, and the list before is gone" );
+	gpuSceneTestFrame_t bareFrame( 26, 1, true, 8 );
+	Check( bare.Update( bareFrame.Update() ) && bare.Valid() && bare.SpaceTable().buffer == nullptr && !begin( listed, bare ),
+		"a scene without its view entities (no SetGpuSceneSpaces) takes none" );
+	gpuSceneTestFrame_t gap( 26, 3, false, 8 );
+	Check( bare.WriteSpaces( spaces ) && begin( listed, bare ) && !bare.Update( gap.Update() ) && !bare.Valid() && !begin( listed, bare ),
+		"nor one whose last update was refused, which took them before" );
+	std::array<sceneDraw_t, STRIPES> jointed = listed;
+	jointed[1].jointBuffer = joints;
+	const bool jointsTaken = begin( jointed, gpuScene );
+	fixture.buffers.Destroy( joints );
+	Check( jointsTaken && !begin( jointed, gpuScene ), "a command whose joint buffer is gone: none taken, all while it lived" );
+
+	sceneDraws.End();
+	fixture.recorder.SetSceneTables( std::nullopt );
+	fixture.recorder.SetHdr( false, 1.0f );
+	fixture.recorder.EndPass();
+	gpu.WaitIdle();
+	for ( const bufferHandle_t handle : { vertexBuffer, indexBuffer, otherVertices, otherIndexes } ) {
+		fixture.buffers.Destroy( handle );
+	}
 	for ( const textureHandle_t handle : made ) {
 		gpu.textures.Destroy( handle );
 	}
@@ -16184,6 +16607,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
+	{ "Warp_SceneIndirect", OnWarp<SceneIndirect> },
 	{ "LightClusters_Grid", Test_LightClustersGrid },
 	{ "Warp_LightClusters", OnWarp<LightClusters> },
 	{ "Warp_LightClusterDebug", OnWarp<LightClusterDebug> },

@@ -48,6 +48,7 @@
 	      ├── idD3D12HdrPipeline              R13: the HDR scene's resolve on the graph, the combine LUT, the tonemap
 	      ├── idD3D12GpuScene                 R15: the geometry records in a DEFAULT buffer, kept by the updates
 	      ├── idD3D12LightClusters            R22: the lights of its table by cluster of a view (r_lightClusterDebug)
+	      ├── idD3D12SceneDraws               R25: a view's commands from the tables, culled for ExecuteIndirect
 	      ├── idD3D12RayTracing               R15: the BLAS cache, the skinned BLAS and the TLAS, built on the graph
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
@@ -82,6 +83,7 @@
 #include "d3d12_GpuScene.h"
 #include "d3d12_Hdr.h"
 #include "d3d12_LightClusters.h"
+#include "d3d12_SceneDraws.h"
 #include "d3d12_ScreenFog.h"
 #include "d3d12_Nrd.h"
 #include "d3d12_Programs.h"
@@ -156,6 +158,9 @@ public:
 	[[nodiscard]] bool DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// R24: ends the pass; the next draw binds the scene again.
 	[[nodiscard]] bool DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport );
+	// R25, between BeginGBuffer and EndGBuffer.
+	[[nodiscard]] bool BeginSceneDraws( std::span<const sceneDraw_t> draws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer );
+	[[nodiscard]] bool DrawSceneDraws( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, int first, int count );
 	// R22: ends the pass.
 	[[nodiscard]] bool BuildLightClusters( const rtView_t & view, const renderRect_t & viewport );
 	void DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport );
@@ -212,6 +217,7 @@ public:
 	idD3D12HdrPipeline hdr;
 	idD3D12GpuScene gpuScene;
 	idD3D12LightClusters lightClusters;
+	idD3D12SceneDraws sceneDraws;
 	idD3D12ScreenFog screenFog;
 	idD3D12RayTracing rayTracing;
 	idD3D12RtPasses rtPasses;

@@ -220,6 +220,11 @@ void idRenderBackendD3D12::EndGBuffer() {
 	context->EndGBuffer();
 }
 
+bool idRenderBackendD3D12::BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) {
+	assert( IsOwnerThread() && inFrame );
+	return numDraws > 0 && context->BeginSceneDraws( std::span( draws, static_cast<size_t>( numDraws ) ), vertexBuffer, indexBuffer );
+}
+
 bool idRenderBackendD3D12::BeginTracedLights( const renderRect_t & rect ) {
 	assert( IsOwnerThread() && inFrame );
 	return context->BeginTracedLights( rect );
@@ -427,4 +432,8 @@ void idRenderBackendD3D12::API_DrawIndexed( const drawCall_t & dc ) {
 		return;
 	}
 	context->recorder.Draw( latch, PipelineKey( dc ), dc );
+}
+
+bool idRenderBackendD3D12::API_DrawSceneDraws( const drawCall_t & dc, int first, int count ) {
+	return context->DrawSceneDraws( latch, PipelineKey( dc ), dc, first, count );
 }

@@ -81,6 +81,7 @@ public:
 	[[nodiscard]] std::optional<hdrExposure_t> LastHdrExposure() const override;
 	[[nodiscard]] bool BeginGBuffer( const renderRect_t & viewport ) override;
 	void EndGBuffer() override;
+	[[nodiscard]] bool BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) override;
 	[[nodiscard]] bool BeginTracedLights( const renderRect_t & rect ) override;
 	void EndTracedLights() override;
 	void ResolveTracedShadows( const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) override;
@@ -125,6 +126,7 @@ protected:
 	void API_Clear( const clearDesc_t & clear ) override;
 	void API_DestroyTexture( textureHandle_t texture ) override;
 	void API_DrawIndexed( const drawCall_t & dc ) override;
+	[[nodiscard]] bool API_DrawSceneDraws( const drawCall_t & dc, int first, int count ) override;
 
 private:
 	std::unique_ptr<idD3D12Context> context;

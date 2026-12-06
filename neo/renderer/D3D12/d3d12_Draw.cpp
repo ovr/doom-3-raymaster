@@ -172,25 +172,35 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 // The list is opened first: what Reserve finds bound must be what the draw is recorded after.
 // A scissor outside the scene (the first frame after a resize still has the old size) writes nothing
 // on GL either; D3D12 warns about it (#695).
-void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc ) {
-	d3d12Program_t * program = shaders.FindProgram( latch.program );
+bool idD3D12DrawRecorder::Drawable( const renderLatch_t & latch, const d3d12Program_t * program ) const {
 	const std::array<int, 4> scissor = SceneScissor( latch );
 	if ( program == nullptr || device.IsLost() || scissor[0] == scissor[2] || scissor[1] == scissor[3] ) {
-		stats.skipped++;
-		return;
+		return false;
 	}
 	// R21: without the tables there is nothing to read the records from
 	if ( program->sceneRecords && ( !sceneTables || !sceneUse || !gbuffer ) ) {
 		assert( false );
-		stats.skipped++;
-		return;
+		return false;
 	}
+	return true;
+}
+
+void idD3D12DrawRecorder::NextDraw() {
 	if ( drawsInList >= ChunkLimit() ) {
 		submitter.SubmitChunk();
 		firstChunk = false;
 		stats.chunkSubmits++;
 	}
 	static_cast<void>( submitter.List() );
+}
+
+void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc ) {
+	d3d12Program_t * program = shaders.FindProgram( latch.program );
+	if ( !Drawable( latch, program ) ) {
+		stats.skipped++;
+		return;
+	}
+	NextDraw();
 	const std::optional<prepared_t> prepared = Prepare( latch, key, dc, *program );
 	if ( !prepared ) {
 		stats.skipped++;
@@ -201,6 +211,27 @@ void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t
 	drawsInList++;
 	stats.draws++;
 	stats.sceneDraws += program->sceneRecords ? 1 : 0;
+}
+
+// One draw of the chunk however many commands it runs.
+bool idD3D12DrawRecorder::DrawScene( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, const d3d12SceneRun_t & run ) {
+	d3d12Program_t * program = shaders.FindProgram( latch.program );
+	if ( !Drawable( latch, program ) || !program->sceneRecords || run.signature == nullptr || run.count == 0 ) {
+		return false;
+	}
+	NextDraw();
+	const std::optional<prepared_t> prepared = Prepare( latch, key, dc, *program );
+	if ( !prepared ) {
+		return false;
+	}
+	const reserved_t reserved = Reserve( *prepared, latch, dc );
+	Record( submitter.List(), *prepared, reserved, latch, dc, *program, &run );
+	drawsInList++;
+	stats.draws++;
+	stats.indirect++;
+	stats.indirectCommands += static_cast<int>( run.count );
+	stats.sceneDraws += static_cast<int>( run.count );
+	return true;
 }
 
 int idD3D12DrawRecorder::ChunkLimit() const {
@@ -319,8 +350,21 @@ idD3D12DrawRecorder::reserved_t idD3D12DrawRecorder::Reserve( const prepared_t &
 
 // The draw's barriers go into the list with the pass's, in one batch, before anything is bound.
 void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const reserved_t & reserved,
-	const renderLatch_t & latch, const drawCall_t & dc, const d3d12Program_t & program ) {
+	const renderLatch_t & latch, const drawCall_t & dc, const d3d12Program_t & program, const d3d12SceneRun_t * run ) {
 	const used_t used = Use( prepared, dc, program );
+	if ( run != nullptr ) {
+		for ( const uint32 material : run->materials ) {
+			sceneUse( material );
+		}
+		bufferHandle_t lastJoints = bufferHandle_t::NONE;
+		for ( const bufferHandle_t joints : run->joints ) {
+			if ( joints != bufferHandle_t::NONE && joints != lastJoints ) {
+				static_cast<void>( buffers.Use( joints ) );
+				lastJoints = joints;
+			}
+		}
+		barriers.Transition( *run->commands, *run->state, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT );
+	}
 	if ( !bound.passOpen ) {
 		BeginPass( list );
 	}
@@ -336,6 +380,13 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 	BindResources( list, prepared, dc, program );
 	BindTrace( list, used.trace );
 	BindGeometry( list, prepared, dc, used );
+	if ( run != nullptr ) {
+		list.ExecuteIndirect( run->signature, run->count, run->commands, run->offset, nullptr, 0 );
+		// the commands set b2 and b3's records
+		bound.joints.reset();
+		bound.resources.reset();
+		return;
+	}
 	list.DrawIndexedInstanced( static_cast<UINT>( dc.numIndexes ), 1, static_cast<UINT>( dc.indexOffset / static_cast<int>( sizeof( triIndex_t ) ) ),
 		dc.baseVertex, 0 );
 }

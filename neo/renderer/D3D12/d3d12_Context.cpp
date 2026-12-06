@@ -146,6 +146,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
 																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
 																									lightClusters( device, computeRootSignature, passes, graveyard, srvPool ),
+																									sceneDraws( device, rootSignature, computeRootSignature, passes, graveyard, srvPool, buffers, uploader ),
 																									screenFog( device, passes, textures ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
@@ -569,9 +570,26 @@ bool idD3D12Context::BeginGBuffer( const renderRect_t & viewport ) {
 }
 
 void idD3D12Context::EndGBuffer() {
+	sceneDraws.End();
 	if ( recorder.GBuffer() ) {
 		recorder.SetGBuffer( false );
 	}
+}
+
+bool idD3D12Context::BeginSceneDraws( std::span<const sceneDraw_t> draws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) {
+	sceneDraws.End();
+	if ( !recorder.GBuffer() || !recorder.SceneTables() || device.IsLost() ) {
+		return false;
+	}
+	recorder.EndPass();
+	const bool begun = sceneDraws.Begin( graph, gpuScene, draws, vertexBuffer, indexBuffer, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return begun;
+}
+
+bool idD3D12Context::DrawSceneDraws( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, int first, int count ) {
+	const std::optional<d3d12SceneRun_t> run = sceneDraws.Run( first, count, dc.vertexBuffer, dc.indexBuffer );
+	return run && recorder.GBuffer() && recorder.DrawScene( latch, key, dc, *run );
 }
 
 bool idD3D12Context::BeginTracedLights( const renderRect_t & rect ) {

@@ -269,6 +269,11 @@ If you have questions concerning this license or the applicable additional terms
 		bit 26 and whose point lies in the light's volume (screenFog_t) give or take a world unit, as
 		fog or blendlight would draw it there, with the blend asked. Shared code then draws that light
 		for the other surfaces only; the fog volume's back faces stay its draw.
+	R25	BeginSceneDraws, between BeginGBuffer and EndGBuffer of a view whose SetGpuSceneSpaces returned
+		true: the view's R21 draws as commands (sceneDraw_t), all from one vertex and one index buffer,
+		which the GPU culls to the view's frustum by their bounds. DrawSceneDraws then draws a run of them
+		with the latched state and program and dc's parms, as that many DrawIndexed would in their order.
+		The commands stand until EndGBuffer.
 		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
 		the light target. Shared code then draws those lights' interactions for the other surfaces only.
 	R28	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
@@ -292,6 +297,18 @@ class idImageOpts;
 struct gpuSceneUpdate_t;
 struct gpuSceneSpace_t;
 struct gpuSceneStats_t;
+
+// R25: a draw of the GPU scene's tables (R21) as a command of the view's list, with the surface's local bounds for
+// the GPU's culling; bounds whose min is above their max are never culled.
+struct sceneDraw_t {
+	uint32			sceneRecord[3] = {};
+	int				numIndexes = 0;
+	int				indexOffset = 0;	// bytes, as drawCall_t's
+	int				baseVertex = 0;
+	bufferHandle_t	jointBuffer = bufferHandle_t::NONE;
+	int				jointOffset = 0;
+	float			bounds[2][3] = {};
+};
 
 // R24: a fog light or a blend light's stage over the depth, in world space, as RB_FogPass and RB_BlendLight
 // set it per surface.
@@ -402,6 +419,10 @@ public:
 	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
 	// R23, between BeginTracedLights and EndTracedLights. False: nothing was added.
 	[[nodiscard]] virtual bool	DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) { return false; }
+	// R25, between BeginGBuffer and EndGBuffer. Ends the pass of a pipeline backend. False: none taken.
+	[[nodiscard]] virtual bool	BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) { return false; }
+	// R25: commands [first, first + count) of the last BeginSceneDraws. False: nothing was drawn.
+	[[nodiscard]] bool			DrawSceneDraws( const drawCall_t & dc, int first, int count, int numIndexes );
 	// R24, in the gamma phase. False: nothing was drawn.
 	[[nodiscard]] virtual bool	DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
@@ -527,6 +548,7 @@ protected:
 	virtual void			API_Clear( const clearDesc_t & clear ) = 0;
 	virtual void			API_DestroyTexture( textureHandle_t texture ) = 0;
 	virtual void			API_DrawIndexed( const drawCall_t & dc ) = 0;
+	[[nodiscard]] virtual bool	API_DrawSceneDraws( const drawCall_t & dc, int first, int count ) { return false; }
 
 	// The shared part of a pipeline key; the backend adds program, target format and depth-bias slot.
 	pipelineKey_t			PipelineKey( const drawCall_t & dc ) const;
@@ -634,6 +656,17 @@ ID_INLINE void idRenderBackend::DrawIndexed( const drawCall_t & dc ) {
 	}
 	PC_CountDraw( dc.numIndexes );
 	API_DrawIndexed( dc );
+}
+
+// R25: one call for the run, as the draw stream cannot count its commands; numIndexes: theirs together.
+ID_INLINE bool idRenderBackend::DrawSceneDraws( const drawCall_t & dc, int first, int count, int numIndexes ) {
+	assert( IsOwnerThread() && inFrame );
+	assert( latch.cull != CULL_UNSET && latch.program != programHandle_t::NONE );
+	if ( drawStream.Active() || count <= 0 || !API_DrawSceneDraws( dc, first, count ) ) {
+		return false;
+	}
+	PC_CountDraw( numIndexes );
+	return true;
 }
 
 // raster cull: 1 = cull the faces GL calls GL_FRONT (the engine winds clockwise), 2 = GL_BACK; a mirror
