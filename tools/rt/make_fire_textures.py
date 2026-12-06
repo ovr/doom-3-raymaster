@@ -16,6 +16,7 @@ A flipbook is a grid of frames read left to right, top to bottom. RGB = heat as 
   embers.tga     4x4 of 32x32, 16 unrelated sparks, picked at random
   glow.tga       64x64, one frame: a soft round glow with an uneven rim, for a quad laid on the ground
                  (a flipbook seen at a grazing angle falls to mips where its frames run together)
+  ring.tga       128x128, one frame: a thin uneven ring, an explosion's shock front
   haze.tga       256x256 tangent-space normal map of heat ripples, tiles both ways, A = 255
   ramp_*.tga     256x4, x = heat 0..1, sRGB colour, A = 255: fire, hell, blue, green
 
@@ -332,6 +333,19 @@ def glow():
     return pack(heat[None], heat[None] ** 0.5, size, soft=4)[0]
 
 
+def ring():
+    """A thin shock ring, uneven around: one frame, the particle grows it."""
+    size = 128
+    c = ((np.arange(size, dtype=F32) + F32(0.5)) / size * 2 - 1)
+    x, y = c[None, :], c[:, None]
+    r = np.sqrt(x * x + y * y)
+    ang = np.arctan2(y, x)
+    wobble = noise(np.cos(ang) * 2.5 + 3, np.sin(ang) * 2.5, 0.5, seed=263)
+    band = np.exp(-((r - 0.78 - 0.03 * wobble) / 0.055) ** 2)
+    heat = band * (0.62 + 0.38 * noise(np.cos(ang) * 6 + 7, np.sin(ang) * 6, 1.5, seed=269))
+    return pack(heat[None], heat[None], size, soft=4)[0]
+
+
 def haze():
     size = 256
     c = (np.arange(size, dtype=F32) + F32(0.5)) / size
@@ -422,6 +436,7 @@ def main():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
     write_tga(textures / 'glow.tga', glow())
+    write_tga(textures / 'ring.tga', ring())
     write_tga(textures / 'haze.tga', haze())
     for name, stops in RAMPS.items():
         write_tga(textures / f'ramp_{name}.tga', ramp(stops))

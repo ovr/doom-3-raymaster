@@ -174,6 +174,82 @@ textures/fire/glow_hell
 	}
 }
 
+textures/fire/flash
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 5
+	emissiveRamp textures/fire/ramp_fire.tga 8
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flash_blue
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 5
+	emissiveRamp textures/fire/ramp_blue.tga 8
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/ring
+{
+	qer_editorimage textures/fire/ring.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_fire.tga 1
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/ring.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/ring_blue
+{
+	qer_editorimage textures/fire/ring.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_blue.tga 1
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/ring.tga
+		vertexColor
+		uncompressed
+	}
+}
+
 textures/fire/embers
 {
 	qer_editorimage textures/fire/embers.tga

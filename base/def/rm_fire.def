@@ -7,12 +7,16 @@ patch entityDef projectile_impfireball {
 	"model"				"fire_ball_imp.prt"
 	"smoke_fly"			"fire_trail_imp.prt"
 	"model_detonate"	"fire_explosion_imp.prt"
+	"explode_light_color"	"1.5 0.95 0.25"
+	"explode_light_fadetime"	"0.4"
 }
 
 patch entityDef projectile_fireball_hellknight {
 	"model"				"fire_ball_hellknight.prt"
 	"smoke_fly"			"fire_trail_hellknight.prt"
 	"model_detonate"	"fire_explosion_hellknight.prt"
+	"explode_light_color"	"0.1 0.6 0.9"
+	"explode_light_fadetime"	"0.4"
 }
 
 patch entityDef projectile_mancubus_rocket {

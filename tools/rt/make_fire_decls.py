@@ -50,6 +50,10 @@ EMISSIVE = {
     'explosion_blue': ('explosion', 'ramp_blue', 2.0, 3.0),
     'glow': ('glow', 'ramp_fire', 1.5, 2.0),
     'glow_hell': ('glow', 'ramp_hell', 1.5, 2.0),
+    'flash': ('glow', 'ramp_fire', 5.0, 8.0),
+    'flash_blue': ('glow', 'ramp_blue', 5.0, 8.0),
+    'ring': ('ring', 'ramp_fire', 1.0, 1.0),
+    'ring_blue': ('ring', 'ramp_blue', 1.0, 1.0),
     'embers': ('embers', 'ramp_fire', 4.0, 6.0),
     'embers_blue': ('embers', 'ramp_blue', 4.0, 6.0),
 }
@@ -153,17 +157,28 @@ def trail_stages(s, ball, embers):
     return stages
 
 
-def explosion_stages(s, explosion, embers):
-    """model_detonate, one shot: the sheet plays once over the particle's life."""
-    stages = stage(f'textures/fire/{explosion}', 1, 0.6, (s, s * 1.35), grid=(8, 8), cycles=1.0, fade_out=0.1)
-    stages += stage(f'textures/fire/{explosion}', 3, 0.6, (s * 0.5, s * 0.9), grid=(8, 8), cycles=1.0, bunching=0.2,
-                    distribution=f'sphere {num(s * 0.3)} {num(s * 0.3)} {num(s * 0.3)}', fade_out=0.1, color=(0.6, 0.6, 0.6, 1.0))
-    stages += stage(f'textures/fire/{embers}', 28, 0.9, (2.2, 0.4), grid=(4, 4), rate=6.0, cycles=1.0, bunching=0.0,
-                    distribution='sphere 4.000 4.000 4.000', direction='outward', speed=(s * 1.8, s * 3.6), fade_out=0.6, gravity=s * 4.0)
-    stages += stage('textures/fire/smoke', 5, 1.4, (s * 0.5, s * 1.1), grid=(8, 8), rate=12.0, cycles=1.0, bunching=0.1,
-                    distribution=f'cylinder {num(s * 0.35)} {num(s * 0.35)} {num(s * 0.2)} 0.000', speed=(s * 0.6, 0.0),
-                    rotation=(5.0, 12.0), fade_in=0.15, fade_out=0.7, color=(0.28, 0.26, 0.24, 0.34), fade_color=(0.28, 0.26, 0.24, 0.0),
-                    gravity=-6.0)
+def explosion_stages(s, explosion, embers, flash='flash', ring='ring'):
+    """model_detonate, one shot, in layers a few frames apart: a flash and a shock ring that are gone in a tenth
+    of a second, the ball and the lobes it throws out, sparks that streak away and embers that fall, and dark smoke
+    that outlasts them all. The whole stands back along the flight (the entity's x) from the wall it hit: centred
+    on the wall, half of it would be inside."""
+    ball = f'sphere {num(s * 0.12)} {num(s * 0.12)} {num(s * 0.12)}'
+    back = (-s * 0.4, 0.0, 0.0)
+    stages = stage(f'textures/fire/{flash}', 1, 0.11, (s * 0.6, s * 2.4), cycles=1.0, fade_out=0.75, offset=back)
+    stages += stage(f'textures/fire/{ring}', 1, 0.22, (s * 0.3, s * 2.6), cycles=1.0, fade_out=0.85, color=(0.7, 0.7, 0.7, 1.0), offset=back)
+    stages += stage(f'textures/fire/{explosion}', 1, 0.6, (s * 0.9, s * 1.5), grid=(8, 8), cycles=1.0, fade_out=0.1, offset=back)
+    stages += stage(f'textures/fire/{explosion}', 5, 0.5, (s * 0.35, s * 0.85), grid=(8, 8), cycles=1.0, bunching=0.0, time_offset=0.03,
+                    distribution=ball, direction='outward', speed=(s * 3.0, s * 0.1), rotation=(-40.0, 40.0), fade_out=0.15,
+                    color=(0.8, 0.8, 0.8, 1.0), offset=back)
+    # sparks: quads stretched along their flight, fast and soon stopped by the air
+    stages += stage(f'textures/fire/{embers}', 34, 0.5, 2.4, grid=(4, 4), rate=6.0, cycles=1.0, bunching=0.0,
+                    distribution=ball, direction='outward', orientation='aimed 0 0.035', speed=(s * 7.0, s * 1.0), fade_out=0.6,
+                    gravity=s * 3.0, offset=back)
+    stages += stage(f'textures/fire/{embers}', 14, 1.3, (2.6, 0.5), grid=(4, 4), rate=6.0, cycles=1.0, bunching=0.0, time_offset=0.05,
+                    distribution=ball, direction='outward', speed=(s * 2.4, s * 0.5), fade_out=0.6, gravity=s * 5.0, offset=back)
+    stages += stage('textures/fire/smoke', 7, 2.1, (s * 0.4, s * 1.7), grid=(8, 8), rate=12.0, cycles=1.0, bunching=0.0, time_offset=0.06,
+                    distribution=f'sphere {num(s * 0.4)} {num(s * 0.4)} {num(s * 0.4)}', direction='outward', speed=(s * 1.9, 0.0), rotation=(5.0, 14.0), fade_in=0.1, fade_out=0.7,
+                    color=(0.3, 0.28, 0.26, 0.2), fade_color=(0.34, 0.33, 0.32, 0.0), gravity=-9.0, offset=back)
     return stages
 
 
@@ -180,7 +195,7 @@ PARTICLES = {
     'fire_explosion_imp': explosion_stages(44.0, 'explosion', 'embers'),
     'fire_ball_hellknight': ball_stages(20.0, 'fireball_blue'),
     'fire_trail_hellknight': trail_stages(20.0, 'fireball_blue', 'embers_blue'),
-    'fire_explosion_hellknight': explosion_stages(56.0, 'explosion_blue', 'embers_blue'),
+    'fire_explosion_hellknight': explosion_stages(56.0, 'explosion_blue', 'embers_blue', 'flash_blue', 'ring_blue'),
     'fire_ball_mancubus': ball_stages(24.0, 'fireball_hell'),
     'fire_explosion_mancubus': explosion_stages(48.0, 'explosion', 'embers'),
     'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5),
@@ -198,6 +213,14 @@ PROJECTILES = {
     'projectile_impfireball': ('fire_ball_imp', 'fire_trail_imp', 'fire_explosion_imp'),
     'projectile_fireball_hellknight': ('fire_ball_hellknight', 'fire_trail_hellknight', 'fire_explosion_hellknight'),
     'projectile_mancubus_rocket': ('fire_ball_mancubus', None, 'fire_explosion_mancubus'),
+}
+
+
+# the retail explosion lights stay a full second at several times white: the room goes orange and the fire in it
+# reads as a pale blob. Shorter and weaker, the light is the flash's and the fire is the brightest thing
+EXPLODE_LIGHTS = {
+    'projectile_impfireball': ('1.5 0.95 0.25', 0.4),
+    'projectile_fireball_hellknight': ('0.1 0.6 0.9', 0.4),
 }
 
 
@@ -232,7 +255,11 @@ def defs():
         lines += [f'patch entityDef {name} {{', f'\t"model"\t\t\t\t"{model}.prt"']
         if trail:
             lines.append(f'\t"smoke_fly"\t\t\t"{trail}.prt"')
-        lines += [f'\t"model_detonate"\t"{explosion}.prt"', '}', '']
+        lines.append(f'\t"model_detonate"\t"{explosion}.prt"')
+        if name in EXPLODE_LIGHTS:
+            color, fade = EXPLODE_LIGHTS[name]
+            lines += [f'\t"explode_light_color"\t"{color}"', f'\t"explode_light_fadetime"\t"{fade:g}"']
+        lines += ['}', '']
     return lines
 
 
