@@ -12,7 +12,7 @@ textures/fire/flame
 	nonsolid
 	noimpact
 	hdrEmissive 2
-	emissiveRamp textures/fire/ramp_fire.tga 5
+	emissiveRamp textures/fire/ramp_fire.tga 2.5
 	particleNearFade 96
 	{
 		blend add

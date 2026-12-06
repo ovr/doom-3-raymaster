@@ -62,7 +62,7 @@ static const float LARGE_PLATES = 0.59;
 // a cycle's step through the texture: 64 of them are whole repeats, where the cycle count wraps
 static const float2 LAVA_JUMP = float2( 13.0, 29.0 ) / 64.0;
 // the heat a plate needs to glow under the thickest and the thinnest crust
-static const float THICK_CRUST = 0.34;
+static const float THICK_CRUST = 0.46;
 static const float THIN_CRUST = -0.22;
 static const float PULSE = 0.16;
 static const float SHORE = 0.55;

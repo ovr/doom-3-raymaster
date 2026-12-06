@@ -42,7 +42,7 @@ HEADER = ['// Copyright (C) 2026 Dmitry Patsura', '// SPDX-License-Identifier: G
 
 # name: (sheet, ramp, hdrEmissive, how much brighter the hottest is)
 EMISSIVE = {
-    'flame': ('flame', 'ramp_fire', 2.0, 5.0),
+    'flame': ('flame', 'ramp_fire', 2.0, 2.5),
     'flame_hell': ('flame', 'ramp_hell', 2.0, 4.0),
     'fireball': ('fireball', 'ramp_fire', 3.0, 3.5),
     'fireball_hell': ('fireball', 'ramp_hell', 3.0, 5.0),
