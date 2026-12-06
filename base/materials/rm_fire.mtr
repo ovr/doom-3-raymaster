@@ -335,6 +335,44 @@ textures/fire/lava_splash
 	}
 }
 
+textures/fire/lava_bubble
+{
+	qer_editorimage textures/fire/bubble.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 4
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/bubble.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/lava_wound
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 5
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
 textures/fire/smoke
 {
 	qer_editorimage textures/fire/smoke.tga

@@ -78,7 +78,8 @@ typedef enum {
 	POR_AIMED,				// angle and aspect are disregarded
 	POR_X,
 	POR_Y,
-	POR_Z
+	POR_Z,
+	POR_DOME				// ( segments rings ): a half sphere on the surface, size its radius, aspect its height
 } prtOrientation_t;
 
 typedef struct renderEntity_s renderEntity_t;
@@ -122,6 +123,8 @@ public:
 	[[nodiscard]] int		FlipbookGrid() const { return GpuFlipbook() ? AnimationColumns() + 256 * AnimationRows() : 0; }
 	[[nodiscard]] int		AnimationRows() const { return ( animationGridRows > 1 ) ? animationGridRows : 1; }
 	[[nodiscard]] int		AnimationColumns() const { return ( animationFrames > 1 ) ? animationFrames / AnimationRows() : 1; }
+	[[nodiscard]] int		DomeSegments() const { return ( orientationParms[0] >= 3.0f ) ? idMath::Ftoi( orientationParms[0] ) : 8; }
+	[[nodiscard]] int		DomeRings() const { return ( orientationParms[1] >= 1.0f ) ? idMath::Ftoi( orientationParms[1] ) : 3; }
 
 	void					ParticleOrigin( particleGen_t *g, idVec3 &origin ) const;
 	int						ParticleVerts( particleGen_t *g, const idVec3 origin, idDrawVert *verts ) const;

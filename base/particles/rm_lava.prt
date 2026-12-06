@@ -18,7 +18,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"10.000" to "26.000"
 		size				"3.000" to "1.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		randomDistribution	1
 		fadeIn				0.050
 		fadeOut				0.700
@@ -41,7 +41,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"8.000" to "3.000"
 		size				"26.000" to "90.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		rotation			"3.000" to "9.000"
 		randomDistribution	1
 		fadeIn				0.350
@@ -65,7 +65,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"2.000" to "4.000"
 		size				"9.000" to "13.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		randomDistribution	1
 		fadeIn				0.300
 		fadeOut				0.500
@@ -88,7 +88,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"3.000" to "1.000"
 		size				"44.000" to "96.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		rotation			"2.000" to "6.000"
 		randomDistribution	1
 		fadeIn				0.400
@@ -112,7 +112,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"46.000" to "22.000"
 		size				"30.000" to "150.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		rotation			"3.000" to "8.000"
 		shore				1
 		randomDistribution	1
@@ -122,6 +122,29 @@ particle rm_lava_rise {
 		fadeColor			0.700 0.450 0.340 0.000
 		offset				0.000 0.000 2.000
 		gravity				world -6.000
+	}
+	{
+		count				1
+		material			textures/fire/lava_bubble
+		animationGrid		4 4
+		animationRate		0.000
+		time				0.800
+		deadTime			24.600
+		cycles				0.000
+		bunching			31.750
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "0.000"
+		orientation			dome 10 4
+		speed				"0.000" to "0.000"
+		size				"2.400" to "10.000"
+		aspect				"0.400" to "0.900"
+		randomDistribution	1
+		fadeIn				0.000
+		fadeOut				0.050
+		color				1.000 1.000 1.000 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 0.000
+		gravity				world 0.000
 	}
 	{
 		count				1
@@ -137,13 +160,39 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"0.000" to "0.000"
 		size				"24.000" to "24.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
+		angle				0.001
+		timeOffset			0.464
 		randomDistribution	1
 		fadeIn				0.000
 		fadeOut				0.100
 		color				1.000 1.000 1.000 1.000
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 18.700
+		gravity				world 0.000
+	}
+	{
+		count				1
+		material			textures/fire/lava_wound
+		animationGrid		1 1
+		animationRate		0.000
+		time				1.200
+		deadTime			24.200
+		cycles				0.000
+		bunching			21.167
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "0.000"
+		orientation			z
+		speed				"0.000" to "0.000"
+		size				"9.000" to "1.500"
+		aspect				"1.000" to "1.000"
+		timeOffset			0.800
+		randomDistribution	1
+		fadeIn				0.000
+		fadeOut				0.500
+		color				1.000 1.000 1.000 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 0.300
 		gravity				world 0.000
 	}
 	{
@@ -160,7 +209,7 @@ particle rm_lava_rise {
 		orientation			view
 		speed				"10.000" to "16.000"
 		size				"40.000" to "70.000"
-		aspect				"1.000"
+		aspect				"1.000" to "1.000"
 		randomDistribution	1
 		fadeIn				0.350
 		fadeOut				0.450

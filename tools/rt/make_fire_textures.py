@@ -13,7 +13,8 @@ A flipbook is a grid of frames read left to right, top to bottom. RGB = heat as 
   explosion.tga  8x8 of 128x128, one shot, frame 0 (the flash) to 63 (nothing left)
   smoke.tga      8x8 of 128x128, a 64 frame loop: RGB = baked shading (128 neutral, lit from the
                  upper left), A = density
-  splash.tga     8x8 of 128x128, one shot: a lava bubble swells, bursts and throws drops that fall back
+  splash.tga     8x8 of 128x128, one shot: a lava bubble bursts and throws drops that fall back
+  bubble.tga     4x4 of 128x128, one shot: the crust of a swelling lava bubble from above, for a dome
   embers.tga     4x4 of 32x32, 16 unrelated sparks, picked at random
   glow.tga       64x64, one frame: a soft round glow with an uneven rim, for a quad laid on the ground
                  (a flipbook seen at a grazing angle falls to mips where its frames run together)
@@ -50,8 +51,8 @@ GRAD = np.array([(1, 1, 0), (-1, 1, 0), (1, -1, 0), (-1, -1, 0), (1, 0, 1), (-1,
 RAMPS = {
     'fire': ((0.0, (0, 0, 0)), (0.10, (34, 6, 0)), (0.26, (132, 30, 0)), (0.42, (214, 74, 2)), (0.58, (250, 124, 8)),
              (0.72, (255, 158, 22)), (0.84, (255, 200, 54)), (0.92, (255, 224, 104)), (1.0, (255, 240, 172))),
-    'hell': ((0.0, (0, 0, 0)), (0.14, (44, 5, 0)), (0.34, (158, 32, 0)), (0.54, (236, 76, 4)), (0.72, (255, 120, 12)),
-             (0.86, (255, 168, 44)), (1.0, (255, 236, 168))),
+    'hell': ((0.0, (0, 0, 0)), (0.14, (44, 5, 0)), (0.34, (166, 42, 0)), (0.54, (242, 94, 6)), (0.72, (255, 138, 18)),
+             (0.86, (255, 178, 52)), (1.0, (255, 236, 168))),
     'blue': ((0.0, (0, 0, 0)), (0.14, (2, 6, 46)), (0.34, (6, 28, 150)), (0.54, (16, 92, 236)), (0.72, (36, 186, 255)),
              (0.86, (146, 234, 255)), (1.0, (246, 252, 255))),
     'green': ((0.0, (0, 0, 0)), (0.14, (2, 26, 4)), (0.34, (8, 92, 8)), (0.54, (44, 180, 10)), (0.72, (128, 240, 18)),
@@ -256,22 +257,14 @@ def explosion():
 
 
 def splash():
-    """A bubble of lava swells on the surface, bursts and throws drops that fall back: one shot, the surface at
-    the frame's lower fifth, seen from the side."""
+    """A lava bubble bursts and throws drops that fall back: one shot, the surface at the frame's lower fifth,
+    seen from the side. The swelling dome before the burst is a mesh (bubble())."""
     u, w, _ = cell_grid(CELL, FRAMES)
     life = (np.arange(FRAMES, dtype=F32) / (FRAMES - 1))[:, None, None]
     base, burst_at, gravity = F32(-0.78), F32(0.24), F32(12.0)
     h = w - base
-    grow = smoothstep(0.0, burst_at, life)
-    a, b = 0.10 + 0.32 * grow, 0.04 + 0.34 * grow ** 1.3
-    dome = 1 - (u / a) ** 2 - (h / b) ** 2
-    gone = smoothstep(burst_at - 0.02, burst_at + 0.05, life)
-    skin = 0.5 + 0.5 * fbm(u * 5, w * 5, life * 3, 3, seed=281)
-    # a dark skin over the bright melt, thinning and glowing towards the top as the bubble swells
-    dome_alpha = smoothstep(0.0, 0.15, dome) * (h > -0.03) * (1 - gone)
-    dome_heat = np.clip(0.22 + 0.22 * skin + 0.40 * grow ** 2 * np.clip(h / b, 0, 1), 0, 1) * dome_alpha
     after = np.maximum(life - burst_at, 0)
-    heat, alpha = dome_heat, dome_alpha
+    heat = alpha = np.zeros_like(u * h * life)
     # real spatter is torn: ragged shreds and threads, not round drops (Kilauea's bubble bursts)
     tear = 0.5 + 0.5 * fbm(u * 14, w * 14, life * 2, 2, seed=293)
     for i in range(40):
@@ -295,19 +288,37 @@ def splash():
         # a drop cools as it flies
         heat = np.maximum(heat, np.clip(field, 0, 1) * (1.0 - 0.40 * np.clip(tau / 0.7, 0, 1)))
         alpha = np.maximum(alpha, smoothstep(0.25, 0.7, field))
-    t = np.clip(after / (1 - burst_at), 0, 1)
     # the burst: a crown of thin white-hot jets fanning up from the torn skin, gone in a tenth of a second
     ang = np.arctan2(u, np.maximum(h - 0.02, 1e-3))
     spikes = (0.5 + 0.5 * np.cos(ang * 23 + 1.3 * noise(ang * 3, 0.5, 0.5, seed=307) * 3)) ** 12
     reach = 0.12 + 0.9 * smoothstep(0.0, 0.08, after)
     crown = spikes * smoothstep(reach, 0.0, np.sqrt(u * u + h * h)) * (np.abs(ang) < 1.25) * (h > 0) * np.exp(-after * 18) * (after > 0)
-    # where the bubble was, the torn-open melt is the hottest and spreads over the surface as it cools
-    collar = np.exp(-(h / 0.035) ** 2) * smoothstep(0.36 + 0.45 * t, 0.2 + 0.3 * t, np.abs(u)) * (after > 0) * (1 - t) ** 1.5
-    wound = np.exp(-(h / 0.05) ** 2 - (u / 0.22) ** 2) * (after > 0) * np.exp(-after * 6)
+    # the torn-open melt where the bubble was lies on the surface: a flat stage (make_lava_decls.py), not this sprite
     flash = np.exp(-after * 30) * (after > 0) * np.exp(-(u * u + (h - 0.2) ** 2) / 0.05)
-    heat = np.maximum(heat, np.maximum(np.maximum(collar * 0.75, wound), np.maximum(flash, crown)))
-    alpha = np.maximum(alpha, np.maximum(np.maximum(collar, wound), np.maximum(flash ** 0.7, smoothstep(0.1, 0.5, crown))))
+    heat = np.maximum(heat, np.maximum(flash, crown))
+    alpha = np.maximum(alpha, np.maximum(flash ** 0.7, smoothstep(0.1, 0.5, crown)))
     return pack(heat, alpha, CELL)
+
+
+def bubble():
+    """The skin of a swelling lava bubble seen from above, for the dome orientation: the dome's top at the centre,
+    its foot on the circle of radius 0.9; one shot over the swelling, the crust thins and tears as it stretches."""
+    u, w, _ = cell_grid(CELL, 16)
+    life = (np.arange(16, dtype=F32) / 15)[:, None, None]
+    r = np.sqrt(u * u + w * w) / 0.9
+    top = np.clip(1 - r, 0, 1)
+    # the crust stretches with the swelling: its pattern spreads out from the top
+    stretch = 1 + 0.8 * life * top
+    su, sw = u / stretch, w / stretch
+    crust = 0.5 + 0.5 * fbm(su * 4, sw * 4, life * 0.5, 3, seed=311)
+    # fissures open along the crust's creases, wider and hotter towards the top and the burst
+    crease = np.abs(fbm(su * 3 + 3, sw * 3, life * 0.3, 2, seed=313))
+    tear = smoothstep(0.02 + 0.08 * life * (0.4 + top), 0.0, crease)
+    heat = 0.16 + 0.20 * crust + 0.30 * life ** 2 * top ** 0.7 + tear * (0.45 + 0.45 * life)
+    # the thin skin at the top glows through just before it gives
+    heat = heat + 0.35 * smoothstep(0.6, 1.0, life) * top ** 2
+    alpha = np.broadcast_to(smoothstep(1.05, 0.97, r), heat.shape)
+    return pack(np.clip(heat, 0, 1) * alpha, alpha, CELL)
 
 
 def blur(a, passes):
@@ -536,7 +547,7 @@ def main():
     textures = base / 'textures' / 'fire'
     textures.mkdir(parents=True, exist_ok=True)
     sheets = {'flame': (flame(), 8), 'fireball': (fireball(), 8), 'explosion': (explosion(), 8),
-              'smoke': (smoke(), 8), 'splash': (splash(), 8), 'embers': (embers(), 4)}
+              'smoke': (smoke(), 8), 'splash': (splash(), 8), 'bubble': (bubble(), 4), 'embers': (embers(), 4)}
     for name, (frames, columns) in sheets.items():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))

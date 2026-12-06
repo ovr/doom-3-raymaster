@@ -61,7 +61,8 @@ const ParticleParmDesc ParticleOrientationDesc[] = {
 	{ "aimed", 2, "" },
 	{ "x", 0, "" },
 	{ "y", 0, "" },
-	{ "z", 0, "" } 
+	{ "z", 0, "" },
+	{ "dome", 2, "" }
 };
 
 const ParticleParmDesc ParticleCustomDesc[] = {
@@ -313,6 +314,8 @@ idParticleStage *idDeclParticle::ParseParticleStage( idLexer &src ) {
 				stage->orientation = POR_Y;
 			} else if ( !token.Icmp( "z" ) ) {
 				stage->orientation = POR_Z;
+			} else if ( !token.Icmp( "dome" ) ) {
+				stage->orientation = POR_DOME;
 			} else {
 				src.Error( "bad orientation type: %s\n", token.c_str() );
 			}
@@ -1132,6 +1135,8 @@ int idParticleStage::NumQuadsPerParticle() const {
 		int	trails = idMath::Ftoi( orientationParms[0] );
 		// each trail stage will add an extra quad
 		count *= ( 1 + trails );
+	} else if ( orientation == POR_DOME ) {
+		count = DomeSegments() * DomeRings();
 	}
 
 	// if we are doing strip-animation, we need to double the number and cross fade them
@@ -1453,8 +1458,44 @@ int	idParticleStage::ParticleVerts( particleGen_t *g, idVec3 origin, idDrawVert 
 		return 4 * (numTrails+1);
 	}
 
+	if ( orientation == POR_DOME ) {
+		// the quads of a half sphere about the surface's normal; the texture is its skin seen from above, the top at
+		// the centre of the frame and the foot on a circle of 0.45 of it
+		idVec3 normal = g->axis[2];
+		if ( normal.Normalize() < 1e-4f ) {
+			normal.Set( 0.0f, 0.0f, 1.0f );
+		}
+		idVec3 across, forward;
+		normal.NormalVectors( across, forward );
+		forward = normal.Cross( across );	// counter-clockwise from above: the quads face out as a view quad faces the eye
+		const idVec2 centre = ( verts[0].GetTexCoord() + verts[3].GetTexCoord() ) * 0.5f;
+		const idVec2 reach = ( verts[3].GetTexCoord() - verts[0].GetTexCoord() ) * 0.45f;
+		const idDrawVert proto = verts[0];
+		const int segments = DomeSegments();
+		const int rings = DomeRings();
+		const auto corner = [&]( idDrawVert & v, int ring, int segment ) {
+			const float lat = idMath::HALF_PI * ring / rings;
+			const float lon = idMath::TWO_PI * segment / segments;
+			const float c = idMath::Cos( lon ) * idMath::Cos( lat );
+			const float s = idMath::Sin( lon ) * idMath::Cos( lat );
+			v = proto;
+			v.xyz = origin + ( across * c + forward * s ) * width + normal * ( idMath::Sin( lat ) * height );
+			v.SetTexCoord( centre.x + reach.x * c, centre.y + reach.y * s );
+		};
+		idDrawVert * v = verts;
+		for ( int ring = 0; ring < rings; ring++ ) {
+			for ( int segment = 0; segment < segments; segment++, v += 4 ) {
+				corner( v[0], ring + 1, segment );
+				corner( v[1], ring + 1, segment + 1 );
+				corner( v[2], ring, segment );
+				corner( v[3], ring, segment + 1 );
+			}
+		}
+		return 4 * segments * rings;
+	}
+
 	//
-	// constant rotation 
+	// constant rotation
 	//
 	float	angle;
 
