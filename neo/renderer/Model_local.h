@@ -96,7 +96,7 @@ public:
 	virtual bool				ModelHasShadowCastingSurfaces() const { return hasShadowCastingSurfaces; };
 
 	void						MakeDefaultModel();
-	void						MakeCrossedQuadsModel( const idMaterial * material );
+	void						MakeCrossedQuadsModel( const idMaterial * material, float foot );
 	
 	bool						LoadASE( const char *fileName );
 	bool						LoadLWO( const char *fileName );

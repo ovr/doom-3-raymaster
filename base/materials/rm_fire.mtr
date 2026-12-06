@@ -413,6 +413,30 @@ textures/fire/proxy
 	}
 }
 
+textures/fire/proxy_ball
+{
+	qer_editorimage textures/fire/proxy_ball.tga
+	noSelfShadow
+	noShadows
+	nonsolid
+	noimpact
+	twoSided
+	hdrEmissive 8
+	{
+		blend diffusemap
+		map textures/fire/proxy_ball.tga
+		alphaTest 0.3
+		rgb 0
+	}
+	{
+		blend add
+		map textures/fire/proxy_ball.tga
+		red parm0
+		green parm1
+		blue parm2
+	}
+}
+
 textures/fire/fumes
 {
 	qer_editorimage textures/fire/smoke.tga

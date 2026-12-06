@@ -243,6 +243,14 @@ PROJECTILES = {
 }
 
 
+# what the rays see of a ball in flight (reflections): its size and colour
+BALL_PROXIES = {
+    'projectile_impfireball': (32, '1 0.5 0.12'),
+    'projectile_fireball_hellknight': (38, '0.15 0.6 1'),
+    'projectile_mancubus_rocket': (38, '1 0.4 0.08'),
+}
+
+
 # the retail explosion lights stay a full second at several times white: the room goes orange and the fire in it
 # reads as a pale blob. Shorter and weaker, the light is the flash's and the fire is the brightest thing
 EXPLODE_LIGHTS = {
@@ -278,6 +286,9 @@ def materials():
     lines += ['textures/fire/proxy', '{', '	qer_editorimage textures/fire/proxy.tga', '	noSelfShadow', '	noShadows', '	nonsolid', '	noimpact',
               '	twoSided', '	hdrEmissive 6', '	{', '		blend diffusemap', '		map textures/fire/proxy.tga', '		alphaTest 0.5', '		rgb 0', '	}',
               '	{', '		blend add', '		map textures/fire/proxy.tga', '	}', '}', '']
+    lines += ['textures/fire/proxy_ball', '{', '\tqer_editorimage textures/fire/proxy_ball.tga', '\tnoSelfShadow', '\tnoShadows', '\tnonsolid', '\tnoimpact',
+              '\ttwoSided', '\thdrEmissive 8', '\t{', '\t\tblend diffusemap', '\t\tmap textures/fire/proxy_ball.tga', '\t\talphaTest 0.3', '\t\trgb 0', '\t}',
+              '\t{', '\t\tblend add', '\t\tmap textures/fire/proxy_ball.tga', '\t\tred parm0', '\t\tgreen parm1', '\t\tblue parm2', '\t}', '}', '']
     # the fumes over lava: dark by their colour. Lit, Hell's strong lights would make a yellow murk of them
     lines += ['textures/fire/fumes', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
               '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']
@@ -311,6 +322,9 @@ def defs():
         if name in EXPLODE_LIGHTS:
             color, fade = EXPLODE_LIGHTS[name]
             lines += [f'\t"explode_light_color"\t"{color}"', f'\t"explode_light_fadetime"\t"{fade:g}"']
+        if name in BALL_PROXIES:
+            size, color = BALL_PROXIES[name]
+            lines += [f'\t"proxy_size"\t\t\t"{size:g}"', f'\t"proxy_color"\t\t"{color}"']
         lines += ['}', '']
     return lines
 

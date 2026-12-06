@@ -9,6 +9,8 @@ patch entityDef projectile_impfireball {
 	"model_detonate"	"fire_explosion_imp.prt"
 	"explode_light_color"	"1.5 0.95 0.25"
 	"explode_light_fadetime"	"0.4"
+	"proxy_size"			"32"
+	"proxy_color"		"1 0.5 0.12"
 }
 
 patch entityDef projectile_fireball_hellknight {
@@ -17,9 +19,13 @@ patch entityDef projectile_fireball_hellknight {
 	"model_detonate"	"fire_explosion_hellknight.prt"
 	"explode_light_color"	"0.1 0.6 0.9"
 	"explode_light_fadetime"	"0.4"
+	"proxy_size"			"38"
+	"proxy_color"		"0.15 0.6 1"
 }
 
 patch entityDef projectile_mancubus_rocket {
 	"model"				"fire_ball_mancubus.prt"
 	"model_detonate"	"fire_explosion_mancubus.prt"
+	"proxy_size"			"38"
+	"proxy_color"		"1 0.4 0.08"
 }

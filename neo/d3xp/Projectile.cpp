@@ -82,6 +82,7 @@ idProjectile::idProjectile() :
 	launchAxis( mat3_identity ) {
 	owner				= NULL;
 	lightDefHandle		= -1;
+	proxyHandle			= -1;
 	thrust				= 0.0f;
 	thrust_end			= 0;
 	smokeFly			= NULL;
@@ -295,6 +296,10 @@ void idProjectile::FreeLightDef() {
 	if ( lightDefHandle != -1 ) {
 		gameRenderWorld->FreeLightDef( lightDefHandle );
 		lightDefHandle = -1;
+	}
+	if ( proxyHandle != -1 ) {
+		gameRenderWorld->FreeEntityDef( proxyHandle );
+		proxyHandle = -1;
 	}
 }
 
@@ -544,6 +549,34 @@ void idProjectile::AddParticlesAndLight() {
 		} else {
 			lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
 		}
+	}
+
+	// the ball the rays see, as long as it flies
+	const float proxySize = spawnArgs.GetFloat( "proxy_size" );
+	if ( proxySize > 0.0f && state == LAUNCHED ) {
+		renderEntity_t proxy;
+		memset( &proxy, 0, sizeof( proxy ) );
+		proxy.hModel = renderModelManager->FindModel( "_FIREBALLPROXY" );
+		proxy.origin = GetPhysics()->GetOrigin();
+		proxy.axis[0].Set( proxySize, 0.0f, 0.0f );
+		proxy.axis[1].Set( 0.0f, proxySize, 0.0f );
+		proxy.axis[2].Set( 0.0f, 0.0f, proxySize );
+		proxy.bounds = proxy.hModel->Bounds( &proxy );
+		proxy.rayOnly = true;
+		proxy.noShadow = true;
+		const idVec3 proxyColor = spawnArgs.GetVector( "proxy_color", "1 0.5 0.15" );
+		proxy.shaderParms[SHADERPARM_RED] = proxyColor.x;
+		proxy.shaderParms[SHADERPARM_GREEN] = proxyColor.y;
+		proxy.shaderParms[SHADERPARM_BLUE] = proxyColor.z;
+		proxy.shaderParms[SHADERPARM_ALPHA] = 1.0f;
+		if ( proxyHandle == -1 ) {
+			proxyHandle = gameRenderWorld->AddEntityDef( &proxy );
+		} else {
+			gameRenderWorld->UpdateEntityDef( proxyHandle, &proxy );
+		}
+	} else if ( proxyHandle != -1 ) {
+		gameRenderWorld->FreeEntityDef( proxyHandle );
+		proxyHandle = -1;
 	}
 }
 

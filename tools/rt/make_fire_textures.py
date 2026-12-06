@@ -434,6 +434,16 @@ def proxy(flames):
     return np.concatenate([lut[index], frame[..., 3:4]], axis=2)
 
 
+def proxy_ball():
+    """A soft white ball with its cover in alpha: what the rays see of a fireball, in the colour its entity gives."""
+    n = 64
+    c = (np.arange(n, dtype=np.float64) + 0.5) / n * 2 - 1
+    r2 = c[None, :] ** 2 + c[:, None] ** 2
+    v = np.clip(np.exp(-r2 * 3.2) * 1.25 - 0.05, 0, 1)
+    level = np.rint(v * 255).astype(np.uint8)
+    return np.stack([level, level, level, level], axis=2)
+
+
 def main():
     args = sys.argv[1:]
     preview = None
@@ -450,6 +460,7 @@ def main():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
     write_tga(textures / 'proxy.tga', proxy(sheets['flame'][0]))
+    write_tga(textures / 'proxy_ball.tga', proxy_ball())
     write_tga(textures / 'glow.tga', glow())
     write_tga(textures / 'ring.tga', ring())
     write_tga(textures / 'haze.tga', haze())
