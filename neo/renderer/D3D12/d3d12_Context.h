@@ -106,13 +106,15 @@ public:
 	uint64 ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
 	uint64 WaitedFence() const override { return queue.Waited(); }
 
-	void BeginFrame( int width, int height );								  // follows a window resized on its own, starts the frame timer
-	void EndFrame();														  // ends the pass, resolves the timers, submits; no wait
-	[[nodiscard]] presentResult_t Present( presentMode_t mode );			  // blit, submit, present, wait, retire, latency
-	void ReadOutputPixels( int x, int y, int width, int height, byte * rgb ); // R8: after EndFrame
-	void Resize( int width, int height );									  // between frames; 0 x 0 (minimized) is ignored
-	void SetSrgb( bool enable );											  // SRGB_OUTPUT: the scene's sRGB view for draws and clears
-	void SetGamma( const d3d12GammaRamp_t & ramp );							  // the present blit's LUT; captures stay before it
+	void BeginFrame( int width, int height );									   // follows a window resized on its own, starts the frame timer
+	void EndFrame();															   // ends the pass, resolves the timers, submits; no wait
+	[[nodiscard]] presentResult_t Present( presentMode_t mode );				   // blit, submit, present, wait, retire, latency
+	void ReadOutputPixels( int x, int y, int width, int height, byte * rgb );	   // R8: after EndFrame
+	void Resize( int width, int height );										   // between frames; 0 x 0 (minimized) is ignored
+	void SetSrgb( bool enable );												   // SRGB_OUTPUT: the scene's sRGB view for draws and clears
+	void SetGamma( const d3d12GammaRamp_t & ramp );								   // the present blit's LUT; captures stay before it
+	[[nodiscard]] outputMode_t SetOutputMode( const outputSettings_t & settings ); // R21, between frames
+	[[nodiscard]] outputDisplay_t OutputDisplay() const;
 	// The library's CreateProgram, then the PSOs of the program's journal keys.
 	[[nodiscard]] programHandle_t CreateProgram( shaderHandle_t vertex, shaderHandle_t fragment, const char * name, programInfo_t & info );
 	void EndLevelLoad();					   // prints what the load's PSOs cost, writes the journal
@@ -208,6 +210,8 @@ public:
 private:
 	idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device && createdDevice );
 	[[nodiscard]] std::expected<void, idStr> CreateOutput( HWND window, int width, int height );
+	// A new scene target of the swap chain's size, and everything that kept frames of the old one forgets them.
+	void RecreateScene( bool floatOutput );
 	void CreateDefaults();			   // the fallback textures, the internal passes and the default buffers
 	void Retire( uint64 waitedFence ); // ring chunks and graves up to an explicitly waited fence
 	// The scene, resolved, into the back buffer through the present blit; leaves it in RENDER_TARGET.
@@ -221,7 +225,9 @@ private:
 	d3d12FrameStats_t frame;
 	d3d12FrameStats_t lastFrame;
 	uint64 shownFence = 0; // the last Present's frame: the next Present waits for it
-	bool hdrScene = false; // between BeginHdrScene and its resolve or end
+	HWND outputWindow = nullptr;
+	outputSettings_t shown; // R21: the last SetOutputMode, with the mode the swap chain took
+	bool hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float preExposure = 1.0f;
 	renderRect_t gammaViewport = {}; // of the last SetHdrSceneGamma
 	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the

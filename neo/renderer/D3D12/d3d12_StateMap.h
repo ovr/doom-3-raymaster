@@ -9,7 +9,8 @@
 /*
 	pipelineKey_t::target, what a draw's pass renders into, always with the scene's depth: the output's UNORM or
 	sRGB view, the float HDR scene (R13), the thin G-buffer (R14, four targets) or the HDR scene with the light
-	target (R16, two targets of the scene's format). Normalized() is the id every accessor sees: UNORM for a byte
+	target (R16, two targets of the scene's format). OUTPUT_FLOAT is the output as RGBA16F, for an HDR display:
+	encoded as the UNORM one, with values above 1. Normalized() is the id every accessor sees: UNORM for a byte
 	that is none of them.
 */
 struct d3d12TargetId_t {
@@ -19,18 +20,21 @@ struct d3d12TargetId_t {
 	static constexpr uint8 HDR = 2; // no sRGB view
 	static constexpr uint8 GBUFFER = 3;
 	static constexpr uint8 LIGHTS = 4;
-	static constexpr int COUNT = 5;
+	static constexpr uint8 OUTPUT_FLOAT = 5; // no sRGB view
+	static constexpr int COUNT = 6;
 	[[nodiscard]] static constexpr d3d12TargetId_t Of( bool srgb, bool hdr = false ) { return { hdr ? HDR : ( srgb ? SRGB : UNORM ) }; }
+	[[nodiscard]] static constexpr d3d12TargetId_t Output( bool srgb, bool floatOutput ) { return { floatOutput ? OUTPUT_FLOAT : Of( srgb ).value }; }
 	[[nodiscard]] static constexpr d3d12TargetId_t GBuffer() { return { GBUFFER }; }
 	[[nodiscard]] static constexpr d3d12TargetId_t Lights() { return { LIGHTS }; }
 	[[nodiscard]] constexpr bool Srgb() const { return value == SRGB; }
-	[[nodiscard]] constexpr bool Hdr() const { return value == HDR || value == LIGHTS; } // the scene alone or with the light target
+	[[nodiscard]] constexpr bool Hdr() const { return value == HDR || value == LIGHTS; }  // the scene alone or with the light target
+	[[nodiscard]] constexpr bool Float() const { return Hdr() || value == OUTPUT_FLOAT; } // no blend clamps at 0 and 1
 	[[nodiscard]] constexpr bool IsGBuffer() const { return value == GBUFFER; }
 	[[nodiscard]] constexpr bool IsLights() const { return value == LIGHTS; }
 	[[nodiscard]] constexpr UINT NumTargets() const { return IsGBuffer() ? static_cast<UINT>( GBUFFER_FORMATS.size() ) : ( IsLights() ? 2 : 1 ); }
 	[[nodiscard]] constexpr DXGI_FORMAT Format( UINT target ) const { return IsGBuffer() ? GBUFFER_FORMATS[target] : ColorView(); }
 	[[nodiscard]] constexpr DXGI_FORMAT ColorView() const {
-		return IsGBuffer() ? GBUFFER_FORMATS[0] : ( Hdr() ? HDR_FORMAT : ( Srgb() ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM ) );
+		return IsGBuffer() ? GBUFFER_FORMATS[0] : ( Float() ? HDR_FORMAT : ( Srgb() ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM ) );
 	}
 	[[nodiscard]] constexpr d3d12TargetId_t Normalized() const { return { ( value < COUNT ) ? value : UNORM }; }
 	constexpr bool operator==( const d3d12TargetId_t & ) const = default;
@@ -85,7 +89,7 @@ struct d3d12TargetId_t {
 	  target                           d3d12TargetId_t: the formats and the sample count; several targets take
 	                                   the one blend of the key
 	  a dst alpha factor ONE           BLEND_OP_MAX for alpha into the float scene: a UNORM target clamps an
-	    into the HDR scene             add at 1, and the DST_ALPHA stages after it read 0..1
+	    into a float target            add at 1, and the DST_ALPHA stages after it read 0..1
 	  depthBias slot                   DepthBias lround( units ), SlopeScaledDepthBias factor: D24 has GL's r = 2^-24
 
 	D3D12_NormalizeKey clears what the description does not read, so equal normalized keys ⇔ equal PSOs.

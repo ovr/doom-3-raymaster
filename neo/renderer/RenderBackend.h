@@ -240,6 +240,12 @@ If you have questions concerning this license or the applicable additional terms
 		surface's Fresnel and settings.scale, is added to the scene (settings.alone: in the scene's place).
 		While the scene is refused a glossy pixel takes what NRD holds, a mirror and a pixel without a
 		history nothing; with settings.reference every pixel keeps its mean.
+	R21	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
+		surface, sRGB-encoded as before with 1.0 at settings.uiWhiteNits and the same curve above it, so
+		everything drawn after the resolve blends as in SDR. HDR10 presents its nits, cut at
+		settings.peakNits, as ST 2084 over Rec.2020 and ignores the gamma ramp; HDR_EMULATED presents
+		it cut at 1.0. ReadOutputPixels gives the cut frame in every mode. The frames before the switch
+		are forgotten as at ResizeOutput. Init leaves SDR.
 
 ===============================================================================
 */
@@ -297,6 +303,11 @@ public:
 	virtual void			SetOption( renderOption_t option, bool enable ) = 0;
 	// Display gamma tables from R_SetColorMappings, applied in the present blit.
 	virtual void			SetGammaRamp( const unsigned short red[256], const unsigned short green[256], const unsigned short blue[256] ) = 0;
+	// R21. Returns the mode now set: SDR when HDR10 was asked for and the display or the device refused it.
+	virtual outputMode_t	SetOutputMode( const outputSettings_t & settings ) = 0;
+	outputMode_t			OutputMode() const { return outputMode; }
+	// Asks the system at every call: not for every frame.
+	virtual outputDisplay_t	OutputDisplay() = 0;
 	// Reports pending API errors or validation messages to the console; may do nothing.
 	virtual void			CheckErrors() = 0;
 	// Prints the gfxInfo block of this API.
@@ -460,6 +471,7 @@ protected:
 	idDrawStreamCheck		drawStream;
 	renderCaps_t			caps = {};
 	uintptr_t				ownerThread = 0;
+	outputMode_t			outputMode = outputMode_t::SDR;
 	int						outputWidth = 0;
 	int						outputHeight = 0;
 	bool					inFrame = false;	// between BeginFrame and EndFrame; set by the backend, read by asserts

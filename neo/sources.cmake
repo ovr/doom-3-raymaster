@@ -172,6 +172,7 @@ set(GAME_D3XP_SOURCES
 	d3xp/menus/MenuScreen_Shell_Difficulty.cpp
 	d3xp/menus/MenuScreen_Shell_GameLobby.cpp
 	d3xp/menus/MenuScreen_Shell_GameOptions.cpp
+	d3xp/menus/MenuScreen_Shell_HdrCalibration.cpp
 	d3xp/menus/MenuScreen_Shell_Gamepad.cpp
 	d3xp/menus/MenuScreen_Shell_Leaderboards.cpp
 	d3xp/menus/MenuScreen_Shell_Load.cpp
@@ -384,6 +385,7 @@ set(ENGINE_SOURCES
 	renderer/RenderProgTable.cpp
 	renderer/RenderProgs.cpp
 	renderer/RenderSystem.cpp
+	renderer/Aces2.cpp
 	renderer/RenderSystem_init.cpp
 	renderer/RenderWorld.cpp
 	renderer/RenderWorld_defs.cpp
@@ -459,6 +461,7 @@ set(ENGINE_SOURCES
 	sys/win32/win_achievements.cpp
 	sys/win32/win_cpu.cpp
 	sys/win32/win_font.cpp
+	sys/win32/win_hdr.cpp
 	sys/win32/win_input.cpp
 	sys/win32/win_localuser.cpp
 	sys/win32/win_main.cpp

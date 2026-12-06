@@ -121,7 +121,8 @@ struct d3d12LutParms_t {
 	float grade[15][4] = {};	   // shadows, midtones, highlights x saturation .. offset
 	float options[4] = {};		   // shadowsMax, highlightsMin, tonemapper, AgX look
 	float encoding[4] = {};		   // K, L, white balance on, grade on
-	float curve[4] = {};		   // CurveScale; yzw unused
+	float curve[4] = {};		   // CurveScale; HDR display: peak / scene white, scene white / UI white; w unused
+	float aces2[4] = {};		   // x: the peak in nits of the ACES 2.0 tables that follow in b0, 0 = none; yzw unused
 	constexpr bool operator==( const d3d12LutParms_t & ) const = default;
 };
 [[nodiscard]] d3d12LutParms_t D3D12_LutParms( const postProcessSettings_t & settings );
@@ -168,7 +169,7 @@ public:
 
 private:
 	// on first use
-	[[nodiscard]] ID3D12PipelineState * Tonemap();
+	[[nodiscard]] ID3D12PipelineState * Tonemap( bool floatOutput );
 	[[nodiscard]] ID3D12PipelineState * EncodePipeline();
 	// The bloom chain's passes from input's viewport rect; returns the resource whose mip 0 holds the sum.
 	[[nodiscard]] d3d12GraphResource_t AddBloom( idD3D12RenderGraph & graph, const postProcessSettings_t & settings, d3d12GraphResource_t input,
@@ -205,7 +206,7 @@ private:
 	d3d12ComputePipeline_t sharpen;
 	d3d12ComputePipeline_t fsrInputs; // with USE_FSR only
 	d3d12ComputePipeline_t fsrOutput;
-	idComPtr<ID3D12PipelineState> tonemap;
+	std::array<idComPtr<ID3D12PipelineState>, 2> tonemap; // [the float output], on first use
 	idComPtr<ID3D12PipelineState> encode;
 	idComPtr<ID3D12Resource> lut;
 	d3d12ResourceState_t lutState;
@@ -213,6 +214,8 @@ private:
 	d3d12Descriptor_t lutUav;
 	uint32 lutSampler = 0;					 // linear, clamp: held for the context's life
 	std::optional<d3d12LutParms_t> lutParms; // what the LUT holds
+	std::vector<float> aces2Rows;			 // Aces2_BuildTables of aces2Peak
+	float aces2Peak = 0.0f;
 	int lutBuilds = 0;
 	idComPtr<ID3D12Resource> histogram; // BINS counts, empty between resolves
 	d3d12ResourceState_t histogramState;

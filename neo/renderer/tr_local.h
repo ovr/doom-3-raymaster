@@ -797,6 +797,8 @@ public:
 	bool					HasFsr() const override;
 	bool					HasFsr4() const override;
 	const char *			FsrAutoVersion() const override;
+	bool					HasHdrOutput() const override;
+	float					HdrOutputPeakNits() const override;
 	virtual bool			IsFullScreen() const;
 	virtual stereo3DMode_t	GetStereo3DMode() const;
 	virtual bool			IsStereoScopicRenderingSupported() const;
@@ -960,6 +962,19 @@ extern idCVar r_lightScale;					// all light intensities are multiplied by this,
 extern idCVar r_hdr;						// PostProcessSettings.h: the main view in linear HDR
 extern idCVar r_hdrDebug;
 extern idCVar r_hdrGammaBlend;
+extern idCVar r_hdrOutput;					// the frame as HDR10 on an HDR display
+extern idCVar r_hdrOutputPeakNits;
+extern idCVar r_hdrOutputPaperWhite;
+extern idCVar r_hdrOutputUiNits;
+extern idCVar r_hdrOutputEmulate;
+extern idCVar r_hdrOutputCalibrate;
+
+// What the window shows (R21 of RenderBackend.h), as R_CheckCvars last set it from the r_hdrOutput* cvars.
+const outputSettings_t & R_OutputSettings();
+// whether the frames can go out past UI white at all: an HDR scene, no stereo, no sRGB target, the game's own window
+[[nodiscard]] bool R_HdrOutputUsable();
+// RENDERPARM_OUTPUT of those settings
+[[nodiscard]] idVec4 R_OutputParm();
 
 // The r_hdr* cvars as settings, which RenderScene copies into the view.
 postProcessSettings_t R_DefaultPostProcessSettings();

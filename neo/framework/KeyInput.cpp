@@ -555,6 +555,28 @@ void Key_ListBinds_f( const idCmdArgs &args ) {
 	}
 }
 
+// keyInput <key> ...: each key goes down and up, in order, to whatever has the keyboard, so a script drives the menus.
+static void Key_Input_f( const idCmdArgs & args ) {
+	if ( args.Argc() < 2 ) {
+		common->Printf( "usage: keyInput <key> ...\n  keys as bind names them: DOWNARROW, ENTER, ESCAPE\n" );
+		return;
+	}
+	for ( int i = 1; i < args.Argc(); i++ ) {
+		const keyNum_t key = idKeyInput::StringToKeyNum( args.Argv( i ) );
+		if ( key == K_NONE ) {
+			common->Printf( "keyInput: '%s' is not a key\n", args.Argv( i ) );
+			continue;
+		}
+		for ( const int down : { 1, 0 } ) {
+			sysEvent_t event = {};
+			event.evType = SE_KEY;
+			event.evValue = key;
+			event.evValue2 = down;
+			eventLoop->PushEvent( &event );
+		}
+	}
+}
+
 /*
 ============
 idKeyInput::KeysFromBinding
@@ -784,6 +806,7 @@ void idKeyInput::Init() {
 	cmdSystem->AddCommand( "unbind", Key_Unbind_f, CMD_FL_SYSTEM, "unbinds any command from a key", idKeyInput::ArgCompletion_KeyName );
 	cmdSystem->AddCommand( "unbindall", Key_Unbindall_f, CMD_FL_SYSTEM, "unbinds any commands from all keys" );
 	cmdSystem->AddCommand( "listBinds", Key_ListBinds_f, CMD_FL_SYSTEM, "lists key bindings" );
+	cmdSystem->AddCommand( "keyInput", Key_Input_f, CMD_FL_SYSTEM, "presses and releases keys, for scripts", idKeyInput::ArgCompletion_KeyName );
 }
 
 /*

@@ -39,6 +39,7 @@ extern idCVar r_windowWidth;
 extern idCVar r_windowHeight;
 extern idCVar r_hdrTonemap;
 extern idCVar r_hdrAgxLook;
+extern idCVar r_hdrOutput;
 extern idCVar r_rayTracing;
 extern idCVar r_antiAliasing;
 extern idCVar r_fsr;
@@ -47,7 +48,7 @@ extern idCVar r_fsrVersion;
 // r_antiAliasing's values in its order, r_fsr's, r_hdrTonemap's, then r_hdrAgxLook's
 constexpr const char * ANTI_ALIASING_LABELS[] = { "Off", "TAA" };
 constexpr const char * FSR_LABELS[] = { "Off", "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance" };
-constexpr const char * TONEMAP_LABELS[] = { "Off", "AgX", "Film" };
+constexpr const char * TONEMAP_LABELS[] = { "Off", "AgX", "Film", "ACES 2.0" };
 constexpr const char * COLOR_LOOK_LABELS[] = { "Base", "Punchy" };
 constexpr int NUM_ANTI_ALIASING = static_cast<int>( std::size( ANTI_ALIASING_LABELS ) );
 constexpr int NUM_FSR = static_cast<int>( std::size( FSR_LABELS ) );
@@ -99,6 +100,17 @@ static windowMode_t GetWindowMode() {
 	return ( version == FSR_VERSION_FSR4 && !renderSystem->HasFsr4() ) ? 0 : version;
 }
 
+// whether r_hdrOutput applies, as of the last UpdateDisabledControls: the answer asks Windows about the display
+static bool hdrOutputAvailable = false;
+
+// frames left until the output has followed a change of the option: the row reads the option meanwhile
+static int hdrOutputSettle = 0;
+
+// the frames go out past UI white, whatever the option asks: the calibration applies
+[[nodiscard]] static bool HdrOutputOn() {
+	return hdrOutputAvailable && renderSystem->HdrOutputPeakNits() > 0.0f;
+}
+
 static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, bool disabled ) {
 	if ( field >= options.GetChildren().Num() ) {
 		return;
@@ -121,12 +133,15 @@ static void UpdateDisabledControls( idMenuWidget_DynamicList * options ) {
 	}
 	using fields_t = idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings;
 	const bool hdr = renderSystem->HasHdrScene();
+	hdrOutputAvailable = renderSystem->HasHdrOutput();
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RESOLUTION, GetWindowMode() == WINDOW_MODE_BORDERLESS );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_FSR, !renderSystem->HasFsr() );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_FSR_VERSION, !FsrOn() );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_ANTIALIASING, !hdr || FsrOn() );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_TONEMAP, !hdr );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_COLORLOOK, !hdr || r_hdrTonemap.GetInteger() != TONEMAP_AGX );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_HDR_OUTPUT, !hdrOutputAvailable );
+	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_HDR_CALIBRATION, !HdrOutputOn() );
 	SetControlDisabled( *options, fields_t::SYSTEM_FIELD_RAYTRACING, !renderSystem->HasRayTracing() );
 }
 
@@ -261,6 +276,22 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler * data ) {
 
 	control = new (TAG_SWF) idMenuWidget_ControlButton();
 	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "HDR Output" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT );
+	control->SetupEvents( CHOICE_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT );
+	options->AddChild( control );
+
+	control = new (TAG_SWF) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "HDR Calibration" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION );
+	control->SetupEvents( CHOICE_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION );
+	options->AddChild( control );
+
+	control = new (TAG_SWF) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
 	control->SetLabel( "Ray Tracing" );
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RAYTRACING );
 	control->SetupEvents( CHOICE_REPEAT_TIME, options->GetChildren().Num() );
@@ -338,8 +369,24 @@ void idMenuScreen_Shell_SystemOptions::ShowScreen( const mainMenuTransition_t tr
 	
 	systemData.LoadData();
 	UpdateDisabledControls( options );
+	shownHdrPeak = renderSystem->HdrOutputPeakNits();
 
 	idMenuScreen::ShowScreen( transitionType );
+}
+
+void idMenuScreen_Shell_SystemOptions::PollHdrOutput() {
+	const float peak = renderSystem->HdrOutputPeakNits();
+	const bool settled = ( hdrOutputSettle > 0 && --hdrOutputSettle == 0 );
+	if ( options == nullptr || ( peak == shownHdrPeak && !settled ) ) {
+		return;
+	}
+	shownHdrPeak = peak;
+	UpdateDisabledControls( options );
+	for ( const int row : { idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION } ) {
+		if ( row < options->GetChildren().Num() ) {
+			options->GetChildByIndex( row ).Update();
+		}
+	}
 }
 
 /*
@@ -420,7 +467,14 @@ bool idMenuScreen_Shell_SystemOptions::HandleAction( idWidgetAction & action, co
 				}
 				return true;
 			}
+			if ( widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION ) {
+				if ( HdrOutputOn() ) {
+					menuData->SetNextScreen( SHELL_AREA_HDR_CALIBRATION, MENU_TRANSITION_SIMPLE );
+				}
+				return true;
+			}
 			if ( widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP
+					|| widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT
 					|| widget->GetDataSourceFieldIndex() == idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR ) {
 				// only the rows it changes: a whole list update while an arrow is held loses the release that stops the repeat
 				const int field = widget->GetDataSourceFieldIndex();
@@ -434,6 +488,8 @@ bool idMenuScreen_Shell_SystemOptions::HandleAction( idWidgetAction & action, co
 				};
 				if ( field == idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP ) {
 					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_COLORLOOK );
+				} else if ( field == idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT ) {
+					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION );
 				} else {
 					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_FSR_VERSION );
 					updateRow( idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
@@ -472,6 +528,12 @@ bool idMenuScreen_Shell_SystemOptions::HandleAction( idWidgetAction & action, co
 				case idMenuDataSource_SystemSettings::SYSTEM_FIELD_RESOLUTION: {
 					if ( GetWindowMode() != WINDOW_MODE_BORDERLESS ) {
 						menuData->SetNextScreen( SHELL_AREA_RESOLUTION, MENU_TRANSITION_SIMPLE );
+					}
+					return true;
+				}
+				case idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION: {
+					if ( HdrOutputOn() ) {
+						menuData->SetNextScreen( SHELL_AREA_HDR_CALIBRATION, MENU_TRANSITION_SIMPLE );
 					}
 					return true;
 				}
@@ -529,6 +591,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalBrightness = r_lightScale.GetFloat();
 	originalTonemap = r_hdrTonemap.GetInteger();
 	originalColorLook = r_hdrAgxLook.GetInteger();
+	originalHdrOutput = r_hdrOutput.GetBool();
 	originalRayTracing = r_rayTracing.GetBool();
 	originalAntiAliasing = r_antiAliasing.GetInteger();
 	originalFsr = r_fsr.GetInteger();
@@ -705,6 +768,14 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			}
 			break;
 		}
+		case SYSTEM_FIELD_HDR_OUTPUT: {
+			// the next frame switches the display's HDR in Windows on when it is off, and off again with the option
+			if ( hdrOutputAvailable && ( adjustAmount & 1 ) != 0 ) {
+				r_hdrOutput.SetBool( !r_hdrOutput.GetBool() );
+				hdrOutputSettle = 3;
+			}
+			break;
+		}
 		case SYSTEM_FIELD_RAYTRACING: {
 			// two values: either arrow, and a press, flips it
 			if ( renderSystem->HasRayTracing() && ( adjustAmount & 1 ) != 0 ) {
@@ -801,6 +872,20 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			return TONEMAP_LABELS[idMath::ClampInt( 0, NUM_TONEMAPS - 1, r_hdrTonemap.GetInteger() )];
 		case SYSTEM_FIELD_COLORLOOK:
 			return COLOR_LOOK_LABELS[idMath::ClampInt( 0, NUM_COLOR_LOOKS - 1, r_hdrAgxLook.GetInteger() )];
+		case SYSTEM_FIELD_HDR_OUTPUT:
+			if ( !hdrOutputAvailable ) {
+				return "Not available";
+			}
+			if ( !r_hdrOutput.GetBool() ) {
+				return "#str_swf_disabled";
+			}
+			// the option asks, the display decides: its HDR may be off in Windows, as after a move to another one
+			return ( hdrOutputSettle > 0 || renderSystem->HdrOutputPeakNits() > 0.0f ) ? "#str_swf_enabled" : "Display HDR off";
+		case SYSTEM_FIELD_HDR_CALIBRATION: {
+			// the peak in use, once a frame went out with it
+			const int peak = idMath::Ftoi( renderSystem->HdrOutputPeakNits() );
+			return ( HdrOutputOn() && peak > 0 ) ? va( "Peak %d nits", peak ) : "...";
+		}
 		case SYSTEM_FIELD_RAYTRACING:
 			// what the frames get, so a GPU that cannot trace reads as off whatever the cvar holds
 			return ( renderSystem->HasRayTracing() && r_rayTracing.GetBool() ) ? "#str_swf_enabled" : "#str_swf_disabled";
@@ -836,6 +921,9 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 	if ( originalTonemap != r_hdrTonemap.GetInteger() || originalColorLook != r_hdrAgxLook.GetInteger() ) {
+		return true;
+	}
+	if ( originalHdrOutput != r_hdrOutput.GetBool() ) {
 		return true;
 	}
 	if ( originalRayTracing != r_rayTracing.GetBool() ) {

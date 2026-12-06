@@ -1,0 +1,24 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// The patterns of the HDR calibration screen, shaders/hdrCalibration.hlsl.
+
+hdr/calibrationPeak
+{
+	{
+		// a menu sprite takes its size from the stage's image
+		map			_white
+		program		hdrCalibration.vfp
+		vertexParm	0	0
+	}
+}
+
+hdr/calibrationWhite
+{
+	{
+		// a menu sprite takes its size from the stage's image
+		map			_white
+		program		hdrCalibration.vfp
+		vertexParm	0	1
+	}
+}

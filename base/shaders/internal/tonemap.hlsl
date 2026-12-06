@@ -21,6 +21,11 @@
 	  visualize 3   the bloom alone, exposed and through the LUT
 	  visualize 4   the local exposure: the base, exposed and through the LUT, toward red where the pixel is
 	                darkened and toward blue where it is brightened, fully at 2 stops
+	  visualize 5   instead of the image: its nits on a display whose white is outputWhiteNits, a colour per
+	                stop around 100 nits from dark blue (3) over green (100) to red (1600) and white
+
+	OUTPUT_FLOAT=1 is for the float output of an HDR display: the LUT's values above 1 pass, and the present
+	blit dithers instead.
 */
 
 #include "../include/exposure.hlsli"
@@ -59,6 +64,7 @@ cbuffer TonemapParms : register( b1 ) {
 	float gridInvLogRange;
 	float gridScaleX;		// the grid's uv of a pixel: ( pixel - view ) * scale
 	float gridScaleY;
+	float outputWhiteNits;	// what 1.0 of the output is on the display
 };
 
 // Jimenez's interleaved gradient noise: 0..1, no frame index.
@@ -72,6 +78,12 @@ float3 FalseColor( float luminance ) {
 		float3( 0.95, 0.1, 0.1 ), float3( 1.0, 0.9, 0.95 ) };
 	const float stops = clamp( log2( max( luminance, 1e-10 ) / 0.18 ), -5.0, 5.0 );
 	return STOPS[(uint)round( stops + 5.0 )];
+}
+
+// The same colours for nits: 0.18 stands for 100 nits.
+float3 NitsColor( float3 encoded ) {
+	const float nits = dot( SRGBToLinear( max( encoded, 0.0 ) ), EXPOSURE_LUMA ) * outputWhiteNits;
+	return FalseColor( nits * ( 0.18 / 100.0 ) );
 }
 
 // 3 x 5 glyphs, rows from the top, the left column in the high bit: 0-9, minus, dot; 12 is blank.
@@ -205,11 +217,20 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 		color = lerp( base, ( stops < 0.0 ) ? float3( 1.0, 0.15, 0.1 ) : float3( 0.1, 0.35, 1.0 ), saturate( abs( stops ) * 0.5 ) );
 	} else {
 		color = LutColor( lut, lutFilter, c );
+		if ( visualize == 5 ) {
+			color = NitsColor( color );
+		}
+#if !OUTPUT_FLOAT
 		if ( dither != 0 ) {
 			color += ( Noise( position.xy ) - 0.5 ) / 255.0;
 		}
+#endif
 	}
+#if OUTPUT_FLOAT
+	color = max( color, 0.0 );
+#else
 	color = saturate( color );
+#endif
 	if ( visualize == 1 ) {
 		const int scale = max( 1, viewHeight / 540 );
 		const int2 pixel = int2( position.xy );

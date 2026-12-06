@@ -30,6 +30,8 @@ If you have questions concerning this license or the applicable additional terms
 #include "../idlib/precompiled.h"
 
 #include "tr_local.h"
+#include "../framework/EngineHost.h"
+#include "../sys/win32/win_hdr.h"
 
 idRenderSystemLocal	tr;
 idRenderSystem * renderSystem = &tr;
@@ -206,6 +208,99 @@ void	R_AddDrawPostProcess( viewDef_t * parms ) {
 //=================================================================================
 
 
+namespace {
+
+constexpr float HDR_EMULATED_PEAK_NITS = 1000.0f;
+constexpr float HDR_UNKNOWN_PEAK_NITS = 1000.0f; // a display that reports no peak
+
+struct hdrOutputRequest_t {
+	outputMode_t mode = outputMode_t::SDR;
+	float uiWhiteNits = 0.0f;
+	float peakNits = 0.0f; // the cvar: 0 = the display's
+	bool unclamped = false;
+	bool operator==( const hdrOutputRequest_t & ) const = default;
+};
+
+outputSettings_t r_output;		   // what the backend took
+hdrOutputRequest_t r_outputRequest; // what was last asked for, granted or not
+
+} // namespace
+
+const outputSettings_t & R_OutputSettings() {
+	return r_output;
+}
+
+idVec4 R_OutputParm() {
+	if ( r_output.mode == outputMode_t::SDR ) {
+		return idVec4( 1.0f, 1.0f, 1.0f, 0.0f );
+	}
+	const float uiWhite = Max( r_output.uiWhiteNits, 1.0f );
+	return idVec4( r_output.peakNits / uiWhite, r_hdrOutputPaperWhite.GetFloat() / uiWhite, R_PQ_MAX_NITS / uiWhite, 1.0f );
+}
+
+// The float output has one view: nothing encodes sRGB for what r_useSRGB draws into it.
+bool R_HdrOutputUsable() {
+	extern idCVar r_useSRGB;
+	return renderBackend->Caps().hdrScene && r_hdr.GetBool() && r_useSRGB.GetInteger() == 0 && renderSystem->GetStereo3DMode() == STEREO3D_OFF &&
+		   engineHost == nullptr;
+}
+
+// r_hdrOutput: Windows' HDR switch of the display first, then the backend's output. The display is switched on
+// only when the option asks for it, never because the window moved or the user switched it off meanwhile.
+static void R_UpdateHdrOutput() {
+	const renderCaps_t & caps = renderBackend->Caps();
+	const bool usable = R_HdrOutputUsable();
+	hdrOutputRequest_t request;
+	request.uiWhiteNits = r_hdrOutputUiNits.GetFloat();
+	request.unclamped = r_hdrOutputCalibrate.GetBool();
+	if ( usable && r_hdrOutputEmulate.GetBool() ) {
+		request.mode = outputMode_t::HDR_EMULATED;
+		request.peakNits = HDR_EMULATED_PEAK_NITS;
+	} else if ( usable && caps.hdrOutput && r_hdrOutput.GetBool() ) {
+		request.mode = outputMode_t::HDR10;
+		request.peakNits = r_hdrOutputPeakNits.GetFloat();
+	}
+	const bool asked = ( request.mode != r_outputRequest.mode );
+	// a new backend starts in SDR; a display may have come, gone or changed its HDR
+	const bool stale = ( renderBackend->OutputMode() != r_output.mode ) ||
+					   ( ( request.mode == outputMode_t::HDR10 || Sys_DisplayHdrEnabledByUs() ) && Sys_TakeDisplayChanged() );
+	if ( request == r_outputRequest && !stale ) {
+		return;
+	}
+	r_outputRequest = request;
+
+	outputSettings_t settings;
+	settings.mode = request.mode;
+	settings.uiWhiteNits = request.uiWhiteNits;
+	settings.peakNits = request.peakNits;
+	settings.unclamped = request.unclamped;
+	if ( request.mode == outputMode_t::HDR10 ) {
+		void * window = Sys_GetNativeWindow();
+		displayHdrInfo_t info = Sys_DisplayHdrInfo( window );
+		if ( info.state == displayHdrState_t::OFF && asked ) {
+			common->Printf( "hdr output: turning on the HDR of %s\n", info.deviceName );
+			Sys_SetDisplayHdr( window, true );
+			info = Sys_DisplayHdrInfo( window );
+			Sys_TakeDisplayChanged(); // our own switch
+		}
+		if ( info.state != displayHdrState_t::ON ) {
+			common->Printf( "hdr output: %s\n", info.state == displayHdrState_t::OFF ? "the display's HDR is off" : "the display has no HDR" );
+			settings.mode = outputMode_t::SDR;
+		} else if ( settings.peakNits <= 0.0f ) {
+			const outputDisplay_t display = renderBackend->OutputDisplay();
+			settings.peakNits = ( display.valid && display.maxNits > 0.0f ) ? display.maxNits : HDR_UNKNOWN_PEAK_NITS;
+		}
+	}
+	settings.peakNits = Max( settings.peakNits, settings.uiWhiteNits );
+	settings.mode = renderBackend->SetOutputMode( settings );
+	r_output = settings;
+	// with the option on a display we switched stays ours: it may still be coming on, or the window is away from it
+	if ( request.mode != outputMode_t::HDR10 && Sys_DisplayHdrEnabledByUs() ) {
+		Sys_RestoreDisplayHdr( true );
+		Sys_TakeDisplayChanged(); // our own switch
+	}
+}
+
 /*
 =============
 R_CheckCvars
@@ -245,6 +340,8 @@ static void R_CheckCvars() {
 	if ( renderBackend->OutputWidth() != screenConfig.nativeScreenWidth || renderBackend->OutputHeight() != screenConfig.nativeScreenHeight ) {
 		renderBackend->ResizeOutput( screenConfig.nativeScreenWidth, screenConfig.nativeScreenHeight );
 	}
+
+	R_UpdateHdrOutput();
 }
 
 /*

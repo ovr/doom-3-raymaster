@@ -1,0 +1,13 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _xd_hdr_output: 01_camera with the output switched between SDR and the HDR one (r_hdrOutputEmulate, no display
+# is touched) as the menu's row does, the second time for a single tic, then the nits of the image in false colour.
+# The frames are cut at UI white: below it they are the SDR ones up to the curve's pivot.
+include 01_camera
+at 300 r_hdrOutputEmulate 1
+at 600 r_hdrOutputEmulate 0
+at 900 r_hdrOutputEmulate 1
+at 901 r_hdrOutputEmulate 0
+at 1200 r_hdrOutputEmulate 1
+at 1500 r_hdrVisualize 5

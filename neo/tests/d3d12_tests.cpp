@@ -6,6 +6,7 @@
 #include "../idlib/precompiled.h"
 
 #include "../renderer/tr_local.h"
+#include "../renderer/Aces2.h"
 #include "../renderer/BlueNoise.h"
 #include "../renderer/D3D12/d3d12_Buffers.h"
 #include "../renderer/D3D12/d3d12_Copies.h"
@@ -2379,6 +2380,12 @@ void Test_PipelineRaster() {
 	Check( lights.blend.IndependentBlendEnable && second.BlendEnable && second.SrcBlend == D3D12_BLEND_ONE && second.DestBlend == D3D12_BLEND_ONE
 			&& lights.blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_MAX && second.BlendOpAlpha == D3D12_BLEND_OP_ADD,
 		"the light target takes the scene's blend, its alpha added where the scene's goes by MAX (R16)" );
+	const uint64 ADD = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+	const d3d12PipelineDesc_t floatOutput = Desc( TargetKey( d3d12TargetId_t::Output( false, true ), ADD ) );
+	Check( floatOutput.numTargets == 1 && floatOutput.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT
+			&& floatOutput.blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_MAX
+			&& Desc( TargetKey( d3d12TargetId_t::Of( false ), ADD ) ).blend.RenderTarget[0].BlendOpAlpha == D3D12_BLEND_OP_ADD,
+		"the float output: RGBA16F, an added alpha goes by MAX as in the HDR scene; the UNORM output adds and clamps" );
 	Check( plain.raster.DepthClipEnable && !plain.raster.MultisampleEnable && !plain.raster.AntialiasedLineEnable, "depth clip, aliased lines" );
 }
 
@@ -2625,7 +2632,8 @@ void Test_PipelineTargetIds() {
 			va( "target byte %d reads as its id", value ) );
 		ids += ( normal == id ) ? 1 : 0;
 	}
-	Check( ids == d3d12TargetId_t::COUNT, va( "%d ids: not the output's two, the HDR scene, the G-buffer and the scene with the light target", ids ) );
+	Check( ids == d3d12TargetId_t::COUNT,
+		va( "%d ids: not the output's two, the HDR scene, the G-buffer, the scene with the light target and the float output", ids ) );
 	const d3d12TargetId_t unorm = d3d12TargetId_t::Of( false );
 	const d3d12TargetId_t hdr = d3d12TargetId_t::Of( true, true );
 	Check( hdr.Hdr() && !hdr.Srgb() && hdr.ColorView() == DXGI_FORMAT_R16G16B16A16_FLOAT, "the HDR scene: RGBA16F, no sRGB view" );
@@ -2641,6 +2649,12 @@ void Test_PipelineTargetIds() {
 			&& lights.Format( 0 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Format( 1 ) == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.Normalized() == lights
 			&& !hdr.IsLights() && hdr.NumTargets() == 1 && !gbuffer.IsLights() && !ldr.IsLights(),
 		"the scene with the light target: two float targets" );
+	const d3d12TargetId_t floatOutput = d3d12TargetId_t::Output( true, true );
+	Check( floatOutput.value == d3d12TargetId_t::OUTPUT_FLOAT && floatOutput == d3d12TargetId_t::Output( false, true ) && floatOutput.Float()
+			&& !floatOutput.Hdr() && !floatOutput.Srgb() && floatOutput.NumTargets() == 1 && floatOutput.ColorView() == DXGI_FORMAT_R16G16B16A16_FLOAT
+			&& floatOutput.Normalized() == floatOutput && d3d12TargetId_t::Output( true, false ) == ldr && d3d12TargetId_t::Output( false, false ) == unorm
+			&& hdr.Float() && lights.Float() && !unorm.Float() && !ldr.Float() && !gbuffer.Float(),
+		"the float output: RGBA16F with one view, an id of its own, no HDR scene" );
 	Check( d3d12TargetId_t{ 200 }.Normalized() == unorm, "a byte past the ids is the output's UNORM" );
 	pipelineKey_t key = TargetKey( d3d12TargetId_t::GBuffer(), 0, 0xFF );
 	const pipelineKey_t normal = D3D12_NormalizeKey( key );
@@ -4112,6 +4126,151 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 	}
 	gpu.WaitIdle();
 	gpu.rtvPool.Free( rtv );
+	CheckNoLayerErrors( gpu );
+}
+
+// The present blit of a float output into a stand-in HDR10 back buffer: the nits of each texel, cut at the peak,
+// as ST 2084 over Rec.2020 in 10 bits, rows flipped.
+void PresentBlitHdr10( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr int SIZE = idTestCopies::SIZE;
+	idD3D12SceneTarget & scene = fixture.scene;
+	scene.Create( SIZE, SIZE, true );
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = SIZE;
+	desc.Height = SIZE;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = idD3D12SwapChain::HDR10_FORMAT;
+	desc.SampleDesc.Count = 1;
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	idComPtr<ID3D12Resource> back;
+	if ( !Check( SUCCEEDED( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+					 IID_PPV_ARGS( &back ) ) ),
+			 "the stand-in HDR10 back buffer" ) ) {
+		return;
+	}
+	d3d12ResourceState_t backState;
+	backState.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	const d3d12Descriptor_t rtv = gpu.rtvPool.Allocate();
+	gpu.device.Get().CreateRenderTargetView( back.Get(), nullptr, gpu.rtvPool.Cpu( rtv ) );
+
+	// memory rows: an overbright colour that the peak cuts below, UI white above
+	const float colors[2][4] = { { 2.5f, 0.5f, 0.25f, 1.0f }, { 1.0f, 1.0f, 1.0f, 1.0f } };
+	idD3D12SceneTarget::surface_t & source = scene.Color();
+	gpu.barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	fixture.Bind();
+	fixture.passes.MaskedClear( scene.Rtv( false ), scene.OutputId( false ), { 0, 0, SIZE, SIZE / 2 }, colors[0], 0xF );
+	fixture.passes.MaskedClear( scene.Rtv( false ), scene.OutputId( false ), { 0, SIZE / 2, SIZE, SIZE / 2 }, colors[1], 0xF );
+	gpu.barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+	gpu.barriers.Transition( *back.Get(), backState, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	const d3d12Hdr10_t hdr10 = { 200.0f, 1000.0f };
+	fixture.passes.PresentBlit( source.srv, gpu.rtvPool.Cpu( rtv ), SIZE, SIZE, &hdr10 );
+	const std::vector<uint32> texels = ReadTexels<uint32>( gpu, *back.Get(), backState );
+	if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the HDR10 back buffer is read" ) ) {
+		return;
+	}
+	float expected[2][3];
+	for ( int i = 0; i < 2; i++ ) {
+		float nits[3];
+		for ( int channel = 0; channel < 3; channel++ ) {
+			nits[channel] = Min( R_SRGBToLinear( colors[i][channel] ) * hdr10.uiWhiteNits, hdr10.peakNits );
+		}
+		for ( int channel = 0; channel < 3; channel++ ) {
+			const float * row = R_REC709_TO_REC2020[channel];
+			expected[i][channel] = R_NitsToPQ( row[0] * nits[0] + row[1] * nits[1] + row[2] * nits[2] ) * 1023.0f;
+		}
+	}
+	int wrong = 0;
+	float worst = 0.0f;
+	for ( int row = 0; row < SIZE; row++ ) {
+		const float * want = expected[( row < SIZE / 2 ) ? 1 : 0]; // back buffer row 0 is the top of the screen
+		for ( int column = 0; column < SIZE; column++ ) {
+			const uint32 texel = texels[static_cast<size_t>( row ) * SIZE + column];
+			for ( int channel = 0; channel < 3; channel++ ) {
+				const float delta = idMath::Fabs( static_cast<float>( ( texel >> ( channel * 10 ) ) & 0x3FF ) - want[channel] );
+				worst = Max( worst, delta );
+				wrong += ( delta > 1.5f ) ? 1 : 0; // the dither's half step and the GPU's pow
+			}
+		}
+	}
+	Check( wrong == 0, va( "%d channels are not ST 2084 of the texel's nits in Rec.2020 (worst %.2f of 1023; white wants %.1f, the cut red %.1f)", wrong, worst, expected[1][0], expected[0][0] ) );
+	Check( expected[1][0] > 590.0f && expected[1][0] < 600.0f, "200 nits is ST 2084 code 594 of 1023" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+// The output as RGBA16F: a masked clear under its id writes values above 1, a colour copy of it is a float
+// surface in the output's encoding, and the readback cuts at white.
+void OutputFloatTarget( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr int SIZE = idTestCopies::SIZE;
+	idD3D12SceneTarget & scene = fixture.scene;
+	scene.Create( SIZE, SIZE, true );
+	const d3d12TargetId_t id = scene.OutputId( true );
+	idD3D12SceneTarget::surface_t & color = scene.Color();
+	if ( !Check( scene.OutputFloat() && color.resource && color.resource->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+				 && id.value == d3d12TargetId_t::OUTPUT_FLOAT && id == scene.OutputId( false ),
+			 "the float output: an RGBA16F colour with one id for both views" ) ) {
+		return;
+	}
+	gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	const float black[4] = {};
+	gpu.List().ClearRenderTargetView( scene.Rtv( false ), black, 0, nullptr );
+	fixture.Bind();
+	const float bright[4] = { 2.5f, 0.5f, 0.25f, 1.0f };
+	constexpr uint8 RGB = 0x7;
+	fixture.passes.MaskedClear( scene.Rtv( true ), id, { 0, 0, SIZE, SIZE / 2 }, bright, RGB );
+
+	const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, SIZE, SIZE, 1 ), textureRole_t::COLOR_COPY,
+		{ samplerFilter_t::LINEAR, samplerAddress_t::CLAMP, 1.0f, 0.0f }, "_currentRender" );
+	if ( !Check( handle != textureHandle_t::NONE, "Create" ) ) {
+		return;
+	}
+	fixture.copies.Color( handle, 0, 0, SIZE, SIZE );
+	d3d12TextureSurface_t & surface = gpu.textures.Get( handle ).surface;
+	Check( surface.Float() && !surface.Linear() && !gpu.textures.IsLinear( handle ) && surface.copy == d3d12CopyColor_t::FLOAT_GAMMA,
+		"a copy of the float output: a float surface, not linear" );
+	using half4_t = std::array<uint16, 4>;
+	const std::vector<half4_t> texels = ReadTexels<half4_t>( gpu, *surface.resource.Get(), surface.state );
+	std::vector<byte> rgb( static_cast<size_t>( SIZE ) * SIZE * 3 );
+	fixture.readback.Read( *color.resource.Get(), color.state, 0, 0, SIZE, SIZE, rgb.data(), false );
+	if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the copy is read" ) ) {
+		return;
+	}
+	const half4_t cleared = { F32toF16( bright[0] ), F32toF16( bright[1] ), F32toF16( bright[2] ), 0 };
+	const byte clearedBytes[3] = { 255, 128, 64 };
+	int wrong = 0;
+	int wrongBytes = 0;
+	for ( int row = 0; row < SIZE; row++ ) {
+		for ( int column = 0; column < SIZE; column++ ) {
+			const size_t at = static_cast<size_t>( row ) * SIZE + column;
+			const bool inside = row < SIZE / 2;
+			wrong += ( texels[at] != ( inside ? cleared : half4_t{} ) ) ? 1 : 0;
+			for ( int channel = 0; channel < 3; channel++ ) {
+				wrongBytes += ( rgb[at * 3 + channel] != ( inside ? clearedBytes[channel] : 0 ) ) ? 1 : 0;
+			}
+		}
+	}
+	Check( wrong == 0, va( "%d texels of the copy are not the clear's values, 2.5 among them, with the masked alpha kept", wrong ) );
+	Check( wrongBytes == 0, va( "%d bytes of the readback are not the output cut at white", wrongBytes ) );
+
+	ID3D12Resource * const copied = surface.resource.Get();
+	const d3d12TextureSurface_t * linear = gpu.textures.PrepareCopyTarget( handle, d3d12CopyKind_t::COLOR, SIZE, SIZE, d3d12CopyColor_t::FLOAT_LINEAR );
+	Check( linear != nullptr && linear->resource.Get() == copied && gpu.textures.IsLinear( handle ),
+		"a copy of the HDR scene takes the same float surface, as a linear one" );
+	gpu.textures.Destroy( handle );
+	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
 
@@ -10921,7 +11080,7 @@ void HdrCopies( idTestGpu & gpu ) {
 	gpu.textures.ResetFrameCounters();
 
 	fixture.copies.Color( texture, box.x, box.y, box.width, box.height, true );
-	Check( made.surface.linear && made.surface.resource->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT,
+	Check( made.surface.Linear() && made.surface.resource->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT,
 		"a copy of the HDR scene: an RGBA16F surface, marked linear" );
 	const std::vector<uint64> raw = ReadTexels<uint64>( gpu, *made.surface.resource.Get(), made.surface.state );
 	int wrong = 0;
@@ -10951,7 +11110,7 @@ void HdrCopies( idTestGpu & gpu ) {
 
 	fixture.Bind();
 	fixture.copies.Color( texture, box.x, box.y, box.width, box.height, false );
-	Check( !made.surface.linear && made.surface.resource->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM, "an LDR copy: the UNORM surface" );
+	Check( !made.surface.Float() && made.surface.resource->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM, "an LDR copy: the UNORM surface" );
 	const std::vector<uint32> ldr = fixture.Read( *made.surface.resource.Get(), made.surface.state );
 	wrong = 0;
 	for ( int row = 0; row < box.height && !ldr.empty(); row++ ) {
@@ -11161,6 +11320,15 @@ void CombineLut( idTestGpu & gpu ) {
 			static_cast<float>( SrgbEncodeRef( std::clamp( toned.z, 0.0f, 1.0f ) ) ) );
 	} );
 	Check( hdr.LutBuilds() == 4, va( "each new curve builds the LUT again (%d)", hdr.LutBuilds() ) );
+	settings.tonemapper = hdrTonemapper_t::ACES2;
+	const aces2Tables_t aces = Aces2_BuildTables( aces2Parms_t() );
+	compare( run( settings, whole ), "ACES 2.0", 32, [&aces]( const idVec3 & c ) {
+		const idVec3 scaled = c * d3d12Lut::CurveScale( hdrTonemapper_t::ACES2, 0 );
+		float toned[3];
+		Aces2_OutputTransform( aces, scaled.ToFloatPtr(), toned );
+		return idVec3( static_cast<float>( SrgbEncodeRef( std::clamp( toned[0], 0.0f, 1.0f ) ) ), static_cast<float>( SrgbEncodeRef( std::clamp( toned[1], 0.0f, 1.0f ) ) ),
+			static_cast<float>( SrgbEncodeRef( std::clamp( toned[2], 0.0f, 1.0f ) ) ) );
+	} );
 
 	settings.tonemapper = hdrTonemapper_t::CLAMP;
 	const renderRect_t inner = { 16, 8, 24, 40 };
@@ -11186,6 +11354,120 @@ void CombineLut( idTestGpu & gpu ) {
 		}
 	}
 	Check( !dithered.empty() && dithered == again && worst <= 1, va( "the dither repeats and moves a byte by at most 1 (%d)", worst ) );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+// The Combine LUT for an HDR display, into the float output: each curve is the SDR one up to its pivot and rises
+// past white from there, never past the peak; the clamp is the CPU's to the half.
+void CombineLutHdr( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr int GREYS = 32;
+	constexpr int WIDTH = SIZE / GREYS;
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12HdrPipeline hdr( gpu.device, gpu, computeRoot, fixture.passes, gpu.samplers, gpu.srvPool );
+	hdr.CreateDefaults();
+	fixture.scene.Create( SIZE, SIZE, true );
+	fixture.Bind();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( computeRoot.Get() && fixture.scene.Color( true ).resource && fixture.scene.OutputFloat(), "the HDR scene and a float output" ) ) {
+		return;
+	}
+	// a grey per LUT texel, in columns
+	const auto grey = []( int i ) { return d3d12Lut::Value( static_cast<float>( i ) / 31.0f ); };
+	using half4_t = std::array<uint16, 4>;
+	const auto run = [&]( const postProcessSettings_t & settings ) {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & scene = fixture.scene.Color( true );
+		gpu.barriers.Transition( *scene.resource.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Flush();
+		for ( int i = 0; i < GREYS; i++ ) {
+			const D3D12_RECT rect = { i * WIDTH, 0, ( i + 1 ) * WIDTH, SIZE };
+			const float rgba[4] = { grey( i ), grey( i ), grey( i ), 1.0f };
+			gpu.List().ClearRenderTargetView( fixture.scene.Rtv( false, true ), rgba, 1, &rect );
+		}
+		hdr.Resolve( graph, fixture.scene, settings, { 0, 0, SIZE, SIZE }, 1.0f, hdrExposureStep_t(), nullptr, nullptr, nullptr );
+		idD3D12SceneTarget::surface_t & resolved = fixture.scene.Color();
+		const std::vector<half4_t> texels = ReadTexels<half4_t>( gpu, *resolved.resource.Get(), resolved.state );
+		std::array<float, GREYS> shown = {};
+		for ( int i = 0; i < GREYS && texels.size() == static_cast<size_t>( SIZE ) * SIZE; i++ ) {
+			shown[i] = HalfToFloat( texels[static_cast<size_t>( SIZE / 2 ) * SIZE + i * WIDTH][1] );
+		}
+		return shown;
+	};
+	postProcessSettings_t sdr;
+	sdr.autoExposure = false;
+	sdr.bloomQuality = 0;
+	sdr.localExposure = false;
+	sdr.dither = false;
+	postProcessSettings_t wide = sdr;
+	wide.output.hdr = true;
+	wide.output.peakNits = 1000.0f;
+	wide.output.sceneWhiteNits = 200.0f;
+	wide.output.uiWhiteNits = 200.0f;
+	const float white = wide.output.peakNits / wide.output.sceneWhiteNits;
+	const float top = R_LinearToSRGB( white );
+
+	const struct {
+		const char * name;
+		hdrTonemapper_t tonemapper;
+		float pivot; // of the curve's input, combineLut.hlsl
+	} CURVES[] = { { "clamp", hdrTonemapper_t::CLAMP, 1.0f }, { "AgX", hdrTonemapper_t::AGX, 0.2074f }, { "filmic", hdrTonemapper_t::FILMIC, 0.4372f } };
+	for ( const auto & curve : CURVES ) {
+		sdr.tonemapper = wide.tonemapper = curve.tonemapper;
+		const std::array<float, GREYS> low = run( sdr );
+		const std::array<float, GREYS> high = run( wide );
+		const float scale = d3d12Lut::CurveScale( curve.tonemapper, 0 );
+		float below = 0.0f;
+		int falls = 0;
+		int over = 0;
+		for ( int i = 0; i < GREYS; i++ ) {
+			if ( grey( i ) * scale <= curve.pivot * 0.999f ) {
+				below = Max( below, idMath::Fabs( high[i] - low[i] ) );
+			}
+			falls += ( i > 0 && high[i] < high[i - 1] - 1e-4f ) ? 1 : 0;
+			over += ( high[i] > top * 1.001f ) ? 1 : 0;
+		}
+		Check( below < 0.002f, va( "%s: up to its pivot the curve is the SDR one (%.4f apart)", curve.name, below ) );
+		Check( falls == 0 && over == 0, va( "%s: %d greys fall, %d are above the peak's %.3f", curve.name, falls, over, top ) );
+		Check( low[GREYS - 1] <= 1.0f && high[GREYS - 1] > 1.6f, va( "%s: the brightest grey is %.3f for SDR and %.3f for HDR", curve.name, low[GREYS - 1], high[GREYS - 1] ) );
+		if ( curve.tonemapper == hdrTonemapper_t::CLAMP ) {
+			// linear to the knee halfway between white and the peak, an exponential roll-off above
+			const float knee = 0.5f * ( 1.0f + white );
+			float worst = 0.0f;
+			for ( int i = 0; i < GREYS; i++ ) {
+				const float c = grey( i );
+				const float display = ( c <= knee ) ? c : knee + ( white - knee ) * ( 1.0f - idMath::Exp( ( knee - c ) / ( white - knee ) ) );
+				worst = Max( worst, idMath::Fabs( high[i] - R_LinearToSRGB( display ) ) );
+			}
+			Check( worst < 0.006f, va( "clamp: %.4f from the CPU's roll-off", worst ) ); // a half holds 0.002 there
+		}
+	}
+	// the scene's white at twice the UI's: every value doubles before it is encoded
+	wide.tonemapper = hdrTonemapper_t::CLAMP;
+	wide.output.sceneWhiteNits = 400.0f;
+	wide.output.peakNits = 2000.0f;
+	const std::array<float, GREYS> doubled = run( wide );
+	Check( idMath::Fabs( doubled[17] - R_LinearToSRGB( 2.0f ) ) < 0.003f, va( "scene white 1.0 at twice the UI's white is %.3f, 2.0 encoded", doubled[17] ) );
+	// ACES 2.0: the transform of 2000 nits with white at 400 is the one of 500 nits, twice as bright
+	wide.tonemapper = hdrTonemapper_t::ACES2;
+	const std::array<float, GREYS> aces = run( wide );
+	const aces2Tables_t tables = Aces2_BuildTables( { 500.0f, aces2Gamut_t::REC709 } );
+	float worst = 0.0f;
+	for ( int i = 0; i < GREYS; i++ ) {
+		const float c = grey( i ) * d3d12Lut::CurveScale( hdrTonemapper_t::ACES2, 0 );
+		const float in[3] = { c, c, c };
+		float toned[3];
+		Aces2_OutputTransform( tables, in, toned );
+		worst = Max( worst, idMath::Fabs( aces[i] - R_LinearToSRGB( Min( toned[1], 5.0f ) * 2.0f ) ) );
+	}
+	Check( worst < 0.01f && aces[GREYS - 1] > R_LinearToSRGB( 8.0f ), va( "ACES 2.0: %.4f from the CPU's, the brightest grey %.3f", worst, aces[GREYS - 1] ) );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
@@ -13821,6 +14103,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_CopyTargets", Test_WarpCopyTargets },
 	{ "Warp_CopyColor", OnWarp<CopyColorBoxes> },
 	{ "Gpu_CopyColor", OnGpu<CopyColorBoxes> },
+	{ "Warp_OutputFloatTarget", OnWarp<OutputFloatTarget> },
+	{ "Gpu_OutputFloatTarget", OnGpu<OutputFloatTarget> },
 	{ "Warp_CopyDepth", OnWarp<CopyDepthBoxes> },
 	{ "Gpu_CopyDepth", OnGpu<CopyDepthBoxes> },
 	{ "Warp_DeviceLoss", Test_DeviceLoss },
@@ -13828,6 +14112,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Output_GammaIdentity", Test_GammaIdentity },
 	{ "Warp_PresentBlit", OnWarp<PresentBlitRamps> },
 	{ "Gpu_PresentBlit", OnGpu<PresentBlitRamps> },
+	{ "Warp_PresentBlitHdr10", OnWarp<PresentBlitHdr10> },
+	{ "Gpu_PresentBlitHdr10", OnGpu<PresentBlitHdr10> },
 	{ "Warp_DrawFrameBuffers", OnWarp<DrawFrameBufferPlacements> },
 	{ "Warp_DrawBindless", OnWarp<DrawBindless> },
 	{ "Gpu_DrawBindless", OnGpu<DrawBindless> },
@@ -13893,6 +14179,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_HdrScene", OnGpu<HdrScene> },
 	{ "Warp_HdrCopies", OnWarp<HdrCopies> },
 	{ "Warp_CombineLut", OnWarp<CombineLut> },
+	{ "Warp_CombineLutHdr", OnWarp<CombineLutHdr> },
 	{ "Warp_HdrEncode", OnWarp<HdrEncode> },
 	{ "Gpu_HdrEncode", OnGpu<HdrEncode> },
 	{ "Warp_Exposure", OnWarp<Exposure> },
@@ -13910,6 +14197,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Fsr", OnGpu<Fsr> },
 #endif
 	{ "Gpu_CombineLut", OnGpu<CombineLut> },
+	{ "Gpu_CombineLutHdr", OnGpu<CombineLutHdr> },
 };
 
 } // namespace

@@ -79,6 +79,9 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "bloodorb_draw" },
 	{ .name = "enviroSuit" },
 	{ .name = "colorProcess" },
+
+	// the programs our own materials name
+	{ .name = "hdrCalibration" },
 };
 
 // the uniform names of the render parms, in renderParm_t order
@@ -163,7 +166,9 @@ constexpr const char * renderParmNames[] = {
 	"rpRtLight",
 	"rpRtShadow",
 
-	"rpPbrParms"
+	"rpPbrParms",
+
+	"rpOutput"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 

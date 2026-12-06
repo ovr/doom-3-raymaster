@@ -90,6 +90,8 @@ public:
 	// encodes. Copies, the readback and the blit move the stored bytes as they are. Ends the pass.
 	void SetSrgb( bool enable );
 	[[nodiscard]] bool Srgb() const { return srgb; }
+	// The id of the colour target outside the G-buffer and the lights.
+	[[nodiscard]] d3d12TargetId_t ColorTarget() const { return hdr ? d3d12TargetId_t::Of( srgb, true ) : scene.OutputId( srgb ); }
 	// R13: draws and clears go to the HDR scene, which holds radiance times preExposure. Ends the pass.
 	void SetHdr( bool enable, float preExposure );
 	[[nodiscard]] bool Hdr() const { return hdr; }

@@ -162,6 +162,8 @@ public:
 	[[nodiscard]] virtual bool			HasFsr() const = 0;			// an HDR scene and AMD FSR for the GPU: r_fsr applies
 	[[nodiscard]] virtual bool			HasFsr4() const = 0;		// with HasFsr: FSR 4 runs on the GPU
 	[[nodiscard]] virtual const char *	FsrAutoVersion() const = 0;	// with HasFsr: the version r_fsrVersion 0 runs, "FSR 4.1.2"; else ""
+	[[nodiscard]] virtual bool			HasHdrOutput() const = 0;	// an HDR scene on a display with HDR: r_hdrOutput applies
+	[[nodiscard]] virtual float			HdrOutputPeakNits() const = 0;	// the peak the frames go out with; 0: they go out as SDR
 
 	virtual bool			IsFullScreen() const = 0;
 	virtual int				GetWidth() const = 0;

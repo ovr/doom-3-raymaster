@@ -219,11 +219,11 @@ void idD3D12TextureStore::ChangeSampler( d3d12Texture_t & texture, uint64 packed
 
 bool idD3D12TextureStore::IsLinear( textureHandle_t handle ) const {
 	const d3d12Texture_t * texture = table.Find( handle );
-	return texture != nullptr && texture->surface.linear;
+	return texture != nullptr && texture->surface.Linear();
 }
 
 // Swapping surfaces moves their states, which a batched barrier points at: the batch goes into the list first.
-d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t handle, d3d12CopyKind_t copy, int width, int height, bool hdr ) {
+d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t handle, d3d12CopyKind_t copy, int width, int height, d3d12CopyColor_t color ) {
 	d3d12Texture_t * texture = table.Find( handle );
 	if ( texture == nullptr || width <= 0 || height <= 0 ) {
 		return nullptr;
@@ -234,9 +234,9 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		common->Warning( "d3d12: '%s' is no target of a %s copy", texture->name.c_str(), ( copy == d3d12CopyKind_t::COLOR ) ? "colour" : "depth" );
 		return nullptr;
 	}
-	const bool linear = hdr && copy == d3d12CopyKind_t::COLOR;
+	const bool wide = color != d3d12CopyColor_t::BYTES && copy == d3d12CopyKind_t::COLOR;
 	const auto matches = [&]( const d3d12TextureSurface_t & surface ) {
-		return surface.width == width && surface.height == height && surface.linear == linear;
+		return surface.width == width && surface.height == height && surface.Float() == wide;
 	};
 	if ( !matches( texture->surface ) ) {
 		if ( texture->surface.state.pending >= 0 || texture->spare.state.pending >= 0 ) {
@@ -247,7 +247,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		} else {
 			d3d12TextureSurface_t created;
 			d3d12FormatInfo_t format = texture->format;
-			if ( linear ) {
+			if ( wide ) {
 				// an RTV for the copy pass of a scene in gamma (idD3D12ScreenCopies::Color)
 				format.resource = format.srv = format.rtv = d3d12TargetId_t::HDR_FORMAT;
 				format.mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -256,7 +256,6 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			if ( !CreateSurface( created, format, textureKind_t::TEX_2D, width, height, 1, texture->name.c_str() ) ) {
 				return nullptr;
 			}
-			created.linear = linear;
 			bytes += created.bytes;
 			copySurfaces++;
 			BurySurface( texture->spare );
@@ -264,6 +263,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			texture->surface = std::move( created );
 		}
 	}
+	texture->surface.copy = wide ? color : d3d12CopyColor_t::BYTES; // one float surface serves both encodings
 	texture->copiedResized = ( width != Max( 1, texture->opts.width ) || height != Max( 1, texture->opts.height ) );
 	texture->uploads.clear(); // level 0 holds no upload now, and the surface may be another one
 	stateChanges++;			  // the copy takes the surface out of its read state
@@ -284,8 +284,8 @@ void idD3D12TextureStore::Upload( textureHandle_t handle, int mipLevel, int face
 		return;
 	}
 	d3d12TextureSurface_t & surface = texture->surface;
-	if ( mipLevel < 0 || mipLevel >= surface.levels || face < 0 || face >= surface.faces || surface.linear ) {
-		return; // a float copy of the HDR scene has no level of the texture's format
+	if ( mipLevel < 0 || mipLevel >= surface.levels || face < 0 || face >= surface.faces || surface.Float() ) {
+		return; // a float copy has no level of the texture's format
 	}
 	const d3d12FormatInfo_t & format = texture->format;
 	const int levelWidth = Max( 1, surface.width >> mipLevel );

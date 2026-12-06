@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../framework/EngineHost.h"
 #include "tr_local.h"
+#include "../sys/win32/win_hdr.h"
 
 // DeviceContext bypasses RenderSystem to work directly with this
 idGuiModel * tr_guiModel;
@@ -124,7 +125,7 @@ idCVar r_lightScale( "r_lightScale", "3", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FL
 
 // PostProcessSettings.h: the front end copies them into every view, the back end resolves the main view's
 idCVar r_hdr( "r_hdr", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL, "1 = the 3D view is lit in linear HDR and tonemapped (where the render API has it), 0 = the LDR frame" );
-idCVar r_hdrTonemap( "r_hdrTonemap", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "HDR tonemapper: 0 = clamp, 1 = AgX, 2 = a film curve in ACEScg", 0, 2 );
+idCVar r_hdrTonemap( "r_hdrTonemap", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "HDR tonemapper: 0 = clamp, 1 = AgX, 2 = a film curve in ACEScg, 3 = ACES 2.0 (limited to Rec.709)", 0, 3 );
 idCVar r_hdrAgxLook( "r_hdrAgxLook", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "AgX look: 0 = base, 1 = punchy (deeper blacks, more saturated light)", 0, 1 );
 idCVar r_hdrExposureCompensation( "r_hdrExposureCompensation", "0", CVAR_RENDERER | CVAR_FLOAT, "EV added to the HDR exposure", -8.0f, 8.0f );
 idCVar r_hdrWhiteTemp( "r_hdrWhiteTemp", "6500", CVAR_RENDERER | CVAR_FLOAT, "HDR white balance temperature in kelvin, 6500 = neutral", 1500.0f, 15000.0f );
@@ -145,7 +146,7 @@ idCVar r_hdrHighPercent( "r_hdrHighPercent", "90", CVAR_RENDERER | CVAR_FLOAT, "
 idCVar r_hdrMeteringMask( "r_hdrMeteringMask", "0.5", CVAR_RENDERER | CVAR_FLOAT, "0 = every pixel counts the same in the eye adaptation, 1 = the corners count exp( -2 ) of the centre", 0.0f, 1.0f );
 idCVar r_hdrHistogramMinEV( "r_hdrHistogramMinEV", "-8", CVAR_RENDERER | CVAR_FLOAT, "EV100 of the start of the exposure histogram; darker pixels do not count", -16.0f, 16.0f );
 idCVar r_hdrHistogramMaxEV( "r_hdrHistogramMaxEV", "8", CVAR_RENDERER | CVAR_FLOAT, "EV100 of the end of the exposure histogram", -16.0f, 16.0f );
-idCVar r_hdrVisualize( "r_hdrVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = the exposure histogram and EVs over the HDR frame, 2 = false colour in stops around mid grey, 3 = the bloom alone, 4 = the local exposure", 0, 4 );
+idCVar r_hdrVisualize( "r_hdrVisualize", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = the exposure histogram and EVs over the HDR frame, 2 = false colour in stops around mid grey, 3 = the bloom alone, 4 = the local exposure, 5 = false colour of the nits on the display, a colour per stop around 100 nits (green)", 0, 5 );
 idCVar r_hdrBloomQuality( "r_hdrBloomQuality", "5", CVAR_RENDERER | CVAR_INTEGER, "the HDR bloom: 0 = none, 1..5 = 2..6 levels from half the viewport down", 0, 5 );
 idCVar r_hdrBloomIntensity( "r_hdrBloomIntensity", "0.1", CVAR_RENDERER | CVAR_FLOAT, "how far the HDR frame is lerped toward its bloom, which keeps its energy", 0.0f, 1.0f );
 idCVar r_hdrBloomSizeScale( "r_hdrBloomSizeScale", "4", CVAR_RENDERER | CVAR_FLOAT, "scales the reach of every bloom level, in percent of the viewport's width", 0.0f, 32.0f );
@@ -155,6 +156,12 @@ idCVar r_hdrLocalShadowContrast( "r_hdrLocalShadowContrast", "1", CVAR_RENDERER 
 idCVar r_hdrLocalDetail( "r_hdrLocalDetail", "1", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the strength of the detail around the base, 1 = as it is", 0.0f, 4.0f );
 idCVar r_hdrLocalBlurredBlend( "r_hdrLocalBlurredBlend", "0.6", CVAR_RENDERER | CVAR_FLOAT, "local exposure: 0 = the bilateral grid's base, 1 = the blurred luminance's", 0.0f, 1.0f );
 idCVar r_hdrLocalBlurredKernel( "r_hdrLocalBlurredKernel", "50", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the blurred luminance's kernel, percent of the viewport's width", 1.0f, 200.0f );
+idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL, "1 = the frame goes to an HDR display as HDR10 (with r_hdr, not in stereo or with r_useSRGB); the game turns the display's HDR on in Windows when it is off, and off again when the option or the game ends" );
+idCVar r_hdrOutputPeakNits( "r_hdrOutputPeakNits", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the brightest the display shows, in nits; 0 = what the display reports", 0.0f, 10000.0f );
+idCVar r_hdrOutputPaperWhite( "r_hdrOutputPaperWhite", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the scene's white, a lit white wall", 80.0f, 500.0f );
+idCVar r_hdrOutputUiNits( "r_hdrOutputUiNits", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the white of the menus and the HUD", 80.0f, 500.0f );
+idCVar r_hdrOutputCalibrate( "r_hdrOutputCalibrate", "0", CVAR_RENDERER | CVAR_BOOL, "HDR output: 1 = the frame is not cut at the peak, as the calibration screen needs for its pattern" );
+idCVar r_hdrOutputEmulate( "r_hdrOutputEmulate", "0", CVAR_RENDERER | CVAR_BOOL, "1 = the frame of the HDR output at a peak of 1000 nits in an ordinary window, cut at UI white: for tests and captures, no display is switched" );
 idCVar r_antiAliasing( "r_antiAliasing", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER, "the anti-aliasing of the HDR main view: 0 = none, 1 = TAA (temporal: the samples jitter, the frames before are blended in)", 0, 1 );
 idCVar r_taaSamples( "r_taaSamples", "8", CVAR_RENDERER | CVAR_INTEGER, "TAA: the jitter's positions before it starts again (Halton 2, 3)", 1, 64 );
 idCVar r_taaCurrentFrameWeight( "r_taaCurrentFrameWeight", "0.04", CVAR_RENDERER | CVAR_FLOAT, "TAA: the least weight of this frame against the history, 1 = no history", 0.01f, 1.0f );
@@ -190,6 +197,13 @@ postProcessSettings_t R_DefaultPostProcessSettings() {
 	settings.global.contrast.w = r_hdrContrast.GetFloat();
 	settings.tonemapper = static_cast<hdrTonemapper_t>( r_hdrTonemap.GetInteger() );
 	settings.agxLook = static_cast<uint8>( r_hdrAgxLook.GetInteger() );
+	const outputSettings_t & output = R_OutputSettings();
+	settings.output.hdr = ( output.mode != outputMode_t::SDR );
+	settings.output.uiWhiteNits = output.uiWhiteNits;
+	if ( settings.output.hdr ) {
+		settings.output.peakNits = output.peakNits;
+		settings.output.sceneWhiteNits = r_hdrOutputPaperWhite.GetFloat();
+	}
 	settings.dither = r_hdrDither.GetBool();
 	settings.bloomQuality = static_cast<uint8>( r_hdrBloomQuality.GetInteger() );
 	settings.bloomIntensity = r_hdrBloomIntensity.GetFloat();
@@ -1871,6 +1885,7 @@ void idRenderSystemLocal::ShutdownBackend() {
 	if ( renderBackend != nullptr ) {
 		renderBackend->Shutdown();
 	}
+	Sys_RestoreDisplayHdr();
 	Sys_DestroyWindow();
 	r_initialized = false;
 }
@@ -1889,6 +1904,26 @@ bool idRenderSystemLocal::HasFsr() const {
 
 bool idRenderSystemLocal::HasFsr4() const {
 	return HasFsr() && renderBackend->Caps().fsr4;
+}
+
+// The display is asked each time: the menu calls this when it shows the row, not per frame.
+bool idRenderSystemLocal::HasHdrOutput() const {
+	if ( renderBackend == nullptr || !R_HdrOutputUsable() ) {
+		return false;
+	}
+	if ( r_hdrOutputEmulate.GetBool() ) {
+		return true;
+	}
+	if ( !renderBackend->Caps().hdrOutput ) {
+		return false;
+	}
+	const displayHdrState_t state = Sys_DisplayHdrInfo( Sys_GetNativeWindow() ).state;
+	return state == displayHdrState_t::ON || state == displayHdrState_t::OFF;
+}
+
+float idRenderSystemLocal::HdrOutputPeakNits() const {
+	const outputSettings_t & output = R_OutputSettings();
+	return ( output.mode != outputMode_t::SDR ) ? output.peakNits : 0.0f;
 }
 
 const char * idRenderSystemLocal::FsrAutoVersion() const {

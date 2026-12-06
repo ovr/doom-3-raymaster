@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../../idlib/precompiled.h"
 
 #include "win_local.h"
+#include "win_hdr.h"
 #include "../../framework/EngineHost.h"
 #include "../../renderer/tr_local.h"
 
@@ -211,9 +212,14 @@ LRESULT CALLBACK MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 				}
 			}
 			break;
+		case WM_DISPLAYCHANGE:
+			Sys_DisplayChanged();
+			break;
 		case WM_MOVE: {
 			int		xPos, yPos;
 			RECT r;
+
+			Sys_DisplayChanged(); // maybe onto another display
 
 			// save the window origin in cvars if we aren't fullscreen
 			int style = GetWindowLong( hWnd, GWL_STYLE );

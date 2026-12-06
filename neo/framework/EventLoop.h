@@ -80,6 +80,9 @@ private:
 
 	sysEvent_t		GetRealEvent();
 	void			ProcessEvent( sysEvent_t ev );
+
+public:
+					// An event of our own making, taken before the system's: what keyInput types.
 	void			PushEvent( sysEvent_t *event );
 };
 

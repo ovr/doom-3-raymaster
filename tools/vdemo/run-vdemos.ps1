@@ -133,6 +133,7 @@ if ( -not $NoDeploy ) {
 	New-Item -ItemType Directory -Force $materialTarget | Out-Null
 	Get-ChildItem $materialTarget -Filter 'rt_*.mtr' | Remove-Item -Force
 	Copy-Item ( Join-Path $repoRoot 'base\materials\rt_*.mtr' ) $materialTarget -Force
+	Copy-Item ( Join-Path $repoRoot 'base\materials\hdr.mtr' ) $materialTarget -Force
 	# the HLSL DXC compiles, with its include folder; a file an older deploy left is removed
 	$shaderTarget = Join-Path $GameDir 'base\shaders'
 	if ( Test-Path $shaderTarget ) { Remove-Item -Recurse -Force $shaderTarget }

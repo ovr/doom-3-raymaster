@@ -46,7 +46,18 @@ enum class hdrTonemapper_t : uint8 {
 	CLAMP,
 	AGX,
 	FILMIC,
+	ACES2, // the ACES 2.0 output transform, Aces2.h
 	COUNT
+};
+
+// The display a resolve's curve ends on. SDR: sRGB with white at 1. HDR (R21 of RenderBackend.h): the curve reaches
+// peakNits, the scene's white is sceneWhiteNits, and 1.0 of the output is uiWhiteNits.
+struct hdrOutputDevice_t {
+	bool hdr = false;
+	float peakNits = 0.0f;
+	float sceneWhiteNits = 0.0f;
+	float uiWhiteNits = 200.0f;
+	bool operator==( const hdrOutputDevice_t & ) const = default;
 };
 
 // r_antiAliasing's NONE and TAA; FSR is r_fsr's.
@@ -98,7 +109,7 @@ struct postProcessSettings_t {
 	float meteringMask = 0.5f;	  // 0 every pixel alike .. 1 the corners weigh exp( -2 )
 	float histogramMinEV = -8.0f; // EV100 of the first bin's start and the last bin's end
 	float histogramMaxEV = 8.0f;
-	uint8 visualize = 0; // 1 the histogram and EVs, 2 false colour, 3 the bloom, 4 the local exposure
+	uint8 visualize = 0; // 1 the histogram and EVs, 2 false colour, 3 the bloom, 4 the local exposure, 5 nits
 	float whiteTemp = 6500.0f;
 	float whiteTint = 0.0f;
 	colorGrade_t global;
@@ -108,6 +119,7 @@ struct postProcessSettings_t {
 	float shadowsMax = 0.09f;
 	float highlightsMin = 0.5f;
 	hdrTonemapper_t tonemapper = hdrTonemapper_t::AGX;
+	hdrOutputDevice_t output; // the display the curve ends on
 	uint8 agxLook = 0;
 	bool dither = true;		// ±0.5 of the output's last bit before it is quantized
 	uint8 bloomQuality = 5; // 0 none, 1..5: 2..6 levels
@@ -169,6 +181,18 @@ struct hdrExposure_t {
 [[nodiscard]] inline float R_SRGBToLinear( float c ) {
 	return ( c <= 0.04045f ) ? c * ( 1.0f / 12.92f ) : idMath::Pow( ( c + 0.055f ) * ( 1.0f / 1.055f ), 2.4f );
 }
+
+inline constexpr float R_PQ_MAX_NITS = 10000.0f;
+
+// nits, 0 .. 10000 → ST 2084 (PQ), 0 .. 1 (include/hdr10.hlsli).
+[[nodiscard]] inline float R_NitsToPQ( float nits ) {
+	const float y = idMath::Pow( idMath::ClampFloat( 0.0f, 1.0f, nits / R_PQ_MAX_NITS ), 0.1593017578125f );
+	return idMath::Pow( ( 0.8359375f + 18.8515625f * y ) / ( 1.0f + 18.6875f * y ), 78.84375f );
+}
+
+// Linear Rec.709 → linear Rec.2020 (BT.2087), row by row.
+inline constexpr float R_REC709_TO_REC2020[3][3] = { { 0.627404f, 0.329283f, 0.043313f }, { 0.069097f, 0.919540f, 0.011362f },
+	{ 0.016391f, 0.088013f, 0.895595f } };
 
 // Halton's radical inverse of index in base, in [0, 1).
 [[nodiscard]] inline float R_Halton( uint32 index, uint32 base ) {
