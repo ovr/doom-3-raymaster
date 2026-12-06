@@ -166,8 +166,12 @@ def flame():
     # above the body only the peaks of the noise are left: loose wisps
     plume = np.exp(-(x / 0.30) ** 2) * smoothstep(0.30, 0.62, v) * smoothstep(1.0, 0.80, v)
     field = np.maximum(field, plume * (n - 0.56) * 2.6)
-    alpha = smoothstep(0.02, 0.26, field)
-    heat = smoothstep(0.06, 0.95, field) ** 0.85 * (1.0 - 0.30 * v)
+    # streaks: the ridges of a noise stretched upwards are the bright threads of a real flame, the dark between
+    # them parts its tongues
+    streak = (1 - np.abs(noise(x * 8.0, y * 3.0 - t * 8, t * 4, (0, 8, 4), 59)) * 2) ** 3
+    field = field * (0.90 + 0.32 * streak)
+    alpha = smoothstep(0.03, 0.18, field)
+    heat = smoothstep(0.06, 0.95, field) ** 0.85 * (1.0 - 0.30 * v) * (0.80 + 0.30 * streak)
     return pack(heat, alpha, CELL)
 
 
