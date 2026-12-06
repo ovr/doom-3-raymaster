@@ -9182,12 +9182,13 @@ struct rtTestFrame_t {
 		}
 		Instance( 11, gpuSceneInstance_t::MASK_VISIBLE, 0x100, idVec3( 100.0f, 0.0f, 0.0f ) );
 	}
-	gpuSceneUpdate_t Update( bufferHandle_t vertices, bufferHandle_t indexes ) {
+	gpuSceneUpdate_t Update( bufferHandle_t vertices, bufferHandle_t indexes, bufferHandle_t frameVertices = bufferHandle_t::NONE,
+		bufferHandle_t frameIndexes = bufferHandle_t::NONE ) {
 		sent.Into( frame, writes );
 		frame.instances = instances.data();
 		frame.numInstances = static_cast<int>( instances.size() );
 		frame.numGeometries = frame.numInstances;
-		return { &frame, vertices, indexes };
+		return { &frame, vertices, indexes, frameVertices, frameIndexes };
 	}
 };
 
@@ -9214,6 +9215,11 @@ public:
 	std::vector<idDrawVert> vertices;
 	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
+	// R27's: the st quad after two vertices and six indexes of something else
+	static constexpr uint32 FRAME_FIRST = 2;
+	static constexpr uint32 FRAME_INDEX = 6;
+	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t frameIndexBuffer = bufferHandle_t::NONE;
 
 private:
 	bool ready = false;
@@ -9265,7 +9271,14 @@ idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scr
 	indexes.insert( indexes.end(), idTestRayScene::INDEXES.begin(), idTestRayScene::INDEXES.end() );
 	vertexBuffer = gpu.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::STATIC, static_cast<int>( vertices.size() * sizeof( idDrawVert ) ), vertices.data() );
 	indexBuffer = gpu.buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC, static_cast<int>( indexes.size() * sizeof( triIndex_t ) ), indexes.data() );
-	ready = Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE, "the static buffers" );
+	const std::vector<idDrawVert> frameVertices( vertices.end() - FRAME_FIRST - 4, vertices.end() );
+	std::vector<triIndex_t> frameIndexes( FRAME_INDEX, 1 );
+	frameIndexes.insert( frameIndexes.end(), idTestRayScene::INDEXES.begin(), idTestRayScene::INDEXES.end() );
+	frameVertexBuffer = gpu.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( frameVertices.size() * sizeof( idDrawVert ) ), frameVertices.data() );
+	frameIndexBuffer = gpu.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( frameIndexes.size() * sizeof( triIndex_t ) ), frameIndexes.data() );
+	ready = Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && frameVertexBuffer != bufferHandle_t::NONE
+			&& frameIndexBuffer != bufferHandle_t::NONE,
+		"the static and frame buffers" );
 }
 
 idTestRtScene::~idTestRtScene() {
@@ -9274,6 +9287,8 @@ idTestRtScene::~idTestRtScene() {
 	}
 	gpu.buffers.Destroy( vertexBuffer );
 	gpu.buffers.Destroy( indexBuffer );
+	gpu.buffers.Destroy( frameVertexBuffer );
+	gpu.buffers.Destroy( frameIndexBuffer );
 }
 
 bool idTestRtScene::Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats ) {
@@ -9295,7 +9310,7 @@ bool idTestRtScene::Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats ) {
 		}
 	}
 	static_cast<void>( skinning.Begin( rays.graph, jobs, nullptr ) );
-	if ( !gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) ) {
+	if ( !gpuScene.Update( frame.Update( vertexBuffer, indexBuffer, frameVertexBuffer, frameIndexBuffer ) ) ) {
 		rt.Invalidate();
 		stats = {};
 		return false;
@@ -9316,8 +9331,9 @@ void idTestRtScene::Trace() {
 }
 
 [[nodiscard]] idStr RtStats( const gpuSceneStats_t & stats ) {
-	return va( "tlas %d (%d waiting, %d lacking), blas %d (%d built, %d compacted, %llu bytes), skinned %d (%d refitted, %d verts)", stats.tlasInstances,
-		stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes, stats.skinned, stats.refitted, stats.skinnedVerts );
+	return va( "tlas %d (%d waiting, %d lacking), blas %d (%d built, %d compacted, %llu bytes), skinned %d (%d refitted, %d verts), frame %d (%d verts)",
+		stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes, stats.skinned, stats.refitted,
+		stats.skinnedVerts, stats.frame, stats.frameVerts );
 }
 
 // RayQuery's scene out of the GPU scene: the same hits with InstanceID the first record, the instance table, one BLAS
@@ -9657,7 +9673,7 @@ void Skinning( idTestGpu & gpu ) {
 	first.WriteQuads();
 	addSkinned( first, bentJoints );
 	Check( scene.Apply( first, stats ) && stats.skinned == 1 && stats.refitted == 0 && stats.skinnedVerts == 4 && stats.tlasInstances == 1 && stats.blas == 0
-			&& scene.rt.NumSkinnedBlas() == 1,
+			&& scene.rt.NumOwnBlas() == 1,
 		va( "a skinned instance, its BLAS built: %s", RtStats( stats ).c_str() ) );
 	Check( scene.rt.Instances().size() == 1 && scene.rt.Instances()[0].skinnedOffset == 0, "its vertices first in the skinned ones" );
 	checkVertices( "bent", bent.data(), nullptr );
@@ -9674,7 +9690,7 @@ void Skinning( idTestGpu & gpu ) {
 	rtTestFrame_t second( 2, false );
 	addSkinned( second, movedJoints );
 	// staggered by record 30: one refit, then built again every SKINNED_REBUILD builds
-	Check( scene.Apply( second, stats ) && stats.skinned == 1 && stats.refitted == 1 && scene.rt.NumSkinnedBlas() == 1,
+	Check( scene.Apply( second, stats ) && stats.skinned == 1 && stats.refitted == 1 && scene.rt.NumOwnBlas() == 1,
 		va( "skinned again, its BLAS refitted: %s", RtStats( stats ).c_str() ) );
 	checkVertices( "moved", moved.data(), nullptr );
 	scene.Trace();
@@ -9738,7 +9754,7 @@ constexpr const char * RT_HIT_COMPUTE =
 	"#define RT_PBR 1\n"
 	"#include \"../include/raytracing.hlsli\"\n"
 	"cbuffer Parms : register( b0 ) { uint results; uint tlas; uint records; uint instances; uint vertices; uint indexes;\n"
-	"	uint skinned; uint linearSampler; uint dumpRecord; uint materials; uint2 unused; };\n"
+	"	uint skinned; uint linearSampler; uint dumpRecord; uint materials; uint frameVertices; uint frameIndexes; };\n"
 	"%s"
 	"[numthreads( 16, 1, 1 )]\n"
 	"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
@@ -9746,6 +9762,7 @@ constexpr const char * RT_HIT_COMPUTE =
 	"	RtHeap heap;\n"
 	"	heap.tlas = tlas; heap.records = records; heap.materials = materials; heap.instances = instances;\n"
 	"	heap.vertices = vertices; heap.indexes = indexes; heap.skinned = skinned;\n"
+	"	heap.frameVertices = frameVertices; heap.frameIndexes = frameIndexes;\n"
 	"	if ( id.x == RAYS ) {\n"
 	"		const RtGeometry g = RtLoadGeometry( heap, dumpRecord );\n"
 	"		const uint at = RAYS * 128;\n"
@@ -9809,7 +9826,8 @@ constexpr const char * RT_HIT_COMPUTE =
 	(every shadow ray meets it), a local one (not the shadow rays of a local surface), a noShadow entity (no shadow ray),
 	and a hull, which only the shadow rays meet (RtTrace misses it). Record 55, one-sided, as an entity the view does
 	not draw at x = 120: a shadow ray stops at the side Doom 3 draws, the side that faces away from the light it goes
-	to, and passes the other.
+	to, and passes the other. The st quad out of the frame's buffers (R27): its vertices and indexes at x = 130 (57),
+	its vertices over the static indexes at x = 140 (58).
 */
 void RtHit( idTestGpu & gpu ) {
 	idTestRtScene scene( gpu );
@@ -9829,7 +9847,7 @@ void RtHit( idTestGpu & gpu ) {
 	};
 	const idVec3 down( 0.0f, 0.0f, -1.0f );
 	const idVec3 up( 0.0f, 0.0f, 1.0f );
-	const std::array<ray_t, 25> rays = { {
+	const std::array<ray_t, 27> rays = { {
 		{ idVec3( 1.25f, 0.75f, 10.0f ), down, 0.001f, 0, 10, 10.0f },
 		{ idVec3( 13.25f, 0.75f, 10.0f ), down, 0.001f, 1, 30, 9.0f },
 		{ idVec3( 51.25f, -5.0f, 0.75f ), idVec3( 0.0f, 1.0f, 0.0f ), 0.001f, 2, 11, 10.0f },
@@ -9860,8 +9878,10 @@ void RtHit( idTestGpu & gpu ) {
 		// a one-sided caster: its back passes the shadow rays, its drawn side stops them
 		{ idVec3( 121.0f, 0.5f, 10.0f ), down, 0.001f, -1, 0, 0.0f },
 		{ idVec3( 121.0f, 0.5f, -10.0f ), up, 0.001f, -1, 0, 0.0f, 0.0f, true, true },
+		{ idVec3( 131.25f, 0.75f, 10.0f ), down, 0.001f, 15, 57, 10.0f },
+		{ idVec3( 141.25f, 0.75f, 10.0f ), down, 0.001f, 16, 58, 10.0f },
 	} };
-	constexpr size_t INSTANCES = 15;
+	constexpr size_t INSTANCES = 17;
 	std::array<idMat3, INSTANCES> axes;
 	axes.fill( mat3_identity );
 	axes[2] = idMat3( 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f );
@@ -9870,7 +9890,7 @@ void RtHit( idTestGpu & gpu ) {
 	const std::array<idVec3, INSTANCES> origins = { vec3_origin, idVec3( 10.0f, 0.0f, 1.0f ), idVec3( 50.0f, 5.0f, 0.0f ), idVec3( 20.0f, 0.0f, 0.0f ),
 		idVec3( 30.0f, 0.0f, 0.0f ), idVec3( 40.0f, 0.0f, 0.0f ), idVec3( 60.0f, 0.0f, 0.0f ), idVec3( 70.0f, 0.0f, 0.0f ),
 		idVec3( 60.0f, 0.0f, 0.0f ), idVec3( 72.0f, 0.0f, -1.0f ), idVec3( 80.0f, 0.0f, 0.0f ), idVec3( 90.0f, 0.0f, 0.0f ),
-		idVec3( 100.0f, 0.0f, 0.0f ), idVec3( 110.0f, 0.0f, 0.0f ), idVec3( 120.0f, 0.0f, 0.0f ) };
+		idVec3( 100.0f, 0.0f, 0.0f ), idVec3( 110.0f, 0.0f, 0.0f ), idVec3( 120.0f, 0.0f, 0.0f ), idVec3( 130.0f, 0.0f, 0.0f ), idVec3( 140.0f, 0.0f, 0.0f ) };
 	// as the instance's transform rows: idMat3 * idVec3 would take the transpose
 	const auto place = [&]( int instance, const idVec3 & point ) {
 		const idMat3 & m = axes[instance];
@@ -9972,13 +9992,17 @@ void RtHit( idTestGpu & gpu ) {
 	frame.writes.back().material.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
 	writeQuad( 55, gpuSceneGeometry_t::GEO_OPAQUE );
 	writeQuad( 56, gpuSceneGeometry_t::GEO_OPAQUE );
+	constexpr uint32 FRAME_VERTS = idTestRtScene::FRAME_FIRST * static_cast<uint32>( sizeof( idDrawVert ) );
+	writeQuad( 57, gpuSceneGeometry_t::GEO_OPAQUE | gpuSceneGeometry_t::GEO_FRAME_VERTS | gpuSceneGeometry_t::GEO_FRAME_INDEXES ).record.vertexOffset = FRAME_VERTS;
+	frame.writes.back().record.indexOffset = idTestRtScene::FRAME_INDEX * static_cast<uint32>( sizeof( triIndex_t ) );
+	writeQuad( 58, gpuSceneGeometry_t::GEO_OPAQUE | gpuSceneGeometry_t::GEO_FRAME_VERTS ).record.vertexOffset = FRAME_VERTS;
 	for ( gpuSceneTestWrite_t & write : frame.writes ) {
 		if ( write.index != 53 && write.index != 55 ) {
 			write.record.flags |= gpuSceneGeometry_t::GEO_TWO_SIDED;
 		}
 	}
-	const std::array<uint32, INSTANCES> firstRecords = { 10, 30, 11, 50, 51, 52, 53, 55, 54, 56, 56, 56, 56, 56, 55 };
-	const std::array<uint64, INSTANCES> blasKeys = { 0x100, 0, 0x100, 0x500, 0x510, 0x520, 0x530, 0x550, 0x540, 0x560, 0x560, 0x560, 0x560, 0x560, 0x550 };
+	const std::array<uint32, INSTANCES> firstRecords = { 10, 30, 11, 50, 51, 52, 53, 55, 54, 56, 56, 56, 56, 56, 55, 57, 58 };
+	const std::array<uint64, INSTANCES> blasKeys = { 0x100, 0, 0x100, 0x500, 0x510, 0x520, 0x530, 0x550, 0x540, 0x560, 0x560, 0x560, 0x560, 0x560, 0x550, 0, 0 };
 	constexpr uint32 SEEN = gpuSceneInstance_t::MASK_VISIBLE;
 	std::array<uint32, INSTANCES> masks;
 	masks.fill( SEEN );
@@ -9999,9 +10023,12 @@ void RtHit( idTestGpu & gpu ) {
 	frame.instances[1].skinnedVerts = 4;
 	frame.instances[1].numJoints = 2;
 	frame.instances[1].jointBuffer = joints;
+	frame.instances[15].flags |= gpuSceneInstance_t::INST_FRAME;
+	frame.instances[16].flags |= gpuSceneInstance_t::INST_FRAME;
 
 	gpuSceneStats_t stats;
-	if ( !Check( joints != bufferHandle_t::NONE && scene.Apply( frame, stats ) && stats.tlasInstances == static_cast<int>( INSTANCES ) && stats.waiting == 0,
+	if ( !Check( joints != bufferHandle_t::NONE && scene.Apply( frame, stats ) && stats.tlasInstances == static_cast<int>( INSTANCES ) && stats.waiting == 0
+				 && stats.frame == 2 && stats.frameVerts == 8,
 			 va( "the build: %s", RtStats( stats ).c_str() ) ) ) {
 		return;
 	}
@@ -10031,6 +10058,8 @@ void RtHit( idTestGpu & gpu ) {
 		scene.rays.fixture.Bind();
 		static_cast<void>( gpu.buffers.Use( scene.vertexBuffer ) );
 		static_cast<void>( gpu.buffers.Use( scene.indexBuffer ) );
+		static_cast<void>( gpu.buffers.Use( scene.frameVertexBuffer ) );
+		static_cast<void>( gpu.buffers.Use( scene.frameIndexBuffer ) );
 		idD3D12RenderGraph & graph = scene.rays.graph;
 		const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
 		const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
@@ -10038,10 +10067,11 @@ void RtHit( idTestGpu & gpu ) {
 		const d3d12GraphResource_t materials = graph.Import( "materials", { materialTable.buffer.Get(), &materialTable.state, materialTable.srv, {}, {}, 0, 0 } );
 		const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
 		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
-		const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
+		const std::array<uint32, 6> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler,
+			scene.rt.FrameVerticesSrv().index, scene.rt.FrameIndexesSrv().index };
 		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { materials, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, materials, instances, skinned]( idD3D12GraphContext & context ) {
 			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
-				context.Srv( skinned ), fixed[3], DUMP_RECORD, context.Srv( materials ), 0, 0 };
+				context.Srv( skinned ), fixed[3], DUMP_RECORD, context.Srv( materials ), fixed[4], fixed[5] };
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( pipeline, &span, static_cast<uint32>( rays.size() + 1 ), 1 );
 		} );
@@ -10126,9 +10156,18 @@ void RtHit( idTestGpu & gpu ) {
 			"RtLoadGeometry reads the record's gpuSceneMaterial_t: flags, textures, colours, matrices, alpha test" );
 	}
 
+	// an update without the frame's buffers: their instances wait, the others are built
+	rtTestFrame_t lacking = frame;
+	lacking.frame.sequence = 2;
+	lacking.frame.base = 1;
+	const bufferHandle_t frameVertices = std::exchange( scene.frameVertexBuffer, bufferHandle_t::NONE );
+	Check( scene.Apply( lacking, stats ) && stats.frame == 0 && stats.waiting == 2 && stats.tlasInstances == static_cast<int>( INSTANCES ) - 2,
+		va( "an update without the frame's buffers: %s", RtStats( stats ).c_str() ) );
+	scene.frameVertexBuffer = frameVertices;
+
 	// no instance, as the editor's uncompiled view after a compiled map: every ray misses. RtTrace read the committed
 	// hit of a miss, which AMD's query that met no instance reads at address 0: the device was lost
-	rtTestFrame_t empty( 2, true );
+	rtTestFrame_t empty( 3, true );
 	if ( Check( scene.Apply( empty, stats ) && stats.tlasInstances == 0, va( "a scene without instances: %s", RtStats( stats ).c_str() ) ) ) {
 		const std::vector<byte> missed = trace();
 		int hits = 0;

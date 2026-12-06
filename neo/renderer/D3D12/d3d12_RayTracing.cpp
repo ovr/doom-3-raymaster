@@ -165,7 +165,7 @@ idD3D12RayTracing::idD3D12RayTracing( const idD3D12Device & owner, idD3D12Submit
 					  scratchBudget( budget ),
 					  builtArena( owner, submit, graves, L"doom3 rt blas" ),
 					  compactedArena( owner, submit, graves, L"doom3 rt blas compacted" ),
-					  skinnedArena( owner, submit, graves, L"doom3 rt blas skinned" ) {
+					  ownArena( owner, submit, graves, L"doom3 rt blas own" ) {
 	scratchState.decays = true;
 	tableState.decays = true;
 	sizesState.decays = true;
@@ -259,9 +259,9 @@ d3d12Descriptor_t idD3D12RayTracing::BufferSrv( bufferHandle_t handle ) {
 void idD3D12RayTracing::DropCache() {
 	builtArena.Drop();
 	compactedArena.Drop();
-	skinnedArena.Drop();
+	ownArena.Drop();
 	cache.clear();
-	skinnedCache.clear();
+	ownCache.clear();
 	pending.clear();
 }
 
@@ -327,10 +327,10 @@ void idD3D12RayTracing::Evict() {
 			++it;
 		}
 	}
-	for ( auto it = skinnedCache.begin(); it != skinnedCache.end(); ) {
+	for ( auto it = ownCache.begin(); it != ownCache.end(); ) {
 		if ( builds - it->second.lastUsed > unusedBuilds ) {
-			skinnedArena.Free( it->second.range );
-			it = skinnedCache.erase( it );
+			ownArena.Free( it->second.range );
+			it = ownCache.erase( it );
 		} else {
 			++it;
 		}
@@ -422,6 +422,12 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	}
 	staticVertexSrv = vertexSrv;
 	staticIndexSrv = indexSrv;
+	// R27: the frame's buffers, for the records that name them
+	const d3d12Buffer_t * frameVertices = buffers.Use( scene.FrameVertexBuffer() );
+	const d3d12Buffer_t * frameIndexes = buffers.Use( scene.FrameIndexBuffer() );
+	frameVertexSrv = ( frameVertices != nullptr ) ? BufferSrv( scene.FrameVertexBuffer() ) : d3d12Descriptor_t{};
+	frameIndexSrv = ( frameIndexes != nullptr ) ? BufferSrv( scene.FrameIndexBuffer() ) : d3d12Descriptor_t{};
+	const bool frameHeld = frameVertexSrv.IsValid() && frameIndexSrv.IsValid();
 
 	geometryDescs.clear();
 	blasBuilds.clear();
@@ -434,7 +440,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	scratchBytes = 0;
 	builtArena.Retire();
 	compactedArena.Retire();
-	skinnedArena.Retire();
+	ownArena.Retire();
 	ReadCompactedSizes();
 	Evict(); // before anything of this build points at an entry
 	Compact();
@@ -480,6 +486,59 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 		inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
 		inputs.NumDescs = instance.numGeometries;
 
+		if ( ( instance.flags & gpuSceneInstance_t::INST_FRAME ) != 0 ) {
+			// R27: records of the frame's buffers and maybe the static ones, a BLAS of its own built anew
+			if ( !frameHeld ) {
+				wait( instance.blasKey );
+				continue;
+			}
+			const size_t firstDesc = geometryDescs.size();
+			std::vector<blasGeometry_t> madeFrom;
+			for ( const gpuSceneGeometry_t & record : records ) {
+				const d3d12Buffer_t * vertices = ( record.flags & gpuSceneGeometry_t::GEO_FRAME_VERTS ) != 0 ? frameVertices : vertexBuffer;
+				const d3d12Buffer_t * indexes = ( record.flags & gpuSceneGeometry_t::GEO_FRAME_INDEXES ) != 0 ? frameIndexes : indexBuffer;
+				geometryDescs.push_back( Triangles( record, vertices->gpu + record.vertexOffset, indexes->gpu ) );
+				madeFrom.push_back( { 0, 0, record.numIndexes, record.numVerts, BlasOpaque( record ) } ); // the sizes are of the counts
+				stats.frameVerts += static_cast<int>( record.numVerts );
+			}
+			inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+			inputs.pGeometryDescs = &geometryDescs[firstDesc];
+			auto found = ownCache.find( instance.firstGeometry );
+			if ( found != ownCache.end() && ( !found->second.frame || found->second.geometries != madeFrom ) ) {
+				ownArena.Free( found->second.range );
+				ownCache.erase( found );
+				found = ownCache.end();
+			}
+			if ( found == ownCache.end() ) {
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+				device.Get().GetRaytracingAccelerationStructurePrebuildInfo( &inputs, &info );
+				const std::optional<idD3D12BlasArena::range_t> range = ownArena.Allocate( info.ResultDataMaxSizeInBytes );
+				if ( !range ) {
+					geometryDescs.resize( firstDesc );
+					wait( instance.blasKey );
+					continue;
+				}
+				ownBlas_t entry;
+				entry.geometries = std::move( madeFrom );
+				entry.range = *range;
+				entry.buildScratch = info.ScratchDataSizeInBytes;
+				entry.frame = true;
+				found = ownCache.emplace( instance.firstGeometry, std::move( entry ) ).first;
+			}
+			ownBlas_t & entry = found->second;
+			entry.lastUsed = builds;
+			build_t & build = blasBuilds.emplace_back();
+			build.inputs = inputs;
+			build.firstDesc = firstDesc;
+			build.target = ownArena.Buffer( entry.range.chunk ).Get();
+			build.targetOffset = entry.range.offset;
+			build.scratchOffset = TakeScratch( entry.buildScratch ); // after the batches' region, once that is known
+			build.batch = batch;
+			build.own = true;
+			placed[i] = { std::addressof( ownArena.Buffer( entry.range.chunk ) ), entry.range.offset };
+			stats.frame++;
+			continue;
+		}
 		if ( instance.blasKey == 0 ) {
 			// skinned: R26's vertices of the frame, in its geometries' order, and a BLAS of its own
 			const std::optional<uint32> base = SkinnedBase( scene.StaticVertexBuffer(), instance, records );
@@ -497,30 +556,30 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			}
 			inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
 			inputs.pGeometryDescs = &geometryDescs[firstDesc];
-			auto found = skinnedCache.find( instance.firstGeometry );
-			if ( found != skinnedCache.end() && found->second.geometries != madeFrom ) {
-				skinnedArena.Free( found->second.range ); // another model took the records
-				skinnedCache.erase( found );
-				found = skinnedCache.end();
+			auto found = ownCache.find( instance.firstGeometry );
+			if ( found != ownCache.end() && ( found->second.frame || found->second.geometries != madeFrom ) ) {
+				ownArena.Free( found->second.range ); // another model took the records
+				ownCache.erase( found );
+				found = ownCache.end();
 			}
-			if ( found == skinnedCache.end() ) {
+			if ( found == ownCache.end() ) {
 				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
 				device.Get().GetRaytracingAccelerationStructurePrebuildInfo( &inputs, &info );
-				const std::optional<idD3D12BlasArena::range_t> range = skinnedArena.Allocate( info.ResultDataMaxSizeInBytes );
+				const std::optional<idD3D12BlasArena::range_t> range = ownArena.Allocate( info.ResultDataMaxSizeInBytes );
 				if ( !range ) {
 					geometryDescs.resize( firstDesc );
 					wait( instance.blasKey );
 					continue;
 				}
-				skinnedBlas_t entry;
+				ownBlas_t entry;
 				entry.geometries = std::move( madeFrom );
 				entry.range = *range;
 				entry.buildScratch = info.ScratchDataSizeInBytes;
 				entry.updateScratch = info.UpdateScratchDataSizeInBytes;
 				entry.refitsLeft = -static_cast<int>( instance.firstGeometry % SKINNED_REBUILD ); // models that come together are built again apart
-				found = skinnedCache.emplace( instance.firstGeometry, std::move( entry ) ).first;
+				found = ownCache.emplace( instance.firstGeometry, std::move( entry ) ).first;
 			}
-			skinnedBlas_t & entry = found->second;
+			ownBlas_t & entry = found->second;
 			// not in the build before: the records may be another entity's now, or the pose far off
 			const bool refit = entry.refitsLeft > 0 && entry.lastUsed + 1 == builds;
 			entry.refitsLeft = refit ? entry.refitsLeft - 1 : SKINNED_REBUILD - 1 + Min( entry.refitsLeft, 0 );
@@ -533,12 +592,12 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			build_t & build = blasBuilds.emplace_back();
 			build.inputs = inputs;
 			build.firstDesc = firstDesc;
-			build.target = skinnedArena.Buffer( entry.range.chunk ).Get();
+			build.target = ownArena.Buffer( entry.range.chunk ).Get();
 			build.targetOffset = entry.range.offset;
 			build.scratchOffset = TakeScratch( refit ? entry.updateScratch : entry.buildScratch ); // after the batches' region, once that is known
 			build.batch = batch;
-			build.skinned = true;
-			placed[i] = { std::addressof( skinnedArena.Buffer( entry.range.chunk ) ), entry.range.offset };
+			build.own = true;
+			placed[i] = { std::addressof( ownArena.Buffer( entry.range.chunk ) ), entry.range.offset };
 			skinnedOffsets[i] = static_cast<uint32>( baseBytes );
 			stats.skinned++;
 			stats.skinnedVerts += static_cast<int>( instance.skinnedVerts );
@@ -608,9 +667,9 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	}
 	AskSizes();
 
-	// the scratch of the skinned builds and of the TLAS lies after the batches' region
+	// the scratch of the skinned and frame builds and of the TLAS lies after the batches' region
 	for ( build_t & build : blasBuilds ) {
-		if ( build.skinned ) {
+		if ( build.own ) {
 			build.scratchOffset += batchRegion;
 		}
 	}
@@ -675,7 +734,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 		stats.blasBytes += entry.bytes;
 	}
 	stats.frameBytes = scratchCapacity + tlasCapacity + tableCapacity;
-	for ( const auto & [first, entry] : skinnedCache ) {
+	for ( const auto & [first, entry] : ownCache ) {
 		stats.frameBytes += entry.range.bytes;
 	}
 	lacking = std::move( stillLacking );
@@ -719,10 +778,10 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 			Add( uses, Use( *entry->arena, entry->range.chunk ), access::AS_WRITE );
 			Add( tlasUses, Use( *entry->arena, entry->range.chunk ), access::AS_READ );
 		}
-		for ( const auto & [first, entry] : skinnedCache ) {
+		for ( const auto & [first, entry] : ownCache ) {
 			if ( entry.lastUsed == builds ) { // built or refitted
-				Add( uses, Use( skinnedArena, entry.range.chunk ), access::AS_WRITE );
-				Add( tlasUses, Use( skinnedArena, entry.range.chunk ), access::AS_READ );
+				Add( uses, Use( ownArena, entry.range.chunk ), access::AS_WRITE );
+				Add( tlasUses, Use( ownArena, entry.range.chunk ), access::AS_READ );
 			}
 		}
 		if ( skinnedBuilds ) {

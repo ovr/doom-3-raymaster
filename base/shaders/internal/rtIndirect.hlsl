@@ -47,8 +47,8 @@ cbuffer IndirectParms : register( b0 ) {
 	uint2 size;					// texels
 	uint stride;				// pixels a side per texel
 	uint sceneMaterialsSrv;
-	uint unused1;
-	uint unused2;
+	uint frameVerticesSrv;		// R27
+	uint frameIndexesSrv;
 };
 
 // The cone of a ray that stands for a part of the half sphere: the hit's textures are read that coarse.
@@ -98,6 +98,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		heap.vertices = verticesSrv;
 		heap.indexes = indexesSrv;
 		heap.skinned = skinnedSrv;
+		heap.frameVertices = frameVerticesSrv;
+		heap.frameIndexes = frameIndexesSrv;
 		RtLighting lighting;
 		lighting.lights = lightsSrv;
 		lighting.numLights = numLights;

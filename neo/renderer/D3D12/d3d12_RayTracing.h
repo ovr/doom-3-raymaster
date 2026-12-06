@@ -22,9 +22,10 @@
 	key another model holds) the stats count as lacking until it is built or gone. New ones are built in batches of that budget:
 	a batch's builds share no scratch, the next batch takes the same bytes after a UAV barrier. The sizes are read
 	once Waited() passes their list, never by polling, so two runs record the same commands. A skinned instance's
-	BLAS is its own, kept by its first geometry record in skinnedArena: each build refits it in place to the frame's
+	BLAS is its own, kept by its first geometry record in ownArena: each build refits it in place to the frame's
 	vertices (PERFORM_UPDATE) and builds it again every SKINNED_REBUILD builds, staggered by that record, since a
-	refit keeps the tree of the first pose; one the build before left out is built again. The TLAS and the instance table hold until the next build, the skinned
+	refit keeps the tree of the first pose; one the build before left out is built again. A frame instance (R27)
+	has one of its own there too, built anew in every build for a fast build: its records name the frame's buffers. The TLAS and the instance table hold until the next build, the skinned
 	vertices until the next skinning.
 */
 
@@ -134,6 +135,8 @@ public:
 	[[nodiscard]] d3d12Descriptor_t SkinnedVerticesSrv() const;							  // raw, SKINNED_VERT_BYTES
 	[[nodiscard]] d3d12Descriptor_t StaticVerticesSrv() const { return staticVertexSrv; } // raw, of the scene's static buffers
 	[[nodiscard]] d3d12Descriptor_t StaticIndexesSrv() const { return staticIndexSrv; }
+	[[nodiscard]] d3d12Descriptor_t FrameVerticesSrv() const { return frameVertexSrv; } // R27: raw, of the frame's buffers
+	[[nodiscard]] d3d12Descriptor_t FrameIndexesSrv() const { return frameIndexSrv; }
 	[[nodiscard]] ID3D12Resource * Tlas() const { return tlas.Get(); }
 	[[nodiscard]] d3d12ResourceState_t & TlasState() { return tlasState; }
 	[[nodiscard]] ID3D12Resource * InstanceTable() const { return table.Get(); }
@@ -143,7 +146,7 @@ public:
 	[[nodiscard]] std::span<const d3d12RtInstance_t> Instances() const { return instances; }
 	[[nodiscard]] int NumBlas() const { return static_cast<int>( cache.size() ); }
 	[[nodiscard]] int NumBlasBuffers() const { return builtArena.NumBuffers() + compactedArena.NumBuffers(); }
-	[[nodiscard]] int NumSkinnedBlas() const { return static_cast<int>( skinnedCache.size() ); }
+	[[nodiscard]] int NumOwnBlas() const { return static_cast<int>( ownCache.size() ); }
 	[[nodiscard]] int NumUncompacted() const { // static BLAS not yet at their compacted size
 		return static_cast<int>( std::ranges::count_if( cache, []( const auto & entry ) { return !entry.second.compacted; } ) );
 	}
@@ -169,13 +172,14 @@ private:
 		bool asked = false;		   // its size is in flight
 		bool compacted = false;	   // or not worth it
 	};
-	struct skinnedBlas_t {
+	struct ownBlas_t {
 		std::vector<blasGeometry_t> geometries; // a refit needs the same ones
 		idD3D12BlasArena::range_t range;
 		uint64 buildScratch = 0;
 		uint64 updateScratch = 0;
 		uint64 lastUsed = 0;
 		int refitsLeft = 0; // before it is built again
+		bool frame = false; // R27: built anew every build, never refitted
 	};
 	struct pendingSize_t {
 		uint64 key;
@@ -189,8 +193,8 @@ private:
 		ID3D12Resource * target = nullptr;
 		uint64 targetOffset = 0;
 		uint64 scratchOffset = 0;
-		uint32 batch = 0;	  // builds of two batches may take the same scratch
-		bool skinned = false; // its scratch after the batches' region
+		uint32 batch = 0; // builds of two batches may take the same scratch
+		bool own = false; // its scratch after the batches' region
 	};
 	struct compaction_t {
 		blas_t * entry;
@@ -230,10 +234,10 @@ private:
 	idD3D12Skinning * skinning = nullptr;
 	idD3D12BlasArena builtArena;	 // the static BLAS as built
 	idD3D12BlasArena compactedArena; // at their compacted sizes
-	idD3D12BlasArena skinnedArena;	 // the skinned ones, updatable
+	idD3D12BlasArena ownArena;		 // the skinned ones, updatable, and the frame ones (R27)
 
-	std::map<uint64, blas_t> cache;				  // by blasKey: ordered, so two runs walk it alike
-	std::map<uint32, skinnedBlas_t> skinnedCache; // by the instance's firstGeometry
+	std::map<uint64, blas_t> cache;		  // by blasKey: ordered, so two runs walk it alike
+	std::map<uint32, ownBlas_t> ownCache; // by the instance's firstGeometry
 	int generation = -1;
 	uint64 builds = 0;
 	uint32 builtScene = 0;
@@ -244,6 +248,8 @@ private:
 	std::vector<std::pair<bufferHandle_t, d3d12Descriptor_t>> bufferSrvs; // raw views of the buffers the hits read
 	d3d12Descriptor_t staticVertexSrv;
 	d3d12Descriptor_t staticIndexSrv;
+	d3d12Descriptor_t frameVertexSrv;
+	d3d12Descriptor_t frameIndexSrv;
 
 	// the frame's work, kept until the next build: the graph records it in Execute
 	std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs;

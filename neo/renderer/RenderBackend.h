@@ -280,6 +280,10 @@ If you have questions concerning this license or the applicable additional terms
 		vertexBuffer, baseVertex, jointBuffer and jointOffset, and reads its skinned vertices, binding no
 		joints; one the jobs do not hold is skipped. R15's skinned instances are built from them too. The
 		vertices stand until the next SkinVertices; a frame without one draws none.
+	R27	A record of R15 may name the frame's vertex cache (gpuSceneGeometry_t::GEO_FRAME_VERTS,
+		GEO_FRAME_INDEXES): its offsets are into the buffers of the frame being drawn, which the update
+		names, and stand for that frame only. Its instance (INST_FRAME) is built into a BLAS of its own in
+		every frame that has it; one whose frame buffers the update lacks waits.
 		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
 		the light target. Shared code then draws those lights' interactions for the other surfaces only.
 	R28	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float

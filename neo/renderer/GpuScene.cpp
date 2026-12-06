@@ -11,6 +11,8 @@
 #include "Model_local.h"
 
 idCVar r_rtStats( "r_rtStats", "0", CVAR_RENDERER | CVAR_BOOL, "prints the GPU scene of the ray traced passes once a second (and builds it)" );
+idCVar r_sceneFrameGeometry( "r_sceneFrameGeometry", "0", CVAR_RENDERER | CVAR_BOOL,
+	"the GPU scene holds geometry of the frame's vertex cache (R27): models skinned on the CPU, liquids, models without static buffers cast traced shadows and show in reflections" );
 
 // The scene whose last update the back end could not apply: its next Gather sends a full one.
 static std::atomic<uint32> gpuSceneLost = 0;
@@ -127,15 +129,19 @@ void idGpuScene::FreeEntity( int index ) {
 	}
 }
 
-// A surface the scene holds: static vertex cache geometry of a drawn, not translucent and not deformed material,
-// or of a hull: a material that draws nothing and casts (forceShadows without a stage).
-static bool R_GpuSceneSurface( const modelSurface_t & surf, const idMaterial * shader, bool hull ) {
+// Static; with R27 also in this frame's vertex cache, or to be put there from the surface's own copy.
+static bool R_GpuSceneCached( vertCacheHandle_t cache, const void * data, bool frame ) {
+	return idVertexCache::CacheIsStatic( cache ) || ( frame && ( ( cache != 0 && vertexCache.CacheIsCurrent( cache ) ) || data != nullptr ) );
+}
+
+// A surface the scene holds: vertex cache geometry, static or the frame's, of a drawn, not translucent and not
+// deformed material, or of a hull: a material that draws nothing and casts (forceShadows without a stage).
+static bool R_GpuSceneSurface( const modelSurface_t & surf, const idMaterial * shader, bool hull, bool frame ) {
 	const srfTriangles_t * tri = surf.geometry;
 	if ( shader == nullptr || tri == nullptr || tri->numIndexes <= 0 || tri->numVerts <= 0 ) {
 		return false;
 	}
-	if ( tri->ambientCache == 0 || tri->indexCache == 0 || !idVertexCache::CacheIsStatic( tri->ambientCache )
-		|| !idVertexCache::CacheIsStatic( tri->indexCache ) ) {
+	if ( !R_GpuSceneCached( tri->ambientCache, tri->verts, frame ) || !R_GpuSceneCached( tri->indexCache, tri->indexes, frame ) ) {
 		return false;
 	}
 	if ( hull ) {
@@ -284,6 +290,7 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 	slot.modified = def.lastModifiedFrameNum;
 	slot.skinned = skinned;
 	slot.animated = false;
+	slot.frame = false;
 
 	// the records first: the registers decide which surfaces are drawn, so how many the slot holds this frame
 	building.SetNum( 0 );
@@ -298,7 +305,7 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 		// what draws nothing is drawn under no skin either (R_AddSingleModel), and may still cast
 		const bool hull = ( surf.shader != nullptr && !surf.shader->IsDrawn() );
 		const idMaterial * shader = hull ? surf.shader : R_RemapShaderBySkin( surf.shader, def.parms.customSkin, def.parms.customShader );
-		if ( !R_GpuSceneSurface( surf, shader, hull ) ) {
+		if ( !R_GpuSceneSurface( surf, shader, hull, frameGeometry ) ) {
 			continue;
 		}
 		const float * regs = shader->ConstantRegisters();
@@ -311,17 +318,34 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 		if ( !hull && R_GpuSceneStagesOff( *shader, regs ) ) {
 			continue;
 		}
-		const srfTriangles_t & tri = *surf.geometry;
+		// R26 skins static vertices only
+		srfTriangles_t & tri = *surf.geometry;
+		if ( skinned && ( !idVertexCache::CacheIsStatic( tri.ambientCache ) || !idVertexCache::CacheIsStatic( tri.indexCache ) ) ) {
+			continue;
+		}
+		// R27: what no view drew this frame goes into the frame's vertex cache now, as R_AddSingleModel puts it, while
+		// half of the frame's memory stays for what comes after the gather (out of it is a fatal error)
+		const int vertexBytes = ALIGN( tri.numVerts * static_cast<int>( sizeof( idDrawVert ) ), VERTEX_CACHE_ALIGN );
+		const int indexBytes = ALIGN( tri.numIndexes * static_cast<int>( sizeof( triIndex_t ) ), INDEX_CACHE_ALIGN );
+		const bool vertsHeld = tri.ambientCache != 0 && vertexCache.CacheIsCurrent( tri.ambientCache );
+		const bool indexesHeld = tri.indexCache != 0 && vertexCache.CacheIsCurrent( tri.indexCache );
+		if ( ( !vertsHeld && vertexCache.FrameVertexRoom() - vertexBytes < VERTCACHE_VERTEX_MEMORY_PER_FRAME / 2 )
+			|| ( !indexesHeld && vertexCache.FrameIndexRoom() - indexBytes < VERTCACHE_INDEX_MEMORY_PER_FRAME / 2 ) ) {
+			slot.frame = true; // the next frame tries again
+			continue;
+		}
+		if ( !vertsHeld ) {
+			tri.ambientCache = vertexCache.AllocVertex( tri.verts, vertexBytes );
+		}
+		if ( !indexesHeld ) {
+			tri.indexCache = vertexCache.AllocIndex( tri.indexes, indexBytes );
+		}
 		gpuSceneWrite_t & write = building.Alloc();
 		memset( &write, 0, sizeof( write ) );
 
 		gpuSceneGeometry_t & record = write.record;
-		bufferHandle_t buffer;
-		int offset = 0;
-		vertexCache.ResolveVertex( tri.ambientCache, buffer, offset );
-		record.vertexOffset = static_cast<uint32>( offset );
-		vertexCache.ResolveIndex( tri.indexCache, buffer, offset );
-		record.indexOffset = static_cast<uint32>( offset );
+		record.vertexOffset = static_cast<uint32>( idVertexCache::CacheOffset( tri.ambientCache ) );
+		record.indexOffset = static_cast<uint32>( idVertexCache::CacheOffset( tri.indexCache ) );
 		record.numIndexes = static_cast<uint32>( tri.numIndexes );
 		record.numVerts = static_cast<uint32>( tri.numVerts );
 		const bool subview = ( shader->GetSort() == static_cast<float>( SS_SUBVIEW ) );
@@ -331,7 +355,10 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 			| ( ( shader->HasGui() || subview ) ? gpuSceneGeometry_t::GEO_NO_SHADING : 0 )
 			| ( shader->SurfaceCastsShadow() ? gpuSceneGeometry_t::GEO_CASTS_SHADOW : 0 )
 			| ( shader->TestMaterialFlag( MF_NOSELFSHADOW ) ? gpuSceneGeometry_t::GEO_NO_SELF_SHADOW : 0 )
-			| ( hull ? gpuSceneGeometry_t::GEO_SHADOW_ONLY : 0 );
+			| ( hull ? gpuSceneGeometry_t::GEO_SHADOW_ONLY : 0 )
+			| ( idVertexCache::CacheIsStatic( tri.ambientCache ) ? 0 : gpuSceneGeometry_t::GEO_FRAME_VERTS )
+			| ( idVertexCache::CacheIsStatic( tri.indexCache ) ? 0 : gpuSceneGeometry_t::GEO_FRAME_INDEXES );
+		slot.frame = slot.frame || ( record.flags & ( gpuSceneGeometry_t::GEO_FRAME_VERTS | gpuSceneGeometry_t::GEO_FRAME_INDEXES ) ) != 0;
 		record.surface = static_cast<uint32>( i );
 		gpuSceneMaterialWrite_t material;
 		memset( &material, 0, sizeof( material ) );
@@ -352,7 +379,7 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 	slot.groups = GpuScene_OrderByGroup( records );
 	for ( size_t group = 0, first = 0; group < GPU_SCENE_GROUPS; group++ ) {
 		const size_t count = static_cast<size_t>( slot.groups.count[group] );
-		slot.blasKey[group] = skinned ? 0 : GpuScene_BlasKey( records.subspan( first, count ) );
+		slot.blasKey[group] = ( skinned || slot.frame ) ? 0 : GpuScene_BlasKey( records.subspan( first, count ) );
 		first += count;
 	}
 	if ( building.Num() != slot.numGeometries ) {
@@ -471,13 +498,12 @@ void idGpuScene::GatherLights( idRenderWorldLocal & world, const viewDef_t & vie
 	}
 }
 
-// The joints a skinned model was drawn with this frame; nullptr when it was not drawn.
+// What holds the joints of a skinned model's surfaces; nullptr: none are skinned.
 static const idRenderModelStatic * R_GpuSceneJoints( const idRenderModel & model ) {
 	for ( int i = 0; i < model.NumSurfaces(); i++ ) {
 		const srfTriangles_t * tri = model.Surface( i )->geometry;
 		if ( tri != nullptr && tri->staticModelWithJoints != nullptr ) {
-			const idRenderModelStatic * joints = tri->staticModelWithJoints;
-			return vertexCache.CacheIsCurrent( joints->jointsInvertedBuffer ) ? joints : nullptr;
+			return tri->staticModelWithJoints;
 		}
 	}
 	return nullptr;
@@ -529,8 +555,9 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		full = true;
 	}
 	// a record keeps the masks it was built with
-	if ( pbrMaps != r_pbrMaps.GetBool() || fastPath != !r_skipInteractionFastPath.GetBool() ) {
+	if ( pbrMaps != r_pbrMaps.GetBool() || fastPath != !r_skipInteractionFastPath.GetBool() || frameGeometry != r_sceneFrameGeometry.GetBool() ) {
 		pbrMaps = r_pbrMaps.GetBool();
+		frameGeometry = r_sceneFrameGeometry.GetBool();
 		fastPath = !r_skipInteractionFastPath.GetBool();
 		full = true;
 	}
@@ -593,20 +620,25 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			}
 			const idRenderModel * model = nullptr;
 			const idRenderModelStatic * joints = nullptr;
+			const idRenderModelStatic * withJoints = ( gpuSkinning && def.dynamicModel != nullptr ) ? R_GpuSceneJoints( *def.dynamicModel ) : nullptr;
 			if ( parms.hModel->IsDynamicModel() == DM_STATIC ) {
 				model = parms.hModel;
-			} else if ( gpuSkinning && def.dynamicModel != nullptr ) {
+			} else if ( withJoints != nullptr ) {
 				// a skinned model drawn this frame: its bind pose is static, its joints uploaded. A cached one counts too
 				// (a monster at rest is not instantiated again), one not drawn has no current joints
-				joints = R_GpuSceneJoints( *def.dynamicModel );
+				joints = vertexCache.CacheIsCurrent( withJoints->jointsInvertedBuffer ) ? withJoints : nullptr;
 				model = ( joints != nullptr ) ? def.dynamicModel : nullptr;
+			} else if ( frameGeometry && def.dynamicModel != nullptr
+				&& ( parms.hModel->IsDynamicModel() != DM_CONTINUOUS || def.dynamicModelFrameCount == tr.frameCount ) ) {
+				// R27: made on the CPU, as it is now; a continuous one is made again by every frame that views it
+				model = def.dynamicModel;
 			}
 			if ( model == nullptr ) {
 				continue;
 			}
 			slot_t & slot = slots[index];
 			const bool skinned = ( joints != nullptr );
-			if ( slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.animated || slot.skinned != skinned ) {
+			if ( slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.animated || slot.frame || slot.skinned != skinned ) {
 				BuildSlot( slot, def, *model, skinned );
 			}
 			if ( slot.numGeometries == 0 ) {
@@ -642,7 +674,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 					| ( ( group & 2 ) != 0 ? gpuSceneInstance_t::INST_TWO_SIDED : 0 ) | ( ( group & 1 ) != 0 ? gpuSceneInstance_t::INST_LOCAL : 0 )
 					| ( weapon ? gpuSceneInstance_t::INST_WEAPON : 0 ) | ( parms.modelDepthHack != 0.0f ? gpuSceneInstance_t::INST_DEPTH_HACK : 0 )
 					| ( parms.noSelfShadow ? gpuSceneInstance_t::INST_NO_SELF_SHADOW : 0 ) | ( casts ? 0 : gpuSceneInstance_t::INST_NO_SHADOW )
-					| ( parms.noDynamicInteractions ? gpuSceneInstance_t::INST_NO_DYNAMIC_INTERACTIONS : 0 );
+					| ( parms.noDynamicInteractions ? gpuSceneInstance_t::INST_NO_DYNAMIC_INTERACTIONS : 0 ) | ( slot.frame ? gpuSceneInstance_t::INST_FRAME : 0 );
 				instance.depthHack = parms.modelDepthHack;
 				instance.firstGeometry = static_cast<uint32>( first );
 				instance.numGeometries = static_cast<uint32>( counts[group] );
@@ -843,7 +875,8 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 			vertexCache.ResolveJoint( instance.jointCache, instance.jointBuffer, instance.jointOffset, numJoints );
 		}
 	}
-	const gpuSceneUpdate_t update = { &frame, vertexCache.StaticVertexBuffer(), vertexCache.StaticIndexBuffer() };
+	const gpuSceneUpdate_t update = { &frame, vertexCache.StaticVertexBuffer(), vertexCache.StaticIndexBuffer(), vertexCache.DrawnVertexBuffer(),
+		vertexCache.DrawnIndexBuffer() };
 	gpuSceneStats_t stats;
 	applied = renderBackend->UpdateGpuScene( update, stats );
 	const uint64 updateMicroseconds = Sys_Microseconds() - updateStart;
@@ -861,12 +894,12 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
 		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
-						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
+						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), frame %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
 			frame.sceneId, frame.sequence,
 			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
 			frame.numMaterialWrites, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
-			stats.refitted, stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
+			stats.refitted, stats.skinnedVerts, stats.frame, stats.frameVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
 		refused = 0;
 	}
 	// what the full update could not build keeps the frame from tracing every caster, for a while (gpuSceneSettle_t)

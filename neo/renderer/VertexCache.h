@@ -152,6 +152,13 @@ public:
 	static int		CacheBytes( const vertCacheHandle_t handle ) {
 		return ( (int)( handle >> VERTCACHE_SIZE_SHIFT ) & VERTCACHE_SIZE_MASK ) * VERTCACHE_SIZE_UNIT;
 	}
+	// The byte offset in its set, of any frame: the front end's own handles do not resolve until drawn.
+	static int		CacheOffset( const vertCacheHandle_t handle ) {
+		return (int)( handle >> VERTCACHE_OFFSET_SHIFT ) & VERTCACHE_OFFSET_MASK;
+	}
+	// What the frame being written has left, in bytes.
+	[[nodiscard]] int	FrameVertexRoom() const { return frameData[listNum].vertexBuffer.GetCapacity() - frameData[listNum].vertexMemUsed.GetValue(); }
+	[[nodiscard]] int	FrameIndexRoom() const { return frameData[listNum].indexBuffer.GetCapacity() - frameData[listNum].indexMemUsed.GetValue(); }
 
 	// The buffer and the byte offset the back end draws a handle from: the static set, or the set
 	// of the frame being drawn. False when the handle is from another frame.
@@ -199,6 +206,9 @@ public:
 	[[nodiscard]] int	StaticGeneration() const { return staticGeneration; }
 	[[nodiscard]] bufferHandle_t	StaticVertexBuffer() const { return staticData.vertexBuffer.GetHandle(); }
 	[[nodiscard]] bufferHandle_t	StaticIndexBuffer() const { return staticData.indexBuffer.GetHandle(); }
+	// The set of the frame the back end draws, which the GPU scene's records may name (R27).
+	[[nodiscard]] bufferHandle_t	DrawnVertexBuffer() const { return frameData[drawListNum].vertexBuffer.GetHandle(); }
+	[[nodiscard]] bufferHandle_t	DrawnIndexBuffer() const { return frameData[drawListNum].indexBuffer.GetHandle(); }
 
 public:
 	int				currentFrame;	// for determining the active buffers

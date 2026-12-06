@@ -349,6 +349,8 @@ bool idD3D12GpuScene::Update( const gpuSceneUpdate_t & update ) {
 	instances.assign( written.begin(), written.end() );
 	staticVertexBuffer = update.staticVertexBuffer;
 	staticIndexBuffer = update.staticIndexBuffer;
+	frameVertexBuffer = update.frameVertexBuffer;
+	frameIndexBuffer = update.frameIndexBuffer;
 	traces = frame.trace;
 	sceneId = frame.sceneId;
 	sequence = frame.sequence;
