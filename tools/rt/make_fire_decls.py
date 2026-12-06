@@ -58,6 +58,7 @@ EMISSIVE = {
     'ring_blue': ('ring', 'ramp_blue', 1.0, 1.0),
     'embers': ('embers', 'ramp_fire', 4.0, 6.0),
     'embers_blue': ('embers', 'ramp_blue', 4.0, 6.0),
+    'lava_splash': ('splash', 'ramp_hell', 3.0, 6.0),
 }
 # retail fire materials that keep their textures: their adds get brighter cores
 RETAIL_EMISSIVE = {
@@ -271,10 +272,10 @@ EXPLODE_LIGHTS = {
 
 
 # flames that cover what burns behind them (premultiplied) instead of adding to it: layers of an add sum to a pale white
-COVERING = ('flame', 'flame_hell', 'explosion', 'explosion_blue')
+COVERING = ('flame', 'flame_hell', 'explosion', 'explosion_blue', 'lava_splash')
 
 
-MOTION_SHEETS = ('flame', 'fireball', 'explosion')
+MOTION_SHEETS = ('flame', 'fireball', 'explosion', 'splash')
 
 
 def materials():

@@ -12,8 +12,8 @@ what stands by it.
   textures/rm_lava/lava        a pool: nothing scrolls, the flow alone moves it
   textures/rm_lava/lava_fall   a fall or a channel: the whole scrolls down the texture
 
-A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, thin
-dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fall does not. A blend into rock does where its vertex colour
+A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, now and then a
+bubble that bursts and throws drops, thin dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fall does not. A blend into rock does where its vertex colour
 shows the lava ("deform particle <decl> vertexColor"): Hell's lakes are such blends.
 
 The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
@@ -139,9 +139,11 @@ def materials():
     return lines
 
 
-def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False, dead=0.0, shore=False):
-    lines = ['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}', f'\t\tanimationGrid\t\t{grid[0]} {grid[1]}',
-             f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', f'\t\tdeadTime\t\t\t{dead:.3f}', '\t\tcycles\t\t\t\t0.000', '\t\tbunching\t\t\t1.000',
+def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False, dead=0.0, shore=False, lift=2.0, steady=False):
+    # steady: the starts spread over the whole cycle, dead time included, not bunched within the life
+    bunching = (time + dead) / time if steady else 1.0
+    lines =['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}', f'\t\tanimationGrid\t\t{grid[0]} {grid[1]}',
+             f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', f'\t\tdeadTime\t\t\t{dead:.3f}', '\t\tcycles\t\t\t\t0.000', f'\t\tbunching\t\t\t{bunching:.3f}',
              f'\t\tdistribution\t\trect {spread:.3f} {spread:.3f} 0.000', f'\t\tdirection\t\t\tcone "{cone:.3f}"', '\t\torientation\t\t\tview',
              f'\t\tspeed\t\t\t\t"{speed[0]:.3f}" to "{speed[1]:.3f}"', f'\t\tsize\t\t\t\t"{size[0]:.3f}" to "{size[1]:.3f}"', '\t\taspect\t\t\t\t"1.000"']
     if rotation:
@@ -150,7 +152,7 @@ def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fad
         lines.append('\t\tshore\t\t\t\t1')
     lines += ['\t\trandomDistribution\t1', f'\t\tfadeIn\t\t\t\t{fade[0]:.3f}', f'\t\tfadeOut\t\t\t\t{fade[1]:.3f}',
               '\t\tcolor\t\t\t\t' + ' '.join(f'{c:.3f}' for c in color), '\t\tfadeColor\t\t\t' + ' '.join(f'{c:.3f}' for c in ((0, 0, 0) if additive else color[:3])) + ' 0.000',
-              '\t\toffset\t\t\t\t0.000 0.000 2.000', f'\t\tgravity\t\t\t\tworld {gravity:.3f}', '\t}']
+              f'\t\toffset\t\t\t\t0.000 0.000 {lift:.3f}', f'\t\tgravity\t\t\t\tworld {gravity:.3f}', '\t}']
     return lines
 
 
@@ -165,6 +167,9 @@ def particles():
     lines += rise_stage('textures/fire/mist', (8, 8), 4.0, 1, 9.0, 30.0, 80.0, (3.0, 1.0), (44.0, 96.0), (0.4, 0.6), (0.42, 0.1, 0.02, 1.0), 0.0, (2.0, 6.0))
     # where the melt meets the rock (a blend's shore) columns of warm steam go up, high and wide
     lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 2, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.7, 0.45, 0.34, 0.4), -6.0, (3.0, 8.0), dead=5.0, shore=True)
+    # now and then a bubble swells on the melt, bursts and throws drops that fall back (textures/fire/splash: the
+    # surface at the frame's lower fifth); one per 64 x 64 units every 25 s
+    lines += rise_stage('textures/fire/lava_splash', (8, 8), 0.0, 1, 1.4, 30.0, 0.0, (0.0, 0.0), (24.0, 24.0), (0.0, 0.1), (1, 1, 1, 1), 0.0, additive=True, dead=24.0, lift=18.7, steady=True)
     # the air over the melt shimmers
     lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (40.0, 70.0), (0.35, 0.45), (0.6, 0.6, 0.6, 1), -4.0, additive=True)
     lines += ['}', '']

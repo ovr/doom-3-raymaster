@@ -13,6 +13,7 @@ A flipbook is a grid of frames read left to right, top to bottom. RGB = heat as 
   explosion.tga  8x8 of 128x128, one shot, frame 0 (the flash) to 63 (nothing left)
   smoke.tga      8x8 of 128x128, a 64 frame loop: RGB = baked shading (128 neutral, lit from the
                  upper left), A = density
+  splash.tga     8x8 of 128x128, one shot: a lava bubble swells, bursts and throws drops that fall back
   embers.tga     4x4 of 32x32, 16 unrelated sparks, picked at random
   glow.tga       64x64, one frame: a soft round glow with an uneven rim, for a quad laid on the ground
                  (a flipbook seen at a grazing angle falls to mips where its frames run together)
@@ -254,6 +255,51 @@ def explosion():
     return pack(heat, alpha, CELL)
 
 
+def splash():
+    """A bubble of lava swells on the surface, bursts and throws drops that fall back: one shot, the surface at
+    the frame's lower fifth, seen from the side."""
+    u, w, _ = cell_grid(CELL, FRAMES)
+    life = (np.arange(FRAMES, dtype=F32) / (FRAMES - 1))[:, None, None]
+    base, burst_at, gravity = F32(-0.78), F32(0.24), F32(12.0)
+    h = w - base
+    grow = smoothstep(0.0, burst_at, life)
+    a, b = 0.10 + 0.32 * grow, 0.04 + 0.34 * grow ** 1.3
+    dome = 1 - (u / a) ** 2 - (h / b) ** 2
+    gone = smoothstep(burst_at - 0.02, burst_at + 0.05, life)
+    skin = 0.5 + 0.5 * fbm(u * 5, w * 5, life * 3, 3, seed=281)
+    # a dark skin over the bright melt, thinning and glowing towards the top as the bubble swells
+    dome_alpha = smoothstep(0.0, 0.15, dome) * (h > -0.03) * (1 - gone)
+    dome_heat = np.clip(0.22 + 0.22 * skin + 0.40 * grow ** 2 * np.clip(h / b, 0, 1), 0, 1) * dome_alpha
+    after = np.maximum(life - burst_at, 0)
+    heat, alpha = dome_heat, dome_alpha
+    for i in range(22):
+        k = (hash3(np.full(6, i, np.uint32), np.arange(6, dtype=np.uint32), np.full(6, 3, np.uint32), 283) / 4294967296).tolist()
+        # the first few go up as a gout, the rest spray out
+        vx = (k[0] - 0.5) * (0.5 if i < 5 else 2.2)
+        vy = (4.2 + 1.0 * k[1]) if i < 5 else (2.5 + 1.9 * k[1])
+        tau = np.maximum(after - k[2] * 0.05, 0)
+        x = vx * 0.10 + vx * tau
+        y = base + 0.16 + vy * tau - 0.5 * gravity * tau * tau
+        speed_y = vy - gravity * tau
+        speed = np.sqrt(vx * vx + speed_y * speed_y) + 1e-4
+        r = (0.022 + 0.030 * k[3]) * (1 - 0.4 * np.clip(tau, 0, 1))
+        length = r + speed * 0.022
+        dx, dy = u - x, w - y
+        along = (dx * vx + dy * speed_y) / speed
+        across = (dx * speed_y - dy * vx) / speed
+        field = np.exp(-(along / length) ** 2 - (across / r) ** 2) * ((after > k[2] * 0.05) & (y > base - 0.02))
+        # a drop cools as it flies
+        heat = np.maximum(heat, field * (1.0 - 0.40 * np.clip(tau / 0.7, 0, 1)))
+        alpha = np.maximum(alpha, smoothstep(0.12, 0.55, field))
+    # where the bubble was, melt spreads over the surface and sinks; a flash as it bursts
+    t = np.clip(after / (1 - burst_at), 0, 1)
+    collar = np.exp(-(h / 0.035) ** 2) * smoothstep(0.36 + 0.45 * t, 0.2 + 0.3 * t, np.abs(u)) * (after > 0) * (1 - t) ** 1.5
+    flash = np.exp(-after * 30) * (after > 0) * np.exp(-(u * u + (h - 0.2) ** 2) / 0.05)
+    heat = np.maximum(heat, np.maximum(collar * 0.75, flash))
+    alpha = np.maximum(alpha, np.maximum(collar, flash ** 0.7))
+    return pack(heat, alpha, CELL)
+
+
 def blur(a, passes):
     """A binomial blur inside each frame, the edges repeated."""
     for _ in range(passes):
@@ -480,11 +526,11 @@ def main():
     textures = base / 'textures' / 'fire'
     textures.mkdir(parents=True, exist_ok=True)
     sheets = {'flame': (flame(), 8), 'fireball': (fireball(), 8), 'explosion': (explosion(), 8),
-              'smoke': (smoke(), 8), 'embers': (embers(), 4)}
+              'smoke': (smoke(), 8), 'splash': (splash(), 8), 'embers': (embers(), 4)}
     for name, (frames, columns) in sheets.items():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
-    for name, loop in (('flame', True), ('fireball', True), ('explosion', False), ('smoke', True)):
+    for name, loop in (('flame', True), ('fireball', True), ('explosion', False), ('smoke', True), ('splash', False)):
         write_tga(textures / f'{name}_motion.tga', atlas(motion(sheets[name][0], loop), sheets[name][1]))
     write_tga(textures / 'proxy.tga', proxy(sheets['flame'][0]))
     write_tga(textures / 'proxy_ball.tga', proxy_ball())

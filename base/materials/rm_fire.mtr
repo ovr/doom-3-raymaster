@@ -315,6 +315,26 @@ textures/fire/embers_blue
 	}
 }
 
+textures/fire/lava_splash
+{
+	qer_editorimage textures/fire/splash.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 6
+	flipbookMotion textures/fire/splash_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/splash.tga
+		vertexColor
+		uncompressed
+	}
+}
+
 textures/fire/smoke
 {
 	qer_editorimage textures/fire/smoke.tga
