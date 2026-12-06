@@ -378,20 +378,28 @@ bool Sys_SetDisplayHdr( void * hwnd, const bool on ) {
 	return reached;
 }
 
-void Sys_RestoreDisplayHdr() noexcept {
+void Sys_RestoreDisplayHdr( const bool wait ) noexcept {
 	// taken at once: a second call, or one from the error path of another thread, finds nothing
 	const LONG num = InterlockedExchange( &s_numSwitched, 0 );
 	for ( LONG i = 0; i < num; i++ ) {
 		const hdrTarget_t & target = s_switched[i];
 		displayHdrInfo_t info;
-		if ( !Hdr_QueryTarget( target, info ) || info.state != displayHdrState_t::ON ) {
+		// OFF too: a display that was slow to come on is still going there
+		if ( !Hdr_QueryTarget( target, info ) || ( info.state != displayHdrState_t::ON && info.state != displayHdrState_t::OFF ) ) {
 			continue;
 		}
+		const bool wasOn = ( info.state == displayHdrState_t::ON );
 		LONG result = Hdr_RequestState( target, false, info.separateHdrState );
 		if ( result != ERROR_SUCCESS && info.separateHdrState ) {
 			result = Hdr_RequestState( target, false, false );
 		}
-		// no wait for the mode change: the process may be on its way out
+		// a toggle of the option right after must find the display off, not on its way there
+		for ( int waited = 0; wait && wasOn && result == ERROR_SUCCESS && waited < SWITCH_TIMEOUT_MSEC; waited += SWITCH_POLL_MSEC ) {
+			if ( Hdr_QueryTarget( target, info ) && info.state != displayHdrState_t::ON ) {
+				break;
+			}
+			Sleep( SWITCH_POLL_MSEC );
+		}
 		try {
 			if ( common != nullptr ) {
 				common->Printf( "hdr display: %s %s\n", target.deviceName, result == ERROR_SUCCESS ? "switched off again" : "refused to switch off again" );

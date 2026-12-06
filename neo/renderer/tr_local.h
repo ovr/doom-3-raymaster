@@ -971,6 +971,8 @@ extern idCVar r_hdrOutputCalibrate;
 
 // What the window shows (R21 of RenderBackend.h), as R_CheckCvars last set it from the r_hdrOutput* cvars.
 const outputSettings_t & R_OutputSettings();
+// whether the frames can go out past UI white at all: an HDR scene, no stereo, no sRGB target, the game's own window
+[[nodiscard]] bool R_HdrOutputUsable();
 // RENDERPARM_OUTPUT of those settings
 [[nodiscard]] idVec4 R_OutputParm();
 

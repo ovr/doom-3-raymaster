@@ -32,9 +32,9 @@ struct displayHdrInfo_t {
 // A display it switched on is remembered for Sys_RestoreDisplayHdr, one that was on already is not.
 bool Sys_SetDisplayHdr( void * hwnd, bool on );
 
-// Switches off the displays Sys_SetDisplayHdr switched on, when they are still on.
-// For the shutdown and the fatal error path: a second call does nothing, nothing is thrown.
-void Sys_RestoreDisplayHdr() noexcept;
+// Switches off the displays Sys_SetDisplayHdr switched on, also one that is still on its way there.
+// A second call does nothing, nothing is thrown. wait: up to 3 s, until they are off; not for a process on its way out.
+void Sys_RestoreDisplayHdr( bool wait = false ) noexcept;
 
 [[nodiscard]] bool Sys_DisplayHdrEnabledByUs();
 

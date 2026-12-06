@@ -243,8 +243,7 @@ void idMenuScreen_Shell_HdrCalibration::idMenuDataSource_HdrSettings::CommitData
 }
 
 bool idMenuScreen_Shell_HdrCalibration::idMenuDataSource_HdrSettings::IsDataChanged() const {
-	return originalPeak != r_hdrOutputPeakNits.GetFloat() || originalPaperWhite != r_hdrOutputPaperWhite.GetFloat() ||
-		   originalUiWhite != r_hdrOutputUiNits.GetFloat();
+	return originalPeak != r_hdrOutputPeakNits.GetFloat() || originalPaperWhite != r_hdrOutputPaperWhite.GetFloat() || originalUiWhite != r_hdrOutputUiNits.GetFloat();
 }
 
 idSWFScriptVar idMenuScreen_Shell_HdrCalibration::idMenuDataSource_HdrSettings::GetField( const int fieldIndex ) const {

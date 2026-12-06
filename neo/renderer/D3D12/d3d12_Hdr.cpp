@@ -623,16 +623,15 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 	if ( !lutParms || *lutParms != parms ) {
 		lutParms = parms;
 		lutBuilds++;
-		// b0: the parms, then the rows of ACES 2.0 when the curve is that
-		std::vector<byte> constants( sizeof( parms ) );
+		// b0: the parms, then the rows of ACES 2.0, zeros for another curve: the shader declares them all
+		std::vector<byte> constants( sizeof( parms ) + ACES2_ROW_COUNT * 4 * sizeof( float ) );
 		memcpy( constants.data(), &parms, sizeof( parms ) );
 		if ( parms.aces2[0] > 0.0f ) {
 			if ( aces2Peak != parms.aces2[0] ) {
 				aces2Peak = parms.aces2[0];
 				aces2Rows = Aces2_BuildTables( { aces2Peak, aces2Gamut_t::REC709 } ).rows;
 			}
-			constants.resize( sizeof( parms ) + aces2Rows.size() * sizeof( float ) );
-			memcpy( constants.data() + sizeof( parms ), aces2Rows.data(), aces2Rows.size() * sizeof( float ) );
+			memcpy( constants.data() + sizeof( parms ), aces2Rows.data(), Min( aces2Rows.size() * sizeof( float ), constants.size() - sizeof( parms ) ) );
 		}
 		graph.AddPass( "Combine LUT", d3d12GraphPass_t::COMPUTE, { { lutTexture, d3d12GraphAccess_t::UAV, 0 } }, [this, constants = std::move( constants ), lutTexture]( idD3D12GraphContext & context ) {
 			const d3d12UploadSpan_t span = context.Parms( std::span<const byte>( constants ) );

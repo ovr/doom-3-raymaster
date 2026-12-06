@@ -40,7 +40,6 @@ extern idCVar r_windowHeight;
 extern idCVar r_hdrTonemap;
 extern idCVar r_hdrAgxLook;
 extern idCVar r_hdrOutput;
-extern idCVar r_hdrOutputEmulate;
 extern idCVar r_rayTracing;
 extern idCVar r_antiAliasing;
 extern idCVar r_fsr;
@@ -104,9 +103,12 @@ static windowMode_t GetWindowMode() {
 // whether r_hdrOutput applies, as of the last UpdateDisabledControls: the answer asks Windows about the display
 static bool hdrOutputAvailable = false;
 
-// the frames go out past UI white: the calibration applies
+// frames left until the output has followed a change of the option: the row reads the option meanwhile
+static int hdrOutputSettle = 0;
+
+// the frames go out past UI white, whatever the option asks: the calibration applies
 [[nodiscard]] static bool HdrOutputOn() {
-	return hdrOutputAvailable && ( r_hdrOutput.GetBool() || r_hdrOutputEmulate.GetBool() );
+	return hdrOutputAvailable && renderSystem->HdrOutputPeakNits() > 0.0f;
 }
 
 static void SetControlDisabled( idMenuWidget_DynamicList & options, int field, bool disabled ) {
@@ -367,8 +369,24 @@ void idMenuScreen_Shell_SystemOptions::ShowScreen( const mainMenuTransition_t tr
 	
 	systemData.LoadData();
 	UpdateDisabledControls( options );
+	shownHdrPeak = renderSystem->HdrOutputPeakNits();
 
 	idMenuScreen::ShowScreen( transitionType );
+}
+
+void idMenuScreen_Shell_SystemOptions::PollHdrOutput() {
+	const float peak = renderSystem->HdrOutputPeakNits();
+	const bool settled = ( hdrOutputSettle > 0 && --hdrOutputSettle == 0 );
+	if ( options == nullptr || ( peak == shownHdrPeak && !settled ) ) {
+		return;
+	}
+	shownHdrPeak = peak;
+	UpdateDisabledControls( options );
+	for ( const int row : { idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_CALIBRATION } ) {
+		if ( row < options->GetChildren().Num() ) {
+			options->GetChildByIndex( row ).Update();
+		}
+	}
 }
 
 /*
@@ -754,6 +772,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			// the next frame switches the display's HDR in Windows on when it is off, and off again with the option
 			if ( hdrOutputAvailable && ( adjustAmount & 1 ) != 0 ) {
 				r_hdrOutput.SetBool( !r_hdrOutput.GetBool() );
+				hdrOutputSettle = 3;
 			}
 			break;
 		}
@@ -857,7 +876,11 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			if ( !hdrOutputAvailable ) {
 				return "Not available";
 			}
-			return r_hdrOutput.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+			if ( !r_hdrOutput.GetBool() ) {
+				return "#str_swf_disabled";
+			}
+			// the option asks, the display decides: its HDR may be off in Windows, as after a move to another one
+			return ( hdrOutputSettle > 0 || renderSystem->HdrOutputPeakNits() > 0.0f ) ? "#str_swf_enabled" : "Display HDR off";
 		case SYSTEM_FIELD_HDR_CALIBRATION: {
 			// the peak in use, once a frame went out with it
 			const int peak = idMath::Ftoi( renderSystem->HdrOutputPeakNits() );

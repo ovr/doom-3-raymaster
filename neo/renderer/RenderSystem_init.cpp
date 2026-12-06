@@ -156,7 +156,7 @@ idCVar r_hdrLocalShadowContrast( "r_hdrLocalShadowContrast", "1", CVAR_RENDERER 
 idCVar r_hdrLocalDetail( "r_hdrLocalDetail", "1", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the strength of the detail around the base, 1 = as it is", 0.0f, 4.0f );
 idCVar r_hdrLocalBlurredBlend( "r_hdrLocalBlurredBlend", "0.6", CVAR_RENDERER | CVAR_FLOAT, "local exposure: 0 = the bilateral grid's base, 1 = the blurred luminance's", 0.0f, 1.0f );
 idCVar r_hdrLocalBlurredKernel( "r_hdrLocalBlurredKernel", "50", CVAR_RENDERER | CVAR_FLOAT, "local exposure: the blurred luminance's kernel, percent of the viewport's width", 1.0f, 200.0f );
-idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL, "1 = the frame goes to an HDR display as HDR10 (with r_hdr, not in stereo); the game turns the display's HDR on in Windows when it is off, and off again when the option or the game ends" );
+idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL, "1 = the frame goes to an HDR display as HDR10 (with r_hdr, not in stereo or with r_useSRGB); the game turns the display's HDR on in Windows when it is off, and off again when the option or the game ends" );
 idCVar r_hdrOutputPeakNits( "r_hdrOutputPeakNits", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the brightest the display shows, in nits; 0 = what the display reports", 0.0f, 10000.0f );
 idCVar r_hdrOutputPaperWhite( "r_hdrOutputPaperWhite", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the scene's white, a lit white wall", 80.0f, 500.0f );
 idCVar r_hdrOutputUiNits( "r_hdrOutputUiNits", "200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT, "HDR output: the nits of the white of the menus and the HUD", 80.0f, 500.0f );
@@ -1908,7 +1908,7 @@ bool idRenderSystemLocal::HasFsr4() const {
 
 // The display is asked each time: the menu calls this when it shows the row, not per frame.
 bool idRenderSystemLocal::HasHdrOutput() const {
-	if ( !HasHdrScene() || GetStereo3DMode() != STEREO3D_OFF || engineHost != nullptr ) {
+	if ( renderBackend == nullptr || !R_HdrOutputUsable() ) {
 		return false;
 	}
 	if ( r_hdrOutputEmulate.GetBool() ) {

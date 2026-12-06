@@ -181,6 +181,13 @@ void idMenuHandler_Shell::Update() {
 
 	idMenuHandler::Update();
 
+	if ( activeScreen == nextScreen && activeScreen == SHELL_AREA_SYSTEM_OPTIONS ) {
+		idMenuScreen_Shell_SystemOptions * screen = dynamic_cast< idMenuScreen_Shell_SystemOptions * >( menuScreens[ SHELL_AREA_SYSTEM_OPTIONS ] );
+		if ( screen != NULL ) {
+			screen->PollHdrOutput();
+		}
+	}
+
 	if ( activeScreen == nextScreen && activeScreen == SHELL_AREA_LEADERBOARDS ) {
 		idMenuScreen_Shell_Leaderboards * screen = dynamic_cast< idMenuScreen_Shell_Leaderboards * >( menuScreens[ SHELL_AREA_LEADERBOARDS ] );
 		if ( screen != NULL ) {

@@ -238,11 +238,18 @@ idVec4 R_OutputParm() {
 	return idVec4( r_output.peakNits / uiWhite, r_hdrOutputPaperWhite.GetFloat() / uiWhite, R_PQ_MAX_NITS / uiWhite, 1.0f );
 }
 
+// The float output has one view: nothing encodes sRGB for what r_useSRGB draws into it.
+bool R_HdrOutputUsable() {
+	extern idCVar r_useSRGB;
+	return renderBackend->Caps().hdrScene && r_hdr.GetBool() && r_useSRGB.GetInteger() == 0 && renderSystem->GetStereo3DMode() == STEREO3D_OFF &&
+		   engineHost == nullptr;
+}
+
 // r_hdrOutput: Windows' HDR switch of the display first, then the backend's output. The display is switched on
 // only when the option asks for it, never because the window moved or the user switched it off meanwhile.
 static void R_UpdateHdrOutput() {
 	const renderCaps_t & caps = renderBackend->Caps();
-	const bool usable = caps.hdrScene && r_hdr.GetBool() && renderSystem->GetStereo3DMode() == STEREO3D_OFF && engineHost == nullptr;
+	const bool usable = R_HdrOutputUsable();
 	hdrOutputRequest_t request;
 	request.uiWhiteNits = r_hdrOutputUiNits.GetFloat();
 	request.unclamped = r_hdrOutputCalibrate.GetBool();
@@ -287,8 +294,10 @@ static void R_UpdateHdrOutput() {
 	settings.peakNits = Max( settings.peakNits, settings.uiWhiteNits );
 	settings.mode = renderBackend->SetOutputMode( settings );
 	r_output = settings;
-	if ( settings.mode != outputMode_t::HDR10 ) {
-		Sys_RestoreDisplayHdr();
+	// with the option on a display we switched stays ours: it may still be coming on, or the window is away from it
+	if ( request.mode != outputMode_t::HDR10 && Sys_DisplayHdrEnabledByUs() ) {
+		Sys_RestoreDisplayHdr( true );
+		Sys_TakeDisplayChanged(); // our own switch
 	}
 }
 

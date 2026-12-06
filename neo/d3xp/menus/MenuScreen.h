@@ -1249,6 +1249,8 @@ public:
 		options( NULL ),
 		btnBack( NULL ) {
 	}
+	// every frame the screen is up: the HDR rows follow the output the renderer took, a frame after the option
+	void						PollHdrOutput();
 	virtual void				Initialize( idMenuHandler * data );
 	virtual void				Update();
 	virtual void				ShowScreen( const mainMenuTransition_t transitionType );
@@ -1257,6 +1259,7 @@ public:
 
 private:
 	idMenuWidget_DynamicList *	options;
+	float						shownHdrPeak = -1.0f;	// HdrOutputPeakNits the HDR rows show
 	idMenuDataSource_SystemSettings	systemData;
 	idMenuWidget_Button	*		btnBack;
 	

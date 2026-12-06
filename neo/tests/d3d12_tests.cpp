@@ -4129,8 +4129,6 @@ void PresentBlitRamps( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
-// The output as RGBA16F: a masked clear under its id writes values above 1, a colour copy of it is a float
-// surface in the output's encoding, and the readback cuts at white.
 // The present blit of a float output into a stand-in HDR10 back buffer: the nits of each texel, cut at the peak,
 // as ST 2084 over Rec.2020 in 10 bits, rows flipped.
 void PresentBlitHdr10( idTestGpu & gpu ) {
@@ -4208,6 +4206,8 @@ void PresentBlitHdr10( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// The output as RGBA16F: a masked clear under its id writes values above 1, a colour copy of it is a float
+// surface in the output's encoding, and the readback cuts at white.
 void OutputFloatTarget( idTestGpu & gpu ) {
 	idTestCopies fixture( gpu );
 	if ( !fixture.Ready() ) {
