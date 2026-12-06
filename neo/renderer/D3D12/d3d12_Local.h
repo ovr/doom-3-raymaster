@@ -148,7 +148,9 @@ struct d3d12TraceResources_t {
 	static constexpr uint32 SAMPLER = 7;  // linear, repeating
 	static constexpr uint32 FLAGS = 8;
 	static constexpr uint32 MATERIALS = 9;
-	static constexpr uint32 COUNT = 10;
+	static constexpr uint32 FRAME_VERTICES = 10; // R27: the frame's vertex buffer
+	static constexpr uint32 FRAME_INDEXES = 11;
+	static constexpr uint32 COUNT = 12;
 	static constexpr uint32 VALID = 1u << 0; // of FLAGS: the indices name what the last applied update built
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12TraceResources_t & ) const = default;

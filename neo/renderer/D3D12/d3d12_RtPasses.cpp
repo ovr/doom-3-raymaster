@@ -31,7 +31,8 @@ struct rtDebugParms_t {
 	uint32 mode;
 	uint32 linearSampler;
 	uint32 sceneMaterialsSrv;
-	uint32 unused[2];
+	uint32 frameVerticesSrv; // R27
+	uint32 frameIndexesSrv;
 };
 static_assert( sizeof( rtDebugParms_t ) == 144 );
 
@@ -70,7 +71,8 @@ struct screenLightParms_t {
 	uint32 blockedUav;
 	int32 first[2];
 	uint32 size[2];
-	uint32 unused[2];
+	uint32 frameVerticesSrv; // R27
+	uint32 frameIndexesSrv;
 };
 static_assert( sizeof( screenLightParms_t ) == 240 );
 
@@ -112,8 +114,9 @@ struct rtReflectParms_t {
 	uint32 flags; // bit 0: the checkerboard
 	uint32 phase; // the checkerboard's, for rows from the bottom
 	uint32 sceneMaterialsSrv;
-	uint32 idSrv; // the G-buffer's id
-	uint32 unused[2];
+	uint32 idSrv;			 // the G-buffer's id
+	uint32 frameVerticesSrv; // R27
+	uint32 frameIndexesSrv;
 };
 static_assert( sizeof( rtReflectParms_t ) == 224 );
 
@@ -209,7 +212,8 @@ struct rtIndirectParms_t {
 	uint32 size[2]; // texels
 	uint32 stride;
 	uint32 sceneMaterialsSrv;
-	uint32 unused[2];
+	uint32 frameVerticesSrv; // R27
+	uint32 frameIndexesSrv;
 };
 static_assert( sizeof( rtIndirectParms_t ) == 208 );
 
@@ -399,6 +403,8 @@ bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuSc
 	if ( buffers.Use( gpuScene.StaticVertexBuffer() ) == nullptr || buffers.Use( gpuScene.StaticIndexBuffer() ) == nullptr ) {
 		return false;
 	}
+	buffers.Use( gpuScene.FrameVertexBuffer() ); // R27's records
+	buffers.Use( gpuScene.FrameIndexBuffer() );
 	// a texture leaves its read state only through the store, which counts it: no walk per draw
 	const std::array<uint64, 3> now = { gpuScene.SceneId(), gpuScene.Sequence(), textures.StateChanges() };
 	if ( readable != now ) {
@@ -433,6 +439,8 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 	trace.indices[d3d12TraceResources_t::RECORDS] = gpuScene.BufferSrv().index;
 	trace.indices[d3d12TraceResources_t::VERTICES] = rt.StaticVerticesSrv().index;
 	trace.indices[d3d12TraceResources_t::INDEXES] = rt.StaticIndexesSrv().index;
+	trace.indices[d3d12TraceResources_t::FRAME_VERTICES] = rt.FrameVerticesSrv().index;
+	trace.indices[d3d12TraceResources_t::FRAME_INDEXES] = rt.FrameIndexesSrv().index;
 	trace.indices[d3d12TraceResources_t::NOISE] = textures.SampledView( noise, textureKind_t::TEX_2D ).index;
 	trace.indices[d3d12TraceResources_t::SAMPLER] = linearSampler;
 	trace.indices[d3d12TraceResources_t::FLAGS] = d3d12TraceResources_t::VALID;
@@ -471,6 +479,8 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	base.viewport[3] = static_cast<float>( viewport.height );
 	base.verticesSrv = rt.StaticVerticesSrv().index;
 	base.indexesSrv = rt.StaticIndexesSrv().index;
+	base.frameVerticesSrv = rt.FrameVerticesSrv().index;
+	base.frameIndexesSrv = rt.FrameIndexesSrv().index;
 	base.mode = static_cast<uint32>( mode );
 	base.linearSampler = linearSampler;
 	graph.AddPass( "rt debug", d3d12GraphPass_t::RASTER, uses, [pso, base, target, depthUse, imports, rect]( idD3D12GraphContext & context ) {
@@ -563,6 +573,8 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 	base.numLights = static_cast<uint32>( grid.numLights );
 	base.verticesSrv = rt.StaticVerticesSrv().index;
 	base.indexesSrv = rt.StaticIndexesSrv().index;
+	base.frameVerticesSrv = rt.FrameVerticesSrv().index;
+	base.frameIndexesSrv = rt.FrameIndexesSrv().index;
 	base.words = static_cast<uint32>( grid.words );
 	base.tiles[0] = static_cast<uint32>( grid.tilesX );
 	base.tiles[1] = static_cast<uint32>( grid.tilesY );
@@ -690,6 +702,8 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		base.limits[3] = mirrorRoughness;
 		base.verticesSrv = rt.StaticVerticesSrv().index;
 		base.indexesSrv = rt.StaticIndexesSrv().index;
+		base.frameVerticesSrv = rt.FrameVerticesSrv().index;
+		base.frameIndexesSrv = rt.FrameIndexesSrv().index;
 		base.numLights = static_cast<uint32>( gpuScene.NumLights() );
 		base.linearSampler = linearSampler;
 		base.clampSampler = clampSampler;
@@ -1081,6 +1095,8 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		base.limits[2] = ( settings.maxRadiance > 0.0f ) ? settings.maxRadiance / Max( preExposure, 1e-6f ) : 0.0f;
 		base.verticesSrv = rt.StaticVerticesSrv().index;
 		base.indexesSrv = rt.StaticIndexesSrv().index;
+		base.frameVerticesSrv = rt.FrameVerticesSrv().index;
+		base.frameIndexesSrv = rt.FrameIndexesSrv().index;
 		base.numLights = static_cast<uint32>( gpuScene.NumLights() );
 		base.noiseSrv = textures.SampledView( noise, textureKind_t::TEX_2D ).index;
 		// without a history every frame draws the same rays

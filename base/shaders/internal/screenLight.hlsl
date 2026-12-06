@@ -60,7 +60,8 @@ cbuffer ScreenLightParms : register( b0 ) {
 	uint blockedUav;
 	int2 first;					// the first pixel in the scene
 	uint2 size;
-	uint2 unused;
+	uint frameVerticesSrv;		// R27
+	uint frameIndexesSrv;
 };
 
 // world units: SIGMA_FrontEnd_PackPenumbra's most
@@ -121,6 +122,8 @@ void Shade( int2 pixel, uint record, out float4 lit, out float4 blocked ) {
 	heap.vertices = verticesSrv;
 	heap.indexes = indexesSrv;
 	heap.skinned = skinnedSrv;
+	heap.frameVertices = frameVerticesSrv;
+	heap.frameIndexes = frameIndexesSrv;
 
 	ByteAddressBuffer lights = ResourceDescriptorHeap[lightsSrv];
 	ByteAddressBuffer clusters = ResourceDescriptorHeap[clustersSrv];

@@ -14,8 +14,9 @@
 	  materials   gpuSceneMaterial_t, 336 bytes; textures[] are SRV indices of 2D views
 	  instances   d3d12RtInstance_t, 16 bytes: first record, count, the bytes of its skinned vertices, scene instance
 	  vertices    idDrawVert, 32 bytes: xyz, st as halves, normal and tangent as bytes, two colours; a skinned
-	              geometry's are R26's of the frame (internal/skin.hlsl), 64 bytes, normal and tangent as floats
-	  indexes     32-bit, from the geometry's first vertex
+	              geometry's are R26's of the frame (internal/skin.hlsl), 64 bytes, normal and tangent as floats;
+	              of the static buffer, or the frame's (RT_GEO_FRAME_VERTS, R27)
+	  indexes     32-bit, from the geometry's first vertex, of the static buffer or the frame's
 
 	A geometry the BLAS holds not opaque is perforated, alpha-tested as the depth pass tests it (alpha texture times
 	the stage's colour alpha against the reference), or casts no shadow: the rays that see take it whole, the shadow
@@ -33,6 +34,8 @@ static const uint RT_GEO_TWO_SIDED = 1u << 2;
 static const uint RT_GEO_NO_SHADING = 1u << 3;
 static const uint RT_GEO_CASTS_SHADOW = 1u << 4;
 static const uint RT_GEO_NO_SELF_SHADOW = 1u << 5;
+static const uint RT_GEO_FRAME_VERTS = 1u << 7;
+static const uint RT_GEO_FRAME_INDEXES = 1u << 8;
 #if RT_PBR
 // RT_PBR=1: the passes of a scene that holds a material with maps of its own; without it the text of before
 static const uint RT_MAT_ROUGHNESS = 1u << 0;
@@ -66,6 +69,8 @@ struct RtHeap {
 	uint vertices;		// the static vertex buffer
 	uint indexes;		// the static index buffer
 	uint skinned;		// the frame's skinned vertices
+	uint frameVertices;	// the frame's vertex cache (R27)
+	uint frameIndexes;
 };
 
 struct RtGeometry {
@@ -176,14 +181,14 @@ struct RtSurface {
 RtSurface RtSurfaceOf( RtHeap heap, RtGeometry g, uint instanceIndex, uint primitive, float2 barycentrics, float3x4 objectToWorld,
 	float3x4 worldToObject ) {
 	uint vertexBase = g.vertexOffset;
-	uint vertexSrv = heap.vertices;
+	uint vertexSrv = ( g.flags & RT_GEO_FRAME_VERTS ) != 0 ? heap.frameVertices : heap.vertices;
 	const bool skinned = ( g.flags & RT_GEO_SKINNED ) != 0;
 	if ( skinned ) {
 		vertexBase = RtLoadInstance( heap, instanceIndex ).skinnedOffset + g.skinnedOffset;
 		vertexSrv = heap.skinned;
 	}
 	ByteAddressBuffer vertices = ResourceDescriptorHeap[NonUniformResourceIndex( vertexSrv )];
-	ByteAddressBuffer indexes = ResourceDescriptorHeap[heap.indexes];
+	ByteAddressBuffer indexes = ResourceDescriptorHeap[NonUniformResourceIndex( ( g.flags & RT_GEO_FRAME_INDEXES ) != 0 ? heap.frameIndexes : heap.indexes )];
 
 	RtSurface s;
 	s.weights = float3( 1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y );

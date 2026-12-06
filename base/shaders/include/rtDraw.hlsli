@@ -20,6 +20,8 @@ cbuffer TraceResources : register( b4 ) {
 	uint rtSampler;		// linear, repeating: the alpha of perforated casters
 	uint rtFlags;
 	uint rtMaterials;
+	uint rtFrameVertices;	// R27
+	uint rtFrameIndexes;
 };
 
 static const uint RT_DRAW_VALID = 1u << 0;
@@ -37,5 +39,7 @@ RtHeap RtDrawHeap() {
 	heap.vertices = rtVertices;
 	heap.indexes = rtIndexes;
 	heap.skinned = rtSkinned;
+	heap.frameVertices = rtFrameVertices;
+	heap.frameIndexes = rtFrameIndexes;
 	return heap;
 }

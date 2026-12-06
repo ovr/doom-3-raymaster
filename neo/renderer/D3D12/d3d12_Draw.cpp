@@ -228,7 +228,8 @@ void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t
 // One draw of the chunk however many commands it runs.
 bool idD3D12DrawRecorder::DrawScene( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, const d3d12SceneRun_t & run ) {
 	d3d12Program_t * program = shaders.FindProgram( latch.program );
-	if ( !Drawable( latch, program ) || !program->sceneRecords || run.signature == nullptr || run.count == 0 ) {
+	// a run's base vertices are into its buffers: R26's skinned vertices would need Find for each
+	if ( !Drawable( latch, program ) || !program->sceneRecords || run.signature == nullptr || run.count == 0 || dc.layout == LAYOUT_SKINNED_VERT ) {
 		return false;
 	}
 	NextDraw();

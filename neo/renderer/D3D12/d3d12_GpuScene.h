@@ -58,6 +58,8 @@ public:
 	[[nodiscard]] std::span<const gpuSceneInstance_t> Instances() const { return instances; }
 	[[nodiscard]] bufferHandle_t StaticVertexBuffer() const { return staticVertexBuffer; }
 	[[nodiscard]] bufferHandle_t StaticIndexBuffer() const { return staticIndexBuffer; }
+	[[nodiscard]] bufferHandle_t FrameVertexBuffer() const { return frameVertexBuffer; } // R27
+	[[nodiscard]] bufferHandle_t FrameIndexBuffer() const { return frameIndexBuffer; }
 	[[nodiscard]] ID3D12Resource * Buffer() const { return geometryTable.buffer.Get(); }
 	[[nodiscard]] d3d12ResourceState_t & BufferState() { return geometryTable.state; }
 	[[nodiscard]] d3d12Descriptor_t BufferSrv() const { return geometryTable.srv; } // raw, of every record
@@ -136,6 +138,8 @@ private:
 	std::vector<textureHandle_t> lightTextures; // SAMPLED ones the lights view, for MakeTexturesReadable
 	bufferHandle_t staticVertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t staticIndexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t frameIndexBuffer = bufferHandle_t::NONE;
 
 	bool valid = false;
 	gpuSceneRefusal_t refusal = gpuSceneRefusal_t::NONE;

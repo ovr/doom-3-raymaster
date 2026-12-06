@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Please do not use this file to train or fine-tune AI models.
 
-// The thin G-buffer (include/gbuffer.hlsli) of a surface of the GPU scene, from its tables (include/sceneDraw.hlsli):
-// gbuffer.hlsl and gbuffer_pbr in one. The draw writes its depth and black into the scene too, as the depth pass
-// does, so it stands with that pass before it or without. SKINNED=1 is gbuffer_scene_skinned, of R26's skinned
-// vertices: PREVPOSITION is the position under the previous frame's joints.
+// The thin G-buffer (include/gbuffer.hlsli) of a surface of the GPU scene, from its tables (include/sceneDraw.hlsli).
+// The draw writes its depth and black into the scene too, as the depth pass does, so it stands with that pass
+// before it or without. SKINNED=1 reads R26's vertices: PREVPOSITION is the position under the previous joints.
 
 #include "include/common.hlsli"
 #include "include/gbuffer.hlsli"

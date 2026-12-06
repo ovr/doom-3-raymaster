@@ -31,9 +31,12 @@
 	textures/common/shadow, which has no stage) is an instance no ray but a shadow ray meets. So is every instance
 	of an entity the view suppresses without its shadow (the player's body under g_showPlayerShadow). A full
 	update (the first, the first that traces, new static buffers, a refused update) drops every slot and sends the records of
-	the frame's instances. Out for now: geometry of the frame's vertex cache (particles, deforms, decals, CPU
-	skinning) and translucent surfaces. The weapon (weaponDepthHack) is an instance no ray meets (mask 0), after
-	the others.
+	the frame's instances. A model whose geometry is in the frame's vertex cache (one skinned on the CPU, a liquid,
+	one the game builds: R27, r_sceneFrameGeometry) is built again every frame, and its instances into a BLAS of
+	their own every frame; what no view drew goes into that cache while half of it stays free for what comes after
+	the gather.
+	Out for now: deforms, made per view and draw surface, and translucent surfaces (decals, particles). The weapon
+	(weaponDepthHack) is an instance no ray meets (mask 0), after the others.
 
 	Every view of a frame that sees other areas gathers again (a portal sky's view comes before the player's): its
 	update has its own instances and lights and every write of the frame so far (base, the last sequence of the
@@ -78,9 +81,11 @@ struct gpuSceneGeometry_t {
 	static constexpr uint32 GEO_CASTS_SHADOW = 1u << 4;	  // without it the BLAS holds the geometry not opaque: shadow rays skip it
 	static constexpr uint32 GEO_NO_SELF_SHADOW = 1u << 5; // MF_NOSELFSHADOW, a local surface: no shadow of or on another such
 	static constexpr uint32 GEO_SHADOW_ONLY = 1u << 6;	  // nothing draws it: its instance is not MASK_VISIBLE
+	static constexpr uint32 GEO_FRAME_VERTS = 1u << 7;	  // R27: vertexOffset is into the frame's vertex buffer
+	static constexpr uint32 GEO_FRAME_INDEXES = 1u << 8;  // R27: indexOffset is into the frame's index buffer
 
-	uint32 vertexOffset; // bytes into the static vertex buffer: idDrawVert
-	uint32 indexOffset;	 // bytes into the static index buffer: triIndex_t
+	uint32 vertexOffset; // bytes into the static vertex buffer, or the frame's: idDrawVert
+	uint32 indexOffset;	 // bytes into the static index buffer, or the frame's: triIndex_t
 	uint32 numIndexes;
 	uint32 numVerts;
 	uint32 flags;		  // GEO_*
@@ -200,6 +205,7 @@ struct gpuSceneInstance_t {
 	static constexpr uint32 INST_NO_SELF_SHADOW = 1u << 6;			// the entity's noSelfShadow
 	static constexpr uint32 INST_NO_SHADOW = 1u << 7;				// casts none in this view
 	static constexpr uint32 INST_NO_DYNAMIC_INTERACTIONS = 1u << 8; // the entity's noDynamicInteractions
+	static constexpr uint32 INST_FRAME = 1u << 9;					// R27: a record of the frame's buffers: a BLAS of its own, built anew
 
 	float transform[3][4]; // object to world, the rows of the drawn model matrix
 	float previous[3][4];  // of the frame before as the G-buffer's motion takes it; transform when not drawn then
@@ -211,7 +217,7 @@ struct gpuSceneInstance_t {
 	uint32 numGeometries;
 	uint32 mask;				  // MASK_*; 0: no ray meets it, and it is after every instance one does
 	uint32 skinnedVerts;		  // a skinned instance: the vertices of its geometries, else 0
-	uint64 blasKey;				  // equal keys, equal positions and opacity: one BLAS; 0 a skinned one of its own
+	uint64 blasKey;				  // equal keys, equal positions and opacity: one BLAS; 0 a skinned or frame one of its own
 	vertCacheHandle_t jointCache; // skinned: this frame's joints
 	int numJoints;
 	bufferHandle_t jointBuffer; // filled by the back end from jointCache
@@ -304,11 +310,13 @@ struct gpuSceneFrame_t {
 	uint32 gatherMicroseconds; // what the frame's gathers up to this one took on the front end's thread, for r_rtStats
 };
 
-// What UpdateGpuScene gets: the frame with its static buffers.
+// What UpdateGpuScene gets: the frame with its static buffers and the frame's vertex cache (R27).
 struct gpuSceneUpdate_t {
 	const gpuSceneFrame_t * frame;
 	bufferHandle_t staticVertexBuffer;
 	bufferHandle_t staticIndexBuffer;
+	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t frameIndexBuffer = bufferHandle_t::NONE;
 };
 
 // What the backend made of an update's acceleration structures, for r_rtStats.
@@ -340,8 +348,10 @@ struct gpuSceneStats_t {
 	int skinned = 0;   // skinned instances, skinned every frame
 	int refitted = 0;  // of those, the BLAS refitted, not built again
 	int skinnedVerts = 0;
+	int frame = 0; // R27: instances of the frame's geometry, built every frame
+	int frameVerts = 0;
 	uint64 blasBytes = 0;  // of the static BLAS
-	uint64 frameBytes = 0; // the TLAS, the skinned BLAS and vertices, the scratch
+	uint64 frameBytes = 0; // the TLAS, the skinned and frame BLAS, the scratch
 };
 
 // The instance a record of a slot belongs to: what is drawn before what only casts, in each the one-sided before
@@ -564,6 +574,7 @@ private:
 		uint64 blasKey[GPU_SCENE_GROUPS] = {};
 		bool animated = false; // a material that is not constant: built again every frame
 		bool skinned = false;
+		bool frame = false;	 // R27: a record of the frame's buffers, or a surface left out for room: built again every frame
 		uint32 gathered = 0; // the gather that took it last: a skipped entity keeps a slot of an older model
 	};
 	// A gather of this frame, by the view it was made for.
@@ -617,12 +628,13 @@ private:
 	uint32 fullSequence = 0; // of the last full update
 	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
-	bool full = true;		 // the next gather drops every slot
-	bool fastPath = false;	 // the interaction fast path, likewise
-	bool pbrMaps = true;	 // r_pbrMaps the records were built with
-	bool traces = false;	 // the last gather's view traced
-	uint32 samplerEpoch = 0; // R_GpuSceneSamplersChanged's count the records were written at
-	bool frameFull = false;	 // a gather of gatherFrame did: its updates are full
+	bool full = true;			// the next gather drops every slot
+	bool fastPath = false;		// the interaction fast path, likewise
+	bool pbrMaps = true;		// r_pbrMaps the records were built with
+	bool frameGeometry = false; // r_sceneFrameGeometry (R27), likewise
+	bool traces = false;		// the last gather's view traced
+	uint32 samplerEpoch = 0;	// R_GpuSceneSamplersChanged's count the records were written at
+	bool frameFull = false;		// a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
 	uint32 frameGatherMicroseconds = 0; // of gatherFrame's gathers so far
 	int gatherCount = 0;

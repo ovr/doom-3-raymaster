@@ -105,9 +105,10 @@ const float	MAX_ENTITY_COORDINATE = 64000.0f;
 // the render backends draw with this index type
 typedef unsigned int triIndex_t;
 
-// write-combined memory takes indexes as pairs, one 64 bit write
+// write-combined memory takes indexes as pairs, one 64 bit write; dest may be only 4-byte aligned
 ID_INLINE void WriteIndexPair( triIndex_t * dest, const triIndex_t a, const triIndex_t b ) {
-	*(unsigned long long *)dest = (unsigned long long)a | ( (unsigned long long)b << 32 );
+	const unsigned long long pair = (unsigned long long)a | ( (unsigned long long)b << 32 );
+	memcpy( dest, &pair, sizeof( pair ) );
 }
 
 #if defined(_DEBUG) || defined(_lint)

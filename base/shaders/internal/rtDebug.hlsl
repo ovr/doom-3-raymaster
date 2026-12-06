@@ -25,7 +25,8 @@ cbuffer DebugParms : register( b1 ) {
 	uint mode;					// rtDebug_t
 	uint linearSampler;
 	uint sceneMaterialsSrv;
-	uint2 unused;
+	uint frameVerticesSrv;		// R27
+	uint frameIndexesSrv;
 };
 
 static const float RAY_LENGTH = 131072.0;
@@ -66,6 +67,8 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	heap.vertices = verticesSrv;
 	heap.indexes = indexesSrv;
 	heap.skinned = skinnedSrv;
+	heap.frameVertices = frameVerticesSrv;
+	heap.frameIndexes = frameIndexesSrv;
 	const RtHit hit = RtTrace( heap, ray, RT_MASK_VISIBLE, origin.w, linearSampler );
 
 	float3 c = float3( 0.0, 0.0, 0.0 );

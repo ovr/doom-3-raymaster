@@ -40,12 +40,12 @@ size_t idD3D12Skinning::keyHash_t::operator()( const key_t & key ) const {
 
 idD3D12Skinning::idD3D12Skinning( const idD3D12Device & owner, const idD3D12ComputeRootSignature & compute, idD3D12InternalPasses & internalPasses,
 	idD3D12Graveyard & graves, idD3D12Barriers & barrierBatch, idD3D12DescriptorPool & srvs, idD3D12BufferStore & bufferStore ) : device( owner ),
-																																	computeRoot( compute ),
-																																	passes( internalPasses ),
-																																	graveyard( graves ),
-																																	barriers( barrierBatch ),
-																																	srvPool( srvs ),
-																																	buffers( bufferStore ) {
+																																  computeRoot( compute ),
+																																  passes( internalPasses ),
+																																  graveyard( graves ),
+																																  barriers( barrierBatch ),
+																																  srvPool( srvs ),
+																																  buffers( bufferStore ) {
 }
 
 bool idD3D12Skinning::Reserve( uint64 needed ) {
