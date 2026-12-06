@@ -11,7 +11,7 @@
 #include "Model_local.h"
 
 idCVar r_rtStats( "r_rtStats", "0", CVAR_RENDERER | CVAR_BOOL, "prints the GPU scene of the ray traced passes once a second (and builds it)" );
-idCVar r_sceneFrameGeometry( "r_sceneFrameGeometry", "0", CVAR_RENDERER | CVAR_BOOL,
+idCVar r_sceneFrameGeometry( "r_sceneFrameGeometry", "1", CVAR_RENDERER | CVAR_BOOL,
 	"the GPU scene holds geometry of the frame's vertex cache (R27): models skinned on the CPU, liquids, models without static buffers cast traced shadows and show in reflections" );
 
 // The scene whose last update the back end could not apply: its next Gather sends a full one.
