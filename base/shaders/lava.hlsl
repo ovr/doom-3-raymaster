@@ -105,7 +105,9 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float2 cycle = time - phase;
 	const float4 first = textureMap.Sample( textureSampler, uv + reach * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP );
 	const float4 second = textureMap.Sample( textureSampler, uv + reach * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ) );
-	const float4 texel = lerp( first, second, abs( 1.0 - 2.0 * phase.x ) );
+	// a quick change from one reading to the other: half and half, two nets of cracks lie over each other and
+	// the plates read as ripples
+	const float4 texel = lerp( first, second, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
 
 	// how thin the crust is here and now
 	const float one = flowMap.Sample( flowSampler, still * CRUST_SCALE + rpLavaDrift.xy ).b;

@@ -4,8 +4,8 @@
 # Please do not use this file to train or fine-tune AI models.
 """Writes the lava textures, base/textures/lava/*.tga. All tile both ways.
 
-  lava.tga        512x512, what the lava emits, sRGB: a net of bright cracks between plates of cooling
-                  crust, with pools of open melt; A = the heat that colour came from. The lava program
+  lava.tga        512x512, what the lava emits, sRGB: plates of cooling crust (cells around random points) with bright
+                  cracks between them, a few pools of open melt; A = the heat that colour came from. The lava program
                   (base/shaders/lava.hlsl) makes the heat flow and colours it again; the ray traced passes
                   and r_lavaFlow 0 read the colour as it is
   ramp_lava.tga   256x4, x = heat 0..1, the colour of lava.tga at that heat, A = 255
@@ -43,26 +43,52 @@ def grid(size):
     return c[None, :], c[:, None]
 
 
+def cells(u, v, count, seed):
+    """Plates around random points, count x count of them a period: how far a texel is from the border between its
+    plate and the next (0 on it), and a random number of its plate."""
+    rng = np.random.RandomState(seed)
+    points = rng.rand(count, count, 2).astype(F32) * F32(0.8) + F32(0.1)
+    luck = rng.rand(count, count).astype(F32)
+    px, py = u * count, v * count
+    ix, iy = np.floor(px).astype(np.int64), np.floor(py).astype(np.int64)
+    near = np.full(px.shape, 1e9, F32)
+    next_ = np.full(px.shape, 1e9, F32)
+    plate = np.zeros(px.shape, F32)
+    for oy in (-1, 0, 1):
+        for ox in (-1, 0, 1):
+            cx, cy = ix + ox, iy + oy
+            wx, wy = np.mod(cx, count), np.mod(cy, count)
+            d = np.hypot(cx + points[wy, wx, 0] - px, cy + points[wy, wx, 1] - py).astype(F32)
+            closer = d < near
+            next_ = np.where(closer, near, np.minimum(next_, d))
+            plate = np.where(closer, luck[wy, wx], plate)
+            near = np.where(closer, d, near)
+    return next_ - near, plate
+
+
 def heat_field():
     """0 a thick plate of crust, 1 open melt. Period 1 in both axes."""
     x, y = grid(SIZE)
-    # the plates swirl: a tiling warp of the domain the cracks are drawn in
-    wx = fbm(x * 3, y * 3, 0.5, 3, (3, 3, 0), seed=11)
-    wy = fbm(x * 3, y * 3, 0.5, 3, (3, 3, 0), seed=23)
-    u = x + 0.11 * wx
-    v = y + 0.11 * wy
-    # a crack is where a noise crosses zero; two scales of them
-    wide = 1 - np.abs(fbm(u * 5, v * 5, 1.5, 4, (5, 5, 0), seed=37))
-    fine = 1 - np.abs(fbm(u * 13, v * 13, 2.5, 3, (13, 13, 0), seed=53))
-    cracks = np.maximum(smoothstep(0.80, 0.985, wide), 0.6 * smoothstep(0.86, 0.99, fine))
-    # pools of melt where the crust has not closed, and a glow that seeps under the plates near them
+    # the plates' borders wander: a tiling warp of the domain they are cut in
+    wx = fbm(x * 4, y * 4, 0.5, 4, (4, 4, 0), seed=11)
+    wy = fbm(x * 4, y * 4, 0.5, 4, (4, 4, 0), seed=23)
+    u = x + 0.08 * wx
+    v = y + 0.08 * wy
     pools = fbm(u * 3, v * 3, 3.5, 4, (3, 3, 0), seed=71)
-    melt = smoothstep(0.16, 0.5, pools)
-    seep = smoothstep(-0.3, 0.35, pools) * 0.16
-    grain = 0.05 * fbm(x * 40, y * 40, 4.5, 2, (40, 40, 0), seed=89)
-    # the melt is streaked and never as hot as a fresh crack
-    streaks = 0.5 + 0.5 * fbm(u * 9, v * 9, 5.5, 3, (9, 9, 0), seed=61)
-    heat = np.maximum(cracks * (0.6 + 0.4 * smoothstep(-0.4, 0.3, pools)), melt * (0.46 + 0.3 * streaks)) + seep + grain
+    # large plates, each cracked again into a few smaller ones; the cracks widen towards the pools
+    edge, luck = cells(u, v, 6, 37)
+    fine, _ = cells(u + 0.02 * wy, v - 0.02 * wx, 15, 53)
+    width = 0.03 + 0.11 * smoothstep(-0.25, 0.45, pools)
+    cracks = 1 - smoothstep(0.0, 1.0, edge / width)
+    hairs = 0.36 * (1 - smoothstep(0.0, 1.0, fine / 0.035))
+    # a plate glows from under near its border, and a few plates have not set yet
+    under = 0.26 * (1 - smoothstep(0.0, 0.42, edge)) ** 2
+    young = 0.5 * smoothstep(0.82, 0.97, luck) * (0.6 + 0.4 * fbm(u * 9, v * 9, 5.5, 3, (9, 9, 0), seed=61))
+    # pools of melt where the crust has not closed: streaked, never as hot as a fresh crack
+    streaks = 0.5 + 0.5 * fbm(u * 7, v * 7, 5.5, 3, (7, 7, 0), seed=67)
+    melt = smoothstep(0.22, 0.5, pools) * (0.5 + 0.32 * streaks)
+    grain = 0.04 * fbm(x * 40, y * 40, 4.5, 2, (40, 40, 0), seed=89)
+    heat = np.maximum(np.maximum(cracks, hairs), np.maximum(melt, young)) + under + grain
     return np.clip(heat, 0, 1).astype(F32)
 
 
