@@ -231,7 +231,8 @@ struct rtMainViewForecast_t {
 
 struct rayTracingSettings_t {
 	bool gbuffer = false; // the main view writes the G-buffer: a consumer is on, HDR
-	bool scene = false;	  // the main view gathers the GPU scene: a consumer is on, caps.rayTracing, HDR
+	bool scene = false;	  // the main view gathers the GPU scene: caps.rayTracing, HDR
+	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
 	rtDebug_t rtDebug = rtDebug_t::NONE; // with scene
 	rtReflectionSettings_t reflection;

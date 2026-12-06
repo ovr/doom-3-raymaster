@@ -346,7 +346,8 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	// TAA and FSR read the motion: with r_rayTracing 0 too
 	settings.gbuffer = available && ( settings.gbufferDebug != gbufferDebug_t::NONE || reflection.enabled || shadow.Penumbrae() || indirect.enabled
 		|| postProcess.TemporalAa() );
-	settings.scene = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
+	settings.scene = available && renderBackend->Caps().rayTracing;
+	settings.trace = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
 	return settings;
 }
 

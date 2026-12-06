@@ -454,7 +454,8 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	for ( size_t i = 0; i < sceneInstances.size(); i++ ) {
 		const gpuSceneInstance_t & instance = sceneInstances[i];
 		const size_t first = instance.firstGeometry;
-		if ( instance.numGeometries == 0 || first + instance.numGeometries > geometries.size() ) {
+		// mask 0: no ray meets it (the weapon)
+		if ( instance.mask == 0 || instance.numGeometries == 0 || first + instance.numGeometries > geometries.size() ) {
 			continue;
 		}
 		const std::span<const gpuSceneGeometry_t> records = geometries.subspan( first, instance.numGeometries );

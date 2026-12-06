@@ -24,7 +24,8 @@ cbuffer DebugParms : register( b1 ) {
 	uint depthSrv;
 	uint mode;					// rtDebug_t
 	uint linearSampler;
-	uint3 unused;
+	uint sceneMaterialsSrv;
+	uint2 unused;
 };
 
 static const float RAY_LENGTH = 131072.0;
@@ -60,6 +61,7 @@ float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	RtHeap heap;
 	heap.tlas = tlasSrv;
 	heap.records = recordsSrv;
+	heap.materials = sceneMaterialsSrv;
 	heap.instances = instancesSrv;
 	heap.vertices = verticesSrv;
 	heap.indexes = indexesSrv;
