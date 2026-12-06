@@ -149,6 +149,8 @@ public:
 	// R15, in a frame: ends the pass; an applied update builds the acceleration structures.
 	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
 	[[nodiscard]] bool SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces );
+	// R23: ends the pass; the bracket's targets are bound again by the next draw.
+	[[nodiscard]] bool DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// R22: ends the pass.
 	[[nodiscard]] bool BuildLightClusters( const rtView_t & view, const renderRect_t & viewport );
 	void DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport );

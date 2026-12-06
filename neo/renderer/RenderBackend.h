@@ -258,6 +258,11 @@ If you have questions concerning this license or the applicable additional terms
 		table into the clusters of viewport (lightClusterGrid_t): a light is in every cluster its bounds
 		meet, and may be in one they do not. The clusters stand until the next BuildLightClusters or
 		UpdateGpuScene; DrawLightClusterDebug shows their counts in the output.
+	R23	DrawScreenLights, between BeginTracedLights and EndTracedLights of a frame whose G-buffer is filled
+		and whose scene traces: builds R22's clusters of viewport and adds, to every pixel whose id (R14)
+		names a record without bits 24 and 25, the lights of the table that cast shadows, are not
+		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
+		the light target. Shared code then draws those lights' interactions for the other surfaces only.
 
 ===============================================================================
 */
@@ -359,6 +364,8 @@ public:
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
 	// R21, after an applied UpdateGpuScene of the view. Ends the pass of a pipeline backend.
 	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
+	// R23, between BeginTracedLights and EndTracedLights. False: nothing was added.
+	[[nodiscard]] virtual bool	DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
 	[[nodiscard]] virtual bool	BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// After the resolve and a BuildLightClusters of the view that returned true: r_lightClusterDebug.

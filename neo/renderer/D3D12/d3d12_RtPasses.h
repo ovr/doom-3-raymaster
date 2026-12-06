@@ -44,6 +44,7 @@
 #include "d3d12_RenderGraph.h"
 
 class idD3D12InternalPasses;
+class idD3D12LightClusters;
 class idD3D12Nrd;
 class idD3D12RtHistory;
 enum class rtHistorySlot_t : uint8;
@@ -70,6 +71,12 @@ public:
 	// valid or the device is lost.
 	void Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
 		rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
+	// R23, in the bracket of the traced lights: clusters built for viewport, then the lights that trace their shadows
+	// added to the scene and what the casters take of them to the light target, for the pixels the G-buffer's id
+	// gives it, executed. False: nothing was added (no G-buffer, nothing to trace, a lost device).
+	[[nodiscard]] bool ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt,
+		idD3D12GpuScene & gpuScene, idD3D12LightClusters & clusters, const screenLightSettings_t & settings,
+		const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
 	// In the HDR scene's linear phase, after the G-buffer: the reflections of viewport added to its colour, or put
 	// in its place (settings.alone), the glossy ones through NRD or r_rtReference's mean in history, executed. While
 	// the last build cannot be traced the glossy pixels take what those hold; nothing without them or a G-buffer.
@@ -167,6 +174,8 @@ private:
 	idComPtr<ID3D12PipelineState> shadowRatio;
 	std::array<idComPtr<ID3D12PipelineState>, 4> shadowApply; // by NRD's output, then show
 	d3d12ComputePipeline_t guides;
+	d3d12ComputePipeline_t screenLight;
+	idComPtr<ID3D12PipelineState> screenLightAdd;
 	d3d12ComputePipeline_t indirect;
 	d3d12ComputePipeline_t accumulate;
 	std::array<idComPtr<ID3D12PipelineState>, 2> upsample; // by add

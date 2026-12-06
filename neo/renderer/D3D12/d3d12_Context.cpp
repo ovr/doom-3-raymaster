@@ -577,6 +577,17 @@ bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces 
 	return written;
 }
 
+bool idD3D12Context::DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
+	if ( !recorder.Lights() || device.IsLost() ) {
+		return false;
+	}
+	recorder.EndPass();
+	const bool drawn = rtPasses.ScreenLights( graph, scene, rayTracing, gpuScene, lightClusters, settings, view, viewport, preExposure,
+		( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return drawn;
+}
+
 bool idD3D12Context::BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) {
 	recorder.EndPass();
 	const bool built = lightClusters.Build( graph, gpuScene, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );

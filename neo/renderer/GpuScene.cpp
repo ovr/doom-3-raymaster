@@ -458,9 +458,10 @@ void idGpuScene::GatherLights( idRenderWorldLocal & world, const viewDef_t & vie
 				const float scale = lightScale * ( R_FillLight( ambient, parms.pointLight, light.LightCastsShadows() ) ? view.rayTracing.fillLightScale : 1.0f );
 				out.color.Set( scale * color.x, scale * color.y, scale * color.z, regs[stage.color.registers[3]] );
 				const idBounds & bounds = light.globalLightBounds;
-				out.boundsMin.Set( bounds[0].x, bounds[0].y, bounds[0].z, 0.0f );
+				out.boundsMin.Set( bounds[0].x, bounds[0].y, bounds[0].z, static_cast<float>( light.index & 0xFFFF ) );
 				out.boundsMax.Set( bounds[1].x, bounds[1].y, bounds[1].z, 0.0f );
 				out.flags = ambient ? gpuSceneLight_t::LIGHT_AMBIENT : ( light.LightCastsShadows() ? gpuSceneLight_t::LIGHT_SHADOWS : 0 );
+				out.flags |= ( shader->Spectrum() != 0 ) ? gpuSceneLight_t::LIGHT_SPECTRUM : 0;
 				out.emitterRadius = R_LightEmitterRadius( light, view.rayTracing.lightSize );
 				write.material = shader;
 				write.images[0] = stage.texture.image;
@@ -771,7 +772,9 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 		}
 		draws[i].space = static_cast<uint32>( index );
 		draws[i].material = static_cast<uint32>( material + 1 );
-		const bool forward = ( materials[material].held.record.flags & gpuSceneMaterial_t::MAT_FORWARD ) != 0;
+		// the interactions light it, not the screen (R23): a spectrum, a squeezed depth, an entity no light reaches
+		const bool forward = ( materials[material].held.record.flags & gpuSceneMaterial_t::MAT_FORWARD ) != 0 || shader->Spectrum() != 0
+			|| space->modelDepthHack != 0.0f || space->entityDef->parms.noDynamicInteractions;
 		draws[i].id = static_cast<uint32>( geometry + 1 ) | ( forward ? gpuSceneDraw_t::ID_FORWARD : 0 );
 	}
 	if ( drawSpaces.Num() == 0 ) {

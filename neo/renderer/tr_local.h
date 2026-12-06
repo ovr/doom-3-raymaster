@@ -119,6 +119,8 @@ struct drawSurf_t {
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
 	int						renderZFail;
 	volatile shadowVolumeState_t shadowVolumeState;
+	const drawSurf_t *		viewSurf;			// of a light's opaque interaction: the view's draw surface of the same triangles
+	bool					screenLit;			// of a view's draw surface, set by the back end: R23 lights it
 };
 
 // areas have references to hold all the lights and entities in them

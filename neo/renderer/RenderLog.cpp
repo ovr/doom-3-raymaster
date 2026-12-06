@@ -106,6 +106,7 @@ static constexpr const char * RenderPassName( const renderLogMainBlock_t pass ) 
 		case MRB_RT_SCENE:					return "Ray tracing scene";
 		case MRB_RT_REFLECTIONS:			return "Reflections";
 		case MRB_RT_INDIRECT:				return "Indirect light";
+		case MRB_SCREEN_LIGHTS:				return "Screen lights";
 		case MRB_LIGHT_CLUSTERS:			return "Light clusters";
 		case MRB_RT_DEBUG:					return "Ray tracing debug";
 		case MRB_GPU_SYNC:					return "GPU sync";

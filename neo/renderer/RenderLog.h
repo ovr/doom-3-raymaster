@@ -49,6 +49,7 @@ enum renderLogMainBlock_t {
 	MRB_DRAW_INTERACTIONS,
 	MRB_STENCIL_SHADOWS,			// inside MRB_DRAW_INTERACTIONS
 	MRB_LIGHT_INTERACTIONS,			// inside MRB_DRAW_INTERACTIONS
+	MRB_SCREEN_LIGHTS,				// inside MRB_LIGHT_INTERACTIONS: R23, the traced lights in one pass over the screen
 	MRB_TRANSLUCENT_INTERACTIONS,	// inside MRB_DRAW_INTERACTIONS
 	MRB_RT_SHADOWS,					// inside MRB_DRAW_INTERACTIONS: the traced shadows' resolve and filter (R18)
 	MRB_DRAW_SHADER_PASSES,

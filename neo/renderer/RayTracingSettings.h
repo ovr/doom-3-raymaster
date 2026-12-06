@@ -152,6 +152,13 @@ struct rtShadowSettings_t {
 	[[nodiscard]] bool WithoutVolumes() const { return enabled && !volumes; }
 };
 
+// R23: what the traced lights' interactions take from tracedLight_t, for all the lights of a frame at once.
+struct screenLightSettings_t {
+	float penumbraScale = 0.0f; // rtShadowSettings_t::PENUMBRA_SCALE for NRD, else 0
+	float leastLight = 0.0f;	// rtShadowSettings_t::LEAST_LIGHT, 0 for the reference
+	uint32 noiseSequence = 0;	// a light's noise index is this + 97 x its index in the world
+};
+
 // What tells the front end that it may leave the volumes out: the GPU scene, and the update of it, of which the
 // back end's last frame traced the shadows of every view that counted on it. A frame that draws none, one it could
 // not trace, or two scenes name none, and the views after it make their volumes again.
@@ -236,6 +243,7 @@ struct rayTracingSettings_t {
 	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
 	bool lightClusterDebug = false;		 // with scene: R22's counts over the frame
+	bool screenLights = false;			 // with scene, gbuffer and shadow.enabled: R23 draws the traced lights
 	rtDebug_t rtDebug = rtDebug_t::NONE; // with scene
 	rtReflectionSettings_t reflection;
 	rtIndirectSettings_t indirect;

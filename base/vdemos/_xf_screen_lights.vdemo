@@ -1,0 +1,7 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _xf_screen_lights: 35_light_grid's hall of 248 lights lit in one pass over the screen (r_screenLighting), to hold
+# against 35_light_grid itself: the same picture but for the per-pixel half vector.
+include 35_light_grid
+set r_screenLighting 1
