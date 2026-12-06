@@ -39,7 +39,8 @@ enum class d3d12PassBlend_t : uint8 {
 	REPLACE,
 	ADD,	  // target + colour
 	MULTIPLY, // target * colour
-	ALPHA	  // colour over the target by its alpha
+	ALPHA,	  // colour over the target by its alpha, the target's alpha kept
+	OVER	  // GL's SRC_ALPHA, ONE_MINUS_SRC_ALPHA on all four channels
 };
 
 class idD3D12InternalPasses {

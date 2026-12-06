@@ -24,6 +24,7 @@
 #include "../renderer/D3D12/d3d12_RenderGraph.h"
 #include "../renderer/D3D12/d3d12_RtHistory.h"
 #include "../renderer/D3D12/d3d12_RtPasses.h"
+#include "../renderer/D3D12/d3d12_ScreenFog.h"
 #include "../renderer/D3D12/d3d12_StateMap.h"
 #include "../renderer/D3D12/d3d12_Textures.h"
 #include "../renderer/D3D12/d3d12_Timers.h"
@@ -11568,6 +11569,368 @@ void ScreenLights( idTestGpu & gpu ) {
 }
 
 /*
+	idD3D12ScreenFog (R24) over RtGlossy's floor without ray tracing: the eye 64 above, a pixel a unit (x = column
+	- 31.5, y = row - 31.5), the G-buffer's id record 7's but id 0, ID_NO_REFLECT alone and ID_NO_FOG in columns
+	0-11, rows 56-63 at depth 1. The CPU gives the shader's fog of a point; a pixel within 2 units of a change is not checked.
+*/
+void ScreenFog( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr float EYE = 64.0f;
+	constexpr float DEPTH_A = 257.0f / 255.0f;
+	constexpr float DEPTH_B = -512.0f / 255.0f;
+	constexpr float FLOOR_DEPTH = 0.5f * ( DEPTH_A + DEPTH_B / EYE ) + 0.5f;
+	constexpr uint32 RECORD_ID = 8; // record 7 + 1: under bit 26 still exact in a float
+	constexpr int BANDS = 12;		// columns 0-3 id 0, 4-7 ID_NO_REFLECT alone, 8-11 ID_NO_FOG; 12-15 the other two flags
+	constexpr int SKY = 56;			// rows 56-63 at depth 1
+	constexpr float AROUND = 2.0f;	// world units
+	const idVec4 base( 0.1f, 0.2f, 0.3f, 0.5f );
+	const size_t numTexels = static_cast<size_t>( SIZE ) * SIZE;
+
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12ScreenFog fog( gpu.device, fixture.passes, gpu.textures );
+
+	// RGBA8 under POINT_CLAMP, its sRGB bytes read as they are; the CPU keeps the texels, rows in v's order
+	struct map_t {
+		int width = 0;
+		int height = 0;
+		std::vector<byte> texels;
+		textureHandle_t handle = textureHandle_t::NONE;
+	};
+	const auto makeMap = [&]( int width, int height, std::vector<byte> texels, const char * name ) {
+		map_t map;
+		map.width = width;
+		map.height = height;
+		map.texels = std::move( texels );
+		map.handle = gpu.textures.Create( Opts( FMT_RGBA8, width, height, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, name );
+		if ( map.handle != textureHandle_t::NONE ) {
+			gpu.textures.Upload( map.handle, 0, 0, width, height, map.texels.data(), 0 );
+		}
+		return map;
+	};
+	const map_t fogMap = makeMap( 1, 1, { 230, 153, 77, 204 }, "test screen fog" );
+	const map_t enterMap = makeMap( 1, 1, { 255, 204, 128, 191 }, "test screen fog enter" );
+	// a texel a quadrant of ( u, v )
+	const map_t fogQuads = makeMap( 2, 2, { 255, 64, 32, 255, 32, 255, 64, 191, 64, 32, 255, 128, 200, 200, 200, 64 }, "test screen fog quads" );
+	const map_t enterQuads = makeMap( 2, 2, { 255, 255, 255, 255, 128, 255, 64, 255, 255, 128, 255, 200, 64, 64, 255, 160 }, "test screen fog enter quads" );
+	// a texel a half of u
+	const map_t projection = makeMap( 2, 1, { 255, 128, 32, 255, 32, 192, 255, 128 }, "test screen fog projection" );
+	const map_t falloff = makeMap( 2, 1, { 255, 255, 255, 255, 128, 64, 255, 192 }, "test screen fog falloff" );
+	const textureHandle_t cube = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1, TT_CUBIC ), textureRole_t::SAMPLED, POINT_CLAMP, "test screen fog cube" );
+	const std::array<textureHandle_t, 7> handles = { fogMap.handle, enterMap.handle, fogQuads.handle, enterQuads.handle, projection.handle, falloff.handle, cube };
+	const auto release = [&]() {
+		gpu.WaitIdle();
+		for ( const textureHandle_t handle : handles ) {
+			gpu.textures.Destroy( handle );
+		}
+	};
+	if ( !Check( std::ranges::none_of( handles, []( textureHandle_t handle ) { return handle == textureHandle_t::NONE; } ), "the maps" ) ) {
+		release();
+		return;
+	}
+
+	// RtGlossy's view: GL's projection, the eye looking down -z
+	rtView_t view;
+	const idRenderMatrix worldToClip( EYE / 32.0f, 0.0f, 0.0f, 0.0f,
+		0.0f, EYE / 32.0f, 0.0f, 0.0f,
+		0.0f, 0.0f, -DEPTH_A, DEPTH_A * EYE + DEPTH_B,
+		0.0f, 0.0f, -1.0f, EYE );
+	idRenderMatrix clipToWorld;
+	if ( !Check( idRenderMatrix::Inverse( worldToClip, clipToWorld ), "the view inverts" ) ) {
+		release();
+		return;
+	}
+	for ( int row = 0; row < 4; row++ ) {
+		for ( int column = 0; column < 4; column++ ) {
+			view.clipToWorld[row][column] = clipToWorld[row][column];
+			view.worldToClip[row][column] = worldToClip[row][column];
+		}
+	}
+	view.origin[2] = EYE;
+	const renderRect_t viewport = { 0, 0, SIZE, SIZE };
+
+	idD3D12SceneTarget & target = fixture.scene;
+	// the floor's depth with the sky's rows, the base, and the id's bands once the G-buffer is there
+	const auto prepare = [&]() {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & depth = target.Depth();
+		idD3D12SceneTarget::surface_t & color = target.Color( true );
+		idD3D12SceneTarget::surface_t & ids = target.GBuffer( idD3D12SceneTarget::GBUFFER_ID );
+		gpu.barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		if ( ids.resource ) {
+			gpu.barriers.Transition( *ids.resource.Get(), ids.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		}
+		gpu.barriers.Flush();
+		ID3D12GraphicsCommandList4 & list = gpu.List();
+		list.ClearDepthStencilView( target.Dsv(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, FLOOR_DEPTH, 0, 0, nullptr );
+		const D3D12_RECT sky = { 0, SKY, SIZE, SIZE };
+		list.ClearDepthStencilView( target.Dsv(), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 1, &sky );
+		list.ClearRenderTargetView( target.Rtv( false, true ), base.ToFloatPtr(), 0, nullptr );
+		if ( !ids.resource ) {
+			return;
+		}
+		// a UINT target takes the float's integer
+		const uint32 bands[5] = { 0, GBUFFER_ID_NO_REFLECT, gpuSceneDraw_t::ID_NO_FOG | RECORD_ID, GBUFFER_ID_FORWARD | GBUFFER_ID_NO_REFLECT | RECORD_ID, RECORD_ID };
+		for ( int band = 0; band < 5; band++ ) {
+			const float value[4] = { static_cast<float>( bands[band] ), 0.0f, 0.0f, 0.0f };
+			const D3D12_RECT rect = { band * 4, 0, ( band == 4 ) ? SIZE : band * 4 + 4, SIZE };
+			list.ClearRenderTargetView( target.GBufferRtvs()[idD3D12SceneTarget::GBUFFER_ID], value, 1, &rect );
+		}
+	};
+	struct shot_t {
+		bool drawn = false;
+		std::vector<idVec4> scene;
+	};
+	const auto run = [&]( const screenFog_t & parms, float preExposure ) {
+		shot_t shot;
+		prepare();
+		shot.drawn = fog.Draw( graph, target, parms, view, viewport, preExposure, nullptr );
+		shot.scene = ReadFloatSurface( gpu, target.Color( true ) );
+		fixture.constants.CloseChunk( gpu.WaitedFence() );
+		fixture.constants.Retire( gpu.WaitedFence() );
+		return shot;
+	};
+	const auto matches = []( const idVec4 & got, const idVec4 & want ) {
+		for ( int c = 0; c < 4; c++ ) {
+			if ( idMath::Fabs( got[c] - want[c] ) > 2e-3f * Max( 0.25f, idMath::Fabs( want[c] ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	};
+	const auto times = []( const idVec4 & a, const idVec4 & b ) { return idVec4( a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w ); };
+	const auto texel = []( const map_t & map, float u, float v ) {
+		const int i = std::clamp( static_cast<int>( std::floor( u * map.width ) ), 0, map.width - 1 );
+		const int j = std::clamp( static_cast<int>( std::floor( v * map.height ) ), 0, map.height - 1 );
+		const byte * t = &map.texels[( static_cast<size_t>( j ) * map.width + i ) * 4];
+		return idVec4( t[0] / 255.0f, t[1] / 255.0f, t[2] / 255.0f, t[3] / 255.0f );
+	};
+	// the shader's colour of the floor's point ( x, y ) before the blend; nullopt: discarded
+	const auto shaded = [&]( const screenFog_t & parms, const map_t & map0, const map_t & map1, float preExposure, float x, float y ) -> std::optional<idVec4> {
+		const auto at = [&]( const float ( &plane )[4] ) { return plane[0] * x + plane[1] * y + plane[3]; };
+		const auto normal = []( const float ( &plane )[4] ) { return idVec3( plane[0], plane[1], plane[2] ); };
+		const float q = at( parms.volume[2] );
+		if ( q <= 0.0f ) {
+			return std::nullopt;
+		}
+		const float s = at( parms.volume[0] ) / q;
+		const float t = at( parms.volume[1] ) / q;
+		const float f = at( parms.volume[3] );
+		const float marginS = ( normal( parms.volume[0] ) - s * normal( parms.volume[2] ) ).Length() / q;
+		const float marginT = ( normal( parms.volume[1] ) - t * normal( parms.volume[2] ) ).Length() / q;
+		const float marginF = normal( parms.volume[3] ).Length();
+		if ( f < -marginF || f > 1.0f + marginF || s < -marginS || s > 1.0f + marginS || t < -marginT || t > 1.0f + marginT ) {
+			return std::nullopt;
+		}
+		idVec4 c;
+		if ( parms.blendLight ) {
+			const float w = at( parms.texGen[2] );
+			c = times( texel( map0, at( parms.texGen[0] ) / w, at( parms.texGen[1] ) / w ), texel( map1, at( parms.texGen[3] ), 0.5f ) );
+		} else {
+			c = times( texel( map0, at( parms.texGen[0] ), at( parms.texGen[1] ) ), texel( map1, at( parms.texGen[3] ), at( parms.texGen[2] ) ) );
+		}
+		c = times( c, idVec4( parms.color[0], parms.color[1], parms.color[2], parms.color[3] ) );
+		for ( int i = 0; i < 3; i++ ) {
+			c[i] = Max( c[i], 0.0f );
+			if ( preExposure != 1.0f ) {
+				c[i] = R_LinearToSRGB( R_SRGBToLinear( c[i] ) * preExposure );
+			}
+			c[i] = Min( c[i], 65504.0f );
+		}
+		c.w = idMath::ClampFloat( 0.0f, 1.0f, c.w );
+		return c;
+	};
+	// ALPHA is GL's SRC_ALPHA, ONE_MINUS_SRC_ALPHA on all four channels
+	const auto blended = []( screenFog_t::blend_t blend, const idVec4 & dst, const idVec4 & src ) {
+		switch ( blend ) {
+			case screenFog_t::blend_t::ADD:
+				return dst + src;
+			case screenFog_t::blend_t::MULTIPLY:
+				return idVec4( dst.x * src.x, dst.y * src.y, dst.z * src.z, dst.w * src.w );
+			case screenFog_t::blend_t::ALPHA:
+				break;
+		}
+		return src * src.w + dst * ( 1.0f - src.w );
+	};
+	struct verdict_t {
+		int taken = 0; // checked pixels the fog changes
+		int kept = 0;  // checked pixels of the record in the rect above the sky that it leaves
+		int apart = 0; // taken pixels where the other parms' fog is not this one's
+	};
+	// every pixel against the CPU's: the bands, the sky and what lies outside the rect keep the base
+	const auto checkShot = [&]( const char * label, const shot_t & shot, const screenFog_t & parms, const map_t & map0, const map_t & map1,
+							   float preExposure, const screenFog_t * other ) {
+		verdict_t verdict;
+		Check( shot.drawn, va( "%s: drawn", label ) );
+		if ( !Check( shot.scene.size() == numTexels, va( "%s: read", label ) ) ) {
+			return verdict;
+		}
+		const int x0 = Max( parms.rect.x, 0 );
+		const int y0 = Max( parms.rect.y, 0 );
+		const int x1 = Min( parms.rect.x + parms.rect.width, SIZE );
+		const int y1 = Min( parms.rect.y + parms.rect.height, SIZE );
+		constexpr float SLANT = AROUND * 0.7071f;
+		const idVec2 around[8] = { idVec2( AROUND, 0.0f ), idVec2( -AROUND, 0.0f ), idVec2( 0.0f, AROUND ), idVec2( 0.0f, -AROUND ), idVec2( SLANT, SLANT ),
+			idVec2( SLANT, -SLANT ), idVec2( -SLANT, SLANT ), idVec2( -SLANT, -SLANT ) };
+		int wrong = 0;
+		int skipped = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				std::optional<idVec4> fogged;
+				if ( column >= BANDS && row < SKY && column >= x0 && column < x1 && row >= y0 && row < y1 ) {
+					const float x = column - 31.5f;
+					const float y = row - 31.5f;
+					fogged = shaded( parms, map0, map1, preExposure, x, y );
+					const bool changes = std::ranges::any_of( around, [&]( const idVec2 & step ) {
+						const std::optional<idVec4> beside = shaded( parms, map0, map1, preExposure, x + step.x, y + step.y );
+						return beside.has_value() != fogged.has_value() || ( beside && !matches( *beside, *fogged ) );
+					} );
+					if ( changes ) {
+						skipped++;
+						continue;
+					}
+					verdict.taken += fogged ? 1 : 0;
+					verdict.kept += fogged ? 0 : 1;
+					if ( fogged && other != nullptr ) {
+						const std::optional<idVec4> theirs = shaded( *other, map0, map1, preExposure, x, y );
+						verdict.apart += ( !theirs || !matches( *theirs, *fogged ) ) ? 1 : 0;
+					}
+				}
+				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				const idVec4 want = fogged ? blended( parms.blend, base, *fogged ) : base;
+				if ( !matches( shot.scene[at], want ) && wrong++ == 0 ) {
+					first = va( "( %d, %d ) holds %s, not %s", column, row, shot.scene[at].ToString( 4 ), want.ToString( 4 ) );
+				}
+			}
+		}
+		Check( wrong == 0, va( "%s: %d of %d pixels wrong (%d took it, %d within %g units of a change unchecked); %s", label, wrong, static_cast<int>( numTexels ) - skipped, verdict.taken, skipped, AROUND, first.c_str() ) );
+		return verdict;
+	};
+	const auto refused = [&]( const char * label, const screenFog_t & parms ) {
+		const shot_t shot = run( parms, 1.0f );
+		const auto changed = std::ranges::count_if( shot.scene, [&]( const idVec4 & pixel ) { return !matches( pixel, base ); } );
+		Check( !shot.drawn && shot.scene.size() == numTexels && changed == 0, va( "%s: refused, %d pixels changed", label, static_cast<int>( changed ) ) );
+	};
+	const auto plane = []( float ( &row )[4], float a, float b, float c, float d ) {
+		row[0] = a;
+		row[1] = b;
+		row[2] = c;
+		row[3] = d;
+	};
+
+	// the fog: image 0's u crosses 0.5 at x = 0, its v at y = 0; image 1's u (S1) at x = 8, its v (T1) at y = -8.
+	// The volume holds the floor: S and T over -64..64, the falloff over z -32..32.
+	screenFog_t fogLight;
+	fogLight.blend = screenFog_t::blend_t::ALPHA;
+	plane( fogLight.texGen[0], -1.0f / 32.0f, 0.0f, 0.0f, 0.5f );
+	plane( fogLight.texGen[1], 0.0f, 1.0f / 32.0f, 0.0f, 0.5f );
+	plane( fogLight.texGen[2], 0.0f, -1.0f / 32.0f, 0.0f, 0.25f );
+	plane( fogLight.texGen[3], 1.0f / 32.0f, 0.0f, 0.0f, 0.25f );
+	plane( fogLight.volume[0], 1.0f / 128.0f, 0.0f, 0.0f, 0.5f );
+	plane( fogLight.volume[1], 0.0f, 1.0f / 128.0f, 0.0f, 0.5f );
+	plane( fogLight.volume[2], 0.0f, 0.0f, 0.0f, 1.0f );
+	plane( fogLight.volume[3], 0.0f, 0.0f, 1.0f / 64.0f, 0.5f );
+	const float fogColor[4] = { 0.5f, 0.75f, 1.0f, 1.0f };
+	memcpy( fogLight.color, fogColor, sizeof( fogColor ) );
+	fogLight.images[0] = fogMap.handle;
+	fogLight.images[1] = enterMap.handle;
+	fogLight.rect = viewport;
+
+	target.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( target.Color( true ).resource != nullptr, "the HDR scene" ) ) {
+		release();
+		return;
+	}
+	refused( "no G-buffer", fogLight );
+	if ( !Check( target.EnsureGBuffer(), "the G-buffer" ) ) {
+		release();
+		return;
+	}
+
+	const verdict_t whole = checkShot( "the fog", run( fogLight, 1.0f ), fogLight, fogMap, enterMap, 1.0f, nullptr );
+	Check( whole.taken == ( SIZE - BANDS ) * SKY, va( "the fog: all %d pixels of the record above the sky take it (%d)", ( SIZE - BANDS ) * SKY, whole.taken ) );
+
+	screenFog_t quads = fogLight;
+	quads.images[0] = fogQuads.handle;
+	quads.images[1] = enterQuads.handle;
+	screenFog_t swapped = quads;
+	memcpy( swapped.texGen[2], quads.texGen[3], sizeof( swapped.texGen[2] ) );
+	memcpy( swapped.texGen[3], quads.texGen[2], sizeof( swapped.texGen[3] ) );
+	const verdict_t planes = checkShot( "the fog's maps by its planes", run( quads, 1.0f ), quads, fogQuads, enterQuads, 1.0f, &swapped );
+	Check( planes.taken > 1000 && planes.apart > 300, va( "the fog's maps: %d pixels checked, %d of them other with image 1's planes swapped", planes.taken, planes.apart ) );
+
+	// a point a unit out of the volume still takes it: the CPU's margin is the shader's
+	screenFog_t part = fogLight;
+	plane( part.volume[0], 1.0f / 32.0f, 0.0f, 0.0f, 0.5f );
+	const verdict_t sideS = checkShot( "S over x -16..16", run( part, 1.0f ), part, fogMap, enterMap, 1.0f, nullptr );
+	Check( sideS.taken > 1000 && sideS.kept > 500, va( "S over x -16..16: %d pixels in, %d out", sideS.taken, sideS.kept ) );
+	part = fogLight;
+	plane( part.volume[3], 0.0f, 1.0f / 32.0f, 0.0f, 0.5f );
+	const verdict_t sideF = checkShot( "the falloff over y -16..16", run( part, 1.0f ), part, fogMap, enterMap, 1.0f, nullptr );
+	Check( sideF.taken > 1000 && sideF.kept > 500, va( "the falloff over y -16..16: %d pixels in, %d out", sideF.taken, sideF.kept ) );
+	// S / Q and T / Q 0.5 wherever Q > 0, which is x > 0
+	part = fogLight;
+	plane( part.volume[0], 1.0f / 32.0f, 0.0f, 0.0f, 0.0f );
+	plane( part.volume[1], 1.0f / 32.0f, 0.0f, 0.0f, 0.0f );
+	plane( part.volume[2], 1.0f / 16.0f, 0.0f, 0.0f, 0.0f );
+	const verdict_t sideQ = checkShot( "Q over x > 0", run( part, 1.0f ), part, fogMap, enterMap, 1.0f, nullptr );
+	Check( sideQ.taken > 1000 && sideQ.kept > 500, va( "Q over x > 0: %d pixels in, %d out", sideQ.taken, sideQ.kept ) );
+
+	part = fogLight;
+	part.rect = { 16, 8, 32, 40 };
+	const verdict_t inner = checkShot( "a rect", run( part, 1.0f ), part, fogMap, enterMap, 1.0f, nullptr );
+	Check( inner.taken == 32 * 40, va( "a rect: its %d pixels take it (%d)", 32 * 40, inner.taken ) );
+	part.rect = { 50, -10, 40, 30 };
+	const verdict_t clipped = checkShot( "a rect past the scene", run( part, 1.0f ), part, fogMap, enterMap, 1.0f, nullptr );
+	Check( clipped.taken == 14 * 20, va( "a rect past the scene: the %d pixels of it in the scene take it (%d)", 14 * 20, clipped.taken ) );
+
+	// a blend light's stage: S / Q crosses 0.5 on x = 8 + y / 3, S alone would on x = 8; the falloff's u at y = 8.
+	// Red over 1, blue below 0 and the alpha over 1 meet the shader's clamps.
+	screenFog_t stage = fogLight;
+	stage.blendLight = true;
+	stage.blend = screenFog_t::blend_t::ADD;
+	plane( stage.texGen[0], 1.0f / 32.0f, 0.0f, 0.0f, 0.25f );
+	plane( stage.texGen[1], 0.0f, 0.0f, 0.0f, 0.5f );
+	plane( stage.texGen[2], 0.0f, 1.0f / 48.0f, 0.0f, 1.0f );
+	plane( stage.texGen[3], 0.0f, 1.0f / 32.0f, 0.0f, 0.25f );
+	const float addColor[4] = { 1.5f, 0.75f, -0.25f, 2.0f };
+	memcpy( stage.color, addColor, sizeof( addColor ) );
+	stage.images[0] = projection.handle;
+	stage.images[1] = falloff.handle;
+	screenFog_t affine = stage;
+	plane( affine.texGen[2], 0.0f, 0.0f, 0.0f, 1.0f );
+	const verdict_t added = checkShot( "a blend light added at preExposure 0.5", run( stage, 0.5f ), stage, projection, falloff, 0.5f, &affine );
+	Check( added.taken > 1000 && added.apart > 100, va( "a blend light: %d pixels checked, %d of them other without the divide by Q", added.taken, added.apart ) );
+	stage.blend = screenFog_t::blend_t::MULTIPLY;
+	const float filterColor[4] = { 0.75f, 1.0f, 0.5f, 0.5f };
+	memcpy( stage.color, filterColor, sizeof( filterColor ) );
+	const verdict_t multiplied = checkShot( "a blend light multiplied", run( stage, 1.0f ), stage, projection, falloff, 1.0f, nullptr );
+	Check( multiplied.taken > 1000, va( "a blend light multiplied: %d pixels checked", multiplied.taken ) );
+
+	screenFog_t refusal = fogLight;
+	refusal.rect = { 10, 10, 0, 20 };
+	refused( "an empty rect", refusal );
+	refusal.rect = { SIZE, 0, 8, 8 };
+	refused( "a rect off the scene", refusal );
+	refusal = fogLight;
+	refusal.images[0] = textureHandle_t::NONE;
+	refused( "no image 0", refusal );
+	refusal = fogLight;
+	refusal.images[1] = cube;
+	refused( "a cube for image 1", refusal );
+
+	release();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
 	interaction_rt through the draw recorder, in the bracket of the light target, over a GPU scene whose static
 	buffers are the ones drawn. Quads seen from below without perspective, a pixel a unit: x = column - 31.5,
 	y = row - 31.5. A light is below them, at z = -16. The floor's drawn side faces down, toward it; A, G and N's
@@ -15842,6 +16205,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RtDraw", OnWarp<RtDraw> },
 	{ "Gpu_RtDraw", OnGpu<RtDraw> },
 	{ "Warp_ScreenLights", OnWarp<ScreenLights> },
+	{ "Warp_ScreenFog", OnWarp<ScreenFog> },
 	{ "Warp_RtShadows", OnWarp<RtShadows> },
 	{ "Gpu_RtShadows", OnGpu<RtShadows> },
 	{ "Warp_RtHistory", OnWarp<RtHistory> },

@@ -2582,15 +2582,60 @@ BLEND LIGHT PROJECTION
 =============================================================================================
 */
 
+// R24: the stage's blend as the pass over the depth gives it; false: it does not, the stage draws as it is.
+static bool RB_ScreenFogBlend( uint64 stateBits, screenFog_t::blend_t & blend ) {
+	if ( ( stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK ) ) != 0 ) {
+		return false;
+	}
+	switch ( stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) {
+		case GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO:
+		case GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR:
+			blend = screenFog_t::blend_t::MULTIPLY;
+			return true;
+		case GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE:
+			blend = screenFog_t::blend_t::ADD;
+			return true;
+		case GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA:
+			blend = screenFog_t::blend_t::ALPHA;
+			return true;
+		default:
+			return false;
+	}
+}
+
+// R24: the light's pass over the depth for the surfaces RB_FogAllLights marked, with the maps as bound and the
+// colour as RB_SetColor takes it. True: it drew, and the light's draws leave those surfaces out.
+static bool RB_DrawScreenFog( const viewLight_t & vLight, screenFog_t & fog, const float color[4], const idImage * image0, const idImage * image1 ) {
+	if ( vLight.lightShader->Spectrum() != 0 || !image0->IsLoaded() || !image1->IsLoaded() ) {
+		return false;
+	}
+	for ( int i = 0; i < 4; i++ ) {
+		fog.color[i] = idMath::ClampFloat( 0.0f, 1.0f, color[i] );
+		memcpy( fog.volume[i], vLight.lightProject[i].ToFloatPtr(), sizeof( fog.volume[i] ) );
+	}
+	fog.images[0] = image0->Handle();
+	fog.images[1] = image1->Handle();
+	const idScreenRect & v = backEnd.viewDef->viewport;
+	const idScreenRect & s = vLight.scissorRect;
+	fog.rect = { v.x1 + s.x1, v.y1 + s.y1, s.x2 + 1 - s.x1, s.y2 + 1 - s.y1 };
+	renderLog.OpenMainBlock( MRB_SCREEN_FOG );
+	const bool drawn = renderBackend->DrawScreenFog( fog, RB_RayTracingView( *backEnd.viewDef ), { v.x1, v.y1, v.GetWidth(), v.GetHeight() } );
+	renderLog.CloseMainBlock();
+	return drawn;
+}
+
 /*
 =====================
 RB_T_BlendLight
 =====================
 */
-static void RB_T_BlendLight( const drawSurf_t *drawSurfs, const viewLight_t * vLight ) {
+static void RB_T_BlendLight( const drawSurf_t *drawSurfs, const viewLight_t * vLight, bool skipScreenFogged ) {
 	backEnd.currentSpace = NULL;
 
 	for ( const drawSurf_t * drawSurf = drawSurfs; drawSurf != NULL; drawSurf = drawSurf->nextOnLight ) {
+		if ( skipScreenFogged && drawSurf->viewSurf != NULL && drawSurf->viewSurf->screenFogged ) {
+			continue;
+		}
 		if ( drawSurf->scissorRect.IsEmpty() ) {
 			continue;	// !@# FIXME: find out why this is sometimes being hit!
 						// temporarily jump over the scissor and draw so the gl error callback doesn't get hit
@@ -2635,7 +2680,7 @@ Dual texture together the falloff and projection texture with a blend
 mode to the framebuffer, instead of interacting with the surface texture
 =====================
 */
-static void RB_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSurfs2, const viewLight_t * vLight ) {
+static void RB_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSurfs2, const viewLight_t * vLight, bool screenFog ) {
 	if ( drawSurfs == NULL ) {
 		return;
 	}
@@ -2676,8 +2721,16 @@ static void RB_BlendLight( const drawSurf_t *drawSurfs, const drawSurf_t *drawSu
 		lightColor[3] = regs[ stage->color.registers[3] ];
 		RB_SetColor( lightColor );
 
-		RB_T_BlendLight( drawSurfs, vLight );
-		RB_T_BlendLight( drawSurfs2, vLight );
+		// the projection's matrix moves its map, which the pass over the depth does not
+		screenFog_t fog;
+		fog.blendLight = true;
+		for ( int j = 0; j < 4; j++ ) {
+			memcpy( fog.texGen[j], vLight->lightProject[j].ToFloatPtr(), sizeof( fog.texGen[j] ) );
+		}
+		const bool screen = screenFog && !stage->texture.hasMatrix && RB_ScreenFogBlend( stage->drawStateBits, fog.blend )
+			&& RB_DrawScreenFog( *vLight, fog, lightColor, stage->texture.image, vLight->falloffImage );
+		RB_T_BlendLight( drawSurfs, vLight, screen );
+		RB_T_BlendLight( drawSurfs2, vLight, screen );
 	}
 
 	renderProgManager.Unbind();
@@ -2697,10 +2750,13 @@ FOG LIGHTS
 RB_T_BasicFog
 =====================
 */
-static void RB_T_BasicFog( const drawSurf_t *drawSurfs, const idPlane fogPlanes[4], const idRenderMatrix * inverseBaseLightProject ) {
+static void RB_T_BasicFog( const drawSurf_t *drawSurfs, const idPlane fogPlanes[4], const idRenderMatrix * inverseBaseLightProject, bool skipScreenFogged ) {
 	backEnd.currentSpace = NULL;
 
 	for ( const drawSurf_t * drawSurf = drawSurfs; drawSurf != NULL; drawSurf = drawSurf->nextOnLight ) {
+		if ( skipScreenFogged && drawSurf->viewSurf != NULL && drawSurf->viewSurf->screenFogged ) {
+			continue;
+		}
 		if ( drawSurf->scissorRect.IsEmpty() ) {
 			continue;	// !@# FIXME: find out why this is sometimes being hit!
 						// temporarily jump over the scissor and draw so the gl error callback doesn't get hit
@@ -2754,7 +2810,7 @@ static void RB_T_BasicFog( const drawSurf_t *drawSurfs, const idPlane fogPlanes[
 RB_FogPass
 ==================
 */
-static void RB_FogPass( const drawSurf_t * drawSurfs,  const drawSurf_t * drawSurfs2, const viewLight_t * vLight ) {
+static void RB_FogPass( const drawSurf_t * drawSurfs,  const drawSurf_t * drawSurfs2, const viewLight_t * vLight, bool screenFog ) {
 	renderLog.OpenBlock( vLight->lightShader->GetName() );
 
 	// find the current color and density of the fog
@@ -2819,10 +2875,17 @@ static void RB_FogPass( const drawSurf_t * drawSurfs,  const drawSurf_t * drawSu
 	fogPlanes[3][2] = 0.0f;
 	fogPlanes[3][3] = FOG_SCALE * s + FOG_ENTER;
 
+	screenFog_t fog;
+	fog.blend = screenFog_t::blend_t::ALPHA;
+	for ( int i = 0; i < 4; i++ ) {
+		memcpy( fog.texGen[i], fogPlanes[i].ToFloatPtr(), sizeof( fog.texGen[i] ) );
+	}
+	const bool screen = screenFog && RB_DrawScreenFog( *vLight, fog, lightColor, globalImages->fogImage, globalImages->fogEnterImage );
+
 	// draw it
 	renderBackend->State( GLS_DEPTHMASK | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL );
-	RB_T_BasicFog( drawSurfs, fogPlanes, NULL );
-	RB_T_BasicFog( drawSurfs2, fogPlanes, NULL );
+	RB_T_BasicFog( drawSurfs, fogPlanes, NULL, screen );
+	RB_T_BasicFog( drawSurfs2, fogPlanes, NULL, screen );
 
 	// the light frustum bounding planes aren't in the depth buffer, so use depthfunc_less instead
 	// of depthfunc_equal
@@ -2831,13 +2894,22 @@ static void RB_FogPass( const drawSurf_t * drawSurfs,  const drawSurf_t * drawSu
 
 	backEnd.zeroOneCubeSurface.space = &backEnd.viewDef->worldSpace;
 	backEnd.zeroOneCubeSurface.scissorRect = backEnd.viewDef->scissor;
-	RB_T_BasicFog( &backEnd.zeroOneCubeSurface, fogPlanes, &vLight->inverseBaseLightProject );
+	RB_T_BasicFog( &backEnd.zeroOneCubeSurface, fogPlanes, &vLight->inverseBaseLightProject, false );
 
 	renderBackend->Cull( CT_FRONT_SIDED );
 
 	renderProgManager.Unbind();
 
 	renderLog.CloseBlock();
+}
+
+static bool RB_AnyScreenFogged( const drawSurf_t * drawSurfs ) {
+	for ( const drawSurf_t * drawSurf = drawSurfs; drawSurf != NULL; drawSurf = drawSurf->nextOnLight ) {
+		if ( drawSurf->viewSurf != NULL && drawSurf->viewSurf->screenFogged ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /*
@@ -2856,11 +2928,21 @@ static void RB_FogAllLights() {
 	// force fog plane to recalculate
 	backEnd.currentSpace = NULL;
 
+	// R24: the surfaces the G-buffer drew from the tables, which a light's pass over the depth takes when it draws
+	const viewDef_t & viewDef = *backEnd.viewDef;
+	const bool screen = viewDef.rayTracing.screenFog && backEnd.hdrGamma && backEnd.gbufferWritten && backEnd.sceneDraws != nullptr;
+	for ( int i = 0; i < viewDef.numDrawSurfs; i++ ) {
+		viewDef.drawSurfs[i]->screenFogged = screen && backEnd.sceneDraws[i].material != 0
+			&& ( backEnd.sceneDraws[i].id & gpuSceneDraw_t::ID_NO_FOG ) == 0;
+	}
+
 	for ( viewLight_t * vLight = backEnd.viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
+		// a light with none of those surfaces leaves its pass out
+		const bool lightScreen = screen && ( RB_AnyScreenFogged( vLight->globalInteractions ) || RB_AnyScreenFogged( vLight->localInteractions ) );
 		if ( vLight->lightShader->IsFogLight() ) {
-			RB_FogPass( vLight->globalInteractions, vLight->localInteractions, vLight );
+			RB_FogPass( vLight->globalInteractions, vLight->localInteractions, vLight, lightScreen );
 		} else if ( vLight->lightShader->IsBlendLight() ) {
-			RB_BlendLight( vLight->globalInteractions, vLight->localInteractions, vLight );
+			RB_BlendLight( vLight->globalInteractions, vLight->localInteractions, vLight, lightScreen );
 		}
 	}
 
