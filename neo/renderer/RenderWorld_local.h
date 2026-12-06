@@ -229,6 +229,7 @@ public:
 	void					ClearInterpolation();
 	void					BeginEntityTic( idRenderEntityLocal * def, const renderEntity_t * re );
 	void					CheckEntitySnap( idRenderEntityLocal * def ) const;
+	void					UpdateFireProxy( idRenderEntityLocal * def );
 	void					ListEntityDef( idRenderEntityLocal * def );
 	bool					PrevPoseNeedsRefs( const idRenderEntityLocal * def, idBounds & bounds ) const;
 	bool					IsViewAttached( const idRenderEntityLocal * def ) const;

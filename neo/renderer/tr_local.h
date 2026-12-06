@@ -262,6 +262,8 @@ public:
 
 	idRenderWorldLocal *	world;
 	int						index;					// in world entityDefs
+	// the rayOnly def the world holds beside one that draws a particle with a "proxy" (UpdateFireProxy), or -1
+	qhandle_t				fireProxy = -1;
 
 	int						lastModifiedFrameNum;	// to determine if it is constantly changing,
 													// and should go in the dynamic frame memory, or kept

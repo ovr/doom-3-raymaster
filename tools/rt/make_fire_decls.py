@@ -142,9 +142,9 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
                         distribution=f'cylinder {num(s * 0.25)} {num(s * 0.25)} {num(s * 0.2)} 0.000', speed=(s * 0.12, 0.0),
                         rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
                         offset=(0.0, 0.0, s * 1.9), gravity=-s * 0.45)
+    # what the rays see in place of the particles (reflections): a still flame as wide and high as the fire
+    stages.append(f'\tproxy\t\t\t\t{num(s * 1.6)} {num(s * 2.6)}')
     if light:
-        # what the rays see in place of the particles (reflections): a still flame as wide and high as the fire
-        stages.append(f'\tproxy\t\t\t\t{num(s * 1.6)} {num(s * 2.6)}')
         # what an emitter of the fire lights (idFuncEmitter): its reach, colour and height by the fire's size
         k = min(0.55, 0.25 + s / 160.0)
         stages.append(f'\tlight\t\t\t\t{num(min(640.0, max(70.0, s * 8.0)))} {num(1.0 * k)} {num(0.52 * k)} {num(0.2 * k)} {num(s * 1.2)}')
