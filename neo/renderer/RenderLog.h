@@ -55,6 +55,7 @@ enum renderLogMainBlock_t {
 	MRB_DRAW_SHADER_PASSES,
 	MRB_DRAW_GUI,					// the shader passes of 2D views: menus, HUD, console
 	MRB_FOG_ALL_LIGHTS,
+	MRB_SCREEN_FOG,					// inside MRB_FOG_ALL_LIGHTS: R24, the fog and blend lights over the depth
 	MRB_DRAW_SHADER_PASSES_POST,
 	MRB_DRAW_DEBUG_TOOLS,
 	MRB_CAPTURE_COLORBUFFER,

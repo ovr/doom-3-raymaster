@@ -248,6 +248,11 @@ bool idRenderBackendD3D12::SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, in
 	return context->SetGpuSceneSpaces( std::span( spaces, static_cast<size_t>( numSpaces ) ) );
 }
 
+bool idRenderBackendD3D12::DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) {
+	assert( IsOwnerThread() && inFrame );
+	return context->DrawScreenFog( fog, view, viewport );
+}
+
 bool idRenderBackendD3D12::DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
 	assert( IsOwnerThread() && inFrame );
 	return context->DrawScreenLights( settings, view, viewport );

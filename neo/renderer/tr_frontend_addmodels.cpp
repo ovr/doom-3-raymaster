@@ -810,6 +810,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			baseDrawSurf->frontEndGeo = tri;
 			baseDrawSurf->viewSurf = NULL;
 			baseDrawSurf->screenLit = false;
+			baseDrawSurf->screenFogged = false;
 			baseDrawSurf->space = vEntity;
 			baseDrawSurf->scissorRect = vEntity->scissorRect;
 			// R13: geometry made anew for every view (particles, beams, sprites, deforms) moves on its own, unlike the
@@ -971,6 +972,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 					lightDrawSurf->frontEndGeo = tri;
 					lightDrawSurf->viewSurf = baseDrawSurf;
 					lightDrawSurf->screenLit = false;
+					lightDrawSurf->screenFogged = false;
 					lightDrawSurf->space = vEntity;
 					lightDrawSurf->material = shader;
 					lightDrawSurf->extraGLState = 0;

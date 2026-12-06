@@ -1,0 +1,43 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_foglab.py: the blend lights of the fog lab, see there
+
+lights/rt_blend_filter
+{
+	qer_editorimage textures/rt/fog_stripes.tga
+	blendLight
+	lightFalloffImage textures/rt/fog_falloff.tga
+	{
+		blend filter
+		map textures/rt/fog_stripes.tga
+		clamp
+		colored
+	}
+}
+
+lights/rt_blend_add
+{
+	qer_editorimage textures/rt/fog_glow.tga
+	blendLight
+	lightFalloffImage textures/rt/fog_falloff.tga
+	{
+		blend add
+		map textures/rt/fog_glow.tga
+		zeroclamp
+		colored
+	}
+}
+
+lights/rt_blend_alpha
+{
+	qer_editorimage textures/rt/fog_ring.tga
+	blendLight
+	lightFalloffImage textures/rt/fog_falloff.tga
+	{
+		blend blend
+		map textures/rt/fog_ring.tga
+		clamp
+		colored
+	}
+}

@@ -82,6 +82,7 @@
 #include "d3d12_GpuScene.h"
 #include "d3d12_Hdr.h"
 #include "d3d12_LightClusters.h"
+#include "d3d12_ScreenFog.h"
 #include "d3d12_Nrd.h"
 #include "d3d12_Programs.h"
 #include "d3d12_RayTracing.h"
@@ -153,6 +154,8 @@ public:
 	[[nodiscard]] bool SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces );
 	// R23: ends the pass; the bracket's targets are bound again by the next draw.
 	[[nodiscard]] bool DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
+	// R24: ends the pass; the next draw binds the scene again.
+	[[nodiscard]] bool DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport );
 	// R22: ends the pass.
 	[[nodiscard]] bool BuildLightClusters( const rtView_t & view, const renderRect_t & viewport );
 	void DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport );
@@ -209,6 +212,7 @@ public:
 	idD3D12HdrPipeline hdr;
 	idD3D12GpuScene gpuScene;
 	idD3D12LightClusters lightClusters;
+	idD3D12ScreenFog screenFog;
 	idD3D12RayTracing rayTracing;
 	idD3D12RtPasses rtPasses;
 	idD3D12RtHistory rtHistory;
