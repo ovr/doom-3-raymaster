@@ -154,6 +154,8 @@ def particles():
     lines = list(HEADER) + ['particle rm_lava_rise {']
     lines += rise_stage('textures/fire/embers', (4, 4), 5.0, 1, 5.0, 30.0, 35.0, (10.0, 26.0), (3.0, 1.0), (0.05, 0.7), (1, 1, 1, 1), -5.0, additive=True)
     lines += rise_stage('textures/fire/fumes', (8, 8), 6.0, 1, 7.0, 30.0, 10.0, (8.0, 3.0), (26.0, 90.0), (0.35, 0.65), (0.22, 0.15, 0.13, 0.18), -5.0, (3.0, 9.0))
+    # here and there a small flame stands on the melt for a moment
+    lines += rise_stage('textures/fire/flame_hell', (8, 8), 22.0, 1, 2.2, 30.0, 6.0, (2.0, 4.0), (9.0, 13.0), (0.3, 0.5), (1, 1, 1, 1), 0.0, additive=True)
     # a mist lies on the melt and glows with it: wide, slow, gone before it rises
     lines += rise_stage('textures/fire/mist', (8, 8), 4.0, 1, 9.0, 30.0, 80.0, (3.0, 1.0), (44.0, 96.0), (0.4, 0.6), (0.42, 0.1, 0.02, 1.0), 0.0, (2.0, 6.0))
     # the air over the melt shimmers

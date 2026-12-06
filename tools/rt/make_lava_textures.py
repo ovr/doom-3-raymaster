@@ -145,6 +145,8 @@ def flow():
     x, y = grid(FLOW_SIZE)
     # the curl of a stream function: nothing piles up and nothing thins out
     psi = fbm(x * 2, y * 2, 8.5, 3, (2, 2, 0), seed=131)
+    # small whorls in the wide streams: a melt turns about many points
+    psi = psi + 0.3 * fbm(x * 7, y * 7, 3.5, 2, (7, 7, 0), seed=139)
     dx = (np.roll(psi, -1, 1) - np.roll(psi, 1, 1)) * FLOW_SIZE / 2
     dy = (np.roll(psi, -1, 0) - np.roll(psi, 1, 0)) * FLOW_SIZE / 2
     d = np.stack([dy, -dx], axis=2)
