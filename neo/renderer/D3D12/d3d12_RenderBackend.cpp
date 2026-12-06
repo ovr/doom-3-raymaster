@@ -232,6 +232,21 @@ bool idRenderBackendD3D12::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuS
 	return context->UpdateGpuScene( update, stats );
 }
 
+bool idRenderBackendD3D12::SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) {
+	assert( IsOwnerThread() && inFrame );
+	return context->SetGpuSceneSpaces( std::span( spaces, static_cast<size_t>( numSpaces ) ) );
+}
+
+bool idRenderBackendD3D12::BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) {
+	assert( IsOwnerThread() && inFrame );
+	return context->BuildLightClusters( view, viewport );
+}
+
+void idRenderBackendD3D12::DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {
+	assert( IsOwnerThread() && inFrame );
+	context->DrawLightClusterDebug( view, viewport );
+}
+
 void idRenderBackendD3D12::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {
 	assert( IsOwnerThread() && inFrame );
 	context->DrawRayTracingDebug( mode, view, viewport );
@@ -272,8 +287,20 @@ void idRenderBackendD3D12::API_DestroyTexture( textureHandle_t texture ) {
 	}
 }
 
-bufferHandle_t idRenderBackendD3D12::CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data ) {
-	return context ? context->buffers.Create( type, usage, size, data ) : bufferHandle_t::NONE;
+bufferHandle_t idRenderBackendD3D12::CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) {
+	return context ? context->buffers.Create( type, usage, size, data, capacity ) : bufferHandle_t::NONE;
+}
+
+// The old handle dies here, so the recorder forgets it as for DestroyBuffer.
+bufferHandle_t idRenderBackendD3D12::ResizeBuffer( bufferHandle_t buffer, int newSize ) {
+	if ( !context ) {
+		return bufferHandle_t::NONE;
+	}
+	const bufferHandle_t grown = context->buffers.Resize( buffer, newSize );
+	if ( grown != bufferHandle_t::NONE ) {
+		context->recorder.ForgetBuffer( buffer );
+	}
+	return grown;
 }
 
 // After Shutdown there is nothing to destroy: every older handle is invalid (contract).

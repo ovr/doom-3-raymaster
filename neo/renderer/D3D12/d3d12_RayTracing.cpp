@@ -49,7 +49,7 @@ constexpr uint64 AS_ALIGN = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNME
 	D3D12_RAYTRACING_GEOMETRY_DESC desc = {};
 	desc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
 	desc.Flags = BlasOpaque( record ) ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
-	desc.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
+	desc.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
 	desc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
 	desc.Triangles.IndexCount = record.numIndexes;
 	desc.Triangles.VertexCount = record.numVerts;
@@ -454,7 +454,8 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	for ( size_t i = 0; i < sceneInstances.size(); i++ ) {
 		const gpuSceneInstance_t & instance = sceneInstances[i];
 		const size_t first = instance.firstGeometry;
-		if ( instance.numGeometries == 0 || first + instance.numGeometries > geometries.size() ) {
+		// mask 0: no ray meets it (the weapon)
+		if ( instance.mask == 0 || instance.numGeometries == 0 || first + instance.numGeometries > geometries.size() ) {
 			continue;
 		}
 		const std::span<const gpuSceneGeometry_t> records = geometries.subspan( first, instance.numGeometries );

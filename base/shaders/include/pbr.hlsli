@@ -31,6 +31,12 @@ float PbrLobe( float roughness, float nDotH, float lDotH ) {
 
 // What every texture coordinate of the pixel moves by: the height under it about its middle, along the way to
 // the eye (tangent space). Not divided by the view's z: the shift stays small at a grazing view.
+// With a sampler that has no LOD bias of its own (a record's, include/sceneDraw.hlsli).
+float2 PbrParallax( Texture2D heightMap, SamplerState heightSampler, float2 uv, float3 toView, float scale, float bias ) {
+	const float height = heightMap.SampleBias( heightSampler, uv, bias ).g - 0.5;
+	return normalize( toView ).xy * ( height * scale );
+}
+
 float2 PbrParallax( Texture2D heightMap, SamplerState heightSampler, float2 uv, float3 toView, float scale ) {
 	const float height = heightMap.Sample( heightSampler, uv ).g - 0.5;
 	return normalize( toView ).xy * ( height * scale );

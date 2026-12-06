@@ -167,6 +167,16 @@ void idRenderProgManager::LoadBuiltin( const renderProgDef_t & program, bool ski
 	LoadGLSLProgram( index, index, fragmentIndex );
 }
 
+bool idRenderProgManager::GBufferSceneLoaded() const {
+	for ( const renderProgBuiltin_t builtin : { renderProgBuiltin_t::GBUFFER_SCENE, renderProgBuiltin_t::GBUFFER_SCENE_SKINNED } ) {
+		const int index = Builtin( builtin );
+		if ( index < 0 || index >= renderProgs.Num() || renderProgs[index].handle == programHandle_t::NONE ) {
+			return false;
+		}
+	}
+	return true;
+}
+
 // Its joint use from the program table: shared code binds the joints and rpEnableSkinning by it.
 idRenderProgManager::vertexShader_t idRenderProgManager::NewVertexShader( const char * name ) {
 	vertexShader_t shader;

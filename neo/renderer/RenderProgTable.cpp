@@ -68,6 +68,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "gbuffer_pbr", .builtin = GBUFFER_PBR, .skinned = GBUFFER_PBR_SKINNED, .own = true },
 	{ .name = "interaction_pbr", .builtin = INTERACTION_PBR, .skinned = INTERACTION_PBR_SKINNED, .own = true },
 	{ .name = "interaction_rt_pbr", .builtin = INTERACTION_RT_PBR, .skinned = INTERACTION_RT_PBR_SKINNED, .own = true, .traces = true },
+	{ .name = "gbuffer_scene", .builtin = GBUFFER_SCENE, .skinned = GBUFFER_SCENE_SKINNED, .own = true },
 
 	// the programs retail materials name
 	{ .name = "heatHaze", .optionalSkinning = true },
@@ -163,7 +164,9 @@ constexpr const char * renderParmNames[] = {
 	"rpRtLight",
 	"rpRtShadow",
 
-	"rpPbrParms"
+	"rpPbrParms",
+
+	"rpSceneParms"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 

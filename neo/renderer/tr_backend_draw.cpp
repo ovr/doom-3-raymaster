@@ -39,6 +39,7 @@ idCVar r_skipShaderPasses( "r_skipShaderPasses", "0", CVAR_RENDERER | CVAR_BOOL,
 idCVar r_skipInteractionFastPath( "r_skipInteractionFastPath", "1", CVAR_RENDERER | CVAR_BOOL, "" );
 idCVar r_pbrMaps( "r_pbrMaps", "1", CVAR_RENDERER | CVAR_BOOL, "a material's roughnessmap, metalnessmap, aomap and parallaxmap are drawn; 0: the material as without them" );
 idCVar r_parallax( "r_parallax", "1", CVAR_RENDERER | CVAR_BOOL, "a material's parallaxmap shifts its textures by the height under the pixel" );
+idCVar r_sceneDraw( "r_sceneDraw", "1", CVAR_RENDERER | CVAR_INTEGER, "the HDR main view draws the G-buffer of the GPU scene's surfaces from its tables, after the depth pass; 0: with parms; 2: from the tables with their depth, without the depth pass (frames differ from run to run)", 0, 2 );
 idCVar r_useLightStencilSelect( "r_useLightStencilSelect", "0", CVAR_RENDERER | CVAR_BOOL, "use stencil select pass" );
 
 extern idCVar stereoRender_swapEyes;
@@ -177,8 +178,14 @@ static void RB_SetVertexColorParms( stageVertexColor_t svc ) {
 RB_DrawElementsWithCounters
 ================
 */
-void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology ) {
+void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology, const uint32 * sceneRecord, bool reuseParms ) {
 	drawCall_t dc = {};
+	if ( sceneRecord != nullptr ) {
+		dc.sceneRecord[0] = sceneRecord[0];
+		dc.sceneRecord[1] = sceneRecord[1];
+		dc.sceneRecord[2] = sceneRecord[2];
+	}
+	dc.reuseParms = reuseParms;
 
 	// get vertex buffer
 	int vertOffset = 0;
@@ -779,6 +786,10 @@ static void RB_FillDepthBufferFast( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 		if ( shader->Coverage() == MC_TRANSLUCENT ) {
 			continue;
 		}
+		// R21, r_sceneDraw 2: the G-buffer pass alone writes the depth of what it draws from the tables
+		if ( backEnd.sceneDepth && backEnd.sceneDraws[surfNum].material != 0 ) {
+			continue;
+		}
 		if ( shader->Coverage() == MC_PERFORATED ) {
 			// save for later drawing
 			perforatedSurfaces[ numPerforatedSurfaces ] = surf;
@@ -932,6 +943,7 @@ struct gbufferMaterial_t {
 	idVec4		specularMatrix[2] = { idVec4( 1, 0, 0, 0 ), idVec4( 0, 1, 0, 0 ) };
 	idVec4		diffuseColor = vec4_zero;
 	idVec4		specularColor = vec4_zero;
+	bool		forward = false;	// R_StageNeedsForwardLight of a stage
 };
 
 static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const float * regs ) {
@@ -953,10 +965,13 @@ static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const fl
 	bool bump = false;
 	bool diffuse = false;
 	bool specular = false;
-	for ( int i = 0; i < shader.GetNumStages() && !( bump && diffuse && specular ); i++ ) {
+	for ( int i = 0; i < shader.GetNumStages(); i++ ) {
 		const shaderStage_t * stage = shader.GetStage( i );
 		if ( regs[stage->conditionRegister] == 0 || stage->texture.image == nullptr ) {
 			continue;
+		}
+		if ( R_StageNeedsForwardLight( *stage, bump, diffuse, specular ) ) {
+			material.forward = true;
 		}
 		if ( stage->lighting == SL_BUMP && !bump ) {
 			material.bump = stage->texture.image;
@@ -977,11 +992,16 @@ static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const fl
 
 // The previous MVP in the order of R_AddSingleModel's, so a still entity under a still camera has no motion to the bit;
 // with this frame's jitter, as the MVP has it, so the motion has none.
-static void RB_SetGBufferSpace( const viewEntity_t & space, const idRenderMatrix & prevProjection, const float prevWorldModelView[16] ) {
-	RB_SetMVP( space.mvp );
-	float modelMatrixTranspose[16];
-	R_MatrixTranspose( space.modelMatrix, modelMatrixTranspose );
-	SetVertexParms( RENDERPARM_MODELMATRIX_X, modelMatrixTranspose, 4 );
+struct gbufferSpace_t {
+	idRenderMatrix	mvp;
+	float			model[16];	// rows
+	idRenderMatrix	prevMvp;
+};
+
+static void RB_GBufferSpace( const viewEntity_t & space, const idRenderMatrix & prevProjection, const float prevWorldModelView[16], gbufferSpace_t & out ) {
+	idRenderMatrix storage;
+	out.mvp = RB_Jittered( space.mvp, storage );
+	R_MatrixTranspose( space.modelMatrix, out.model );
 
 	const float * prevModelMatrix = ( space.entityDef != nullptr ) ? space.prevModelMatrix : space.modelMatrix;
 	float prevModelView[16];
@@ -990,8 +1010,56 @@ static void RB_SetGBufferSpace( const viewEntity_t & space, const idRenderMatrix
 	idRenderMatrix::Transpose( *reinterpret_cast<const idRenderMatrix *>( prevModelView ), prevView );
 	idRenderMatrix prevMvp;
 	idRenderMatrix::Multiply( prevProjection, prevView, prevMvp );
-	idRenderMatrix storage;
-	SetVertexParms( RENDERPARM_PREVMVPMATRIX_X, RB_Jittered( prevMvp, storage )[0], 4 );
+	out.prevMvp = RB_Jittered( prevMvp, storage );
+}
+
+static void RB_SetGBufferSpace( const viewEntity_t & space, const idRenderMatrix & prevProjection, const float prevWorldModelView[16] ) {
+	gbufferSpace_t matrices;
+	RB_GBufferSpace( space, prevProjection, prevWorldModelView, matrices );
+	SetVertexParms( RENDERPARM_MVPMATRIX_X, matrices.mvp[0], 4 );
+	SetVertexParms( RENDERPARM_MODELMATRIX_X, matrices.model, 4 );
+	SetVertexParms( RENDERPARM_PREVMVPMATRIX_X, matrices.prevMvp[0], 4 );
+}
+
+// The camera of the eye's main view of the frame before when this one follows it by TAA's rule, which a new
+// resolution scale keeps, else this one: no camera motion.
+static void RB_GBufferPrevCamera( const viewDef_t & viewDef, const idRenderMatrix *& projection, const float *& worldModelView ) {
+	const gbufferLastView_t & last = backEnd.gbufferLast[( viewDef.renderView.viewEyeBuffer == 1 ) ? 1 : 0];
+	const bool moving = backEnd.taaFollows;
+	projection = moving ? &last.projection : &viewDef.projectionRenderMatrix;
+	worldModelView = moving ? last.worldModelView : viewDef.worldSpace.modelViewMatrix;
+}
+
+// R21: the view entities of the view's draws from the tables, before its depth pass, which leaves those draws out.
+// A backend that does not take them leaves every surface to the passes with parms.
+static void RB_SetSceneSpaces( const viewDef_t & viewDef ) {
+	backEnd.sceneDraws = nullptr;
+	backEnd.sceneDepth = false;
+	// without the programs every surface keeps the passes with parms
+	if ( !backEnd.sceneApplied || viewDef.sceneDraws == nullptr || viewDef.numSceneSpaces == 0 || !renderProgManager.GBufferSceneLoaded() ) {
+		return;
+	}
+	const idRenderMatrix * prevProjection = nullptr;
+	const float * prevWorldModelView = nullptr;
+	RB_GBufferPrevCamera( viewDef, prevProjection, prevWorldModelView );
+	static idList<gpuSceneSpace_t> spaces;
+	spaces.SetNum( viewDef.numSceneSpaces );
+	for ( int i = 0; i < viewDef.numSceneSpaces; i++ ) {
+		const viewEntity_t & space = *viewDef.sceneSpaces[i];
+		gbufferSpace_t matrices;
+		RB_GBufferSpace( space, *prevProjection, prevWorldModelView, matrices );
+		gpuSceneSpace_t & record = spaces[i];
+		memset( &record, 0, sizeof( record ) );
+		memcpy( record.mvp, matrices.mvp[0], sizeof( record.mvp ) );
+		memcpy( record.model, matrices.model, sizeof( record.model ) );
+		memcpy( &record.prevMvp[0], matrices.prevMvp[0], 2 * sizeof( idVec4 ) );
+		memcpy( &record.prevMvp[2], matrices.prevMvp[3], sizeof( idVec4 ) );
+		record.flags = space.weaponDepthHack ? gpuSceneSpace_t::SPACE_WEAPON : 0;
+	}
+	if ( renderBackend->SetGpuSceneSpaces( spaces.Ptr(), spaces.Num() ) ) {
+		backEnd.sceneDraws = viewDef.sceneDraws;
+		backEnd.sceneDepth = ( r_sceneDraw.GetInteger() == 2 );
+	}
 }
 
 // A polygon offset the depth pass writes a surface's depth at.
@@ -1044,6 +1112,10 @@ RB_FillGBuffer
 The surfaces of the depth pass again, depth-equal without depth writes, into the thin G-buffer: each with the
 depth pass's matrix, cull and polygon offsets (one draw per offset) lands on its own depth. The motion is from the
 previous frame's camera and model matrix (and joints) to this one's.
+
+A surface of backEnd.sceneDraws (R21) is drawn from the scene's tables, less-equal with its depth and the scene's
+black written as the depth pass does, so it stands after that pass or without it (r_sceneDraw 2). In the order of
+the draws the last surface at a pixel's nearest depth still stands in the G-buffer.
 =====================
 */
 static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
@@ -1054,25 +1126,63 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 	if ( !renderBackend->BeginGBuffer( { v.x1, v.y1, v.GetWidth(), v.GetHeight() } ) ) {
 		renderBackend->EndGBuffer();
 		renderLog.CloseMainBlock();
+		if ( backEnd.sceneDepth ) {
+			// no G-buffer this frame: the depth pass draws what it left to this one
+			backEnd.sceneDepth = false;
+			backEnd.sceneDraws = nullptr;
+			RB_FillDepthBufferFast( drawSurfs, numDrawSurfs );
+		}
 		return;
 	}
 	backEnd.gbufferWritten = true;
 	renderLog.OpenBlock( "RB_FillGBuffer" );
 
-	// the camera of the eye's main view of the frame before when this one follows it by TAA's rule, which a new
-	// resolution scale keeps, else this one: no camera motion
-	const gbufferLastView_t & last = backEnd.gbufferLast[( viewDef->renderView.viewEyeBuffer == 1 ) ? 1 : 0];
-	const bool moving = backEnd.taaFollows;
-	const idRenderMatrix & prevProjection = moving ? last.projection : viewDef->projectionRenderMatrix;
-	const float * prevWorldModelView = moving ? last.worldModelView : viewDef->worldSpace.modelViewMatrix;
+	const idRenderMatrix * prevProjectionPtr = nullptr;
+	const float * prevWorldModelView = nullptr;
+	RB_GBufferPrevCamera( *viewDef, prevProjectionPtr, prevWorldModelView );
+	const idRenderMatrix & prevProjection = *prevProjectionPtr;
+
+	// the depth test of every draw here is not the strict one of a view's first state (renderLatch_t)
+	renderBackend->State( GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL | GLS_COLORMASK | GLS_ALPHAMASK );
 
 	backEnd.currentSpace = nullptr;
+	bool sceneParms = false; // the parms are those of the draw before, one from the tables
 	for ( int i = 0; i < numDrawSurfs; i++ ) {
 		const drawSurf_t * surf = drawSurfs[i];
 		const idMaterial & shader = *surf->material;
 		if ( shader.Coverage() == MC_TRANSLUCENT ) {
 			continue;
 		}
+		if ( backEnd.sceneDraws != nullptr && backEnd.sceneDraws[i].material != 0 ) {
+			if ( !sceneParms ) {
+				const float gbufferParms[4] = { viewDef->rayTracing.gloss, 0.0f, v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
+				SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
+				const float drawParms[4] = { renderBackend->GetTextureLodBias(), r_parallax.GetBool() ? 1.0f : 0.0f, 0.0f, 0.0f };
+				SetFragmentParm( RENDERPARM_SCENEDRAW, drawParms );
+			}
+			const bool skinned = ( surf->jointCache != 0 );
+			if ( skinned ) {
+				renderProgManager.BindShader_GBufferSceneSkinned();
+			} else {
+				renderProgManager.BindShader_GBufferScene();
+			}
+			// the depth pass draws an opaque surface without its offset, a perforated one with the material's
+			const bool offset = ( shader.Coverage() == MC_PERFORATED && shader.TestMaterialFlag( MF_POLYGONOFFSET ) );
+			if ( offset ) {
+				renderBackend->PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * shader.GetPolygonOffset() );
+			}
+			renderBackend->State( GLS_DEPTHFUNC_LESS | ( offset ? GLS_POLYGON_OFFSET : 0 ) );
+			assert( surf->prevJointRow >= 0 && surf->prevJointRow < ( 1 << ( 32 - gpuSceneDraw_t::MATERIAL_BITS ) ) );
+			const uint32 sceneRecord[3] = { backEnd.sceneDraws[i].space,
+				( backEnd.sceneDraws[i].material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 ),
+				backEnd.sceneDraws[i].id };
+			renderLog.OpenBlock( shader.GetName() );
+			RB_DrawElementsWithCounters( surf, primitive_t::TRIANGLES, sceneRecord, sceneParms );
+			renderLog.CloseBlock();
+			sceneParms = true;
+			continue;
+		}
+		sceneParms = false;
 		const float * regs = surf->shaderRegisters;
 		const bool subview = ( shader.GetSort() == static_cast<float>( SS_SUBVIEW ) );
 		// the fast path of the depth pass draws without an offset
@@ -1106,7 +1216,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		const bool twoSided = ( shader.GetCullType() == CT_TWO_SIDED ) || surf->space->isGuiSurface;
 		// a material with maps of its own takes the programs that read them; any other the same ones as ever
 		const int pbr = RB_PbrFlags( &shader );
-		const int flags = ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 );
+		const int flags = ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 ) | ( material.forward ? 8 : 0 );
 		const float gbufferParms[4] = { viewDef->rayTracing.gloss, static_cast<float>( flags ), v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
 		SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
 		if ( surf->jointCache ) {
@@ -1135,7 +1245,8 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 			if ( offset.enabled ) {
 				renderBackend->PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * offset.units );
 			}
-			renderBackend->State( GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL | ( offset.enabled ? GLS_POLYGON_OFFSET : 0 ) );
+			// the scene, the pass's last target, keeps what the depth pass wrote
+			renderBackend->State( GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL | GLS_COLORMASK | GLS_ALPHAMASK | ( offset.enabled ? GLS_POLYGON_OFFSET : 0 ) );
 			RB_DrawElementsWithCounters( surf );
 		}
 		renderLog.CloseBlock();
@@ -2841,8 +2952,14 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	//-------------------------------------------------
 	// fill the depth buffer and clear color buffer to black except on subviews
 	//-------------------------------------------------
+	const bool fillsGBuffer = backEnd.gbufferView && viewDef->viewEntitys != nullptr && numDrawSurfs > 0;
+	backEnd.sceneDraws = nullptr;
+	backEnd.sceneDepth = false;
+	if ( fillsGBuffer ) {
+		RB_SetSceneSpaces( *viewDef );
+	}
 	RB_FillDepthBufferFast( drawSurfs, numDrawSurfs );
-	if ( backEnd.gbufferView && viewDef->viewEntitys != nullptr && numDrawSurfs > 0 ) {
+	if ( fillsGBuffer ) {
 		RB_FillGBuffer( drawSurfs, numDrawSurfs );
 	}
 
@@ -3133,7 +3250,7 @@ static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 	const idScreenRect & o = viewDef.outputViewport;
 	const renderRect_t viewport = { v.x1, v.y1, v.GetWidth(), v.GetHeight() };
 	const rayTracingSettings_t & rayTracing = viewDef.rayTracing;
-	const bool debug = rayTracing.gbufferDebug != gbufferDebug_t::NONE || rayTracing.rtDebug != rtDebug_t::NONE || rayTracing.reflection.validation
+	const bool debug = rayTracing.gbufferDebug != gbufferDebug_t::NONE || rayTracing.lightClusterDebug || rayTracing.rtDebug != rtDebug_t::NONE || rayTracing.reflection.validation
 		|| rayTracing.indirect.validation || RB_DebugToolsDraw();
 	const bool larger = o.GetWidth() >= viewport.width && o.GetHeight() >= viewport.height
 		&& ( o.GetWidth() > viewport.width || o.GetHeight() > viewport.height );
@@ -3307,9 +3424,10 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	// R15: the GPU scene before anything of the view traces it; the second eye sends the same update again.
 	// Only the main view sends: a world gathered for another view leaves a gap, and the next delta is refused.
 	bool traceable = false;
+	backEnd.sceneApplied = false;
 	if ( hdrMainView && backEnd.viewDef->gpuScene != nullptr ) {
 		renderLog.OpenMainBlock( MRB_RT_SCENE );
-		traceable = RB_UpdateGpuScene( *backEnd.viewDef->gpuScene );
+		traceable = RB_UpdateGpuScene( *backEnd.viewDef->gpuScene, backEnd.sceneApplied );
 		renderLog.CloseMainBlock();
 	}
 
@@ -3346,6 +3464,21 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 		if ( backEnd.gbufferView ) {
 			renderBackend->DrawGBufferDebug( backEnd.viewDef->rayTracing.gbufferDebug, viewport );
 		}
+		// nothing reads the clusters but their view yet, so they are built for it alone
+		if ( backEnd.viewDef->rayTracing.lightClusterDebug && backEnd.sceneApplied ) {
+			const rtView_t clusterView = RB_RayTracingView( *backEnd.viewDef );
+			static bool warned = false;
+			if ( !warned && backEnd.viewDef->gpuScene->numLights > lightClusterGrid_t::MAX_LIGHTS ) {
+				warned = true;
+				common->Warning( "light clusters: %d lights, those past %d are in no cluster", backEnd.viewDef->gpuScene->numLights, lightClusterGrid_t::MAX_LIGHTS );
+			}
+			renderLog.OpenMainBlock( MRB_LIGHT_CLUSTERS );
+			const bool clusters = renderBackend->BuildLightClusters( clusterView, viewport );
+			renderLog.CloseMainBlock();
+			if ( clusters ) {
+				renderBackend->DrawLightClusterDebug( clusterView, viewport );
+			}
+		}
 		const rtDebug_t rtDebug = backEnd.viewDef->rayTracing.rtDebug;
 		// drawn before the resolve
 		const bool inScene = ( rtDebug == rtDebug_t::REFLECTION || rtDebug == rtDebug_t::SHADOWS || rtDebug == rtDebug_t::INDIRECT );
@@ -3378,6 +3511,8 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	}
 	backEnd.gbufferView = false;
 	backEnd.gbufferWritten = false;
+	backEnd.sceneApplied = false;
+	backEnd.sceneDraws = nullptr;
 	backEnd.tracedShadows = false;
 	backEnd.tracedHeld = false;
 	backEnd.viewFollows = false;

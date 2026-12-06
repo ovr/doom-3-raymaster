@@ -46,7 +46,7 @@ cbuffer IndirectParms : register( b0 ) {
 	int2 first;					// the first pixel in the scene
 	uint2 size;					// texels
 	uint stride;				// pixels a side per texel
-	uint unused0;
+	uint sceneMaterialsSrv;
 	uint unused1;
 	uint unused2;
 };
@@ -93,6 +93,7 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		RtHeap heap;
 		heap.tlas = tlasSrv;
 		heap.records = recordsSrv;
+		heap.materials = sceneMaterialsSrv;
 		heap.instances = instancesSrv;
 		heap.vertices = verticesSrv;
 		heap.indexes = indexesSrv;

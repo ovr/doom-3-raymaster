@@ -160,21 +160,27 @@ If you have questions concerning this license or the applicable additional terms
 		after BeginTaaResponsive overwrote what was kept); under FSR its reactive mask is that change times
 		settings.fsrReactive.
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
-		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
-		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
+		thin G-buffer (all zero) and sends the draws until EndGBuffer into its five targets with the scene's
+		depth, and into the scene as a sixth, which alone obeys the colour masks and the blend of the state
+		(a draw that only fills the G-buffer masks it off): GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
-		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
+		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon; GB4 the
+		id (R32_UINT): the surface's geometry record of the GPU scene + 1 in the low 24 bits (0: the tables do
+		not hold it), bit 24 the scene is not reflected in it (the weapon, a GUI, a mirror: F0 is still its
+		own, the roughness that of F0 0 or its map's), bit 25 its lights cannot be told from the G-buffer (include/gbuffer.hlsli).
 		Under TAA or FSR every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
 		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
 		surface under a still camera still has no motion to the bit.
-		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
+		Only the gbuffer programs draw there (R21's too), and nothing clears. The G-buffer has the scene's size and holds
 		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
-	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
-		the backend's persistent copy of the scene and takes its instances for the frame. It applies a full update,
+	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry and material records
+		(GpuScene.h) into the backend's persistent copy of the scene and takes its instances for the frame,
+		into a table of their own too. It applies a full update,
 		or one whose writes follow the update it applied last (same scene, base that sequence), and the same one
 		again as a no-op; otherwise, after a texture a held record views was destroyed, or on a lost device it
 		returns false, keeps nothing the passes may trace this frame, and shared code sends a full update next.
-		An applied update builds the acceleration structures of its instances and fills stats: a full update
+		An applied update whose frame traces builds the acceleration structures of its instances with a mask
+		and fills stats (one that does not trace builds none, and nothing may be traced): a full update
 		those of all of them, so that its frame traces every caster; a delta may leave out an instance whose
 		BLAS waits for a later frame; the no-op builds nothing. A triangle's front face is the side
 		Doom 3 draws (clockwise in GL's window); the geometries of an instance are all two-sided (no ray culls
@@ -240,6 +246,18 @@ If you have questions concerning this license or the applicable additional terms
 		surface's Fresnel and settings.scale, is added to the scene (settings.alone: in the scene's place).
 		While the scene is refused a glossy pixel takes what NRD holds, a mirror and a pixel without a
 		history nothing; with settings.reference every pixel keeps its mean.
+	R21	A program whose stages read the scene members of b3 (include/sceneDraw.hlsli) draws from the GPU
+		scene's tables: SetGpuSceneSpaces, after an applied UpdateGpuScene of the view, writes the view
+		entities its draws name (gpuSceneSpace_t, whole, every time), and a draw of such a program sends
+		drawCall_t::sceneRecord: the view entity, the material record of that update with the row of the
+		previous joints, and R14's id of the surface. The stages take the matrices, the textures and their samplers from the records; the
+		draw's parms are the pass's only (reuseParms from the second on), its geometry and joints the
+		draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
+		not returned true since the last UpdateGpuScene it is skipped, so shared code sends none.
+	R22	BuildLightClusters, after an applied UpdateGpuScene of the view, sorts the lights of the scene's
+		table into the clusters of viewport (lightClusterGrid_t): a light is in every cluster its bounds
+		meet, and may be in one they do not. The clusters stand until the next BuildLightClusters or
+		UpdateGpuScene; DrawLightClusterDebug shows their counts in the output.
 
 ===============================================================================
 */
@@ -253,6 +271,7 @@ If you have questions concerning this license or the applicable additional terms
 
 class idImageOpts;
 struct gpuSceneUpdate_t;
+struct gpuSceneSpace_t;
 struct gpuSceneStats_t;
 
 // r_debugMaxDraws and r_hashDrawStream for every backend. The cvars are read once a frame, so with
@@ -338,6 +357,12 @@ public:
 	virtual void			DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport ) {}
 	// R15, in a frame, with caps.rayTracing. Ends the pass of a pipeline backend.
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
+	// R21, after an applied UpdateGpuScene of the view. Ends the pass of a pipeline backend.
+	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
+	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
+	[[nodiscard]] virtual bool	BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) { return false; }
+	// After the resolve and a BuildLightClusters of the view that returned true: r_lightClusterDebug.
+	virtual void			DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {}
 	// R15, after the resolve: r_rtDebug's view over the viewport of the output.
 	virtual void			DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {}
 	// R20, R19, in the linear phase after the G-buffer and before the lights: the rays and their filters, which
@@ -382,6 +407,7 @@ public:
 	void					Scissor( int x, int y, int width, int height );
 	// Added to the LOD bias of every sampler with mips for the draws that follow (R13, TAAU); 0 after SetDefaultState.
 	void					TextureLodBias( float bias ) { latch.lodBias = bias; }
+	[[nodiscard]] float		GetTextureLodBias() const { return latch.lodBias; }
 	// Clears inside the latched scissor, obeying the latched write masks. A depth clear needs depth writes on.
 	void					Clear( bool color, bool depth, bool stencil, byte stencilValue, float r, float g, float b, float a );
 
@@ -407,7 +433,11 @@ public:
 
 	// ---- buffers ----------------------------------------------------------------------------------------
 	// Allocates size bytes; data may be nullptr. JOINT buffers get any tail padding the API needs.
-	virtual bufferHandle_t	CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data ) = 0;
+	// capacity above size, STATIC only: MapBuffer returns that many bytes, and ResizeBuffer may grow the buffer to it.
+	virtual bufferHandle_t	CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) = 0;
+	// Gives a buffer made with a capacity newSize bytes and a new handle. MapBuffer's memory stays where it is;
+	// the buffer itself is empty until UnmapBuffer reports what it holds. NONE: nothing changed.
+	virtual bufferHandle_t	ResizeBuffer( bufferHandle_t buffer, int newSize ) = 0;
 	// Releases the buffer after the next Present.
 	virtual void			DestroyBuffer( bufferHandle_t buffer ) = 0;
 	// Maps the whole buffer for writing only. The pointer may be written by any thread until UnmapBuffer.
@@ -547,6 +577,8 @@ ID_INLINE void idRenderBackend::BindProgram( programHandle_t program ) {
 	latch.program = program;
 }
 
+void PC_CountDraw( int numIndexes ); // RenderLog.h, which not every user of this header includes
+
 ID_INLINE void idRenderBackend::DrawIndexed( const drawCall_t & dc ) {
 	assert( IsOwnerThread() && inFrame );
 	assert( latch.cull != CULL_UNSET );					// Cull() must follow SetViewMirror and SetDefaultState
@@ -554,6 +586,7 @@ ID_INLINE void idRenderBackend::DrawIndexed( const drawCall_t & dc ) {
 	if ( drawStream.Active() && !drawStream.Admit( latch, dc ) ) {
 		return;
 	}
+	PC_CountDraw( dc.numIndexes );
 	API_DrawIndexed( dc );
 }
 

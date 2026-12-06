@@ -52,6 +52,10 @@ cbuffer ReflectParms : register( b0 ) {
 	uint noiseIndex;
 	uint flags;					// bit 0: the checkerboard
 	uint phase;					// the checkerboard's: a row from the bottom traces x of its parity plus this one's
+	uint sceneMaterialsSrv;
+	uint idSrv;					// GB4
+	uint unused0;
+	uint unused1;
 };
 
 // The widest cone a glossy ray reads its hit's textures with: a rough lobe averages them anyway.
@@ -60,8 +64,10 @@ static const float GLOSS_SPREAD = 0.1;
 // The ray of the pixel at texel; a glossy one only with glossyHere, nothing reflected without it.
 float4 Reflect( uint2 texel, bool glossyHere ) {
 	Texture2D<float4> materialMap = ResourceDescriptorHeap[materialSrv];
+	Texture2D<uint> idMap = ResourceDescriptorHeap[idSrv];
 	const int2 pixel = first + int2( texel );
-	const float4 material = materialMap.Load( int3( pixel, 0 ) );
+	float4 material = materialMap.Load( int3( pixel, 0 ) );
+	material.rgb = GBufferReflectedF0( material.rgb, idMap.Load( int3( pixel, 0 ) ) );
 	RtView eye;
 	eye.clipToWorld = clipToWorld;
 	eye.eye = origin.xyz;
@@ -103,6 +109,7 @@ float4 Reflect( uint2 texel, bool glossyHere ) {
 		RtHeap heap;
 		heap.tlas = tlasSrv;
 		heap.records = recordsSrv;
+		heap.materials = sceneMaterialsSrv;
 		heap.instances = instancesSrv;
 		heap.vertices = verticesSrv;
 		heap.indexes = indexesSrv;

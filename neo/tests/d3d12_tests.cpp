@@ -11,6 +11,7 @@
 #include "../renderer/D3D12/d3d12_Copies.h"
 #include "../renderer/D3D12/d3d12_Draw.h"
 #include "../renderer/D3D12/d3d12_GpuScene.h"
+#include "../renderer/D3D12/d3d12_LightClusters.h"
 #include "../renderer/D3D12/d3d12_RayTracing.h"
 #include "../renderer/D3D12/d3d12_Hdr.h"
 #include "../renderer/D3D12/d3d12_Dxc.h"
@@ -453,6 +454,52 @@ void Test_WarpStaticBuffer() {
 	Check( head.size() == 8192 && std::equal( head.begin(), head.end(), data.begin() ), "the dirty range reached the GPU" );
 
 	gpu->buffers.Destroy( handle );
+	Check( gpu->buffers.Num() == 0 && gpu->buffers.Bytes( bufferUsage_t::STATIC ) == 0 && gpu->buffers.MirrorBytes() == 0, "Destroy" );
+	CheckNoLayerErrors( *gpu );
+}
+
+// A STATIC buffer with a capacity is written past its end, then grows: the mapped memory stays, the handle changes.
+void Test_WarpStaticBufferGrows() {
+	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 8 << 20 );
+	if ( !gpu ) {
+		return;
+	}
+	constexpr int SIZE = 1 << 20;
+	constexpr int CAPACITY = 64 << 20;
+	constexpr int USED = 3 << 20;
+	const bufferHandle_t handle = gpu->buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC, SIZE, nullptr, CAPACITY );
+	if ( !Check( handle != bufferHandle_t::NONE, "Create" ) ) {
+		return;
+	}
+	Check( gpu->buffers.Get( handle ).capacity == CAPACITY && gpu->buffers.Get( handle ).bytes == SIZE, "the resource has the size, the mirror the capacity" );
+	Check( gpu->buffers.MirrorBytes() == SIZE, "the mirror counts what the buffer holds" );
+	byte * mapped = static_cast<byte *>( gpu->buffers.Map( handle ) );
+	Check( mapped[CAPACITY - 1] == 0, "the whole capacity is readable and zero" );
+	const std::vector<byte> data = Pattern( USED, 3 );
+	memcpy( mapped, data.data(), data.size() );
+	gpu->buffers.Unmap( handle, 0, SIZE );
+
+	Check( gpu->buffers.Resize( handle, SIZE ) == bufferHandle_t::NONE, "no smaller or equal size" );
+	Check( gpu->buffers.Resize( handle, CAPACITY + 1 ) == bufferHandle_t::NONE, "not past the capacity" );
+	Check( gpu->buffers.Find( handle ) != nullptr, "a refused Resize leaves the buffer" );
+	const bufferHandle_t grown = gpu->buffers.Resize( handle, 4 << 20 );
+	if ( !Check( grown != bufferHandle_t::NONE && grown != handle, "Resize gives a new handle" ) ) {
+		return;
+	}
+	Check( gpu->buffers.Find( handle ) == nullptr && gpu->buffers.Num() == 1, "the old handle is dead" );
+	Check( gpu->buffers.Map( grown ) == mapped, "Map gives the same memory" );
+	Check( gpu->buffers.Bytes( bufferUsage_t::STATIC ) == ( 4 << 20 ) && gpu->buffers.MirrorBytes() == ( 4 << 20 ), "the byte counts" );
+	gpu->buffers.Unmap( grown, 0, USED );
+	gpu->WaitIdle();
+	const d3d12Buffer_t & buffer = gpu->buffers.Get( grown );
+	d3d12ResourceState_t state;
+	state.decays = true;
+	Check( gpu->Read( *buffer.resource.Get(), &state, 0, USED ) == data, "what was written past the old end reached the GPU" );
+
+	const bufferHandle_t plain = gpu->buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC, SIZE, nullptr );
+	Check( gpu->buffers.Resize( plain, 2 * SIZE ) == bufferHandle_t::NONE, "a buffer without a capacity does not grow" );
+	gpu->buffers.Destroy( plain );
+	gpu->buffers.Destroy( grown );
 	Check( gpu->buffers.Num() == 0 && gpu->buffers.Bytes( bufferUsage_t::STATIC ) == 0 && gpu->buffers.MirrorBytes() == 0, "Destroy" );
 	CheckNoLayerErrors( *gpu );
 }
@@ -1848,7 +1895,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 53, va( "renderProgInfo.txt has %d programs, 53 expected", programs ) );
+	Check( programs == 55, va( "renderProgInfo.txt has %d programs, 55 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -1938,6 +1985,84 @@ void Test_HlslProgramTable() {
 		}
 	}
 	printf( "  %d programs in the table, the stages of the file's %d in it\n", static_cast<int>( R_RenderProgs().size() ), held );
+}
+
+// include/gbuffer.hlsli's flags of the id (GB4), above the record's bits
+constexpr uint32 GBUFFER_ID_NO_REFLECT = 1u << 24;
+constexpr uint32 GBUFFER_ID_FORWARD = 1u << 25;
+
+// R21: a program draws from the GPU scene's tables when a stage reads the scene members of b3, the last five; the
+// constants of include/sceneDraw.hlsli are the records' layout.
+void Test_HlslSceneDraw() {
+	d3d12DrawResources_t resources;
+	const uint32 records[3] = { 7, 9, 11 };
+	resources.SetScene( 3, 5, records );
+	Check( d3d12DrawResources_t::COUNT == 31 && d3d12DrawResources_t::SCENE_SPACES == d3d12DrawResources_t::PRE_EXPOSURE + 1 && resources.indices[26] == 3
+			&& resources.indices[27] == 5 && resources.indices[28] == 7 && resources.indices[29] == 9 && resources.indices[30] == 11,
+		"b3: the tables and the draw's three records after preExposure" );
+	static_assert( sizeof( drawCall_t::sceneRecord ) == 3 * sizeof( uint32 ) );
+
+	// the id's bits are include/gbuffer.hlsli's, and the two flags stand clear of the record and of each other
+	const std::optional<idStr> gbufferText = ReadDiskText( RepoPath( "base/shaders/include/gbuffer.hlsli" ) );
+	const auto idConstant = [&]( const char * name, const char * value ) {
+		const idStr key = va( "static const uint %s = %s", name, value );
+		const int at = gbufferText ? gbufferText->Find( key.c_str() ) : -1;
+		return ( at >= 0 ) ? static_cast<uint32>( atoi( gbufferText->c_str() + at + key.Length() ) ) : UINT32_MAX;
+	};
+	Check( idConstant( "GBUFFER_ID_RECORD_BITS", "" ) == gpuSceneDraw_t::ID_RECORD_BITS && 1u << idConstant( "GBUFFER_ID_FORWARD", "1u << " ) == GBUFFER_ID_FORWARD
+			&& 1u << idConstant( "GBUFFER_ID_NO_REFLECT", "1u << " ) == GBUFFER_ID_NO_REFLECT && GBUFFER_ID_FORWARD == gpuSceneDraw_t::ID_FORWARD
+			&& GBUFFER_ID_NO_REFLECT == 1u << gpuSceneDraw_t::ID_RECORD_BITS && idD3D12SceneTarget::GBUFFER_ID == 4
+			&& d3d12TargetId_t::GBUFFER_FORMATS[idD3D12SceneTarget::GBUFFER_ID] == DXGI_FORMAT_R32_UINT,
+		"gbuffer.hlsli's id: 24 bits of a record, then GBUFFER_ID_NO_REFLECT and gpuSceneDraw_t::ID_FORWARD, in GB4 of R32_UINT" );
+
+	const std::optional<idStr> text = ReadDiskText( RepoPath( "base/shaders/include/sceneDraw.hlsli" ) );
+	const auto constant = [&]( const char * name ) {
+		const idStr key = va( "static const uint %s = ", name );
+		const int at = text ? text->Find( key.c_str() ) : -1;
+		return ( at >= 0 ) ? static_cast<size_t>( atoi( text->c_str() + at + key.Length() ) ) : SIZE_MAX;
+	};
+	Check( constant( "SCENE_SPACE_BYTES" ) == sizeof( gpuSceneSpace_t ) && offsetof( gpuSceneSpace_t, model ) == 64 && offsetof( gpuSceneSpace_t, prevMvp ) == 112
+			&& offsetof( gpuSceneSpace_t, flags ) == 160,
+		"sceneDraw.hlsli reads a gpuSceneSpace_t" );
+	Check( constant( "SCENE_MATERIAL_BYTES" ) == sizeof( gpuSceneMaterial_t ) && constant( "SCENE_MATERIAL_BITS" ) == gpuSceneDraw_t::MATERIAL_BITS
+			&& constant( "SCENE_MAT_TEXTURES" ) == offsetof( gpuSceneMaterial_t, textures ) && constant( "SCENE_MAT_SAMPLERS" ) == offsetof( gpuSceneMaterial_t, samplers )
+			&& constant( "SCENE_MAT_COLORS" ) == offsetof( gpuSceneMaterial_t, colors ) && constant( "SCENE_MAT_MATRICES" ) == offsetof( gpuSceneMaterial_t, matrices )
+			&& constant( "SCENE_MAT_ALPHA" ) == offsetof( gpuSceneMaterial_t, alphaTest ) && offsetof( gpuSceneMaterial_t, parallaxScale ) == 8,
+		"and a gpuSceneMaterial_t" );
+	Check( constant( "SCENE_TEX_DIFFUSE" ) == static_cast<size_t>( gpuSceneTexture_t::DIFFUSE ) && constant( "SCENE_TEX_BUMP" ) == static_cast<size_t>( gpuSceneTexture_t::BUMP )
+			&& constant( "SCENE_TEX_SPECULAR" ) == static_cast<size_t>( gpuSceneTexture_t::SPECULAR ) && constant( "SCENE_TEX_ALPHA" ) == static_cast<size_t>( gpuSceneTexture_t::ALPHA )
+			&& constant( "SCENE_TEX_ROUGHNESS" ) == GPU_SCENE_ROUGHNESS && constant( "SCENE_TEX_METALNESS" ) == GPU_SCENE_METALNESS
+			&& constant( "SCENE_TEX_OCCLUSION" ) == GPU_SCENE_OCCLUSION && constant( "SCENE_TEX_HEIGHT" ) == GPU_SCENE_HEIGHT,
+		"with its textures in their order" );
+
+	const std::unique_ptr<idD3D12Library> library = LoadLibraries();
+	if ( !library ) {
+		return;
+	}
+	idD3D12HlslCompiler compiler( *library, RepoReader(), false );
+	struct row_t {
+		const char * name;
+		bool records;
+		bool joints;
+		uint16 samplerMask;
+	};
+	for ( const row_t & row : { row_t{ "gbuffer_scene", true, false, 0 }, row_t{ "gbuffer_scene_skinned", true, true, 0 }, row_t{ "gbuffer", false, false, 0x07 },
+			  row_t{ "gbuffer_pbr_skinned", false, true, 0x7F } } ) {
+		const auto vertex = RepoStage( compiler, row.name, shaderStageType_t::VERTEX );
+		const auto fragment = RepoStage( compiler, row.name, shaderStageType_t::FRAGMENT );
+		if ( !Check( vertex && fragment, va( "%s builds", row.name ) ) ) {
+			continue;
+		}
+		const auto program = D3D12_LinkProgram( *vertex, &*fragment );
+		if ( !Check( program.has_value(), va( "%s links", row.name ) ) ) {
+			continue;
+		}
+		Check( vertex->reflection.sceneRecords == row.records && fragment->reflection.sceneRecords == row.records && program->sceneRecords == row.records,
+			va( "%s: the vertex stage %s the records, the pixel stage %s", row.name, vertex->reflection.sceneRecords ? "reads" : "does not read",
+				fragment->reflection.sceneRecords ? "does" : "does not" ) );
+		Check( program->info.samplerMask == row.samplerMask && program->info.cubeMask == 0 && program->info.usesJoints == row.joints && !program->traces,
+			va( "%s: samples %04x (not %04x), joints %d", row.name, program->info.samplerMask, row.samplerMask, program->info.usesJoints ? 1 : 0 ) );
+	}
 }
 
 [[nodiscard]] bool SameStageInfo( const shaderStageInfo_t & a, const shaderStageInfo_t & b ) {
@@ -2369,9 +2494,10 @@ void Test_PipelineRaster() {
 	const d3d12PipelineDesc_t srgb = Desc( TargetKey( d3d12TargetId_t::Of( true ) ) );
 	Check( srgb.numTargets == 1 && srgb.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the target id: the sRGB view" );
 	const d3d12PipelineDesc_t gbuffer = Desc( TargetKey( d3d12TargetId_t::GBuffer() ) );
-	Check( gbuffer.numTargets == 4 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-			&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-		"the G-buffer: four targets" );
+	Check( gbuffer.numTargets == 6 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+			&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+			&& gbuffer.colorFormats[4] == DXGI_FORMAT_R32_UINT && gbuffer.colorFormats[5] == DXGI_FORMAT_R16G16B16A16_FLOAT,
+		"the G-buffer: five targets, then the HDR scene" );
 	const d3d12PipelineDesc_t lights = Desc( TargetKey( d3d12TargetId_t::Lights(), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
 	const D3D12_RENDER_TARGET_BLEND_DESC & second = lights.blend.RenderTarget[1];
 	Check( lights.numTargets == 2 && lights.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.colorFormats[1] == DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -2633,7 +2759,7 @@ void Test_PipelineTargetIds() {
 	Check( !ldr.Hdr() && ldr.Srgb() && ldr.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && !unorm.Srgb() && unorm.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM,
 		"the output: its sRGB and its UNORM view" );
 	const d3d12TargetId_t gbuffer = d3d12TargetId_t::GBuffer();
-	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 4 && !hdr.IsGBuffer() && !ldr.IsGBuffer()
+	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 6 && gbuffer.Format( 4 ) == DXGI_FORMAT_R32_UINT && !hdr.IsGBuffer() && !ldr.IsGBuffer()
 			&& ldr.NumTargets() == 1,
 		"the G-buffer is an id of its own" );
 	const d3d12TargetId_t lights = d3d12TargetId_t::Lights();
@@ -2645,6 +2771,46 @@ void Test_PipelineTargetIds() {
 	pipelineKey_t key = TargetKey( d3d12TargetId_t::GBuffer(), 0, 0xFF );
 	const pipelineKey_t normal = D3D12_NormalizeKey( key );
 	Check( normal.target == key.target && normal.raster == ( D3D12_KEY_LINES | D3D12_KEY_STRICT_DEPTH ), "the raster byte holds no target" );
+}
+
+// R14: the G-buffer's five targets are written whole whatever the state says; the colour masks and the blend are the
+// scene's, the sixth.
+void Test_PipelineGBufferTargets() {
+	constexpr uint64 ADD = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+	constexpr UINT8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+	struct row_t {
+		const char * what;
+		uint64 bits;
+		UINT8 mask;
+		bool blend;
+	};
+	for ( const row_t & row : { row_t{ "no mask", 0, D3D12_COLOR_WRITE_ENABLE_ALL, false }, row_t{ "all masked", GLS_COLORMASK | GLS_ALPHAMASK, 0, false },
+			  row_t{ "added without alpha", GLS_ALPHAMASK | ADD, RGB, true },
+			  row_t{ "green and alpha", GLS_REDMASK | GLS_BLUEMASK, D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_ALPHA, false } } ) {
+		const d3d12PipelineDesc_t desc = Desc( TargetKey( d3d12TargetId_t::GBuffer(), row.bits ) );
+		if ( !Check( desc.numTargets == d3d12TargetId_t::GBUFFER_FORMATS.size() + 1 && desc.numTargets == 6, va( "%s: %u targets", row.what, desc.numTargets ) ) ) {
+			continue;
+		}
+		int whole = 0;
+		for ( size_t i = 0; i < d3d12TargetId_t::GBUFFER_FORMATS.size(); i++ ) {
+			const D3D12_RENDER_TARGET_BLEND_DESC & target = desc.blend.RenderTarget[i];
+			whole += ( desc.colorFormats[i] == d3d12TargetId_t::GBUFFER_FORMATS[i] && !target.BlendEnable && !target.LogicOpEnable
+						 && target.RenderTargetWriteMask == D3D12_COLOR_WRITE_ENABLE_ALL )
+				? 1
+				: 0;
+		}
+		Check( desc.blend.IndependentBlendEnable && whole == 5, va( "%s: %d of the G-buffer's five targets are written whole", row.what, whole ) );
+		const D3D12_RENDER_TARGET_BLEND_DESC & scene = desc.blend.RenderTarget[5];
+		Check( desc.colorFormats[5] == DXGI_FORMAT_R16G16B16A16_FLOAT && scene.RenderTargetWriteMask == row.mask && ( scene.BlendEnable != FALSE ) == row.blend
+				&& ( !row.blend || ( scene.SrcBlend == D3D12_BLEND_ONE && scene.DestBlend == D3D12_BLEND_ONE ) ),
+			va( "%s: the scene's mask is %x, not %x, its blend %d", row.what, scene.RenderTargetWriteMask, row.mask, scene.BlendEnable ) );
+	}
+	// the state's bits stay in the key: a masked draw and a whole one are two pipelines
+	Check( DescBytes( Desc( TargetKey( d3d12TargetId_t::GBuffer(), GLS_COLORMASK | GLS_ALPHAMASK ) ) ) != DescBytes( Desc( TargetKey( d3d12TargetId_t::GBuffer() ) ) ),
+		"the scene's mask makes another pipeline" );
+	const d3d12PipelineDesc_t hdr = Desc( TargetKey( d3d12TargetId_t::Of( true, true ), GLS_COLORMASK ) );
+	Check( hdr.numTargets == 1 && !hdr.blend.IndependentBlendEnable && hdr.blend.RenderTarget[0].RenderTargetWriteMask == D3D12_COLOR_WRITE_ENABLE_ALPHA,
+		"the scene alone: one target, masked as ever" );
 }
 
 // gui and shadow.vertex alone (no PS), from the repo's base/shaders.
@@ -3153,7 +3319,7 @@ void idTestRaster::Draw( d3d12Program_t & program, const draw_t & draw, std::spa
 	const D3D12_GPU_VIRTUAL_ADDRESS vertexParms = stageParms( program.vertexInfo );
 	const D3D12_GPU_VIRTUAL_ADDRESS fragmentParms = stageParms( program.fragmentInfo );
 	const D3D12_VERTEX_BUFFER_VIEW vertexView = { Put( verts.data(), verts.size_bytes() ), static_cast<UINT>( verts.size_bytes() ), sizeof( idDrawVert ) };
-	const D3D12_INDEX_BUFFER_VIEW indexView = { Put( indexes.data(), indexes.size_bytes() ), static_cast<UINT>( indexes.size_bytes() ), DXGI_FORMAT_R16_UINT };
+	const D3D12_INDEX_BUFFER_VIEW indexView = { Put( indexes.data(), indexes.size_bytes() ), static_cast<UINT>( indexes.size_bytes() ), DXGI_FORMAT_R32_UINT };
 
 	Target( D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	ID3D12GraphicsCommandList4 & list = gpu.List();
@@ -5421,7 +5587,7 @@ constexpr const char * RAY_QUERY_COMPUTE =
 	"}\n";
 
 /*
-	A BLAS of one quad of idDrawVerts (stride 32, 16-bit indexes: the vertex cache's layout), 4 x 4 at z = 0:
+	A BLAS of one quad of idDrawVerts (stride 32, 32-bit indexes: the vertex cache's layout), 4 x 4 at z = 0:
 	triangle 0 below the diagonal, 1 above. The TLAS holds it twice:
 
 	  instance 0   InstanceID 10, mask 1, opaque               at the origin
@@ -5501,7 +5667,7 @@ idTestRayScene::idTestRayScene( idTestGpu & owner ) : gpu( owner ),
 	}
 	geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
 	geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-	geometry.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
+	geometry.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
 	geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
 	geometry.Triangles.IndexCount = static_cast<UINT>( INDEXES.size() );
 	geometry.Triangles.VertexCount = static_cast<UINT>( vertices.size() );
@@ -6008,12 +6174,14 @@ struct gbufferTexels_t {
 	std::vector<uint32> material; // RGBA8, rgb sRGB
 	std::vector<uint32> motion;	  // two halfs
 	std::vector<uint32> albedo;	  // RGBA8, rgb sRGB; a what was drawn
+	std::vector<uint32> id;		  // a record + 1 and GBUFFER_ID_*
 };
 
 [[nodiscard]] gbufferTexels_t ReadGBuffer( idTestGpu & gpu, idTestRecorder & fixture ) {
 	fixture.recorder.EndPass();
 	gbufferTexels_t texels;
-	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo };
+	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo, &texels.id };
+	static_assert( idD3D12SceneTarget::GBUFFER_ID == 4 );
 	static_assert( std::size( targets ) == idD3D12SceneTarget::GBUFFER_TARGETS );
 	for ( size_t i = 0; i < std::size( targets ); i++ ) {
 		idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( i );
@@ -6090,11 +6258,11 @@ struct gbufferQuads_t {
 
 	  0  a bump texel tilted along the tangent, a model matrix turned 90 degrees about z, a specular map of sRGB
 	     128 times ( 1, 0.5, 0.25 ), gloss 1.2, a YCoCg diffuse texel times ( 0.5, 1, 0.25 ): the world normal, F0,
-	     roughness and albedo, drawn 1; the previous MVP is this one
-	  1  the same, but the weapon: it must not reflect (F0 0, roughness 1) and is drawn 0.5; the previous MVP a
-	     quarter of clip space to the left: 8 pixels of motion to the right
-	  2  drawn by the G-buffer only: no depth of its own, so depth-equal leaves the cleared zeros
-	  3  drawn by neither
+	     roughness and albedo, drawn 1, id 0; the previous MVP is this one
+	  1  the same, but the weapon: it must not reflect (its own F0, roughness 1, id GBUFFER_ID_NO_REFLECT) and is
+	     drawn 0.5; the previous MVP a quarter of clip space to the left: 8 pixels of motion to the right
+	  2  drawn by the G-buffer only: no depth of its own, so depth-equal leaves the cleared zeros, the id's too
+	  3  stripe 0 again, lit by the forward path only: id GBUFFER_ID_FORWARD
 */
 void GBuffer( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -6187,6 +6355,7 @@ void GBuffer( idTestGpu & gpu ) {
 	fixture.recorder.Clear( clearLatch, clear );
 	draw( 0, depth, GLS_DEFAULT );
 	draw( 1, depth, GLS_DEFAULT );
+	draw( 3, depth, GLS_DEFAULT );
 	if ( !BeginTestGBuffer( gpu, fixture ) ) {
 		return;
 	}
@@ -6194,13 +6363,15 @@ void GBuffer( idTestGpu & gpu ) {
 	const float halfSize = SIZE * 0.5f;
 	parms[RENDERPARM_GBUFFER].Set( GLOSS, 1.0f, halfSize, halfSize );
 	draw( 0, gbuffer, EQUAL );
+	parms[RENDERPARM_GBUFFER].Set( GLOSS, 1.0f + 8.0f, halfSize, halfSize );
+	draw( 3, gbuffer, EQUAL );
 	parms[RENDERPARM_GBUFFER].Set( GLOSS, 4.0f, halfSize, halfSize );
 	parms[RENDERPARM_PREVMVPMATRIX_X].Set( 1.0f, 0.0f, 0.0f, -0.25f );
 	draw( 1, gbuffer, EQUAL );
 	draw( 2, gbuffer, EQUAL );
 	fixture.recorder.SetGBuffer( false );
 	const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
-	Check( stats.draws == 5 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
+	Check( stats.draws == 7 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
 
 	// the expected values, as the program computes them
 	const idVec4 vNormal = VertexDirection( quads.verts[0].normal );
@@ -6234,7 +6405,7 @@ void GBuffer( idTestGpu & gpu ) {
 
 	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
 	if ( !Check( texels.normal.size() == static_cast<size_t>( SIZE ) * SIZE && texels.material.size() == texels.normal.size()
-				 && texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size(),
+				 && texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size() && texels.id.size() == texels.normal.size(),
 			 "the G-buffer is read" ) ) {
 		return;
 	}
@@ -6252,22 +6423,28 @@ void GBuffer( idTestGpu & gpu ) {
 		std::array<int, 4> material;
 		idVec2 motion;
 		std::array<int, 4> albedo;
+		uint32 id;
 	};
+	// the weapon keeps its F0; its roughness is that of nothing reflected
+	const std::array<int, 4> weaponMaterial = { material[0], material[1], material[2], 255 };
 	const std::array<stripe_t, gbufferQuads_t::STRIPES> expected = { {
-		{ "a still reflecting surface", true, material, idVec2( 0.0f, 0.0f ), albedo },
-		{ "the moving weapon, which does not reflect", true, { 0, 0, 0, 255 }, idVec2( 8.0f, 0.0f ), weaponAlbedo },
-		{ "no depth of its own", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 } },
-		{ "not drawn", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 } },
+		{ "a still reflecting surface", true, material, idVec2( 0.0f, 0.0f ), albedo, 0 },
+		{ "the moving weapon, which does not reflect", true, weaponMaterial, idVec2( 8.0f, 0.0f ), weaponAlbedo, GBUFFER_ID_NO_REFLECT },
+		{ "no depth of its own", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 }, 0 },
+		{ "lit by the forward path only", true, material, idVec2( 0.0f, 0.0f ), albedo, GBUFFER_ID_FORWARD },
 	} };
+	Check( material[0] > 0 && material[3] < 255, va( "the test's F0 and roughness tell a weapon: %d and %d", material[0], material[3] ) );
 	for ( int stripe = 0; stripe < gbufferQuads_t::STRIPES; stripe++ ) {
 		const stripe_t & want = expected[stripe];
 		int wrongNormal = 0;
 		int wrongMaterial = 0;
 		int wrongMotion = 0;
 		int wrongAlbedo = 0;
+		int wrongId = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
 			for ( int column = stripe * STRIPE; column < ( stripe + 1 ) * STRIPE; column++ ) {
 				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				wrongId += ( texels.id[at] == want.id ) ? 0 : 1;
 				wrongNormal += ( want.surface ? Snorm16Pair( texels.normal[at] ).Compare( normal, 2e-4f ) : texels.normal[at] == 0 ) ? 0 : 1;
 				wrongMaterial += byteNear( texels.material[at], want.material ) ? 0 : 1;
 				// what was not drawn is zero to the bit: a consumer tells a hole by it
@@ -6281,6 +6458,7 @@ void GBuffer( idTestGpu & gpu ) {
 		Check( wrongMaterial == 0, va( "stripe %d, %s: %d F0 and roughness wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongMaterial, texels.material[first], want.material[3], want.material[2], want.material[1], want.material[0] ) );
 		Check( wrongMotion == 0, va( "stripe %d, %s: %d motions wrong (%s, not %s)", stripe, want.what, wrongMotion, HalfPair( texels.motion[first] ).ToString( 3 ), want.motion.ToString( 3 ) ) );
 		Check( wrongAlbedo == 0, va( "stripe %d, %s: %d albedos wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongAlbedo, texels.albedo[first], want.albedo[3], want.albedo[2], want.albedo[1], want.albedo[0] ) );
+		Check( wrongId == 0, va( "stripe %d, %s: %d ids wrong (%08x, not %08x)", stripe, want.what, wrongId, texels.id[first], want.id ) );
 	}
 	fixture.recorder.SetHdr( false, 1.0f );
 	fixture.recorder.EndPass();
@@ -6647,7 +6825,7 @@ void Test_GpuSceneSides() {
 	}
 	Check( distinct, "a key per group, none 0" );
 	std::array<gpuSceneWrite_t, 2> other = { writes[5], writes[6] };
-	other[0].record.colors[0].Set( 1.0f, 2.0f, 3.0f, 4.0f );
+	other[0].record.material = 77;
 	other[0].record.flags ^= TWO_SIDED | LOCAL; // how an instance culls and whose rays meet it is not the BLAS's
 	Check( GpuScene_BlasKey( std::span<const gpuSceneWrite_t>( other ).first( 1 ) ) == GpuScene_BlasKey( all.subspan( 5, 1 ) ), "the key is of the geometry alone" );
 	other[0].record.flags ^= OPAQUE_BIT;
@@ -6847,12 +7025,48 @@ void Test_JointMotionLayout() {
 	Check( beyond == 0, va( "%d layouts of up to %d joints read beyond gbuffer_skinned's %d rows", beyond, maxJoints, gbufferRows ) );
 }
 
+// A geometry record of a test with a material record of its own, at the geometry's index.
+struct gpuSceneTestWrite_t {
+	int index;
+	gpuSceneGeometry_t record;
+	gpuSceneMaterial_t material;
+	textureHandle_t textures[GPU_SCENE_IMAGES];
+};
+
+// A test frame's writes as an update sends them: the geometries and the materials apart, both in index order.
+struct gpuSceneTestWrites_t {
+	std::vector<gpuSceneWrite_t> geometries;
+	std::vector<gpuSceneMaterialWrite_t> materials;
+
+	void Into( gpuSceneFrame_t & frame, std::span<const gpuSceneTestWrite_t> writes ) {
+		geometries.clear();
+		materials.clear();
+		for ( const gpuSceneTestWrite_t & write : writes ) {
+			gpuSceneWrite_t & geometry = geometries.emplace_back();
+			geometry.index = write.index;
+			geometry.record = write.record;
+			geometry.record.material = static_cast<uint32>( write.index );
+			gpuSceneMaterialWrite_t & material = materials.emplace_back();
+			memset( &material, 0, sizeof( material ) );
+			material.index = write.index;
+			material.record = write.material;
+			memcpy( material.textures, write.textures, sizeof( material.textures ) );
+		}
+		frame.writes = geometries.data();
+		frame.numWrites = static_cast<int>( geometries.size() );
+		frame.materialWrites = materials.data();
+		frame.numMaterialWrites = static_cast<int>( materials.size() );
+		frame.numMaterials = frame.numMaterialWrites;
+	}
+};
+
 struct gpuSceneTestFrame_t {
-	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneTestWrite_t> writes;
+	gpuSceneTestWrites_t sent;
 	std::vector<gpuSceneInstance_t> instances;
 	gpuSceneFrame_t frame = {};
 
-	// One gather a frame: its writes follow the update before.
+	// One gather a frame: its writes follow the update before. It does not trace, as a view without ray tracing.
 	gpuSceneTestFrame_t( uint32 sceneId, uint32 sequence, bool full, int capacity ) {
 		frame.sceneId = sceneId;
 		frame.sequence = sequence;
@@ -6860,60 +7074,103 @@ struct gpuSceneTestFrame_t {
 		frame.full = full;
 		frame.staticGeneration = 1;
 		frame.geometryCapacity = capacity;
+		frame.materialCapacity = capacity;
 	}
 	// A record whose bytes say its index and this frame's sequence.
 	void Write( int index, textureHandle_t diffuse, textureHandle_t bump ) {
-		gpuSceneWrite_t & write = writes.emplace_back();
+		gpuSceneTestWrite_t & write = writes.emplace_back();
 		memset( &write, 0, sizeof( write ) );
 		write.index = index;
 		write.record.vertexOffset = static_cast<uint32>( index * 32 );
 		write.record.numIndexes = frame.sequence;
 		write.record.flags = gpuSceneGeometry_t::GEO_OPAQUE;
-		write.record.colors[0].Set( static_cast<float>( index ), 0.5f, 0.25f, 1.0f );
+		write.material.spectrum = static_cast<int32>( frame.sequence );
+		write.material.colors[0].Set( static_cast<float>( index ), 0.5f, 0.25f, 1.0f );
 		write.textures[static_cast<int>( gpuSceneTexture_t::DIFFUSE )] = diffuse;
 		write.textures[static_cast<int>( gpuSceneTexture_t::BUMP )] = bump;
 	}
-	gpuSceneUpdate_t Update() {
-		frame.writes = writes.data();
-		frame.numWrites = static_cast<int>( writes.size() );
+	// An instance whose every field says its number.
+	void Instance( int number ) {
 		gpuSceneInstance_t & instance = instances.emplace_back();
 		memset( &instance, 0, sizeof( instance ) );
-		instance.numGeometries = 1;
+		const float base = static_cast<float>( number * 100 );
+		for ( int i = 0; i < 12; i++ ) {
+			instance.transform[i / 4][i % 4] = base + static_cast<float>( i );
+			instance.previous[i / 4][i % 4] = base + 20.0f + static_cast<float>( i );
+		}
+		for ( int i = 0; i < 3; i++ ) {
+			instance.boundsMin[i] = base + 40.0f + static_cast<float>( i );
+			instance.boundsMax[i] = base + 50.0f + static_cast<float>( i );
+		}
+		instance.flags = gpuSceneInstance_t::INST_DRAWN | ( ( number & 1 ) != 0 ? gpuSceneInstance_t::INST_DEPTH_HACK : gpuSceneInstance_t::INST_TWO_SIDED );
+		instance.depthHack = base + 60.0f;
+		instance.firstGeometry = static_cast<uint32>( number * 3 );
+		instance.numGeometries = static_cast<uint32>( number + 1 );
+		instance.mask = ( number & 1 ) != 0 ? 0 : gpuSceneInstance_t::MASK_VISIBLE;
+	}
+	gpuSceneUpdate_t Update() {
+		sent.Into( frame, writes );
+		if ( instances.empty() ) {
+			gpuSceneInstance_t & instance = instances.emplace_back();
+			memset( &instance, 0, sizeof( instance ) );
+			instance.numGeometries = 1;
+		}
 		frame.instances = instances.data();
 		frame.numInstances = static_cast<int>( instances.size() );
 		return { &frame, bufferHandle_t::NONE, bufferHandle_t::NONE };
 	}
 };
 
-// Writes in runs, the views of SAMPLED textures (the fallback for the rest), growth by a GPU copy, the same update
-// again as a no-op, a frame's later gather, and the refusals of R15: a gap, an older update, another scene, a
-// destroyed texture that a held record views (no other one); a full update recovers.
+// Writes in runs, a geometry's material with the views of SAMPLED textures and their samplers (the fallbacks for the
+// rest), growth by a GPU copy, the instance table, the same update again as a no-op, a frame's later gather, and the
+// refusals of R15: a gap, an older update, another scene, a destroyed texture a held record views; a full one recovers.
 void GpuScene( idTestGpu & gpu ) {
 	constexpr int DIFFUSE = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
 	constexpr int BUMP = static_cast<int>( gpuSceneTexture_t::BUMP );
+	constexpr samplerDesc_t LINEAR_REPEAT = { samplerFilter_t::LINEAR_MIP_LINEAR, samplerAddress_t::REPEAT, 1.0f, 0.0f };
 	const textureHandle_t sampled = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test scene a" );
-	const textureHandle_t doomed = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test scene b" );
+	const textureHandle_t doomed = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, LINEAR_REPEAT, "test scene b" );
 	const textureHandle_t copy = gpu.textures.Create( Opts( FMT_RGBA8, 4, 4, 1 ), textureRole_t::COLOR_COPY, POINT_CLAMP, "test scene copy" );
 	const uint32 sampledView = gpu.textures.SampledView( sampled, textureKind_t::TEX_2D ).index;
 	const uint32 doomedView = gpu.textures.SampledView( doomed, textureKind_t::TEX_2D ).index;
 	const uint32 fallback = gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+	// a record's sampler is its texture's, by the view it holds
+	const uint32 sampledSlot = gpu.textures.Find( sampled )->samplerSlot;
+	const uint32 doomedSlot = gpu.textures.Find( doomed )->samplerSlot;
+	const uint32 fallbackSlot = gpu.samplers.FallbackSlot();
+	Check( sampledSlot != doomedSlot && sampledSlot != fallbackSlot && doomedSlot != fallbackSlot, "a sampler slot per texture, none the fallback's" );
+	const auto slotOf = [&]( uint32 view ) {
+		return ( view == sampledView ) ? sampledSlot : ( ( view == doomedView ) ? doomedSlot : fallbackSlot );
+	};
 
-	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures );
-	auto readRecord = [&]( int index ) {
-		gpuSceneGeometry_t record;
-		const std::vector<byte> bytes = gpu.Read( *scene.Buffer(), &scene.BufferState(), static_cast<uint64>( index ) * sizeof( record ), sizeof( record ) );
+	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	// a record of a table as the GPU holds it; zeroes when it cannot be read
+	const auto read = [&]( auto & record, ID3D12Resource * buffer, d3d12ResourceState_t & state, int index ) {
 		memset( &record, 0, sizeof( record ) );
-		if ( bytes.size() == sizeof( record ) ) {
-			memcpy( &record, bytes.data(), sizeof( record ) );
+		if ( buffer != nullptr ) {
+			const std::vector<byte> bytes = gpu.Read( *buffer, &state, static_cast<uint64>( index ) * sizeof( record ), sizeof( record ) );
+			if ( bytes.size() == sizeof( record ) ) {
+				memcpy( &record, bytes.data(), sizeof( record ) );
+			}
 		}
-		return record;
 	};
 	auto matches = [&]( int index, uint32 sequence, uint32 diffuseView, uint32 bumpView ) {
-		const gpuSceneGeometry_t record = readRecord( index );
-		const bool ok = record.vertexOffset == static_cast<uint32>( index * 32 ) && record.numIndexes == sequence
-			&& record.colors[0].x == static_cast<float>( index ) && record.textures[DIFFUSE] == diffuseView && record.textures[BUMP] == bumpView
-			&& memcmp( &record, &scene.Geometries()[static_cast<size_t>( index )], sizeof( record ) ) == 0;
-		return Check( ok, va( "record %d: offset %u, sequence %u, views %u %u (want %u %u)", index, record.vertexOffset, record.numIndexes, record.textures[DIFFUSE], record.textures[BUMP], diffuseView, bumpView ) );
+		gpuSceneGeometry_t record;
+		read( record, scene.Buffer(), scene.BufferState(), index );
+		const bool geometry = record.vertexOffset == static_cast<uint32>( index * 32 ) && record.numIndexes == sequence
+			&& record.material == static_cast<uint32>( index ) && memcmp( &record, &scene.Geometries()[static_cast<size_t>( index )], sizeof( record ) ) == 0;
+		Check( geometry, va( "record %d: offset %u, sequence %u, material %u", index, record.vertexOffset, record.numIndexes, record.material ) );
+		idD3D12GpuScene::table_t & table = scene.MaterialTable();
+		gpuSceneMaterial_t material;
+		read( material, table.buffer.Get(), table.state, index );
+		bool ok = material.spectrum == static_cast<int32>( sequence ) && material.colors[0].x == static_cast<float>( index )
+			&& static_cast<size_t>( index ) < scene.Materials().size() && memcmp( &material, &scene.Materials()[static_cast<size_t>( index )], sizeof( material ) ) == 0;
+		// every image has a view and a sampler: the fallbacks where the material has none
+		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
+			const uint32 view = ( t == DIFFUSE ) ? diffuseView : ( ( t == BUMP ) ? bumpView : fallback );
+			ok &= material.textures[t] == view && material.samplers[t] == slotOf( view );
+		}
+		return Check( ok, va( "material %d: sequence %d, views %u %u (want %u %u), samplers %u %u (want %u %u)", index, material.spectrum, material.textures[DIFFUSE], material.textures[BUMP], diffuseView, bumpView, material.samplers[DIFFUSE], material.samplers[BUMP], slotOf( diffuseView ), slotOf( bumpView ) ) );
 	};
 
 	gpuSceneTestFrame_t first( 7, 1, true, 4 );
@@ -6922,20 +7179,41 @@ void GpuScene( idTestGpu & gpu ) {
 	first.Write( 3, sampled, sampled );
 	Check( scene.Update( first.Update() ) && scene.Valid(), "a full update applies" );
 	Check( scene.LastStats().copies == 2 && scene.LastStats().writes == 3, va( "two runs, %d copies", scene.LastStats().copies ) );
-	Check( scene.Instances().size() == 1, "the frame's instance" );
+	Check( scene.LastStats().materials == 3 && scene.LastStats().bytes == 3 * sizeof( gpuSceneGeometry_t ),
+		va( "three materials beside them, %d; the bytes are the geometries', %llu", scene.LastStats().materials, scene.LastStats().bytes ) );
+	Check( scene.Instances().size() == 1 && scene.InstanceTable().capacity >= 1, "the frame's instance" );
+	Check( !scene.Traces(), "an update of a view that does not trace asks for no structures" );
 	matches( 0, 1, sampledView, fallback );
 	matches( 1, 1, doomedView, fallback );
 	matches( 3, 1, sampledView, sampledView );
 	Check( scene.Update( first.Update() ), "the same update again (the second eye) is a no-op" );
 
 	gpuSceneTestFrame_t second( 7, 2, false, 2048 );
+	second.frame.trace = true;
 	second.Write( 1, sampled, sampled );
 	second.Write( 1500, doomed, doomed );
+	for ( int i = 0; i < 3; i++ ) {
+		second.Instance( i );
+	}
 	Check( scene.Update( second.Update() ) && scene.Capacity() >= 2048, va( "the next one grows the buffer to %d", scene.Capacity() ) );
+	Check( scene.MaterialTable().capacity >= 2048 && scene.LastStats().materials == 2 && scene.LastStats().writes == 2,
+		va( "and the materials' to %d, for its 2 (%d)", scene.MaterialTable().capacity, scene.LastStats().materials ) );
+	Check( scene.Traces(), "an update of a view that traces" );
 	matches( 0, 1, sampledView, fallback );
 	matches( 1, 2, sampledView, sampledView );
 	matches( 3, 1, sampledView, sampledView );
 	matches( 1500, 2, doomedView, doomedView );
+	// the instance table: the frame's instances in their order, the one no ray meets among them
+	Check( scene.Instances().size() == 3 && scene.InstanceTable().capacity >= 3, "the frame's three instances" );
+	for ( int i = 0; i < 3; i++ ) {
+		idD3D12GpuScene::table_t & table = scene.InstanceTable();
+		gpuSceneInstanceRecord_t got;
+		read( got, table.buffer.Get(), table.state, i );
+		const gpuSceneInstanceRecord_t want = GpuScene_InstanceRecord( second.instances[static_cast<size_t>( i )] );
+		Check( memcmp( &got, &want, sizeof( got ) ) == 0 && want.firstGeometry == static_cast<uint32>( i * 3 ) && want.depthHack == i * 100.0f + 60.0f,
+			va( "instance %d on the GPU: first %u, %u geometries, flags %u, depth hack %g, transform %g, previous %g, bounds %g .. %g", i, got.firstGeometry,
+				got.numGeometries, got.flags, got.depthHack, got.transform[0][0], got.previous[0][0], got.boundsMin[0], got.boundsMax[0] ) );
+	}
 
 	gpuSceneTestFrame_t gap( 7, 4, false, 2048 );
 	Check( !scene.Update( gap.Update() ) && !scene.Valid() && scene.Instances().empty(), "a gap is refused and nothing is traced" );
@@ -6998,6 +7276,430 @@ void GpuScene( idTestGpu & gpu ) {
 	gpu.WaitIdle();
 	gpu.textures.Destroy( sampled );
 	gpu.textures.Destroy( copy );
+	CheckNoLayerErrors( gpu );
+}
+
+// R21: the table of view entities is written whole every time, grows without keeping what it held and has a view.
+void GpuSceneSpaces( idTestGpu & gpu ) {
+	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	// spaces whose every float says the write and its place
+	const auto make = []( int count, float write ) {
+		std::vector<gpuSceneSpace_t> spaces( static_cast<size_t>( count ) );
+		for ( int i = 0; i < count; i++ ) {
+			gpuSceneSpace_t & space = spaces[static_cast<size_t>( i )];
+			memset( &space, 0, sizeof( space ) );
+			std::array<float, 40> values;
+			for ( int v = 0; v < 40; v++ ) {
+				values[static_cast<size_t>( v )] = write + static_cast<float>( i * 100 + v );
+			}
+			memcpy( &space, values.data(), sizeof( values ) );
+			space.flags = ( i & 1 ) != 0 ? gpuSceneSpace_t::SPACE_WEAPON : 0;
+		}
+		return spaces;
+	};
+	const auto held = [&]( const std::vector<gpuSceneSpace_t> & spaces, const char * what ) {
+		idD3D12GpuScene::table_t & table = scene.SpaceTable();
+		if ( !Check( table.buffer != nullptr && table.srv.IsValid() && table.capacity >= static_cast<int>( spaces.size() ), va( "%s: the table and its view", what ) ) ) {
+			return;
+		}
+		const size_t bytes = spaces.size() * sizeof( gpuSceneSpace_t );
+		const std::vector<byte> read = gpu.Read( *table.buffer.Get(), &table.state, 0, bytes );
+		Check( read.size() == bytes && memcmp( read.data(), spaces.data(), bytes ) == 0, va( "%s: %zu records of %zu bytes on the GPU", what, spaces.size(), sizeof( gpuSceneSpace_t ) ) );
+	};
+	Check( scene.SpaceTable().buffer == nullptr && scene.SpaceTable().capacity == 0 && !scene.WriteSpaces( {} ), "no table before the first spaces, none for no spaces" );
+	const std::vector<gpuSceneSpace_t> first = make( 3, 1000.0f );
+	Check( scene.WriteSpaces( first ), "three spaces are written" );
+	held( first, "the first write" );
+	const int capacity = scene.SpaceTable().capacity;
+	const std::vector<gpuSceneSpace_t> fewer = make( 2, 2000.0f );
+	Check( scene.WriteSpaces( fewer ) && scene.SpaceTable().capacity == capacity, "fewer keep the table" );
+	held( fewer, "the second write" );
+	const std::vector<gpuSceneSpace_t> more = make( capacity * 2 + 5, 3000.0f );
+	Check( scene.WriteSpaces( more ) && scene.SpaceTable().capacity >= static_cast<int>( more.size() ), va( "more grow it to %d", scene.SpaceTable().capacity ) );
+	held( more, "the write that grew it" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	gbuffer_scene (R21) against the passes with parms, under TAA's jitter. Every stripe of 16 columns is drawn twice:
+	with parms (depth, then gbuffer or gbuffer_pbr depth-equal, all masked off the scene) and from the tables, once,
+	with its depth written:
+
+	  0  material 1 in space 1: a still reflecting surface
+	  1  material 1 in space 2, the weapon's, whose previous MVP is a quarter of clip space to the left
+	  2  material 3 in space 1: a roughness, a metalness and an occlusion map
+	  3  from the tables only, material 4: tested at 0.3 against the alpha of a texel of 128 under one of 255, times 0.5
+
+	Space 0 is zeros: a draw that read it would cover nothing. The id is the third record of a draw from the tables,
+	with GBUFFER_ID_NO_REFLECT in the weapon's space, and the flags alone with parms.
+*/
+void GBufferScene( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
+	constexpr int DIFFUSE_MAP = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
+	constexpr int BUMP_MAP = static_cast<int>( gpuSceneTexture_t::BUMP );
+	constexpr int SPECULAR_MAP = static_cast<int>( gpuSceneTexture_t::SPECULAR );
+	constexpr int ALPHA_MAP = static_cast<int>( gpuSceneTexture_t::ALPHA );
+	constexpr float GLOSS = 1.2f;
+	constexpr float REFERENCE = 0.3f;
+	constexpr float ALPHA_SCALE = 0.5f;
+	constexpr byte BUMP[4] = { 0, 128, 0, 204 };
+	constexpr byte SPECULAR[4] = { 128, 128, 128, 255 };
+	constexpr byte DIFFUSE[4] = { 160, 112, 0, 200 };
+	constexpr byte ROUGHNESS[4] = { 0, 64, 0, 255 };
+	constexpr byte METALNESS[4] = { 0, 128, 0, 255 };
+	constexpr byte OCCLUSION[4] = { 0, 128, 0, 255 };
+	constexpr byte ALPHA[2][4] = { { 255, 255, 255, 128 }, { 255, 255, 255, 255 } }; // t below a half, then above
+	// in gamma, as a record holds them; the parms get them linear (RB_ColorParm)
+	const idVec4 diffuseColor( 0.5f, 1.0f, 0.25f, 1.0f );
+	const idVec4 specularColor( 1.0f, 0.5f, 0.25f, 1.0f );
+	const auto linear = []( const idVec4 & color ) { return idVec4( R_SRGBToLinear( color.x ), R_SRGBToLinear( color.y ), R_SRGBToLinear( color.z ), color.w ); };
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t depth = fixture.Program( "depth" );
+	const programHandle_t color = fixture.Program( "color" );
+	const programHandle_t plain = fixture.Program( "gbuffer" );
+	const programHandle_t pbr = fixture.Program( "gbuffer_pbr" );
+	const programHandle_t fromScene = fixture.Program( "gbuffer_scene" );
+	const d3d12Program_t * linked = fixture.shaders.FindProgram( fromScene );
+	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr && fixture.shaders.FindProgram( color ) != nullptr
+				 && fixture.shaders.FindProgram( plain ) != nullptr && fixture.shaders.FindProgram( pbr ) != nullptr,
+			 "the programs" )
+		|| !Check( linked->sceneRecords && linked->info.samplerMask == 0 && !linked->info.usesJoints, "gbuffer_scene reads the records and samples no slot" ) ) {
+		return;
+	}
+	std::vector<textureHandle_t> made;
+	const auto texture = [&]( const byte * texels, int height, const char * name ) {
+		const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 1, height, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, name );
+		gpu.textures.Upload( handle, 0, 0, 1, height, texels, 0 );
+		made.push_back( handle );
+		return handle;
+	};
+	const textureHandle_t images[7] = { texture( BUMP, 1, "test bump" ), texture( SPECULAR, 1, "test specular" ), texture( DIFFUSE, 1, "test diffuse" ),
+		texture( ROUGHNESS, 1, "test roughness" ), texture( METALNESS, 1, "test metalness" ), texture( OCCLUSION, 1, "test occlusion" ),
+		texture( OCCLUSION, 1, "test height" ) };
+	const textureHandle_t alpha = texture( ALPHA[0], 2, "test alpha" );
+
+	gbufferQuads_t quads;
+	for ( int i = 0; i < 4; i++ ) {
+		quads.verts[3 * 4 + i].SetTexCoord( 0.5f, ( i < 2 ) ? 0.0f : 1.0f );
+	}
+	fixture.NewList();
+	fixture.scene.EnsureHdr( gpu.barriers, gpu );
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.verts ) ),
+		quads.verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
+		quads.indexes.data() );
+	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE,
+			 "the HDR scene and the quads" ) ) {
+		return;
+	}
+
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	const std::array<float, 2> jitter = R_TaaJitterClip( R_TaaJitter( 2, 8 ), SIZE, SIZE );
+	idRenderMatrix jittered;
+	idRenderMatrix::Jitter( renderMatrix_identity, jitter[0], jitter[1], jittered );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row].Set( jittered[row][0], jittered[row][1], jittered[row][2], jittered[row][3] );
+		parms[RENDERPARM_PREVMVPMATRIX_X + row] = parms[RENDERPARM_MVPMATRIX_X + row];
+	}
+	parms[RENDERPARM_MODELMATRIX_X].Set( 0.0f, -1.0f, 0.0f, 0.0f ); // 90 degrees about z
+	parms[RENDERPARM_MODELMATRIX_Y].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_MODELMATRIX_Z].Set( 0.0f, 0.0f, 1.0f, 0.0f );
+	parms[RENDERPARM_BUMPMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_BUMPMATRIX_T].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_SPECULARMATRIX_S] = parms[RENDERPARM_BUMPMATRIX_S];
+	parms[RENDERPARM_SPECULARMATRIX_T] = parms[RENDERPARM_BUMPMATRIX_T];
+	parms[RENDERPARM_DIFFUSEMATRIX_S] = parms[RENDERPARM_BUMPMATRIX_S];
+	parms[RENDERPARM_DIFFUSEMATRIX_T] = parms[RENDERPARM_BUMPMATRIX_T];
+	parms[RENDERPARM_GLOBALEYEPOS].Set( 0.0f, 0.0f, 10.0f, 1.0f );
+	parms[RENDERPARM_SPECULARMODIFIER] = linear( specularColor );
+	parms[RENDERPARM_DIFFUSEMODIFIER] = linear( diffuseColor );
+	idVec4 weaponPrevious = parms[RENDERPARM_PREVMVPMATRIX_X];
+	weaponPrevious.w -= 0.25f;
+
+	// the same matrices as records: space 1 still, space 2 the weapon's
+	std::array<gpuSceneSpace_t, 3> spaces;
+	memset( spaces.data(), 0, sizeof( spaces ) );
+	for ( size_t i = 1; i < spaces.size(); i++ ) {
+		for ( int row = 0; row < 4; row++ ) {
+			spaces[i].mvp[row] = parms[RENDERPARM_MVPMATRIX_X + row];
+		}
+		for ( int row = 0; row < 3; row++ ) {
+			spaces[i].model[row] = parms[RENDERPARM_MODELMATRIX_X + row];
+		}
+		spaces[i].prevMvp[0] = parms[RENDERPARM_PREVMVPMATRIX_X];
+		spaces[i].prevMvp[1] = parms[RENDERPARM_PREVMVPMATRIX_Y];
+		spaces[i].prevMvp[2] = parms[RENDERPARM_PREVMVPMATRIX_W];
+	}
+	spaces[2].prevMvp[0] = weaponPrevious;
+	spaces[2].flags = gpuSceneSpace_t::SPACE_WEAPON;
+
+	idD3D12GpuScene gpuScene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	gpuSceneTestFrame_t frame( 21, 1, true, 8 );
+	frame.writes.reserve( 3 );
+	const auto material = [&]( int index, uint32 flags ) -> gpuSceneTestWrite_t & {
+		gpuSceneTestWrite_t & write = frame.writes.emplace_back();
+		memset( &write, 0, sizeof( write ) );
+		write.index = index;
+		write.record.flags = gpuSceneGeometry_t::GEO_OPAQUE;
+		write.material.flags = flags;
+		write.material.colors[0] = diffuseColor;
+		write.material.colors[1] = specularColor;
+		for ( int t = 0; t < GPU_SCENE_TEXTURES; t++ ) {
+			write.material.matrices[t][0].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+			write.material.matrices[t][1].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+		}
+		write.textures[BUMP_MAP] = images[0];
+		write.textures[SPECULAR_MAP] = images[1];
+		write.textures[DIFFUSE_MAP] = images[2];
+		return write;
+	};
+	material( 1, 0 );
+	gpuSceneTestWrite_t & mapped = material( 3, gpuSceneMaterial_t::MAT_ROUGHNESS | gpuSceneMaterial_t::MAT_METALNESS | gpuSceneMaterial_t::MAT_OCCLUSION );
+	mapped.textures[GPU_SCENE_ROUGHNESS] = images[3];
+	mapped.textures[GPU_SCENE_METALNESS] = images[4];
+	mapped.textures[GPU_SCENE_OCCLUSION] = images[5];
+	gpuSceneTestWrite_t & tested = material( 4, gpuSceneMaterial_t::MAT_ALPHA_TEST );
+	tested.textures[ALPHA_MAP] = alpha;
+	tested.material.alphaTest.Set( REFERENCE, ALPHA_SCALE, 0.0f, 0.0f );
+	// as UpdateGpuScene, then SetGpuSceneSpaces
+	if ( !Check( gpuScene.Update( frame.Update() ) && gpuScene.WriteSpaces( spaces ), "the scene's tables" ) ) {
+		return;
+	}
+	fixture.recorder.Invalidate();
+	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
+	const idD3D12DrawRecorder::sceneTables_t tables = { gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index };
+	fixture.recorder.SetSceneTables( tables );
+
+	renderLatch_t latch;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	for ( int slot = 0; slot < 7; slot++ ) {
+		latch.textures[slot][static_cast<size_t>( textureKind_t::TEX_2D )] = images[slot];
+	}
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits, uint32 space = 0, uint32 record = 0, uint32 id = 0 ) {
+		latch.program = program;
+		latch.stateBits = stateBits;
+		pipelineKey_t key = {};
+		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+		key.layout = LAYOUT_DRAW_VERT;
+		dc.indexOffset = stripe * 6 * static_cast<int>( sizeof( triIndex_t ) );
+		dc.sceneRecord[0] = space;
+		dc.sceneRecord[1] = record;
+		dc.sceneRecord[2] = id;
+		fixture.recorder.Draw( latch, key, dc );
+	};
+	// the scene and the depth cleared: a colour no draw writes, so what a pass left alone is told
+	const auto beginScene = [&]() {
+		fixture.recorder.SetHdr( true, 1.0f );
+		clearDesc_t clear = {};
+		clear.rect = latch.viewport;
+		clear.color = clear.depth = clear.stencil = true;
+		clear.colorWriteMask = 0xF;
+		clear.rgba[0] = 0.25f;
+		clear.rgba[1] = 0.5f;
+		clear.rgba[2] = 0.75f;
+		clear.rgba[3] = 0.5f;
+		renderLatch_t clearLatch = latch;
+		clearLatch.stateBits = 0;
+		fixture.recorder.Clear( clearLatch, clear );
+	};
+	const auto readScene = [&]() {
+		fixture.recorder.EndPass();
+		idD3D12SceneTarget::surface_t & hdr = fixture.scene.Color( true );
+		const std::vector<uint64> raw = ReadTexels<uint64>( gpu, *hdr.resource.Get(), hdr.state );
+		std::vector<idVec4> texels;
+		texels.reserve( raw.size() );
+		for ( const uint64 texel : raw ) {
+			texels.push_back( HalfTexel( texel ) );
+		}
+		fixture.NewList();
+		return texels;
+	};
+	constexpr uint64 MASKED = GLS_COLORMASK | GLS_ALPHAMASK;
+	constexpr uint64 EQUAL = GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL;
+	const float halfSize = SIZE * 0.5f;
+	const size_t all = static_cast<size_t>( SIZE ) * SIZE;
+
+	// with parms
+	beginScene();
+	for ( int stripe = 0; stripe < 3; stripe++ ) {
+		draw( stripe, depth, MASKED );
+	}
+	if ( !BeginTestGBuffer( gpu, fixture ) ) {
+		return;
+	}
+	parms[RENDERPARM_GBUFFER].Set( GLOSS, 1.0f, halfSize, halfSize );
+	draw( 0, plain, EQUAL | MASKED );
+	parms[RENDERPARM_GBUFFER].y = 4.0f;
+	parms[RENDERPARM_PREVMVPMATRIX_X] = weaponPrevious;
+	draw( 1, plain, EQUAL | MASKED );
+	parms[RENDERPARM_GBUFFER].y = 1.0f;
+	parms[RENDERPARM_PREVMVPMATRIX_X] = parms[RENDERPARM_MVPMATRIX_X];
+	parms[RENDERPARM_PBR].Set( 8.0f + 16.0f + 32.0f, 0.0f, 0.0f, 0.0f );
+	draw( 2, pbr, EQUAL | MASKED );
+	fixture.recorder.SetGBuffer( false );
+	d3d12DrawStats_t stats = fixture.recorder.TakeStats();
+	Check( stats.draws == 6 && stats.skipped == 0 && stats.sceneDraws == 0, va( "with parms: %d draws, %d skipped, %d from the tables", stats.draws, stats.skipped, stats.sceneDraws ) );
+	const gbufferTexels_t withParms = ReadGBuffer( gpu, fixture );
+	const std::vector<idVec4> sceneKept = readScene();
+
+	// from the tables
+	beginScene();
+	constexpr uint64 LESS = GLS_DEPTHFUNC_LESS;
+	parms[RENDERPARM_GBUFFER].Set( GLOSS, 0.0f, halfSize, halfSize );
+	parms[RENDERPARM_PBR] = vec4_zero;
+	int refused = 0;
+#ifndef _DEBUG
+	// such a draw is asserted in a debug build: outside the G-buffer, then without the tables
+	draw( 0, fromScene, LESS, 1, 1 );
+	refused++;
+#endif
+	if ( !BeginTestGBuffer( gpu, fixture ) ) {
+		return;
+	}
+#ifndef _DEBUG
+	fixture.recorder.SetSceneTables( std::nullopt );
+	draw( 0, fromScene, LESS, 1, 1 );
+	refused++;
+	fixture.recorder.SetSceneTables( tables );
+#endif
+	// a record and the forward bit, the last record there is, one bit, and a record under the test
+	constexpr uint32 IDS[gbufferQuads_t::STRIPES] = { 0x00ABCDEu | GBUFFER_ID_FORWARD, ( 1u << gpuSceneDraw_t::ID_RECORD_BITS ) - 1, 1, 77 };
+	draw( 0, fromScene, LESS, 1, 1, IDS[0] );
+	draw( 1, fromScene, LESS, 2, 1, IDS[1] );
+	draw( 2, fromScene, LESS, 1, 3, IDS[2] );
+	draw( 3, fromScene, LESS, 1, 4, IDS[3] );
+	fixture.recorder.SetGBuffer( false );
+	stats = fixture.recorder.TakeStats();
+	Check( stats.draws == 4 && stats.sceneDraws == 4 && stats.skipped == refused && stats.unboundSlots == 0,
+		va( "from the tables: %d draws, %d of them counted, %d skipped (%d refused)", stats.draws, stats.sceneDraws, stats.skipped, refused ) );
+	const gbufferTexels_t fromTables = ReadGBuffer( gpu, fixture );
+	const std::vector<idVec4> sceneDrawn = readScene();
+
+	// another program depth-equal over every stripe lands where the tables' draws wrote their depth
+	const idVec4 landed( 1.0f, 0.5f, 0.25f, 1.0f );
+	parms[RENDERPARM_COLOR] = landed;
+	for ( int stripe = 0; stripe < gbufferQuads_t::STRIPES; stripe++ ) {
+		draw( stripe, color, EQUAL );
+	}
+	const std::vector<idVec4> sceneLanded = readScene();
+
+	if ( Check( withParms.normal.size() == all && withParms.material.size() == all && withParms.motion.size() == all && withParms.albedo.size() == all
+				 && fromTables.normal.size() == all && fromTables.material.size() == all && fromTables.motion.size() == all && fromTables.albedo.size() == all
+				 && withParms.id.size() == all && fromTables.id.size() == all && sceneKept.size() == all && sceneDrawn.size() == all && sceneLanded.size() == all,
+			 "the G-buffers and the scenes are read" ) ) {
+		const idVec4 kept = sceneKept[0];
+		int touched = 0;
+		for ( const idVec4 & texel : sceneKept ) {
+			touched += ( texel == kept ) ? 0 : 1;
+		}
+		Check( touched == 0 && kept.w == 0.5f && kept.x > 0.0f && kept.z > kept.x,
+			va( "masked off the scene, the passes with parms leave its clear: %d texels differ from %s", touched, kept.ToString( 3 ) ) );
+
+		const auto channel = []( uint32 texel, int index ) { return static_cast<int>( ( texel >> ( index * 8 ) ) & 0xFF ); };
+		const int occluded = static_cast<int>( idMath::Floor( ( 1.0f - 0.1875f * ( 1.0f - OCCLUSION[1] / 255.0f ) ) * 255.0f + 0.5f ) );
+		const int drawnAlpha[3] = { 255, 128, occluded };
+		const char * const names[3] = { "a still surface", "the moving weapon", "a material with maps of its own" };
+		const uint32 parmIds[3] = { 0, GBUFFER_ID_NO_REFLECT, 0 };
+		const uint32 tableIds[3] = { IDS[0], IDS[1] | GBUFFER_ID_NO_REFLECT, IDS[2] };
+		const idVec4 black( 0.0f, 0.0f, 0.0f, 1.0f );
+		for ( int stripe = 0; stripe < 3; stripe++ ) {
+			int holes = 0;
+			int normals = 0;
+			int materials = 0;
+			int motions = 0;
+			int albedos = 0;
+			int parmId = 0;
+			int tableId = 0;
+			int notBlack = 0;
+			int notLanded = 0;
+			for ( int row = 0; row < SIZE; row++ ) {
+				for ( int column = stripe * STRIPE; column < ( stripe + 1 ) * STRIPE; column++ ) {
+					const size_t at = static_cast<size_t>( row ) * SIZE + column;
+					holes += ( std::abs( channel( withParms.albedo[at], 3 ) - drawnAlpha[stripe] ) <= 1 && withParms.normal[at] != 0 ) ? 0 : 1;
+					normals += ( fromTables.normal[at] == withParms.normal[at] ) ? 0 : 1;
+					materials += ( fromTables.material[at] == withParms.material[at] ) ? 0 : 1;
+					motions += ( fromTables.motion[at] == withParms.motion[at] ) ? 0 : 1;
+					albedos += ( fromTables.albedo[at] == withParms.albedo[at] ) ? 0 : 1;
+					parmId += ( withParms.id[at] == parmIds[stripe] ) ? 0 : 1;
+					tableId += ( fromTables.id[at] == tableIds[stripe] ) ? 0 : 1;
+					notBlack += ( sceneDrawn[at] == black ) ? 0 : 1;
+					notLanded += sceneLanded[at].Compare( landed, 1e-3f ) ? 0 : 1;
+				}
+			}
+			const size_t first = static_cast<size_t>( SIZE / 2 ) * SIZE + static_cast<size_t>( stripe ) * STRIPE;
+			Check( holes == 0, va( "stripe %d, %s: the passes with parms left %d texels undrawn (albedo %08x)", stripe, names[stripe], holes, withParms.albedo[first] ) );
+			Check( normals == 0, va( "stripe %d, %s: %d normals differ (%08x, with parms %08x)", stripe, names[stripe], normals, fromTables.normal[first], withParms.normal[first] ) );
+			Check( materials == 0, va( "stripe %d, %s: %d F0 and roughness differ (%08x, with parms %08x)", stripe, names[stripe], materials, fromTables.material[first], withParms.material[first] ) );
+			Check( motions == 0, va( "stripe %d, %s: %d motions differ (%s, with parms %s)", stripe, names[stripe], motions, HalfPair( fromTables.motion[first] ).ToString( 3 ), HalfPair( withParms.motion[first] ).ToString( 3 ) ) );
+			Check( albedos == 0, va( "stripe %d, %s: %d albedos differ (%08x, with parms %08x)", stripe, names[stripe], albedos, fromTables.albedo[first], withParms.albedo[first] ) );
+			Check( parmId == 0, va( "stripe %d, %s: %d ids with parms are not %08x (%08x)", stripe, names[stripe], parmId, parmIds[stripe], withParms.id[first] ) );
+			Check( tableId == 0, va( "stripe %d, %s: %d ids from the tables are not %08x (%08x)", stripe, names[stripe], tableId, tableIds[stripe], fromTables.id[first] ) );
+			Check( notBlack == 0, va( "stripe %d, %s: %d texels of the scene are not black with alpha 1 (%s)", stripe, names[stripe], notBlack, sceneDrawn[first].ToString( 3 ) ) );
+			Check( notLanded == 0, va( "stripe %d, %s: a depth-equal draw missed %d texels (%s)", stripe, names[stripe], notLanded, sceneLanded[first].ToString( 3 ) ) );
+		}
+		const size_t weapon = static_cast<size_t>( SIZE / 2 ) * SIZE + STRIPE;
+		// the weapon's F0 is the still surface's, its roughness 1: what the comparison above held the tables' draw to
+		Check( ( withParms.material[weapon] & 0xFFFFFF ) == ( withParms.material[weapon - STRIPE] & 0xFFFFFF ) && ( withParms.material[weapon] & 0xFFFFFF ) != 0
+				&& channel( withParms.material[weapon], 3 ) == 255 && channel( withParms.material[weapon - STRIPE], 3 ) < 255
+				&& ( withParms.albedo[weapon] & 0xFFFFFF ) == ( withParms.albedo[weapon - STRIPE] & 0xFFFFFF ),
+			va( "the weapon keeps its F0 and albedo, with a roughness of 1: %08x beside %08x", withParms.material[weapon], withParms.material[weapon - STRIPE] ) );
+		Check( HalfPair( withParms.motion[weapon] ).Compare( idVec2( 8.0f, 0.0f ), 1e-2f ) && withParms.motion[weapon - STRIPE] == 0,
+			va( "the weapon's space moves 8 pixels, the other none: %s", HalfPair( withParms.motion[weapon] ).ToString( 3 ) ) );
+
+		// the perforated stripe: t counts up with the rows
+		const idVec4 through( 0.0f, 0.0f, 0.0f, ALPHA[1][3] / 255.0f * ALPHA_SCALE );
+		int kills = 0;
+		int passes = 0;
+		int depths = 0;
+		for ( int row = 0; row < SIZE; row++ ) {
+			const bool passed = ( row >= SIZE / 2 );
+			for ( int column = 3 * STRIPE; column < SIZE; column++ ) {
+				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				if ( passed ) {
+					passes += ( fromTables.normal[at] == fromTables.normal[at - 3 * STRIPE] && fromTables.material[at] == fromTables.material[at - 3 * STRIPE]
+								  && fromTables.albedo[at] == fromTables.albedo[at - 3 * STRIPE] && fromTables.motion[at] == 0 && fromTables.id[at] == IDS[3]
+								  && sceneDrawn[at].Compare( through, 1e-3f ) )
+						? 0
+						: 1;
+					depths += sceneLanded[at].Compare( landed, 1e-3f ) ? 0 : 1;
+				} else {
+					kills += ( fromTables.normal[at] == 0 && fromTables.material[at] == 0 && fromTables.albedo[at] == 0 && fromTables.motion[at] == 0 && fromTables.id[at] == 0
+								 && sceneDrawn[at] == kept )
+						? 0
+						: 1;
+					depths += ( sceneLanded[at] == kept ) ? 0 : 1;
+				}
+			}
+		}
+		const size_t above = static_cast<size_t>( SIZE - 1 ) * SIZE + 3 * STRIPE;
+		const size_t below = static_cast<size_t>( 3 * STRIPE );
+		Check( passes == 0, va( "an alpha of %g passes %g: %d texels are not stripe 0's with the scene's alpha %g (albedo %08x, scene %s)", ALPHA[1][3] / 255.0f * ALPHA_SCALE, REFERENCE, passes, through.w, fromTables.albedo[above], sceneDrawn[above].ToString( 3 ) ) );
+		Check( kills == 0, va( "an alpha of %g fails %g: %d texels were written (albedo %08x, scene %s)", ALPHA[0][3] / 255.0f * ALPHA_SCALE, REFERENCE, kills, fromTables.albedo[below], sceneDrawn[below].ToString( 3 ) ) );
+		Check( depths == 0, va( "%d texels of it: the depth is not written where the test passed alone (%s above, %s below)", depths, sceneLanded[above].ToString( 3 ), sceneLanded[below].ToString( 3 ) ) );
+	}
+	fixture.recorder.SetSceneTables( std::nullopt );
+	fixture.recorder.SetHdr( false, 1.0f );
+	fixture.recorder.EndPass();
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	for ( const textureHandle_t handle : made ) {
+		gpu.textures.Destroy( handle );
+	}
 	CheckNoLayerErrors( gpu );
 }
 
@@ -7210,6 +7912,617 @@ void LightTarget( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// ---- the light clusters (R22) -----------------------------------------------------------------------------------
+
+// Tiles round up, a word per 32 lights and never none, the lights past MAX_LIGHTS in no cluster; the shaders'
+// constants are the grid's and the light record's.
+void Test_LightClustersGrid() {
+	using grid_t = lightClusterGrid_t;
+	const grid_t none;
+	Check( none.Clusters() == 0 && none.Bytes() == 0 && none.numLights == 0 && none.words == 0, "a grid of nothing has no clusters" );
+	const grid_t hd = R_LightClusterGrid( 1280, 720, 248, 3.0f );
+	Check( hd.tilesX == 20 && hd.tilesY == 12 && hd.words == 8 && hd.numLights == 248 && hd.nearDepth == 3.0f,
+		va( "1280 x 720 with 248 lights: %d x %d tiles, %d words, %d lights", hd.tilesX, hd.tilesY, hd.words, hd.numLights ) );
+	Check( hd.Clusters() == 20 * 12 * grid_t::SLICES && hd.Bytes() == 20ull * 12 * grid_t::SLICES * 8 * 4,
+		va( "%d clusters of 8 words, %llu bytes", hd.Clusters(), hd.Bytes() ) );
+	const grid_t largest = R_LightClusterGrid( 3840, 2160, 100000, 3.0f );
+	Check( largest.Clusters() == 60 * 34 * 24 && largest.Bytes() == 25067520ull, va( "4K with every light: %d clusters, %llu bytes", largest.Clusters(), largest.Bytes() ) );
+
+	// width, height, tiles
+	constexpr int SIZES[][4] = { { 1, 1, 1, 1 }, { 64, 64, 1, 1 }, { 65, 64, 2, 1 }, { 64, 65, 1, 2 }, { 127, 129, 2, 3 }, { 3840, 2160, 60, 34 } };
+	for ( const auto & size : SIZES ) {
+		const grid_t grid = R_LightClusterGrid( size[0], size[1], 1, 3.0f );
+		Check( grid.tilesX == size[2] && grid.tilesY == size[3] && grid.Clusters() == size[2] * size[3] * grid_t::SLICES,
+			va( "%d x %d: %d x %d tiles, not %d x %d", size[0], size[1], grid.tilesX, grid.tilesY, size[2], size[3] ) );
+	}
+	// lights, those in the clusters, words
+	constexpr int LIGHTS[][3] = { { 0, 0, 1 }, { 1, 1, 1 }, { 32, 32, 1 }, { 33, 33, 2 }, { 64, 64, 2 }, { 65, 65, 3 }, { 4095, 4095, 128 }, { 4096, 4096, 128 }, { 4097, 4096, 128 }, { 100000, 4096, 128 } };
+	for ( const auto & lights : LIGHTS ) {
+		const grid_t grid = R_LightClusterGrid( 64, 64, lights[0], 3.0f );
+		Check( grid.numLights == lights[1] && grid.words == lights[2] && grid.Bytes() == static_cast<uint64>( grid_t::SLICES ) * lights[2] * 4,
+			va( "%d lights: %d in %d words, not %d in %d", lights[0], grid.numLights, grid.words, lights[1], lights[2] ) );
+	}
+
+	const std::optional<idStr> include = ReadDiskText( RepoPath( "base/shaders/include/lightClusters.hlsli" ) );
+	const std::optional<idStr> compute = ReadDiskText( RepoPath( "base/shaders/internal/lightClusters.hlsl" ) );
+	const auto valueOf = []( const std::optional<idStr> & text, const char * name ) {
+		const idStr key = va( "%s = ", name );
+		const int at = text ? text->Find( key.c_str() ) : -1;
+		return ( at >= 0 ) ? atof( text->c_str() + at + key.Length() ) : -1.0;
+	};
+	Check( valueOf( include, "LIGHT_CLUSTER_TILE" ) == grid_t::TILE && valueOf( include, "LIGHT_CLUSTER_SLICES" ) == grid_t::SLICES
+			&& valueOf( include, "LIGHT_CLUSTER_FAR" ) == grid_t::FAR_DEPTH,
+		"lightClusters.hlsli has the grid's tile, slices and far depth" );
+	Check( valueOf( compute, "LIGHT_BYTES" ) == sizeof( gpuSceneLight_t ) && valueOf( compute, "LIGHT_BOUNDS" ) == offsetof( gpuSceneLight_t, boundsMin )
+			&& offsetof( gpuSceneLight_t, boundsMax ) == offsetof( gpuSceneLight_t, boundsMin ) + 16,
+		"lightClusters.hlsl reads the bounds where a light record has them" );
+}
+
+// A view of the cluster tests: the eye turned 20 degrees about z, GL's model view and a projection with a jitter.
+struct clusterTestView_t {
+	rtView_t view;
+	idVec3 eye;
+	idVec3 forward;
+	idVec3 left;
+	idVec3 up;
+
+	clusterTestView_t( float nearDepth, float scaleX, float scaleY ) {
+		const float yaw = DEG2RAD( 20.0f );
+		eye.Set( 10.0f, 20.0f, 30.0f );
+		forward.Set( std::cos( yaw ), std::sin( yaw ), 0.0f );
+		left.Set( -std::sin( yaw ), std::cos( yaw ), 0.0f );
+		up.Set( 0.0f, 0.0f, 1.0f );
+		// view x is to the right, y up, z toward the viewer
+		float * m = view.worldToView;
+		for ( int column = 0; column < 3; column++ ) {
+			m[column * 4 + 0] = -left[column];
+			m[column * 4 + 1] = up[column];
+			m[column * 4 + 2] = -forward[column];
+		}
+		m[12] = left * eye;
+		m[13] = -( up * eye );
+		m[14] = forward * eye;
+		m[15] = 1.0f;
+		float * p = view.viewToClip;
+		p[0] = scaleX;
+		p[5] = scaleY;
+		p[8] = 0.01f;
+		p[9] = -0.02f;
+		p[10] = -0.999f;
+		p[11] = -1.0f;
+		p[14] = -2.0f * nearDepth;
+	}
+	[[nodiscard]] idVec3 Point( float ahead, float toLeft, float above ) const { return eye + forward * ahead + left * toLeft + up * above; }
+	// The point a pixel of a viewport sees at a view depth, by the projection's inverse.
+	[[nodiscard]] idVec3 Unproject( float x, float y, int width, int height, float depth ) const {
+		const float * p = view.viewToClip;
+		const float ndcX = x / static_cast<float>( width ) * 2.0f - 1.0f;
+		const float ndcY = y / static_cast<float>( height ) * 2.0f - 1.0f;
+		return Point( depth, -depth * ( ndcX + p[8] ) / p[0], depth * ( ndcY + p[9] ) / p[5] );
+	}
+	struct pixel_t {
+		double x, y, depth;
+	};
+	// The pixel of a viewport a world point falls on and its view depth, by the two matrices as GL multiplies them.
+	[[nodiscard]] pixel_t Project( const idVec4 & world, int width, int height ) const {
+		const float * m = view.worldToView;
+		const float * p = view.viewToClip;
+		double v[3];
+		for ( int row = 0; row < 3; row++ ) {
+			v[row] = static_cast<double>( m[row] ) * world.x + static_cast<double>( m[4 + row] ) * world.y + static_cast<double>( m[8 + row] ) * world.z + m[12 + row];
+		}
+		const double depth = -v[2];
+		const double ndcX = ( p[0] * v[0] + p[8] * v[2] ) / depth;
+		const double ndcY = ( p[5] * v[1] + p[9] * v[2] ) / depth;
+		return { ( ndcX * 0.5 + 0.5 ) * width, ( ndcY * 0.5 + 0.5 ) * height, depth };
+	}
+};
+
+struct clusterTestBox_t {
+	double min[3];
+	double max[3];
+	double minSize[3]; // of the products a face's corner is the sum of: what a float's rounding is relative to
+	double maxSize[3];
+};
+
+// The world box of a cluster as internal/lightClusters.hlsl makes it, in doubles. widened: a pixel a side and a
+// thousandth of depth more, as there; else the cluster's own eight corners.
+[[nodiscard]] clusterTestBox_t ClusterTestBox( const rtView_t & view, const lightClusterGrid_t & grid, int width, int height, int cluster, bool widened ) {
+	constexpr double LAST_SLICE_END = 1048576.0;
+	const float * m = view.worldToView;
+	const float * p = view.viewToClip;
+	const int perSlice = grid.tilesX * grid.tilesY;
+	const int slice = cluster / perSlice;
+	const int tile[2] = { ( cluster % perSlice ) % grid.tilesX, ( cluster % perSlice ) / grid.tilesX };
+	const double viewSize[2] = { static_cast<double>( width ), static_cast<double>( height ) };
+	const double pixel = widened ? 1.0 : 0.0;
+	const double deeper = widened ? 1.001 : 1.0;
+	const auto begins = [&grid]( int s ) {
+		return grid.nearDepth * std::pow( static_cast<double>( lightClusterGrid_t::FAR_DEPTH ) / grid.nearDepth, static_cast<double>( s ) / lightClusterGrid_t::SLICES );
+	};
+	const double depths[2] = { ( slice == 0 ) ? 0.0 : begins( slice ) / deeper,
+		( slice == lightClusterGrid_t::SLICES - 1 ) ? LAST_SLICE_END : begins( slice + 1 ) * deeper };
+	double ndc[2][2]; // of the tile's first and last edge, x and y
+	for ( int axis = 0; axis < 2; axis++ ) {
+		ndc[0][axis] = ( tile[axis] * lightClusterGrid_t::TILE - pixel ) / viewSize[axis] * 2.0 - 1.0;
+		ndc[1][axis] = ( ( tile[axis] + 1 ) * lightClusterGrid_t::TILE + pixel ) / viewSize[axis] * 2.0 - 1.0;
+	}
+	clusterTestBox_t box = { { 1e30, 1e30, 1e30 }, { -1e30, -1e30, -1e30 }, {}, {} };
+	for ( int corner = 0; corner < 8; corner++ ) {
+		const double depth = depths[( corner >> 2 ) & 1];
+		const double inView[3] = { depth * ( ndc[corner & 1][0] + p[8] ) / p[0], depth * ( ndc[( corner >> 1 ) & 1][1] + p[9] ) / p[5], -depth };
+		for ( int row = 0; row < 3; row++ ) {
+			// the inverse of a rotation and a translation
+			double world = 0.0;
+			double size = 0.0;
+			for ( int column = 0; column < 3; column++ ) {
+				world += static_cast<double>( m[row * 4 + column] ) * ( inView[column] - m[12 + column] );
+				size += std::fabs( m[row * 4 + column] ) * ( std::fabs( inView[column] ) + std::fabs( m[12 + column] ) );
+			}
+			if ( world < box.min[row] ) {
+				box.min[row] = world;
+				box.minSize[row] = size;
+			}
+			if ( world > box.max[row] ) {
+				box.max[row] = world;
+				box.maxSize[row] = size;
+			}
+		}
+	}
+	return box;
+}
+
+// How far a light's bounds reach into a box: the least of the six differences, each over the size of its two
+// numbers. Below 0 they do not meet.
+[[nodiscard]] double ClusterTestMeets( const clusterTestBox_t & box, const gpuSceneLight_t & light ) {
+	double least = 1e30;
+	for ( int axis = 0; axis < 3; axis++ ) {
+		const double low = light.boundsMin[axis];
+		const double high = light.boundsMax[axis];
+		least = Min( least, ( box.max[axis] - low ) / ( 1.0 + box.maxSize[axis] + std::fabs( low ) ) );
+		least = Min( least, ( high - box.min[axis] ) / ( 1.0 + box.minSize[axis] + std::fabs( high ) ) );
+	}
+	return least;
+}
+
+// include/lightClusters.hlsli's LightClusterSlice before it is cut to a whole slice.
+[[nodiscard]] double ClusterTestSlice( double viewDepth, double nearDepth ) {
+	const double slice = std::log2( Max( viewDepth, nearDepth ) / nearDepth ) * lightClusterGrid_t::SLICES / std::log2( lightClusterGrid_t::FAR_DEPTH / nearDepth );
+	return std::clamp( slice, 0.0, lightClusterGrid_t::SLICES - 0.5 );
+}
+
+[[nodiscard]] gpuSceneLightWrite_t ClusterTestLight( const idVec3 & origin, float radius ) {
+	gpuSceneLightWrite_t light;
+	memset( &light, 0, sizeof( light ) );
+	light.light.origin.Set( origin.x, origin.y, origin.z, 1.0f );
+	light.light.boundsMin.Set( origin.x - radius, origin.y - radius, origin.z - radius, 0.0f );
+	light.light.boundsMax.Set( origin.x + radius, origin.y + radius, origin.z + radius, 0.0f );
+	light.textures[0] = textureHandle_t::NONE;
+	light.textures[1] = textureHandle_t::NONE;
+	return light;
+}
+
+// The clusters over a test GPU: the internal passes, a graph and a GPU scene whose every update is a full one of
+// lights alone.
+class idTestLightClusters {
+public:
+	explicit idTestLightClusters( idTestGpu & owner ) : gpu( owner ),
+														fixture( owner ),
+														computeRoot( owner.device, owner.library ),
+														pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
+														graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
+														gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
+														clusters( owner.device, computeRoot, fixture.passes, owner.graveyard, owner.srvPool ) {
+	}
+	~idTestLightClusters() {
+		if ( !gpu.device.IsLost() ) {
+			gpu.WaitIdle();
+		}
+	}
+	idTestLightClusters( const idTestLightClusters & ) = delete;
+	idTestLightClusters & operator=( const idTestLightClusters & ) = delete;
+	[[nodiscard]] bool Ready() const { return fixture.Ready(); }
+	[[nodiscard]] bool SetLights( std::span<gpuSceneLightWrite_t> lights ) {
+		gpuSceneTestFrame_t frame( 22, ++sequence, true, 4 );
+		frame.frame.lights = lights.empty() ? nullptr : lights.data();
+		frame.frame.numLights = static_cast<int>( lights.size() );
+		fixture.Bind();
+		return gpuScene.Update( frame.Update() ) && gpuScene.NumLights() == frame.frame.numLights;
+	}
+	[[nodiscard]] bool Build( const rtView_t & view, const renderRect_t & viewport ) {
+		fixture.Bind();
+		return clusters.Build( graph, gpuScene, view, viewport, nullptr );
+	}
+	// The words of the last Build's clusters; none when there are no lights or they cannot be read.
+	[[nodiscard]] std::vector<uint32> Words() {
+		const lightClusterGrid_t & grid = clusters.Grid();
+		if ( clusters.Buffer() == nullptr || grid.numLights == 0 || grid.Clusters() == 0 ) {
+			return {};
+		}
+		const std::vector<byte> bytes = gpu.Read( *clusters.Buffer(), &clusters.BufferState(), 0, grid.Bytes() );
+		std::vector<uint32> words( bytes.size() / 4 );
+		memcpy( words.data(), bytes.data(), words.size() * 4 );
+		return words;
+	}
+
+	idTestGpu & gpu;
+	idTestCopies fixture;
+	idD3D12ComputeRootSignature computeRoot;
+	idD3D12ResourcePool pool;
+	idD3D12RenderGraph graph;
+	idD3D12GpuScene gpuScene;
+	idD3D12LightClusters clusters;
+	uint32 sequence = 0;
+};
+
+/*
+	internal/lightClusters.hlsl against ClusterTestBox, a view of 90 degrees across turned off the world's axes. 40
+	lights, so two words: 34 anywhere from before the near plane to beyond FAR_DEPTH, a part of them off the screen, and
+
+	  0   20 units wide, 100 ahead          in the cluster of its centre, in none of the first or the last slice
+	  1   200 behind the eye                in no cluster: every corner of every box is ahead of the eye
+	  2   5000 to the right                 in none
+	  3   20000 ahead, beyond FAR_DEPTH     in the last slice alone
+	  34  a unit around the eye             in the first slice alone, in all of it: the eye is a corner of each box
+	  37  1e7 around the eye                in every cluster
+
+	A GPU's pow and products differ from a double's in the last bits, so no bound of a light may lie within EDGE of a
+	box's face (relative to the sizes of the two): the lights are placed so, and then every bit is the reference's.
+*/
+void LightClusters( idTestGpu & gpu ) {
+	using grid_t = lightClusterGrid_t;
+	constexpr float NEAR_DEPTH = 3.0f;
+	constexpr double EDGE = 3e-5;
+	constexpr int FRONT = 0;
+	constexpr int BEHIND = 1;
+	constexpr int SIDE = 2;
+	constexpr int BEYOND = 3;
+	constexpr int AT_EYE = 34;
+	constexpr int EVERYWHERE = 37;
+	constexpr int LIGHTS = 40;
+	idTestLightClusters test( gpu );
+	if ( !test.Ready() ) {
+		return;
+	}
+	idD3D12LightClusters & clusters = test.clusters;
+	const clusterTestView_t view( NEAR_DEPTH, 1.0f, 1.6f );
+	const renderRect_t viewport = { 0, 0, 320, 200 };
+
+	Check( !test.Build( view.view, viewport ) && clusters.Grid().Clusters() == 0, "no clusters of a scene that holds no update" );
+	Check( test.SetLights( {} ), "an update without lights" );
+	Check( test.Build( view.view, viewport ) && clusters.Grid().numLights == 0 && clusters.Grid().tilesX == 5 && clusters.Grid().tilesY == 4
+			&& clusters.Grid().words == 1 && clusters.Grid().nearDepth == NEAR_DEPTH && clusters.Buffer() == nullptr,
+		va( "a scene without lights: a grid of %d x %d tiles for %d lights and no buffer", clusters.Grid().tilesX, clusters.Grid().tilesY, clusters.Grid().numLights ) );
+	Check( !test.Build( view.view, { 0, 0, 0, 200 } ) && clusters.Grid().Clusters() == 0, "no clusters of no viewport, and the grid is empty" );
+	rtView_t flat = view.view;
+	flat.viewToClip[14] = 0.0f;
+	Check( !test.Build( flat, viewport ) && clusters.Grid().Clusters() == 0, "nor of a projection without a near plane" );
+
+	std::vector<gpuSceneLightWrite_t> lights( LIGHTS );
+	idTestRandom random( 24 );
+	const auto unit = [&random]() { return static_cast<float>( random.Next() ) / 2147483648.0f; };
+	for ( int i = 0; i < LIGHTS; i++ ) {
+		const float ahead = 2.0f * std::pow( 6000.0f, unit() );
+		const float toLeft = ahead * ( unit() * 2.6f - 1.3f );
+		const float above = ahead * ( unit() * 1.6f - 0.8f );
+		lights[static_cast<size_t>( i )] = ClusterTestLight( view.Point( ahead, toLeft, above ), 1.0f + ahead * 0.25f * unit() );
+	}
+	lights[FRONT] = ClusterTestLight( view.Point( 100.0f, 0.0f, 0.0f ), 20.0f );
+	lights[BEHIND] = ClusterTestLight( view.Point( -200.0f, 0.0f, 0.0f ), 50.0f );
+	lights[SIDE] = ClusterTestLight( view.Point( 100.0f, -5000.0f, 0.0f ), 50.0f );
+	lights[BEYOND] = ClusterTestLight( view.Point( 20000.0f, 0.0f, 0.0f ), 100.0f );
+	lights[AT_EYE] = ClusterTestLight( view.eye, 1.0f );
+	lights[EVERYWHERE] = ClusterTestLight( view.eye, 1e7f );
+	if ( !Check( test.SetLights( lights ), "an update of 40 lights" ) ) {
+		return;
+	}
+
+	// Builds for a viewport and holds every bit against its cluster's box; the words, none when they cannot be read.
+	const auto built = [&]( int width, int height ) -> std::vector<uint32> {
+		const grid_t want = R_LightClusterGrid( width, height, LIGHTS, NEAR_DEPTH );
+		const bool ok = test.Build( view.view, { 0, 0, width, height } );
+		const grid_t grid = clusters.Grid();
+		if ( !Check( ok && grid.tilesX == want.tilesX && grid.tilesY == want.tilesY && grid.words == 2 && grid.numLights == LIGHTS && grid.nearDepth == NEAR_DEPTH,
+				 va( "%d x %d: a grid of %d x %d tiles, %d words, %d lights", width, height, grid.tilesX, grid.tilesY, grid.words, grid.numLights ) ) ) {
+			return {};
+		}
+		const std::vector<uint32> words = test.Words();
+		if ( !Check( words.size() * 4 == grid.Bytes(), va( "%d x %d: %zu words are read", width, height, words.size() ) ) ) {
+			return {};
+		}
+		int missed = 0;
+		int close = 0;
+		int wrong = 0;
+		int spare = 0;
+		int set = 0;
+		idStr first;
+		for ( int cluster = 0; cluster < grid.Clusters(); cluster++ ) {
+			const clusterTestBox_t own = ClusterTestBox( view.view, grid, width, height, cluster, false );
+			const clusterTestBox_t widened = ClusterTestBox( view.view, grid, width, height, cluster, true );
+			for ( int light = 0; light < grid.words * 32; light++ ) {
+				const bool got = ( ( words[static_cast<size_t>( cluster * grid.words + light / 32 )] >> ( light & 31 ) ) & 1 ) != 0;
+				if ( light >= LIGHTS ) {
+					spare += got ? 1 : 0;
+					continue;
+				}
+				const gpuSceneLight_t & record = lights[static_cast<size_t>( light )].light;
+				const double meets = ClusterTestMeets( widened, record );
+				set += got ? 1 : 0;
+				missed += ( ClusterTestMeets( own, record ) >= 0.0 && !got ) ? 1 : 0;
+				if ( std::fabs( meets ) < EDGE ) {
+					close++;
+				} else if ( got != ( meets >= 0.0 ) && wrong++ == 0 ) {
+					first = va( "light %d %s cluster %d (slice %d), its bounds %g of their size %s the box", light, got ? "is in" : "is not in", cluster,
+						cluster / ( grid.tilesX * grid.tilesY ), std::fabs( meets ), ( meets >= 0.0 ) ? "inside" : "outside" );
+				}
+			}
+		}
+		printf( "  %d x %d: %d clusters, %d bits\n", width, height, grid.Clusters(), set );
+		Check( missed == 0, va( "%d x %d: %d lights are not in a cluster whose own corners' box their bounds meet", width, height, missed ) );
+		Check( close == 0, va( "%d x %d: %d bounds lie within %g of a box's face: the test's lights are to avoid that", width, height, close, EDGE ) );
+		Check( wrong == 0, va( "%d x %d: %d bits are not the widened box's, the first: %s", width, height, wrong, first.c_str() ) );
+		Check( spare == 0, va( "%d x %d: %d bits of lights the table does not hold", width, height, spare ) );
+		return words;
+	};
+
+	const std::vector<uint32> words = built( viewport.width, viewport.height );
+	if ( words.empty() ) {
+		return;
+	}
+	const grid_t grid = clusters.Grid();
+	const int perSlice = grid.tilesX * grid.tilesY;
+	const auto holds = [&]( int cluster, int light ) { return ( ( words[static_cast<size_t>( cluster * grid.words + light / 32 )] >> ( light & 31 ) ) & 1 ) != 0; };
+	struct held_t {
+		int count = 0;
+		int firstSlice = grid_t::SLICES;
+		int lastSlice = -1;
+	};
+	const auto heldBy = [&]( int light ) {
+		held_t held;
+		for ( int cluster = 0; cluster < grid.Clusters(); cluster++ ) {
+			if ( holds( cluster, light ) ) {
+				held.count++;
+				held.firstSlice = Min( held.firstSlice, cluster / perSlice );
+				held.lastSlice = Max( held.lastSlice, cluster / perSlice );
+			}
+		}
+		return held;
+	};
+	const held_t everywhere = heldBy( EVERYWHERE );
+	Check( everywhere.count == grid.Clusters(), va( "a light around everything is in every cluster (%d of %d)", everywhere.count, grid.Clusters() ) );
+	const held_t behind = heldBy( BEHIND );
+	Check( behind.count == 0, va( "a light behind the eye is in no cluster (%d, slices %d .. %d)", behind.count, behind.firstSlice, behind.lastSlice ) );
+	const held_t side = heldBy( SIDE );
+	Check( side.count == 0, va( "a light far to the right is in no cluster (%d, slices %d .. %d)", side.count, side.firstSlice, side.lastSlice ) );
+	const held_t beyond = heldBy( BEYOND );
+	Check( beyond.count > 0 && beyond.firstSlice == grid_t::SLICES - 1, va( "a light beyond FAR_DEPTH is in the last slice alone (%d, from slice %d)", beyond.count, beyond.firstSlice ) );
+	const held_t atEye = heldBy( AT_EYE );
+	Check( atEye.count == perSlice && atEye.lastSlice == 0, va( "a light around the eye is in all of the first slice and no other (%d of %d, to slice %d)", atEye.count, perSlice, atEye.lastSlice ) );
+	const held_t front = heldBy( FRONT );
+	Check( front.count > 0 && front.firstSlice > 0 && front.lastSlice < grid_t::SLICES - 1,
+		va( "a light ahead is in neither the first nor the last slice (%d, slices %d .. %d)", front.count, front.firstSlice, front.lastSlice ) );
+
+	// apart from the boxes: a light is in the cluster a reader finds for its centre
+	int onScreen = 0;
+	int absent = 0;
+	for ( int light = 0; light < LIGHTS; light++ ) {
+		const clusterTestView_t::pixel_t at = view.Project( lights[static_cast<size_t>( light )].light.origin, viewport.width, viewport.height );
+		if ( at.depth < 0.5 || at.x < 0.0 || at.y < 0.0 || at.x >= viewport.width || at.y >= viewport.height ) {
+			continue;
+		}
+		const int slice = static_cast<int>( ClusterTestSlice( at.depth, NEAR_DEPTH ) );
+		const int cluster = ( slice * grid.tilesY + static_cast<int>( at.y ) / grid_t::TILE ) * grid.tilesX + static_cast<int>( at.x ) / grid_t::TILE;
+		onScreen++;
+		if ( !holds( cluster, light ) && absent++ == 0 ) {
+			Check( false, va( "light %d at pixel ( %g, %g ), depth %g is not in cluster %d of slice %d", light, at.x, at.y, at.depth, cluster, slice ) );
+		}
+	}
+	Check( onScreen >= 10 && absent == 0,
+		va( "%d lights whose centre the view sees, %d not in their centre's cluster", onScreen, absent ) );
+
+	// another viewport is another grid in the same buffer, until it has to grow
+	ID3D12Resource * const buffer = clusters.Buffer();
+	Check( !built( 130, 70 ).empty() && clusters.Grid().tilesX == 3 && clusters.Grid().tilesY == 2 && clusters.Buffer() == buffer,
+		va( "a smaller viewport: %d x %d tiles in the buffer there was", clusters.Grid().tilesX, clusters.Grid().tilesY ) );
+	Check( !built( 640, 400 ).empty() && clusters.Grid().tilesX == 10 && clusters.Grid().tilesY == 7 && clusters.Buffer() != nullptr,
+		va( "a larger one: %d x %d tiles", clusters.Grid().tilesX, clusters.Grid().tilesY ) );
+
+	// more lights than MAX_LIGHTS: every third around everything, the others behind the eye
+	std::vector<gpuSceneLightWrite_t> many( static_cast<size_t>( grid_t::MAX_LIGHTS + 4 ) );
+	for ( size_t i = 0; i < many.size(); i++ ) {
+		many[i] = ( i % 3 == 0 ) ? lights[EVERYWHERE] : lights[BEHIND];
+	}
+	if ( Check( test.SetLights( many ) && test.Build( view.view, { 0, 0, 64, 64 } ), "an update of more lights than MAX_LIGHTS and its clusters" ) ) {
+		const grid_t capped = clusters.Grid();
+		const std::vector<uint32> all = test.Words();
+		int wrong = 0;
+		for ( size_t i = 0; i < all.size() * 32; i++ ) {
+			wrong += ( ( ( all[i / 32] >> ( i & 31 ) ) & 1 ) != 0 ) == ( ( i % static_cast<size_t>( grid_t::MAX_LIGHTS ) ) % 3 == 0 ) ? 0 : 1;
+		}
+		Check( capped.numLights == grid_t::MAX_LIGHTS && capped.words == grid_t::MAX_LIGHTS / 32 && capped.Clusters() == grid_t::SLICES && all.size() * 4 == capped.Bytes() && wrong == 0,
+			va( "%d lights in %d words a cluster, %zu words read, %d bits wrong", capped.numLights, capped.words, all.size(), wrong ) );
+	}
+
+	Check( test.SetLights( {} ) && test.Build( view.view, viewport ) && clusters.Grid().numLights == 0 && clusters.Grid().tilesX == 5 && clusters.Grid().words == 1,
+		"the lights gone: a grid for none" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	internal/lightClusterDebug.hlsl over a viewport of 128 x 128 at ( 64, 64 ) of a scene of 192 x 192, two tiles each
+	way. The depth, by memory row (GL's, as the scene is drawn):
+
+	  rows 64 .. 159, columns 64 .. 127    the middle of slice 10, with a light at the middle of tile ( 0, 0 )
+	  rows 64 .. 159, columns 128 .. 191   the middle of slice 13, with three lights at the middle of tile ( 1, 1 )
+	  rows 160 .. 191                      the far plane: the last slice, which holds no light
+
+	Every pixel is held against the count the clusters' words give its tile and slice.
+*/
+void LightClusterDebug( idTestGpu & gpu ) {
+	using grid_t = lightClusterGrid_t;
+	constexpr float NEAR_DEPTH = 3.0f;
+	constexpr int SIZE = 192;
+	constexpr int FIRST = 64;
+	constexpr int SPLIT_ROW = 160;
+	constexpr int SLICE_A = 10;
+	constexpr int SLICE_B = 13;
+	constexpr uint32 CLEARED = 0xFFFF00FFu;
+	constexpr double MAX24 = 16777215.0;
+	idTestLightClusters test( gpu );
+	if ( !test.Ready() ) {
+		return;
+	}
+	idD3D12LightClusters & clusters = test.clusters;
+	idD3D12SceneTarget & scene = test.fixture.scene;
+	scene.Create( SIZE, SIZE );
+	if ( !Check( scene.Color().resource && scene.Depth().resource && scene.Width() == SIZE, "the scene of the debug view" ) ) {
+		return;
+	}
+	const clusterTestView_t view( NEAR_DEPTH, 1.0f, 1.0f );
+	const float * projection = view.view.viewToClip;
+	const renderRect_t viewport = { FIRST, FIRST, SIZE - FIRST, SIZE - FIRST };
+	const auto middleOf = []( int slice ) { return NEAR_DEPTH * std::pow( grid_t::FAR_DEPTH / NEAR_DEPTH, ( static_cast<float>( slice ) + 0.5f ) / grid_t::SLICES ); };
+	// the depth buffer's value of a view depth, as 24 bits hold it
+	const auto stored = [&]( float viewDepth ) {
+		const double depth = ( projection[14] / viewDepth + 1.0 - projection[10] ) * 0.5;
+		return static_cast<float>( std::round( depth * MAX24 ) / MAX24 );
+	};
+	const float depthA = stored( middleOf( SLICE_A ) );
+	const float depthB = stored( middleOf( SLICE_B ) );
+	const auto depthAt = [&]( int column, int row ) { return ( row >= SPLIT_ROW ) ? 1.0f : ( ( column < FIRST + grid_t::TILE ) ? depthA : depthB ); };
+	// include/lightClusters.hlsli's LightClusterViewDepth
+	const auto viewDepthOf = [&]( float depth ) {
+		const float denominator = depth * 2.0f - 1.0f + projection[10];
+		return ( denominator < -1e-7f ) ? projection[14] / denominator : 2.0f * grid_t::FAR_DEPTH;
+	};
+	const double sliceA = ClusterTestSlice( viewDepthOf( depthA ), NEAR_DEPTH );
+	const double sliceB = ClusterTestSlice( viewDepthOf( depthB ), NEAR_DEPTH );
+	if ( !Check( std::fabs( sliceA - ( SLICE_A + 0.5 ) ) < 0.1 && std::fabs( sliceB - ( SLICE_B + 0.5 ) ) < 0.1 && ClusterTestSlice( viewDepthOf( 1.0f ), NEAR_DEPTH ) >= grid_t::SLICES - 1,
+			 va( "the depths are the middles of slices %d and %d and the far plane: %g, %g", SLICE_A, SLICE_B, sliceA, sliceB ) ) ) {
+		return;
+	}
+
+	std::vector<gpuSceneLightWrite_t> lights;
+	lights.push_back( ClusterTestLight( view.Unproject( 32.0f, 32.0f, viewport.width, viewport.height, middleOf( SLICE_A ) ), 4.0f ) );
+	for ( int i = 0; i < 3; i++ ) {
+		lights.push_back( ClusterTestLight( view.Unproject( 96.0f, 96.0f, viewport.width, viewport.height, middleOf( SLICE_B ) ), 6.0f + static_cast<float>( i ) ) );
+	}
+
+	const auto clear = [&]() {
+		test.fixture.Bind();
+		idD3D12SceneTarget::surface_t & color = scene.Color();
+		idD3D12SceneTarget::surface_t & depth = scene.Depth();
+		gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Flush();
+		ID3D12GraphicsCommandList4 & list = gpu.List();
+		const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+		list.ClearRenderTargetView( scene.Rtv( false ), magenta, 0, nullptr );
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr );
+		const D3D12_RECT left = { FIRST, FIRST, FIRST + grid_t::TILE, SPLIT_ROW };
+		const D3D12_RECT right = { FIRST + grid_t::TILE, FIRST, SIZE, SPLIT_ROW };
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, depthA, 0, 1, &left );
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, depthB, 0, 1, &right );
+	};
+	const auto read = [&]() {
+		idD3D12SceneTarget::surface_t & color = scene.Color();
+		return ReadTexels<uint32>( gpu, *color.resource.Get(), color.state );
+	};
+	const auto hue = []( double h, int channel ) {
+		const double shifted = h + ( ( channel == 0 ) ? 0.0 : ( ( channel == 1 ) ? 2.0 / 3.0 : 1.0 / 3.0 ) );
+		return idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( std::fabs( ( shifted - std::floor( shifted ) ) * 6.0 - 3.0 ) - 1.0 ) );
+	};
+	// The view over what clear left, against the words; the pixels of the viewport whose cluster holds no light.
+	const auto drawn = [&]( const char * what ) {
+		clear();
+		const bool ok = test.Build( view.view, viewport );
+		const grid_t grid = clusters.Grid();
+		if ( !Check( ok && grid.tilesX == 2 && grid.tilesY == 2 && grid.numLights == static_cast<int>( test.gpuScene.NumLights() ), va( "%s: the clusters of the viewport", what ) ) ) {
+			return -1;
+		}
+		clusters.Debug( test.graph, scene, view.view, viewport, nullptr );
+		const std::vector<uint32> texels = read();
+		const std::vector<uint32> words = test.Words();
+		if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE && words.size() * 4 == ( ( grid.numLights > 0 ) ? grid.Bytes() : 0 ), va( "%s: the scene and the words are read", what ) ) ) {
+			return -1;
+		}
+		int outside = 0;
+		int wrong = 0;
+		int dark = 0;
+		int darkWrong = 0;
+		int dim = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const uint32 texel = texels[static_cast<size_t>( row * SIZE + column )];
+				if ( row < FIRST || column < FIRST ) {
+					outside += ( texel != CLEARED ) ? 1 : 0;
+					continue;
+				}
+				const int pixel[2] = { column - FIRST, row - FIRST };
+				const int slice = static_cast<int>( ClusterTestSlice( viewDepthOf( depthAt( column, row ) ), NEAR_DEPTH ) );
+				const size_t cluster = static_cast<size_t>( ( slice * grid.tilesY + pixel[1] / grid_t::TILE ) * grid.tilesX + pixel[0] / grid_t::TILE );
+				int count = 0;
+				for ( int word = 0; word < grid.words && !words.empty(); word++ ) {
+					count += std::popcount( words[cluster * grid.words + word] );
+				}
+				const double scale = ( ( ( slice & 1 ) != 0 ) ? 0.8 : 1.0 ) * ( ( pixel[0] % grid_t::TILE == 0 || pixel[1] % grid_t::TILE == 0 ) ? 0.6 : 1.0 );
+				bool matches = ( texel >> 24 ) == 255;
+				int sum = 0;
+				for ( int channel = 0; channel < 3; channel++ ) {
+					const double none = ( channel == 2 ) ? 0.04 : 0.02;
+					const double want = scale * ( ( count > 0 ) ? hue( ( 1.0 - Min( std::log2( static_cast<double>( count ) ) / 6.0, 1.0 ) ) * ( 2.0 / 3.0 ), channel ) : none );
+					const int got = static_cast<int>( ( texel >> ( channel * 8 ) ) & 255 );
+					matches &= std::fabs( got - want * 255.0 ) <= 1.5;
+					sum += got;
+				}
+				if ( !matches && wrong++ == 0 ) {
+					first = va( "( %d, %d ) of slice %d with %d lights is %08x", column, row, slice, count, texel );
+				}
+				dark += ( count == 0 ) ? 1 : 0;
+				darkWrong += ( count == 0 && ( sum > 21 || texel == CLEARED ) ) ? 1 : 0;
+				dim += ( count > 0 && sum < 100 ) ? 1 : 0;
+			}
+		}
+		Check( outside == 0, va( "%s: %d pixels outside the viewport are not what they were", what, outside ) );
+		Check( wrong == 0, va( "%s: %d pixels are not their cluster's colour, the first %s", what, wrong, first.c_str() ) );
+		Check( darkWrong == 0 && dim == 0, va( "%s: %d pixels of no light are not nearly black, %d of some are", what, darkWrong, dim ) );
+		return dark;
+	};
+
+	// before any Build there is no grid to show
+	clear();
+	clusters.Debug( test.graph, scene, view.view, viewport, nullptr );
+	int touched = 0;
+	for ( const uint32 texel : read() ) {
+		touched += ( texel != CLEARED ) ? 1 : 0;
+	}
+	Check( touched == 0, va( "without clusters the view draws nothing (%d pixels)", touched ) );
+
+	const int inViewport = viewport.width * viewport.height;
+	if ( Check( test.SetLights( lights ), "an update of four lights" ) ) {
+		const int dark = drawn( "four lights" );
+		Check( dark >= viewport.width * ( SIZE - SPLIT_ROW ) && dark < inViewport - 2 * 32 * 32,
+			va( "the far plane's pixels hold no light, those about the lights do: %d of %d hold none", dark, inViewport ) );
+		// off the tiles' lines: one light in an even slice is blue, three in an odd one a darker cyan, none nearly black
+		const std::vector<uint32> texels = read();
+		const auto at = [&]( int column, int row ) { return texels.empty() ? 0u : texels[static_cast<size_t>( row * SIZE + column )]; };
+		const uint32 one = at( FIRST + 32, FIRST + 32 );
+		const uint32 three = at( FIRST + 96, FIRST + 80 );
+		const uint32 none = at( FIRST + 32, SPLIT_ROW + 16 );
+		Check( one == 0xFFFF0000u, va( "a pixel under one light is blue: %08x", one ) );
+		Check( ( three & 0xFFFF ) == 0xCC00u && ( three >> 16 ) >= 0xFFBFu && ( three >> 16 ) <= 0xFFC2u, va( "a pixel under three is cyan, a slice darker: %08x", three ) );
+		Check( none == 0xFF080404u, va( "a pixel of the last slice is nearly black: %08x", none ) );
+	}
+	if ( Check( test.SetLights( {} ), "an update without lights" ) ) {
+		const int dark = drawn( "no lights" );
+		Check( dark == inViewport, va( "every pixel of the viewport holds no light: %d of %d", dark, inViewport ) );
+	}
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 // ---- WARP: the acceleration structures of the GPU scene ---------------------------------------------------------
 
 // A frame over idTestRtScene's static buffers: the quad of idTestRayScene (vertices 0-3), a skinned quad (4-7), a
@@ -7219,7 +8532,8 @@ struct rtTestFrame_t {
 	static constexpr uint32 GRID_FIRST = 8;
 	static constexpr uint32 QUAD_FIRST = GRID_FIRST + ( GRID + 1 ) * ( GRID + 1 );
 	static constexpr uint32 QUAD_INDEX = 6 + GRID * GRID * 6;
-	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneTestWrite_t> writes;
+	gpuSceneTestWrites_t sent;
 	std::vector<gpuSceneInstance_t> instances;
 	gpuSceneFrame_t frame = {};
 
@@ -7228,11 +8542,13 @@ struct rtTestFrame_t {
 		frame.sequence = sequence;
 		frame.base = sequence - 1;
 		frame.full = full;
+		frame.trace = true;
 		frame.staticGeneration = generation;
 		frame.geometryCapacity = 64;
+		frame.materialCapacity = 64;
 	}
 	void Write( int index, uint32 firstVertex, uint32 numIndexes, uint32 flags, uint32 numVerts = 4, uint32 firstIndex = 0 ) {
-		gpuSceneWrite_t & write = writes.emplace_back();
+		gpuSceneTestWrite_t & write = writes.emplace_back();
 		memset( &write, 0, sizeof( write ) );
 		write.index = index;
 		write.record.vertexOffset = firstVertex * static_cast<uint32>( sizeof( idDrawVert ) );
@@ -7272,8 +8588,7 @@ struct rtTestFrame_t {
 		Instance( 11, gpuSceneInstance_t::MASK_VISIBLE, 0x100, idVec3( 100.0f, 0.0f, 0.0f ) );
 	}
 	gpuSceneUpdate_t Update( bufferHandle_t vertices, bufferHandle_t indexes ) {
-		frame.writes = writes.data();
-		frame.numWrites = static_cast<int>( writes.size() );
+		sent.Into( frame, writes );
 		frame.instances = instances.data();
 		frame.numInstances = static_cast<int>( instances.size() );
 		frame.numGeometries = frame.numInstances;
@@ -7309,7 +8624,7 @@ private:
 
 idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) : gpu( owner ),
 																							   rays( owner ),
-																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
 																							   rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
 	if ( !rays.Ready() ) {
 		return;
@@ -7369,6 +8684,11 @@ bool idTestRtScene::Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats ) {
 		stats = {};
 		return false;
 	}
+	if ( !gpuScene.Traces() ) {
+		rt.Invalidate();
+		stats = {};
+		return true;
+	}
 	return rt.Build( rays.graph, gpuScene, nullptr, stats );
 }
 
@@ -7410,14 +8730,42 @@ void RtTlas( idTestGpu & gpu ) {
 	const int passes = scene.rays.graph.LastStats().passes;
 	Check( scene.Apply( first, stats ) && scene.rays.graph.LastStats().passes == passes, "the same update again builds nothing" );
 
+	// with an instance no ray meets (the weapon), after the others and above the first quad: in the scene's table
+	// and in no structure, so the hits stay
 	rtTestFrame_t second( 2, false );
 	second.AddRayScene();
-	Check( scene.Apply( second, stats ) && stats.built == 0 && stats.blas == 2 && stats.tlasInstances == 3,
+	second.Instance( 10, 0, 0x100, idVec3( 0.0f, 0.0f, 5.0f ) ).flags = gpuSceneInstance_t::INST_DRAWN | gpuSceneInstance_t::INST_WEAPON;
+	Check( scene.Apply( second, stats ) && stats.built == 0 && stats.blas == 2 && stats.tlasInstances == 3 && stats.waiting == 0,
 		va( "a delta takes the BLAS from the cache: %s", RtStats( stats ).c_str() ) );
+	Check( scene.gpuScene.Instances().size() == 4 && scene.gpuScene.Instances()[3].mask == 0 && scene.rt.Instances().size() == table.size()
+			&& memcmp( scene.rt.Instances().data(), table.data(), sizeof( table ) ) == 0,
+		va( "an instance of mask 0 is the scene's, not the TLAS's: %d and %d", static_cast<int>( scene.gpuScene.Instances().size() ),
+			static_cast<int>( scene.rt.Instances().size() ) ) );
+	{
+		idD3D12GpuScene::table_t & sceneTable = scene.gpuScene.InstanceTable();
+		const gpuSceneInstanceRecord_t want = GpuScene_InstanceRecord( second.instances[3] );
+		const std::vector<byte> held = sceneTable.buffer ? gpu.Read( *sceneTable.buffer.Get(), &sceneTable.state, 3 * sizeof( want ), sizeof( want ) ) : std::vector<byte>();
+		Check( held.size() == sizeof( want ) && memcmp( held.data(), &want, sizeof( want ) ) == 0 && want.transform[2][3] == 5.0f
+				&& ( want.flags & gpuSceneInstance_t::INST_WEAPON ) != 0,
+			"and its record is in the scene's instance table" );
+	}
 	scene.Trace();
 	scene.rays.CheckResults( "from the cache" );
 
-	rtTestFrame_t third( 3, false );
+	// an update of a view that does not trace applies and builds nothing; the next one that traces builds again
+	rtTestFrame_t untraced( 3, false );
+	untraced.frame.trace = false;
+	untraced.AddRayScene();
+	Check( scene.Apply( untraced, stats ) && scene.gpuScene.Valid() && !scene.gpuScene.Traces() && !scene.rt.Valid() && stats.tlasInstances == 0,
+		va( "an update that does not trace: %s", RtStats( stats ).c_str() ) );
+	rtTestFrame_t traced( 4, false );
+	traced.AddRayScene();
+	Check( scene.Apply( traced, stats ) && scene.gpuScene.Traces() && scene.rt.Valid() && stats.built == 0 && stats.tlasInstances == 3,
+		va( "the one after it traces again, from the cache: %s", RtStats( stats ).c_str() ) );
+	scene.Trace();
+	scene.rays.CheckResults( "after an update that does not trace" );
+
+	rtTestFrame_t third( 5, false );
 	third.Write( 12, 0, 3, gpuSceneGeometry_t::GEO_OPAQUE );
 	third.AddRayScene();
 	third.Instance( 12, gpuSceneInstance_t::MASK_VISIBLE, 0x100, idVec3( 200.0f, 0.0f, 0.0f ) );
@@ -7439,15 +8787,15 @@ void RtTlas( idTestGpu & gpu ) {
 		}
 		return scene.Apply( frame, stats );
 	};
-	Check( withHeldKey( 4, true, true ) && stats.waiting == 1 && stats.lacking == 1, va( "a full update lacks it: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 5, false, true ) && stats.waiting == 1 && stats.lacking == 1, va( "and so do the deltas: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 6, false, false ) && stats.waiting == 0 && stats.lacking == 0, va( "until it is gone: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 7, false, true ) && stats.waiting == 1 && stats.lacking == 0, va( "back in a delta, it only waits: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 6, true, true ) && stats.waiting == 1 && stats.lacking == 1, va( "a full update lacks it: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 7, false, true ) && stats.waiting == 1 && stats.lacking == 1, va( "and so do the deltas: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 8, false, false ) && stats.waiting == 0 && stats.lacking == 0, va( "until it is gone: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 9, false, true ) && stats.waiting == 1 && stats.lacking == 0, va( "back in a delta, it only waits: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	scene.rays.CheckResults( "lacking" );
 
 	// no instance (the editor's uncompiled view): a TLAS of none, which every ray misses, and the scene after it
-	for ( uint32 sequence = 8; sequence <= 9; sequence++ ) {
+	for ( uint32 sequence = 10; sequence <= 11; sequence++ ) {
 		rtTestFrame_t empty( sequence, true );
 		Check( scene.Apply( empty, stats ) && scene.rt.Valid() && stats.tlasInstances == 0 && scene.rt.Instances().empty(),
 			va( "a scene without instances, build %u: %s", sequence, RtStats( stats ).c_str() ) );
@@ -7455,7 +8803,7 @@ void RtTlas( idTestGpu & gpu ) {
 		const int hits = scene.rays.Hits();
 		Check( hits == 0, va( "no ray hits a scene without instances, build %u: %d hits", sequence, hits ) );
 	}
-	Check( withHeldKey( 10, true, false ) && stats.tlasInstances == 3, va( "the scene after it: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 12, true, false ) && stats.tlasInstances == 3, va( "the scene after it: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	scene.rays.CheckResults( "after a scene without instances" );
 	CheckNoLayerErrors( gpu );
@@ -7714,32 +9062,36 @@ void RtSkin( idTestGpu & gpu ) {
 
 // Rays through include/raytracing.hlsli: per ray 32 dwords (hit, record, t, front face; position, instance index;
 // normal; face normal, area; the diffuse's uv, footprint; RtDiffuse, its alpha; specular; RtOccluded for a surface that
-// is not local and for a local one, RtShadowMask of both), then the record DUMP_RECORD.
+// is not local and for a local one, RtShadowMask of both), then the record DUMP_RECORD: what RtLoadGeometry read of
+// its gpuSceneGeometry_t and, after it, of its gpuSceneMaterial_t, each field where the struct has it.
 constexpr const char * RT_HIT_COMPUTE =
 	"#define RT_PBR 1\n"
 	"#include \"../include/raytracing.hlsli\"\n"
 	"cbuffer Parms : register( b0 ) { uint results; uint tlas; uint records; uint instances; uint vertices; uint indexes;\n"
-	"	uint skinned; uint linearSampler; uint dumpRecord; uint3 unused; };\n"
+	"	uint skinned; uint linearSampler; uint dumpRecord; uint materials; uint2 unused; };\n"
 	"%s"
 	"[numthreads( 16, 1, 1 )]\n"
 	"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
 	"	RWByteAddressBuffer output = ResourceDescriptorHeap[results];\n"
 	"	RtHeap heap;\n"
-	"	heap.tlas = tlas; heap.records = records; heap.instances = instances;\n"
+	"	heap.tlas = tlas; heap.records = records; heap.materials = materials; heap.instances = instances;\n"
 	"	heap.vertices = vertices; heap.indexes = indexes; heap.skinned = skinned;\n"
 	"	if ( id.x == RAYS ) {\n"
 	"		const RtGeometry g = RtLoadGeometry( heap, dumpRecord );\n"
 	"		const uint at = RAYS * 128;\n"
 	"		output.Store4( at, uint4( g.vertexOffset, g.indexOffset, g.numIndexes, g.numVerts ) );\n"
 	"		output.Store4( at + 16, uint4( g.flags, g.skinnedOffset, 0, 0 ) );\n"
-	"		output.Store4( at + 32, uint4( g.textures[0], g.textures[1], g.textures[2], g.textures[3] ) );\n"
-	"		output.Store4( at + 48, uint4( g.textures[4], g.roughnessMap, g.metalnessMap, 0 ) );\n"
-	"		for ( uint c = 0; c < 3; c++ ) { output.Store4( at + 64 + c * 16, asuint( g.colors[c] ) ); }\n"
+	"		const uint m = at + RT_GEOMETRY_BYTES;\n"
+	"		for ( uint zero = 0; zero < RT_MATERIAL_BYTES; zero += 16 ) { output.Store4( m + zero, uint4( 0, 0, 0, 0 ) ); }\n"
+	"		output.Store( m, g.materialFlags );\n"
+	"		output.Store4( m + 16, uint4( g.textures[0], g.textures[1], g.textures[2], g.textures[3] ) );\n"
+	"		output.Store3( m + 32, uint3( g.textures[4], g.roughnessMap, g.metalnessMap ) );\n"
+	"		for ( uint c = 0; c < 3; c++ ) { output.Store4( m + 112 + c * 16, asuint( g.colors[c] ) ); }\n"
 	"		for ( uint t = 0; t < RT_TEXTURES; t++ ) {\n"
-	"			output.Store4( at + 112 + t * 32, asuint( g.matrices[t][0] ) );\n"
-	"			output.Store4( at + 128 + t * 32, asuint( g.matrices[t][1] ) );\n"
+	"			output.Store4( m + 160 + t * 32, asuint( g.matrices[t][0] ) );\n"
+	"			output.Store4( m + 176 + t * 32, asuint( g.matrices[t][1] ) );\n"
 	"		}\n"
-	"		output.Store4( at + 272, asuint( g.alphaTest ) );\n"
+	"		output.Store4( m + 320, asuint( g.alphaTest ) );\n"
 	"		return;\n"
 	"	}\n"
 	"	if ( id.x > RAYS ) { return; }\n"
@@ -7913,10 +9265,10 @@ void RtHit( idTestGpu & gpu ) {
 
 	rtTestFrame_t frame( 1, true );
 	frame.WriteQuads();
-	const auto writeQuad = [&]( int index, uint32 flags ) -> gpuSceneWrite_t & {
+	const auto writeQuad = [&]( int index, uint32 flags ) -> gpuSceneTestWrite_t & {
 		frame.Write( index, rtTestFrame_t::QUAD_FIRST, 6, flags, 4, rtTestFrame_t::QUAD_INDEX );
-		gpuSceneWrite_t & write = frame.writes.back();
-		for ( auto & rows : write.record.matrices ) {
+		gpuSceneTestWrite_t & write = frame.writes.back();
+		for ( auto & rows : write.material.matrices ) {
 			rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 			rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 		}
@@ -7927,29 +9279,30 @@ void RtHit( idTestGpu & gpu ) {
 	constexpr int ALPHA = static_cast<int>( gpuSceneTexture_t::ALPHA );
 	constexpr uint32 DUMP_RECORD = 50;
 	{
-		gpuSceneWrite_t & write = writeQuad( 50, gpuSceneGeometry_t::GEO_OPAQUE );
+		gpuSceneTestWrite_t & write = writeQuad( 50, gpuSceneGeometry_t::GEO_OPAQUE );
+		write.material.flags = gpuSceneMaterial_t::MAT_POLYGON_OFFSET; // one no ray reads: the dump has to show it
 		write.textures[DIFFUSE] = diffuse;
 		write.textures[SPECULAR] = specular;
 		write.record.skinnedOffset = 0x40;
-		write.record.colors[0] = idVec4( 0.5f, 1.0f, 0.25f, 1.0f );
-		write.record.colors[1] = idVec4( 2.0f, 3.0f, 4.0f, 5.0f );
-		write.record.colors[2] = idVec4( 6.0f, 7.0f, 8.0f, 9.0f );
-		write.record.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f ); // u = t + 1/4, v = s - 1/4
-		write.record.matrices[DIFFUSE][1] = idVec4( 1.0f, 0.0f, 0.0f, -0.25f );
-		write.record.matrices[ALPHA][0] = idVec4( 10.0f, 11.0f, 12.0f, 13.0f );
-		write.record.alphaTest = idVec4( 0.125f, 0.75f, 14.0f, 15.0f );
+		write.material.colors[0] = idVec4( 0.5f, 1.0f, 0.25f, 1.0f );
+		write.material.colors[1] = idVec4( 2.0f, 3.0f, 4.0f, 5.0f );
+		write.material.colors[2] = idVec4( 6.0f, 7.0f, 8.0f, 9.0f );
+		write.material.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f ); // u = t + 1/4, v = s - 1/4
+		write.material.matrices[DIFFUSE][1] = idVec4( 1.0f, 0.0f, 0.0f, -0.25f );
+		write.material.matrices[ALPHA][0] = idVec4( 10.0f, 11.0f, 12.0f, 13.0f );
+		write.material.alphaTest = idVec4( 0.125f, 0.75f, 14.0f, 15.0f );
 	}
 	writeQuad( 51, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
 	writeQuad( 52, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
 	writeQuad( 53, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
 	writeQuad( 54, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
 	writeQuad( 55, gpuSceneGeometry_t::GEO_OPAQUE );
 	writeQuad( 56, gpuSceneGeometry_t::GEO_OPAQUE );
-	for ( gpuSceneWrite_t & write : frame.writes ) {
+	for ( gpuSceneTestWrite_t & write : frame.writes ) {
 		if ( write.index != 53 && write.index != 55 ) {
 			write.record.flags |= gpuSceneGeometry_t::GEO_TWO_SIDED;
 		}
@@ -7990,7 +9343,7 @@ void RtHit( idTestGpu & gpu ) {
 	}
 	Check( readable, "MakeTexturesReadable leaves the records' textures in ALL_SHADER_RESOURCE" );
 
-	const uint32 bytes = static_cast<uint32>( rays.size() + 1 ) * 128 + sizeof( gpuSceneGeometry_t );
+	const uint32 bytes = static_cast<uint32>( rays.size() ) * 128 + sizeof( gpuSceneGeometry_t ) + sizeof( gpuSceneMaterial_t );
 	idComPtr<ID3D12Resource> results = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COMMON, L"test rt hit results",
 		D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	d3d12ResourceState_t resultsState;
@@ -8011,12 +9364,14 @@ void RtHit( idTestGpu & gpu ) {
 		idD3D12RenderGraph & graph = scene.rays.graph;
 		const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
 		const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
+		idD3D12GpuScene::table_t & materialTable = scene.gpuScene.MaterialTable();
+		const d3d12GraphResource_t materials = graph.Import( "materials", { materialTable.buffer.Get(), &materialTable.state, materialTable.srv, {}, {}, 0, 0 } );
 		const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
 		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
 		const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
-		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, instances, skinned]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { materials, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, materials, instances, skinned]( idD3D12GraphContext & context ) {
 			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
-				context.Srv( skinned ), fixed[3], DUMP_RECORD, 0, 0, 0 };
+				context.Srv( skinned ), fixed[3], DUMP_RECORD, context.Srv( materials ), 0, 0 };
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( pipeline, &span, static_cast<uint32>( rays.size() + 1 ), 1 );
 		} );
@@ -8083,11 +9438,22 @@ void RtHit( idTestGpu & gpu ) {
 				va( "ray %d: the specular %s at a footprint of %g, not mip %d", 4 + level, got.ToString(), footprint, level ) );
 		}
 
+		// what RtLoadGeometry does not return is 0 in the dump: the material's index, its occlusion and height maps,
+		// its samplers
 		gpuSceneGeometry_t want = scene.gpuScene.Geometries()[DUMP_RECORD];
-		want.unused[0] = want.unused[1] = 0;
-		want.textures[5] = want.textures[6] = want.textures[7] = 0;
-		Check( memcmp( &read[rays.size() * 128], &want, sizeof( want ) ) == 0 && want.textures[DIFFUSE] == gpu.textures.SampledView( diffuse, textureKind_t::TEX_2D ).index,
-			"RtLoadGeometry reads every field of gpuSceneGeometry_t" );
+		Check( want.material == DUMP_RECORD && want.skinnedOffset == 0x40, "the dumped record names its material" );
+		want.material = 0;
+		Check( memcmp( &read[rays.size() * 128], &want, sizeof( want ) ) == 0, "RtLoadGeometry reads every field of gpuSceneGeometry_t" );
+		gpuSceneMaterial_t wantMaterial = scene.gpuScene.Materials()[DUMP_RECORD];
+		const bool written = wantMaterial.flags == gpuSceneMaterial_t::MAT_POLYGON_OFFSET
+			&& wantMaterial.textures[DIFFUSE] == gpu.textures.SampledView( diffuse, textureKind_t::TEX_2D ).index
+			&& wantMaterial.textures[GPU_SCENE_METALNESS] == gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+		for ( int t = GPU_SCENE_OCCLUSION; t < static_cast<int>( std::size( wantMaterial.textures ) ); t++ ) {
+			wantMaterial.textures[t] = 0;
+		}
+		memset( wantMaterial.samplers, 0, sizeof( wantMaterial.samplers ) );
+		Check( written && memcmp( &read[rays.size() * 128 + sizeof( want )], &wantMaterial, sizeof( wantMaterial ) ) == 0,
+			"RtLoadGeometry reads the record's gpuSceneMaterial_t: flags, textures, colours, matrices, alpha test" );
 	}
 
 	// no instance, as the editor's uncompiled view after a compiled map: every ray misses. RtTrace read the committed
@@ -8204,11 +9570,11 @@ void RtReflection( idTestGpu & gpu ) {
 	// The scene as a full update, an instance per quad with its group's mask; the ceiling and S may be local.
 	const auto apply = [&]( uint32 sequence, bool localCeiling, bool localCaster ) {
 		rtTestFrame_t frame( sequence, true );
-		const auto quad = [&]( int record, uint32 flags, float x0, float x1, float y0, float y1, float z, uint64 blasKey ) -> gpuSceneWrite_t & {
+		const auto quad = [&]( int record, uint32 flags, float x0, float x1, float y0, float y1, float z, uint64 blasKey ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, flags );
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = flags;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
@@ -8218,17 +9584,17 @@ void RtReflection( idTestGpu & gpu ) {
 			instance.transform[1][1] = ( y1 - y0 ) * 0.25f;
 			return write;
 		};
-		gpuSceneWrite_t & ceiling = quad( 0, CASTER | ( localCeiling ? LOCAL : 0 ), -30.0f, 30.0f, 0.0f, 30.0f, 10.0f, 0x700 );
+		gpuSceneTestWrite_t & ceiling = quad( 0, CASTER | ( localCeiling ? LOCAL : 0 ), -30.0f, 30.0f, 0.0f, 30.0f, 10.0f, 0x700 );
 		ceiling.textures[DIFFUSE] = diffuse;
 		ceiling.textures[BUMP] = bump;
-		ceiling.record.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+		ceiling.material.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
 		// plates: the side that faces away from the light casts, and S and N show the light their drawn one
 		constexpr uint32 PLATE = gpuSceneGeometry_t::GEO_TWO_SIDED;
 		quad( 1, CASTER | PLATE | ( localCaster ? LOCAL : 0 ), -14.0f, -6.0f, 11.0f, 19.0f, 7.5f, 0x720 );
 		quad( 2, gpuSceneGeometry_t::GEO_OPAQUE | PLATE, 6.0f, 14.0f, 11.0f, 19.0f, 7.5f, 0x710 );
-		gpuSceneWrite_t & panel = quad( 3, CASTER, -30.0f, 30.0f, -30.0f, -15.0f, 10.0f, 0x700 );
+		gpuSceneTestWrite_t & panel = quad( 3, CASTER, -30.0f, 30.0f, -30.0f, -15.0f, 10.0f, 0x700 );
 		panel.textures[EMISSIVE] = white;
-		panel.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+		panel.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		frame.frame.lights = &light;
 		frame.frame.numLights = 1;
 
@@ -8272,6 +9638,11 @@ void RtReflection( idTestGpu & gpu ) {
 		const D3D12_RECT blackBand = { 24, 0, 28, SIZE };
 		list.ClearRenderTargetView( rtvs[1], rough, 1, &roughBand );
 		list.ClearRenderTargetView( rtvs[1], zero, 1, &blackBand );
+		// a mirror's F0 under an id that says it must not reflect: a UINT target takes the float's integer
+		const float noReflect[4] = { static_cast<float>( GBUFFER_ID_NO_REFLECT ), 0.0f, 0.0f, 0.0f };
+		const D3D12_RECT noReflectBand = { 20, 30, 24, SIZE };
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], noReflect, 1, &noReflectBand );
 	};
 
 	// The reflected radiance at a pixel as the passes compute it, with the plane the ray hits at z = 10.
@@ -8311,7 +9682,7 @@ void RtReflection( idTestGpu & gpu ) {
 		bool shadowed; // by S, while shadows are on
 	};
 	// floor x = column - 31.5, y = row - 31.5; one unit clear of every edge the rays could reach
-	const std::array<region_t, 7> regions = { {
+	const std::array<region_t, 8> regions = { {
 		{ "lit", 28, 35, 34, 59, true, false },
 		{ "behind S", 9, 13, 42, 51, true, true },
 		{ "behind N", 48, 54, 42, 51, true, false },
@@ -8319,6 +9690,7 @@ void RtReflection( idTestGpu & gpu ) {
 		{ "a miss", 4, 59, 19, 28, false, false },
 		{ "rough", 40, 47, 34, 39, false, false },
 		{ "F0 0", 24, 27, 34, 39, false, false },
+		{ "F0 1 that must not reflect", 20, 23, 34, 39, false, false },
 	} };
 	const rtView_t view = [&]() {
 		rtView_t v;
@@ -8497,7 +9869,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model: where the world has its corner and its three axes
 		const auto quad = [&]( int record, uint32 flags, const idVec3 & origin, const idVec3 & x, const idVec3 & y, const idVec3 & z,
-							  uint64 blasKey ) -> gpuSceneWrite_t & {
+							  uint64 blasKey ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, flags );
 			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( flags ), true, true ),
 				blasKey, origin );
@@ -8506,26 +9878,26 @@ void RtIndirect( idTestGpu & gpu ) {
 				instance.transform[row][1] = y[row];
 				instance.transform[row][2] = z[row];
 			}
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = flags;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
 			return write;
 		};
-		const auto surface = [&]( gpuSceneWrite_t & write, const idVec3 & color ) {
+		const auto surface = [&]( gpuSceneTestWrite_t & write, const idVec3 & color ) {
 			write.textures[DIFFUSE] = diffuse;
 			write.textures[BUMP] = bump;
-			write.record.colors[0] = idVec4( color.x, color.y, color.z, 1.0f );
+			write.material.colors[0] = idVec4( color.x, color.y, color.z, 1.0f );
 		};
 		if ( lamps.empty() ) {
 			// so wide that a ray a 2000th off the floor's plane still meets it
 			constexpr float REACH = 1e6f;
-			gpuSceneWrite_t & panel = quad( 0, CASTER, idVec3( -REACH, -REACH, 40.0f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, REACH * 0.5f, 0.0f ),
+			gpuSceneTestWrite_t & panel = quad( 0, CASTER, idVec3( -REACH, -REACH, 40.0f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, REACH * 0.5f, 0.0f ),
 				idVec3( 0.0f, 0.0f, 1.0f ), 0x700 );
 			panel.textures[EMISSIVE] = white;
-			panel.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+			panel.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		} else {
 			// the drawn side, -z of the model, toward the floor's middle
 			surface( quad( 0, CASTER, idVec3( WALL_X, -WALL_Y, 0.0f ), idVec3( 0.0f, SCALE_Y, 0.0f ), idVec3( 0.0f, 0.0f, SCALE_Z ),
@@ -8599,6 +9971,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		list.ClearRenderTargetView( rtvs[1], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[2], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
 		band( 3, black, BLACK );
 		band( 3, zero, UNDRAWN );
 	};
@@ -9092,34 +10465,34 @@ void RtGlossy( idTestGpu & gpu ) {
 	const auto apply = [&]( bool ceiling, bool lamps = false ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model over x0..x1 and all of y at z, its drawn side down
-		const auto quad = [&]( int record, float x0, float x1, float y, float z ) -> gpuSceneWrite_t & {
+		const auto quad = [&]( int record, float x0, float x1, float y, float z ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, CASTER );
 			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( CASTER ), true, true ),
 				0x700, idVec3( x0, -y, z ) );
 			instance.transform[0][0] = ( x1 - x0 ) * 0.25f;
 			instance.transform[1][1] = y * 0.5f;
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = CASTER;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
 			return write;
 		};
-		const auto emits = []( gpuSceneWrite_t & write, textureHandle_t image ) {
+		const auto emits = []( gpuSceneTestWrite_t & write, textureHandle_t image ) {
 			write.textures[EMISSIVE] = image;
-			write.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+			write.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		};
 		if ( ceiling ) {
-			gpuSceneWrite_t & bright = quad( 0, -EXTENT, 0.0f, EXTENT, CEILING );
+			gpuSceneTestWrite_t & bright = quad( 0, -EXTENT, 0.0f, EXTENT, CEILING );
 			if ( lamps ) {
 				bright.textures[DIFFUSE] = diffuse;
 				bright.textures[BUMP] = bump;
-				bright.record.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+				bright.material.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
 			} else {
 				emits( bright, white );
 			}
-			gpuSceneWrite_t & black = quad( 1, 0.0f, EXTENT, EXTENT, CEILING );
+			gpuSceneTestWrite_t & black = quad( 1, 0.0f, EXTENT, EXTENT, CEILING );
 			black.textures[DIFFUSE] = diffuse;
 			black.textures[BUMP] = bump;
 		} else {
@@ -9187,6 +10560,7 @@ void RtGlossy( idTestGpu & gpu ) {
 		list.ClearRenderTargetView( rtvs[1], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[2], moved, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
 		for ( const band_t & band : bands ) {
 			const D3D12_RECT rect = rows ? D3D12_RECT{ 0, band.first, SIZE, band.end } : D3D12_RECT{ band.first, 0, band.end, SIZE };
 			const float material[4] = { band.f0.x, band.f0.y, band.f0.z, band.roughness };
@@ -9844,7 +11218,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 															computeRoot( owner.device, owner.library ),
 															pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
 															graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
-															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
 															rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, fixture.buffers ),
 															rtPasses( owner.device, computeRoot, fixture.passes, owner.samplers, fixture.buffers, owner.textures, owner.barriers ),
 															history( owner.device, owner.graveyard, owner.srvPool ) {
@@ -13751,6 +15125,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Handle_FindDuringAdd", Test_HandleFindDuringAdd },
 	{ "Warp_StaticBuffer", Test_WarpStaticBuffer },
 	{ "Warp_FrameBuffers", Test_WarpFrameBuffers },
+	{ "Warp_StaticBufferGrows", Test_WarpStaticBufferGrows },
 	{ "Warp_FrameBuffersStaged", Test_WarpFrameBuffersStaged },
 	{ "Gpu_FrameBuffersGpuUpload", Test_GpuFrameBuffersGpuUpload },
 	{ "Warp_LargeStage", Test_WarpLargeStage },
@@ -13777,6 +15152,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Hlsl_SourcesCompile", Test_HlslSourcesCompile },
 	{ "Hlsl_ProgramInterfaces", Test_HlslProgramInterfaces },
 	{ "Hlsl_ProgramTable", Test_HlslProgramTable },
+	{ "Hlsl_SceneDraw", Test_HlslSceneDraw },
 	{ "Hlsl_BuildAll", Test_HlslBuildAll },
 	{ "Hlsl_TargetMacros", Test_HlslTargetMacros },
 	{ "Hlsl_InternalStages", Test_HlslInternalStages },
@@ -13794,6 +15170,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Pipeline_DepthBiasTable", Test_DepthBiasTable },
 	{ "Pipeline_Journal", Test_PipelineJournal },
 	{ "Pipeline_TargetIds", Test_PipelineTargetIds },
+	{ "Pipeline_GBufferTargets", Test_PipelineGBufferTargets },
 	{ "Warp_Pipelines", Test_WarpPipelines },
 	{ "Warp_PipelineWarm", OnWarp<PipelineWarm> },
 	{ "Gpu_PipelineWarm", OnGpu<PipelineWarm> },
@@ -13869,6 +15246,11 @@ constexpr testCase_t TESTS[] = {
 	{ "GpuScene_Settle", Test_GpuSceneSettle },
 	{ "GpuScene_ShadowLatch", Test_GpuSceneShadowLatch },
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
+	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
+	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
+	{ "LightClusters_Grid", Test_LightClustersGrid },
+	{ "Warp_LightClusters", OnWarp<LightClusters> },
+	{ "Warp_LightClusterDebug", OnWarp<LightClusterDebug> },
 	{ "Warp_RtTlas", OnWarp<RtTlas> },
 	{ "Gpu_RtTlas", OnGpu<RtTlas> },
 	{ "Warp_RtBlasArena", OnWarp<RtBlasArena> },

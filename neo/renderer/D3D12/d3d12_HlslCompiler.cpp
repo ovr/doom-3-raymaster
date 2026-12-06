@@ -70,6 +70,9 @@ constexpr UINT JOINTS = 2;
 		} else if ( v == d3d12DrawResources_t::PRE_EXPOSURE ) {
 			expected = "preExposure";
 			expectedType = D3D_SVT_FLOAT;
+		} else if ( v >= d3d12DrawResources_t::SCENE_SPACES ) {
+			constexpr std::array<const char *, 5> SCENE = { "sceneSpaces", "sceneMaterials", "sceneRecord0", "sceneRecord1", "sceneRecord2" };
+			expected = SCENE[v - d3d12DrawResources_t::SCENE_SPACES];
 		}
 		if ( idStr::Cmp( variableDesc.Name, expected ) != 0 || variableDesc.StartOffset != v * sizeof( uint32 ) || type.Class != D3D_SVC_SCALAR
 			|| type.Type != expectedType ) {
@@ -82,7 +85,7 @@ constexpr UINT JOINTS = 2;
 // b4 as rtDraw.hlsli declares it: uints in d3d12TraceResources_t's order.
 [[nodiscard]] std::optional<idStr> TraceResourcesMismatch( ID3D12ShaderReflection & reflection, const char * block ) {
 	constexpr std::array<const char *, d3d12TraceResources_t::COUNT> MEMBERS = { "rtTlas", "rtRecords", "rtInstances", "rtVertices", "rtIndexes",
-		"rtSkinned", "rtNoise", "rtSampler", "rtFlags" };
+		"rtSkinned", "rtNoise", "rtSampler", "rtFlags", "rtMaterials" };
 	ID3D12ShaderReflectionConstantBuffer * buffer = reflection.GetConstantBufferByName( block );
 	D3D12_SHADER_BUFFER_DESC desc = {};
 	if ( buffer == nullptr || FAILED( buffer->GetDesc( &desc ) ) || desc.Variables != d3d12TraceResources_t::COUNT ) {

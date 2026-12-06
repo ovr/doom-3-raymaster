@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "tr_local.h"
+#include "GpuScene.h"
 
 /*
 
@@ -167,6 +168,7 @@ void idMaterial::FreeData() {
 	int i;
 
 	if ( stages ) {
+		R_GpuSceneMaterialFreed();
 		// delete any idCinematic textures
 		for ( i = 0; i < numStages; i++ ) {
 			if ( stages[i].texture.cinematic != NULL ) {

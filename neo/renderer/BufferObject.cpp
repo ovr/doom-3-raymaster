@@ -98,7 +98,7 @@ void CopyBuffer( byte * dst, const byte * src, int numBytes ) {
 idBufferObject::AllocBufferObject
 ========================
 */
-bool idBufferObject::AllocBufferObject( const void * data, int allocSize, bufferUsage_t usage ) {
+bool idBufferObject::AllocBufferObject( const void * data, int allocSize, bufferUsage_t usage, int allocCapacity ) {
 	assert( handle == bufferHandle_t::NONE );
 
 	if ( allocSize <= 0 ) {
@@ -106,9 +106,22 @@ bool idBufferObject::AllocBufferObject( const void * data, int allocSize, buffer
 	}
 
 	size = allocSize;
-	handle = renderBackend->CreateBuffer( type, usage, allocSize, data );
+	capacity = Max( allocSize, allocCapacity );
+	handle = renderBackend->CreateBuffer( type, usage, allocSize, data, capacity );
 
 	return handle != bufferHandle_t::NONE;
+}
+
+bool idBufferObject::Resize( int newSize ) {
+	assert( handle != bufferHandle_t::NONE );
+
+	const bufferHandle_t grown = renderBackend->ResizeBuffer( handle, newSize );
+	if ( grown == bufferHandle_t::NONE ) {
+		return false;
+	}
+	handle = grown;
+	size = newSize;
+	return true;
 }
 
 /*
@@ -125,6 +138,7 @@ void idBufferObject::FreeBufferObject() {
 
 	handle = bufferHandle_t::NONE;
 	size = 0;
+	capacity = 0;
 }
 
 /*

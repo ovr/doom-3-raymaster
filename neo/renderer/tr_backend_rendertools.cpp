@@ -930,7 +930,7 @@ void R_AddViewDebugTools( const viewDef_t * viewDef ) {
 ===============================================================================
 */
 
-// indexes are 16 bit, so a batch ends at this many vertices
+// a batch ends at this many vertices: one allocation of the frame's buffers, 2 MB of them
 static const int MAX_DEBUG_BATCH_VERTS = 65536;
 static const int INDEXES_PER_CACHE_BLOCK = INDEX_CACHE_ALIGN / static_cast<int>( sizeof( triIndex_t ) );
 static_assert( sizeof( idDrawVert ) % VERTEX_CACHE_ALIGN == 0 );

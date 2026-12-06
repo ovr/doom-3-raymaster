@@ -17,6 +17,7 @@ enum class gbufferDebug_t : uint8 {
 	ROUGHNESS,
 	MOTION, // direction as hue, length as brightness (8 pixels = full)
 	ALBEDO, // the diffuse map times its stage colour
+	ID,		// a hue per geometry record, grey without one; dim where it does not reflect, striped where lit forward
 	COUNT
 };
 
@@ -231,8 +232,10 @@ struct rtMainViewForecast_t {
 
 struct rayTracingSettings_t {
 	bool gbuffer = false; // the main view writes the G-buffer: a consumer is on, HDR
-	bool scene = false;	  // the main view gathers the GPU scene: a consumer is on, caps.rayTracing, HDR
+	bool scene = false;	  // the main view gathers the GPU scene: caps.rayTracing, HDR
+	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
+	bool lightClusterDebug = false;		 // with scene: R22's counts over the frame
 	rtDebug_t rtDebug = rtDebug_t::NONE; // with scene
 	rtReflectionSettings_t reflection;
 	rtIndirectSettings_t indirect;

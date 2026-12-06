@@ -89,7 +89,7 @@ public:
 	[[nodiscard]] idRenderModel * Finish();
 
 private:
-	// triIndex_t is 16 bits
+	// what a 16-bit index could address; a larger group is split, which also keeps a surface small to cull
 	static constexpr int MAX_SURFACE_VERTS = 60000;
 
 	struct group_t {

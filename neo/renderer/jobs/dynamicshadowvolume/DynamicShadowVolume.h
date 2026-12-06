@@ -53,7 +53,7 @@ model like for instance a world model.
 #define TEMP_FACING( numIndexes )		TEMP_ROUND16( ( ( numIndexes / 3 + 3 ) & ~3 ) + 1 )	// rounded up for SIMD, plus 1 for dangling edges
 #define TEMP_CULL( numIndexes )			TEMP_ROUND16( ( ( numIndexes / 3 + 3 ) & ~3 ) )		// rounded up for SIMD
 #define TEMP_VERTS( numVerts )			TEMP_ROUND16( numVerts * sizeof( idVec4 ) )
-#define OUTPUT_INDEX_BUFFER_SIZE		4096
+#define OUTPUT_INDEX_BUFFER_SIZE		( 2048 * sizeof( triIndex_t ) )
 
 struct silEdge_t {
 	// NOTE: using triIndex_t for the planes is dubious, as there can be 2x the faces as verts

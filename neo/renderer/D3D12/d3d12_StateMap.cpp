@@ -231,6 +231,16 @@ d3d12PipelineDesc_t D3D12_PipelineDescFor( const pipelineKey_t & key, uint16 pro
 	target.LogicOp = D3D12_LOGIC_OP_NOOP;
 	target.RenderTargetWriteMask = static_cast<UINT8>( ~Field( bits, GLS_REDMASK | GLS_GREENMASK | GLS_BLUEMASK | GLS_ALPHAMASK ) & 0xF );
 	std::ranges::fill( desc.blend.RenderTarget, target );
+	// R14: the colour masks and the blend are the scene's, the last target; the G-buffer's are written whole
+	if ( targetId.IsGBuffer() ) {
+		desc.blend.IndependentBlendEnable = TRUE;
+		D3D12_RENDER_TARGET_BLEND_DESC whole = target;
+		whole.BlendEnable = FALSE;
+		whole.SrcBlend = whole.SrcBlendAlpha = D3D12_BLEND_ONE;
+		whole.DestBlend = whole.DestBlendAlpha = D3D12_BLEND_ZERO;
+		whole.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+		std::fill_n( desc.blend.RenderTarget, d3d12TargetId_t::GBUFFER_FORMATS.size(), whole );
+	}
 	// R16: the light target's alpha is a sum, interaction_rt's penumbrae for NRD
 	if ( targetId.IsLights() && target.BlendOpAlpha == D3D12_BLEND_OP_MAX ) {
 		desc.blend.IndependentBlendEnable = TRUE;

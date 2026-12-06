@@ -21,11 +21,13 @@ struct d3d12Buffer_t {
 	bufferUsage_t usage = bufferUsage_t::STATIC;
 	d3d12BufferPlacement_t placement = d3d12BufferPlacement_t::UPLOAD;
 	int size = 0;	  // what shared code asked for
+	int capacity = 0; // STAGED: the bytes of the mirror, size or what Resize may reach
 	uint64 bytes = 0; // of resource: size + JOINT_TAIL for JOINT
 	idComPtr<ID3D12Resource> resource;
 	D3D12_GPU_VIRTUAL_ADDRESS gpu = 0;
 	byte * cpu = nullptr;		// MapBuffer's pointer, the mapped heap or the mirror; never changes
 	idD3D12CpuBlock mirror;		// STAGED
+	idD3D12PageBlock pages;		// STAGED with a capacity above size, in place of mirror
 	d3d12ResourceState_t state; // STAGED: decays to COMMON in every list
 };
 
@@ -39,7 +41,9 @@ public:
 	idD3D12BufferStore( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12Uploader & uploader,
 		idD3D12Barriers & barriers, d3d12BufferPlacement_t framePlacement );
 	void CreateDefaults(); // the zero joints and the (0,0,0,1) attribute, after construction
-	[[nodiscard]] bufferHandle_t Create( bufferType_t type, bufferUsage_t usage, int size, const void * data );
+	[[nodiscard]] bufferHandle_t Create( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity = 0 );
+	// A new handle for a buffer of newSize bytes that keeps the mirror, and so Map's pointer; NONE leaves the old one.
+	[[nodiscard]] bufferHandle_t Resize( bufferHandle_t buffer, int newSize );
 	void Destroy( bufferHandle_t buffer ); // a dead handle is ignored
 	[[nodiscard]] void * Map( bufferHandle_t buffer ) const;
 	void Unmap( bufferHandle_t buffer, int dirtyOffset, int dirtyBytes ); // STAGED: the copy is recorded now

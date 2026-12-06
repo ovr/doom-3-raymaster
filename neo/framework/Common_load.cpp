@@ -606,8 +606,11 @@ void idCommonLocal::ExecuteMapChange() {
 	{
 		int vertexMemUsedKB = vertexCache.staticData.vertexMemUsed.GetValue() / 1024;
 		int indexMemUsedKB = vertexCache.staticData.indexMemUsed.GetValue() / 1024;
-		idLib::Printf( "Used %dkb of static vertex memory (%d%%)\n", vertexMemUsedKB, vertexMemUsedKB * 100 / ( STATIC_VERTEX_MEMORY / 1024 ) );
-		idLib::Printf( "Used %dkb of static index memory (%d%%)\n", indexMemUsedKB, indexMemUsedKB * 100 / ( STATIC_INDEX_MEMORY / 1024 ) );
+		// against the capacity: the load may have written past the size, and the buffer grows at the next frame
+		const int vertexKB = vertexCache.staticData.vertexBuffer.GetCapacity() / 1024;
+		const int indexKB = vertexCache.staticData.indexBuffer.GetCapacity() / 1024;
+		idLib::Printf( "Used %dkb of static vertex memory (%d%% of %d MB)\n", vertexMemUsedKB, vertexMemUsedKB * 100 / vertexKB, vertexKB >> 10 );
+		idLib::Printf( "Used %dkb of static index memory (%d%% of %d MB)\n", indexMemUsedKB, indexMemUsedKB * 100 / indexKB, indexKB >> 10 );
 	}
 
 	if ( common->JapaneseCensorship() ) {

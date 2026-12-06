@@ -144,7 +144,8 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									resourcePool( device, graveyard, srvPool, rtvPool ),
 																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
-																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures ),
+																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
+																									lightClusters( device, computeRootSignature, passes, graveyard, srvPool ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
@@ -153,6 +154,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
+	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
 	rtPasses.SetNrd( &nrd );
@@ -543,18 +545,49 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 }
 
 // A failed build leaves nothing to trace this frame; a full update would not help it, so the update stands.
+// An update that does not trace builds nothing; the BLAS cache stays for the frame that traces again.
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
 	recorder.EndPass();
+	recorder.SetSceneTables( std::nullopt );
+	lightClusters.Drop();
 	const bool applied = gpuScene.Update( update );
-	if ( applied ) {
+	if ( applied && gpuScene.Traces() ) {
 		static_cast<void>( rayTracing.Build( graph, gpuScene, ( groups.Depth() > 0 ) ? &groups : nullptr, stats ) );
 	} else {
 		rayTracing.Invalidate();
 		stats = {};
-		stats.refusal = gpuScene.Refusal();
+		stats.refusal = applied ? gpuSceneRefusal_t::NONE : gpuScene.Refusal();
 	}
 	recorder.Invalidate();
 	return applied;
+}
+
+// R21. The tables stand until the next update of the scene.
+bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces ) {
+	recorder.SetSceneTables( std::nullopt );
+	if ( device.IsLost() || !gpuScene.Valid() || gpuScene.MaterialTable().buffer == nullptr ) {
+		return false;
+	}
+	recorder.EndPass();
+	const bool written = gpuScene.WriteSpaces( spaces );
+	recorder.Invalidate();
+	if ( written ) {
+		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
+	}
+	return written;
+}
+
+bool idD3D12Context::BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) {
+	recorder.EndPass();
+	const bool built = lightClusters.Build( graph, gpuScene, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return built;
+}
+
+void idD3D12Context::DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {
+	recorder.EndPass();
+	lightClusters.Debug( graph, scene, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
 }
 
 void idD3D12Context::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {

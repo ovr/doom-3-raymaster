@@ -62,6 +62,7 @@ enum renderLogMainBlock_t {
 	MRB_RT_SCENE,					// the GPU scene's update and acceleration structures (R15)
 	MRB_RT_REFLECTIONS,				// the reflections with their filter (R20)
 	MRB_RT_INDIRECT,				// the indirect light with its filter (R19)
+	MRB_LIGHT_CLUSTERS,				// R22: the lights sorted into the view's clusters
 	MRB_RT_DEBUG,					// r_rtDebug's views of the GPU scene
 	MRB_GPU_SYNC,
 	MRB_END_FRAME,
@@ -83,6 +84,8 @@ void	PC_BeginMainBlock( renderLogMainBlock_t block );
 void	PC_EndMainBlock();
 void	PC_BeginNamedEvent( const char * name );
 void	PC_EndNamedEvent();
+// a DrawIndexed of the main block that is open: the draws and indexes columns of r_pix 1
+void	PC_CountDraw( int numIndexes );
 // after the swap of the previous frame, while the game thread is idle
 void	PC_FinishRendering( uint64 gpuTotalMicroseconds );
 int		PC_GetPassTimings( std::span<renderPassTiming_t> passes );

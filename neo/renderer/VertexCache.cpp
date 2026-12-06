@@ -34,6 +34,8 @@ If you have questions concerning this license or the applicable additional terms
 idVertexCache vertexCache;
 
 idCVar r_showVertexCache( "r_showVertexCache", "0", CVAR_RENDERER | CVAR_BOOL, "Print stats about the vertex cache every frame" );
+idCVar r_staticBufferMB( "r_staticBufferMB", "31", CVAR_RENDERER | CVAR_INTEGER,
+	"MB the static vertex and the static index buffer start with at the next vid_restart; one written past its end doubles", 1, 256 );
 
 
 /*
@@ -77,13 +79,17 @@ static void MapGeoBufferSet( geoBufferSet_t &gbs ) {
 UnmapGeoBufferSet
 ==============
 */
+// A static buffer written past its end and not grown yet (a shutdown before the next BeginBackEnd) uploads
+// only what the buffer holds.
 static void UnmapGeoBufferSet( geoBufferSet_t &gbs ) {
 	if ( gbs.mappedVertexBase != NULL ) {
-		gbs.vertexBuffer.UnmapBuffer( gbs.vertexMapStart, Max( 0, gbs.vertexMemUsed.GetValue() - gbs.vertexMapStart ) );
+		const int used = Min( gbs.vertexMemUsed.GetValue(), gbs.vertexBuffer.GetSize() );
+		gbs.vertexBuffer.UnmapBuffer( gbs.vertexMapStart, Max( 0, used - gbs.vertexMapStart ) );
 		gbs.mappedVertexBase = NULL;
 	}
 	if ( gbs.mappedIndexBase != NULL ) {
-		gbs.indexBuffer.UnmapBuffer( gbs.indexMapStart, Max( 0, gbs.indexMemUsed.GetValue() - gbs.indexMapStart ) );
+		const int used = Min( gbs.indexMemUsed.GetValue(), gbs.indexBuffer.GetSize() );
+		gbs.indexBuffer.UnmapBuffer( gbs.indexMapStart, Max( 0, used - gbs.indexMapStart ) );
 		gbs.mappedIndexBase = NULL;
 	}
 	if ( gbs.mappedJointBase != NULL ) {
@@ -97,9 +103,10 @@ static void UnmapGeoBufferSet( geoBufferSet_t &gbs ) {
 AllocGeoBufferSet
 ==============
 */
-static void AllocGeoBufferSet( geoBufferSet_t &gbs, const int vertexBytes, const int indexBytes, const int jointBytes, const bufferUsage_t usage ) {
-	bool allocated = gbs.vertexBuffer.AllocBufferObject( nullptr, vertexBytes, usage );
-	allocated = gbs.indexBuffer.AllocBufferObject( nullptr, indexBytes, usage ) && allocated;
+static void AllocGeoBufferSet( geoBufferSet_t &gbs, const int vertexBytes, const int indexBytes, const int jointBytes, const bufferUsage_t usage,
+							   const int vertexCapacity = 0, const int indexCapacity = 0 ) {
+	bool allocated = gbs.vertexBuffer.AllocBufferObject( nullptr, vertexBytes, usage, vertexCapacity );
+	allocated = gbs.indexBuffer.AllocBufferObject( nullptr, indexBytes, usage, indexCapacity ) && allocated;
 	if ( jointBytes != 0 ) {
 		// whole joints only
 		const int jointSize = static_cast<int>( sizeof( idJointMat ) );
@@ -141,7 +148,9 @@ void idVertexCache::Init() {
 	for ( int i = 0; i < VERTCACHE_NUM_FRAMES; i++ ) {
 		AllocGeoBufferSet( frameData[i], VERTCACHE_VERTEX_MEMORY_PER_FRAME, VERTCACHE_INDEX_MEMORY_PER_FRAME, VERTCACHE_JOINT_MEMORY_PER_FRAME, bufferUsage_t::FRAME );
 	}
-	AllocGeoBufferSet( staticData, STATIC_VERTEX_MEMORY, STATIC_INDEX_MEMORY, 0, bufferUsage_t::STATIC );
+	const int staticBytes = idMath::ClampInt( 1, 256, r_staticBufferMB.GetInteger() ) << 20;
+	AllocGeoBufferSet( staticData, Min( staticBytes, STATIC_VERTEX_CAPACITY ), Min( staticBytes, STATIC_INDEX_CAPACITY ), 0, bufferUsage_t::STATIC,
+		STATIC_VERTEX_CAPACITY, STATIC_INDEX_CAPACITY );
 	staticGeneration++;
 
 	MapGeoBufferSet( frameData[listNum] );
@@ -195,7 +204,7 @@ vertCacheHandle_t idVertexCache::ActuallyAlloc( geoBufferSet_t & vcs, const void
 	}
 
 	assert( ( ((UINT_PTR)(data)) & 15 ) == 0 );
-	assert( ( bytes & 15 ) == 0 );
+	assert( ( bytes & ( VERTCACHE_SIZE_UNIT - 1 ) ) == 0 );
 
 	// thread safe interlocked adds
 	byte ** base = NULL;
@@ -205,14 +214,14 @@ vertCacheHandle_t idVertexCache::ActuallyAlloc( geoBufferSet_t & vcs, const void
 		base = &vcs.mappedIndexBase;
 		mapStart = &vcs.indexMapStart;
 		endPos = vcs.indexMemUsed.Add( bytes );
-		if ( endPos > vcs.indexBuffer.GetSize() ) {
+		if ( endPos > vcs.indexBuffer.GetCapacity() ) {
 			idLib::Error( "Out of index cache" );
 		}
 	} else if ( type == CACHE_VERTEX ) {
 		base = &vcs.mappedVertexBase;
 		mapStart = &vcs.vertexMapStart;
 		endPos = vcs.vertexMemUsed.Add( bytes );
-		if ( endPos > vcs.vertexBuffer.GetSize() ) {
+		if ( endPos > vcs.vertexBuffer.GetCapacity() ) {
 			idLib::Error( "Out of vertex cache" );
 		}
 	} else if ( type == CACHE_JOINT ) {
@@ -242,13 +251,36 @@ vertCacheHandle_t idVertexCache::ActuallyAlloc( geoBufferSet_t & vcs, const void
 
 	vertCacheHandle_t handle =	( (uint64)(currentFrame & VERTCACHE_FRAME_MASK ) << VERTCACHE_FRAME_SHIFT ) |
 								( (uint64)(offset & VERTCACHE_OFFSET_MASK ) << VERTCACHE_OFFSET_SHIFT ) |
-								( (uint64)(bytes & VERTCACHE_SIZE_MASK ) << VERTCACHE_SIZE_SHIFT );
+								( (uint64)( ( bytes / VERTCACHE_SIZE_UNIT ) & VERTCACHE_SIZE_MASK ) << VERTCACHE_SIZE_SHIFT );
 	if ( &vcs == &staticData ) {
 		handle |= VERTCACHE_STATIC;
 	}
 	return handle;
 }
 
+
+// The buffer doubles until it holds what was written, and all of that is uploaded again.
+static void GrowStaticBuffer( idBufferObject & buffer, const int used, byte *& mapped, int & mapStart, const char * name ) {
+	if ( used <= buffer.GetSize() ) {
+		return;
+	}
+	int size = buffer.GetSize();
+	while ( size < used && size < buffer.GetCapacity() ) {
+		size = Min( size * 2, buffer.GetCapacity() );
+	}
+	if ( size < used || !buffer.Resize( size ) ) {
+		idLib::FatalError( "idVertexCache: the static %s buffer could not grow to %d bytes", name, used );
+	}
+	idLib::Printf( "idVertexCache: the static %s buffer grew to %d MB\n", name, size >> 20 );
+	mapped = (byte *)buffer.MapBuffer();
+	mapStart = 0;
+}
+
+// The game thread is parked, so nothing is being written. Offsets stay; the buffer handles change.
+void idVertexCache::GrowStaticData() {
+	GrowStaticBuffer( staticData.vertexBuffer, staticData.vertexMemUsed.GetValue(), staticData.mappedVertexBase, staticData.vertexMapStart, "vertex" );
+	GrowStaticBuffer( staticData.indexBuffer, staticData.indexMemUsed.GetValue(), staticData.mappedIndexBase, staticData.indexMapStart, "index" );
+}
 
 /*
 ==============
@@ -274,6 +306,7 @@ void idVertexCache::BeginBackEnd() {
 	// unmap the current frame so the GPU can read it
 	const int startUnmap = Sys_Milliseconds();
 	UnmapGeoBufferSet( frameData[listNum] );
+	GrowStaticData();
 	UnmapGeoBufferSet( staticData );
 	const int endUnmap = Sys_Milliseconds();
 	if ( endUnmap - startUnmap > 1 ) {

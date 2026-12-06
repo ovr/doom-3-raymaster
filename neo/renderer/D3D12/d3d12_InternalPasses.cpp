@@ -80,6 +80,8 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "sharpen", shaderStageType_t::COMPUTE, "internal_sharpen", nullptr },
 	{ "hdrEncode", shaderStageType_t::FRAGMENT, "internal_hdrEncode", nullptr },
 	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug", nullptr },
+	{ "lightClusters", shaderStageType_t::COMPUTE, "internal_lightClusters", nullptr },
+	{ "lightClusterDebug", shaderStageType_t::FRAGMENT, "internal_lightClusterDebug", nullptr },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
 	{ "rtReflect", shaderStageType_t::COMPUTE, "internal_rtReflect", nullptr },

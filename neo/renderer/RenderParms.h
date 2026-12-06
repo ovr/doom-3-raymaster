@@ -140,6 +140,9 @@ enum renderParm_t {
 	// a material's own maps (include/pbr.hlsli): x which it has, y the depth of the parallax
 	RENDERPARM_PBR,
 
+	// a draw from the GPU scene's tables (R21): x the bias of every mip level, y 1 when height maps shift the textures
+	RENDERPARM_SCENEDRAW,
+
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,
 };

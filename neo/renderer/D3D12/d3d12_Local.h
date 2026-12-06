@@ -60,6 +60,13 @@ struct d3d12MemFree_t {
 };
 using idD3D12CpuBlock = std::unique_ptr<byte[], d3d12MemFree_t>;
 
+// Zeroed pages, the mirror of a buffer that may grow: committed whole (they count against the commit
+// limit), physical memory only once written.
+struct d3d12VirtualFree_t {
+	void operator()( byte * p ) const { VirtualFree( p, 0, MEM_RELEASE ); }
+};
+using idD3D12PageBlock = std::unique_ptr<byte[], d3d12VirtualFree_t>;
+
 // The root parameter indices of the one root signature.
 enum class d3d12RootSlot_t : UINT {
 	VERTEX_PARMS,
@@ -95,9 +102,9 @@ constexpr uint32 RADIANCE = 1u << 9;
 constexpr uint32 GAMMA_PHASE = 1u << 10;
 }
 
-// The root constants b3 of base/shaders/include/bindless.hlsli, in its member order: the heap index of each
-// texture slot's 2D view, then of its cube view, then of its sampler; then colorFlags and preExposure. A slot
-// the program does not read stays 0.
+// The root constants b3 of include/bindless.hlsli, in its member order: the heap index of each texture slot's 2D
+// view, then of its cube view, then of its sampler; colorFlags and preExposure; for a program that draws from the
+// GPU scene's tables (include/sceneDraw.hlsli) the tables and the draw's records. An unread slot stays 0.
 struct d3d12DrawResources_t {
 	static constexpr UINT REGISTER = 3;
 	static constexpr uint32 CUBES = MAX_TEXTURE_SLOTS;		  // textureCube0
@@ -105,7 +112,10 @@ struct d3d12DrawResources_t {
 	static constexpr uint32 SLOTS = 3 * MAX_TEXTURE_SLOTS;	  // the views and samplers of the slots
 	static constexpr uint32 FLAGS = SLOTS;					  // colorFlags
 	static constexpr uint32 PRE_EXPOSURE = SLOTS + 1;		  // float
-	static constexpr uint32 COUNT = SLOTS + 2;
+	static constexpr uint32 SCENE_SPACES = SLOTS + 2;		  // the table of gpuSceneSpace_t
+	static constexpr uint32 SCENE_MATERIALS = SLOTS + 3;	  // the table of gpuSceneMaterial_t
+	static constexpr uint32 SCENE_RECORDS = SLOTS + 4;		  // drawCall_t::sceneRecord, three
+	static constexpr uint32 COUNT = SLOTS + 7;
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12DrawResources_t & ) const = default;
 	void SetTexture( int slot, bool cube, uint32 view ) { indices[( cube ? CUBES : 0 ) + slot] = view; }
@@ -113,6 +123,13 @@ struct d3d12DrawResources_t {
 	void SetColor( uint32 flags, float preExposure ) {
 		indices[FLAGS] = flags;
 		indices[PRE_EXPOSURE] = std::bit_cast<uint32>( preExposure );
+	}
+	void SetScene( uint32 spaces, uint32 materials, const uint32 records[3] ) {
+		indices[SCENE_SPACES] = spaces;
+		indices[SCENE_MATERIALS] = materials;
+		indices[SCENE_RECORDS] = records[0];
+		indices[SCENE_RECORDS + 1] = records[1];
+		indices[SCENE_RECORDS + 2] = records[2];
 	}
 };
 
@@ -130,7 +147,8 @@ struct d3d12TraceResources_t {
 	static constexpr uint32 NOISE = 6;	  // renderer/BlueNoise.h as a texture
 	static constexpr uint32 SAMPLER = 7;  // linear, repeating
 	static constexpr uint32 FLAGS = 8;
-	static constexpr uint32 COUNT = 9;
+	static constexpr uint32 MATERIALS = 9;
+	static constexpr uint32 COUNT = 10;
 	static constexpr uint32 VALID = 1u << 0; // of FLAGS: the indices name what the last applied update built
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12TraceResources_t & ) const = default;

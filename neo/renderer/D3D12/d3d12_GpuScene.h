@@ -5,11 +5,12 @@
 #pragma once
 
 /*
-	The GPU scene's persistent half (R15): the geometry records in a DEFAULT buffer with a raw view, kept up to date
-	by the writes of each update, and a CPU copy for the acceleration structures. The buffer only grows; a bigger one
-	gets the old records by a GPU copy. A record's textures are the views of SAMPLED textures (the black fallback for
-	anything else), so destroying one a record views invalidates the scene until the next full update. The lights are
-	written whole by every applied update into a buffer of their own, which only grows too.
+	The GPU scene's persistent half (R15): the geometry records and the material records, each in a DEFAULT buffer
+	with a raw view, kept up to date by the writes of each update, and a CPU copy of both. A buffer only grows; a
+	bigger one gets the old records by a GPU copy. A material's textures are the views of SAMPLED textures (the
+	black fallback for anything else) and its samplers slots it holds for as long as it names them, so destroying
+	a texture a record views invalidates the scene until the next full update. The instances and the lights are
+	written whole by every applied update into buffers of their own, which only grow too.
 */
 
 #include <array>
@@ -25,38 +26,59 @@ class idD3D12GpuScene {
 public:
 	struct stats_t {
 		int writes = 0;
-		int copies = 0; // runs of consecutive records
+		int copies = 0; // runs of consecutive geometry records
+		int materials = 0;
 		uint64 bytes = 0;
 		bool full = false;
+	};
+	// A buffer of records with a raw view of all of them.
+	struct table_t {
+		idComPtr<ID3D12Resource> buffer;
+		d3d12ResourceState_t state;
+		d3d12Descriptor_t srv;
+		int capacity = 0; // records
 	};
 
 	idD3D12GpuScene( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Graveyard & graveyard,
 		idD3D12DescriptorPool & srvPool, idD3D12Barriers & barriers, idD3D12Uploader & uploader,
-		idD3D12TextureStore & textures );
+		idD3D12TextureStore & textures, idD3D12SamplerHeap & samplers );
+	~idD3D12GpuScene();
 	idD3D12GpuScene( const idD3D12GpuScene & ) = delete;
 	idD3D12GpuScene & operator=( const idD3D12GpuScene & ) = delete;
 
-	// R15. False: not applied, and nothing may be traced until a full update applies.
+	// R15. False: not applied, and nothing may be read until a full update applies.
 	[[nodiscard]] bool Update( const gpuSceneUpdate_t & update );
 	[[nodiscard]] bool Valid() const { return valid; }
 	[[nodiscard]] gpuSceneRefusal_t Refusal() const { return refusal; } // of the last Update
-	// The records as the GPU holds them (views in textures[]), by index; entries of no live slot are stale.
+	// The records as the GPU holds them, by index; entries of no live slot are stale.
 	[[nodiscard]] std::span<const gpuSceneGeometry_t> Geometries() const { return mirror; }
+	// With views in textures[] and sampler slots in samplers[]; entries no geometry names are stale.
+	[[nodiscard]] std::span<const gpuSceneMaterial_t> Materials() const { return materialMirror; }
 	// The last update's instances and static buffers: this frame's, while Valid.
 	[[nodiscard]] std::span<const gpuSceneInstance_t> Instances() const { return instances; }
 	[[nodiscard]] bufferHandle_t StaticVertexBuffer() const { return staticVertexBuffer; }
 	[[nodiscard]] bufferHandle_t StaticIndexBuffer() const { return staticIndexBuffer; }
-	[[nodiscard]] ID3D12Resource * Buffer() const { return buffer.Get(); }
-	[[nodiscard]] d3d12ResourceState_t & BufferState() { return state; }
-	[[nodiscard]] d3d12Descriptor_t BufferSrv() const { return srv; } // raw, of every record
-	[[nodiscard]] int Capacity() const { return capacity; }
+	[[nodiscard]] ID3D12Resource * Buffer() const { return geometryTable.buffer.Get(); }
+	[[nodiscard]] d3d12ResourceState_t & BufferState() { return geometryTable.state; }
+	[[nodiscard]] d3d12Descriptor_t BufferSrv() const { return geometryTable.srv; } // raw, of every record
+	[[nodiscard]] int Capacity() const { return geometryTable.capacity; }
+	[[nodiscard]] table_t & MaterialTable() { return materialTable; }
+	// gpuSceneInstanceRecord_t of Instances(), in their order; no buffer while there were none.
+	[[nodiscard]] table_t & InstanceTable() { return instanceTable; }
+	// R21: the view entities a view's draws name, whole; false when the table cannot hold them.
+	[[nodiscard]] bool WriteSpaces( std::span<const gpuSceneSpace_t> spaces );
+	[[nodiscard]] table_t & SpaceTable() { return spaceTable; }
+	// Before a draw reads the tables and a material's textures: their transitions, queued.
+	void UseDraw( uint32 material );
 	// The last update's lights (gpuSceneLight_t, views in projection and falloff); no buffer while there were none.
 	[[nodiscard]] ID3D12Resource * LightBuffer() const { return lightBuffer.Get(); }
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
 	[[nodiscard]] d3d12Descriptor_t LightBufferSrv() const { return lightSrv; }
 	[[nodiscard]] int NumLights() const { return numLights; }
-	// A record written since the last full update has a roughness or a metalness map: the passes that read them.
+	// A material written since the last full update has a roughness or a metalness map: the passes that read them.
 	[[nodiscard]] bool HasPbr() const { return pbr; }
+	// The last update asked for the acceleration structures.
+	[[nodiscard]] bool Traces() const { return traces; }
 	[[nodiscard]] const stats_t & LastStats() const { return stats; }
 	// Before a pass traces: a texture leaves COPY_DEST only when bound, and a record's may be bound by no draw, or
 	// uploaded again (a video) since. Batched transitions of every texture a record names.
@@ -67,13 +89,19 @@ public:
 	[[nodiscard]] int StaticGeneration() const { return staticGeneration; }
 
 private:
-	[[nodiscard]] bool Reserve( int records );
+	// keep: the old records are copied into a bigger buffer.
+	[[nodiscard]] bool Reserve( table_t & table, int records, size_t stride, const wchar_t * name, bool keep );
 	[[nodiscard]] bool RecordTexturesLive();
 	[[nodiscard]] gpuSceneRefusal_t DeltaRefusal( const gpuSceneFrame_t & frame );
 	[[nodiscard]] bool WriteLights( std::span<const gpuSceneLightWrite_t> lights );
+	[[nodiscard]] bool WriteInstances( std::span<const gpuSceneInstance_t> written );
+	void WriteGeometries( const gpuSceneFrame_t & frame );
+	void WriteMaterials( const gpuSceneFrame_t & frame );
 	// The view a record holds of texture; sampled the texture when it is SAMPLED, else NONE (the fallback's view).
 	[[nodiscard]] uint32 View( textureHandle_t texture, textureHandle_t & sampled );
 	void SetRecordTexture( size_t record, int slot, textureHandle_t sampled );
+	void SetRecordSampler( size_t record, int slot, textureHandle_t sampled );
+	void DropRecordTextures();
 
 	const idD3D12Device & device;
 	idD3D12Submitter & submitter;
@@ -82,16 +110,21 @@ private:
 	idD3D12Barriers & barriers;
 	idD3D12Uploader & uploader;
 	idD3D12TextureStore & textures;
+	idD3D12SamplerHeap & samplers;
 
-	idComPtr<ID3D12Resource> buffer;
-	d3d12ResourceState_t state;
-	d3d12Descriptor_t srv;
-	int capacity = 0;
+	table_t geometryTable;
 	std::vector<gpuSceneGeometry_t> mirror;
+	table_t materialTable;
+	std::vector<gpuSceneMaterial_t> materialMirror;
 	bool pbr = false;
-	std::vector<std::array<textureHandle_t, GPU_SCENE_IMAGES>> recordTextures; // by record, the SAMPLED textures it views
+	bool traces = false;
+	std::vector<std::array<textureHandle_t, GPU_SCENE_IMAGES>> recordTextures; // by material, the SAMPLED textures it views
+	std::vector<std::array<uint32, GPU_SCENE_IMAGES>> recordSamplers;		   // by material, the slots it holds; NO_SAMPLER none
 	std::map<textureHandle_t, int> textureUses;								   // of recordTextures: what MakeTexturesReadable walks
+	table_t instanceTable;
+	table_t spaceTable;
 	std::vector<gpuSceneInstance_t> instances;
+	std::vector<gpuSceneInstanceRecord_t> instanceScratch;
 	std::vector<byte> scratch;
 
 	idComPtr<ID3D12Resource> lightBuffer;
