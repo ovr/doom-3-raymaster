@@ -103,11 +103,11 @@ class idFile;
 const float	MAX_ENTITY_COORDINATE = 64000.0f;
 
 // the render backends draw with this index type
-typedef unsigned short triIndex_t;
+typedef unsigned int triIndex_t;
 
-// if writing to write-combined memroy, always write indexes as pairs for 32 bit writes
+// write-combined memory takes indexes as pairs, one 64 bit write
 ID_INLINE void WriteIndexPair( triIndex_t * dest, const triIndex_t a, const triIndex_t b ) {
-	*(unsigned *)dest = (unsigned)a | ( (unsigned)b<<16 );
+	*(unsigned long long *)dest = (unsigned long long)a | ( (unsigned long long)b << 32 );
 }
 
 #if defined(_DEBUG) || defined(_lint)

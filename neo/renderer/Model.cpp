@@ -41,8 +41,26 @@ idCVar idRenderModelStatic::r_slopVertex( "r_slopVertex", "0.01", CVAR_RENDERER,
 idCVar idRenderModelStatic::r_slopTexCoord( "r_slopTexCoord", "0.001", CVAR_RENDERER, "merge texture coordinates this far apart" );
 idCVar idRenderModelStatic::r_slopNormal( "r_slopNormal", "0.02", CVAR_RENDERER, "merge normals that dot less than this" );
 
-static const byte BRM_VERSION = 108;
+// 109: 32-bit indexes. The game ships 108 only, with 16-bit ones, and those are read too.
+static const byte BRM_VERSION = 109;
+static const byte BRM_VERSION_NARROW = 108;
 static const unsigned int BRM_MAGIC = ( 'B' << 24 ) | ( 'R' << 16 ) | ( 'M' << 8 ) | BRM_VERSION;
+static const unsigned int BRM_MAGIC_NARROW = ( 'B' << 24 ) | ( 'R' << 16 ) | ( 'M' << 8 ) | BRM_VERSION_NARROW;
+
+static_assert( sizeof( silEdge_t ) == 4 * sizeof( triIndex_t ), "silEdge_t is read as four indexes" );
+
+// Indexes of a binary model; those of the game's own files are 16 bits wide (narrow).
+void R_ReadModelIndexes( idFile * file, triIndex_t * indexes, int count, bool narrow ) {
+	if ( !narrow ) {
+		file->ReadBigArray( indexes, count );
+		return;
+	}
+	idTempArray<uint16> old( count );
+	file->ReadBigArray( old.Ptr(), count );
+	for ( int i = 0; i < count; i++ ) {
+		indexes[i] = old[i];
+	}
+}
 
 /*
 ================
@@ -324,9 +342,10 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 
 	unsigned int magic = 0;
 	file->ReadBig( magic );
-	if ( magic != BRM_MAGIC ) {
+	if ( magic != BRM_MAGIC && magic != BRM_MAGIC_NARROW ) {
 		return false;
 	}
+	const bool narrow = ( magic == BRM_MAGIC_NARROW );
 	
 	file->ReadBig( timeStamp );
 
@@ -402,12 +421,12 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 			tri.silIndexes = NULL;
 			if (  tri.numIndexes > 0 ) {
 				R_AllocStaticTriSurfIndexes( &tri, tri.numIndexes );
-				file->ReadBigArray( tri.indexes, tri.numIndexes );
+				R_ReadModelIndexes( file, tri.indexes, tri.numIndexes, narrow );
 			}
 			file->ReadBig( numInFile );
 			if ( numInFile > 0 ) {
 				R_AllocStaticTriSurfSilIndexes( &tri, tri.numIndexes );
-				file->ReadBigArray( tri.silIndexes, tri.numIndexes );
+				R_ReadModelIndexes( file, tri.silIndexes, tri.numIndexes, narrow );
 			}
 
 			file->ReadBig( tri.numMirroredVerts );
@@ -429,12 +448,7 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 			if ( tri.numSilEdges > 0 ) {
 				R_AllocStaticTriSurfSilEdges( &tri, tri.numSilEdges );
 				assert( tri.silEdges != NULL );
-				for ( int j = 0; j < tri.numSilEdges; j++ ) {
-					file->ReadBig( tri.silEdges[j].p1 );
-					file->ReadBig( tri.silEdges[j].p2 );
-					file->ReadBig( tri.silEdges[j].v1 );
-					file->ReadBig( tri.silEdges[j].v2 );
-				}
+				R_ReadModelIndexes( file, &tri.silEdges[0].p1, tri.numSilEdges * 4, narrow );
 			}
 
 			file->ReadBig( temp );
@@ -443,8 +457,17 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 				R_AllocStaticTriSurfDominantTris( &tri, tri.numVerts );
 				assert( tri.dominantTris != NULL );
 				for ( int j = 0; j < tri.numVerts; j++ ) {
-					file->ReadBig( tri.dominantTris[j].v2 );
-					file->ReadBig( tri.dominantTris[j].v3 );
+					if ( narrow ) {
+						uint16 others[2];
+						file->ReadBigArray( others, 2 );
+						tri.dominantTris[j].v2 = others[0];
+						tri.dominantTris[j].v3 = others[1];
+					} else {
+						triIndex_t others[2];
+						file->ReadBigArray( others, 2 );
+						tri.dominantTris[j].v2 = others[0];
+						tri.dominantTris[j].v3 = others[1];
+					}
 					file->ReadFloat( tri.dominantTris[j].normalizationScale[0] );
 					file->ReadFloat( tri.dominantTris[j].normalizationScale[1] );
 					file->ReadFloat( tri.dominantTris[j].normalizationScale[2] );
@@ -2330,7 +2353,7 @@ void idRenderModelStatic::ReadFromDemoFile( class idDemoFile *f ) {
 		
 		f->ReadInt( tri->numIndexes );
 		R_AllocStaticTriSurfIndexes( tri, tri->numIndexes );
-		// 4 bytes per 16-bit index; id read them through an int &, writing 2 bytes past the last one
+		// the file holds an int per index
 		for ( j = 0; j < tri->numIndexes; ++j ) {
 			int index = 0;
 			f->ReadInt( index );

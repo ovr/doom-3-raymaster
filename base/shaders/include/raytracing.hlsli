@@ -14,7 +14,7 @@
 	  instances   d3d12RtInstance_t, 16 bytes: first record, count, the bytes of its skinned vertices, scene instance
 	  vertices    idDrawVert, 32 bytes: xyz, st as halves, normal and tangent as bytes, two colours; a skinned
 	              geometry's are the frame's skinned ones (internal/rtSkin.hlsl), the others the static buffer's
-	  indexes     16-bit, from the geometry's first vertex
+	  indexes     32-bit, from the geometry's first vertex
 
 	A geometry the BLAS holds not opaque is perforated, alpha-tested as the depth pass tests it (alpha texture times
 	the stage's colour alpha against the reference), or casts no shadow: the rays that see take it whole, the shadow
@@ -183,12 +183,10 @@ RtSurface RtSurfaceOf( RtHeap heap, RtGeometry g, uint instanceIndex, uint primi
 	s.objectNormal = float3( 0.0, 0.0, 0.0 );
 	s.objectTangent = float3( 0.0, 0.0, 0.0 );
 	s.objectBinormal = float3( 0.0, 0.0, 0.0 );
+	const uint3 corners = indexes.Load3( g.indexOffset + primitive * 12 );
 	[unroll]
 	for ( uint i = 0; i < 3; i++ ) {
-		const uint indexAt = g.indexOffset + ( primitive * 3 + i ) * 2;
-		const uint word = indexes.Load( indexAt & ~3u );
-		const uint index = ( ( indexAt & 2u ) != 0 ) ? ( word >> 16 ) : ( word & 0xFFFF );
-		const uint at = vertexBase + index * RT_VERTEX_BYTES;
+		const uint at = vertexBase + corners[i] * RT_VERTEX_BYTES;
 		const uint4 head = vertices.Load4( at );
 		const uint2 frame = vertices.Load2( at + 16 );
 		object[i] = asfloat( head.xyz );

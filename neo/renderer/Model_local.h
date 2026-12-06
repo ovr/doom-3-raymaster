@@ -40,6 +40,9 @@ If you have questions concerning this license or the applicable additional terms
 class idJointMat;
 struct deformInfo_t;
 
+// Reads count indexes of a binary model. narrow: the file is older than 32-bit indexes and holds 16 bits each.
+void R_ReadModelIndexes( idFile * file, triIndex_t * indexes, int count, bool narrow );
+
 class idRenderModelStatic : public idRenderModel {
 public:
 	// the inherited public interface
