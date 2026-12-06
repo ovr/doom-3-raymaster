@@ -13,7 +13,8 @@ what stands by it.
   textures/rm_lava/lava_fall   a fall or a channel: the whole scrolls down the texture
 
 A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, thin
-dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fall and a blend into rock do not: the deform would cover the rock as well.
+dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fall does not. A blend into rock does where its vertex colour
+shows the lava ("deform particle <decl> vertexColor"): Hell's lakes are such blends.
 
 The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
 ("replace"), with their own keys and scroll. A blend into rock by vertex colour keeps its rock stages as they
@@ -74,6 +75,8 @@ def lava(own=(), moves=(), glow=(), flow=FLOW, rock=None, inverse=False):
 
 QUIET = ('noSelfShadow', 'noshadows')
 RISE = ('deform particle rm_lava_rise',)
+RISE_SHOWN = ('deform particle rm_lava_rise vertexColor',)
+RISE_INVERSE = ('deform particle rm_lava_rise inverseVertexColor',)
 OWN = {
     'lava': lava(own=QUIET + RISE),
     'lava_fall': lava(own=QUIET, moves=('translate time * 0 , time * -0.1',), flow=FAST),
@@ -105,18 +108,18 @@ REPLACED = {
     'textures/hell/lavascroll': lava(own=RISE, moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2')),
     'textures/hell/lavascroll_ns': lava(own=QUIET + RISE, moves=SCROLL),
     'textures/hell/lava21hell_hub': lava(own=QUIET + ('noimpact',) + RISE, moves=HUB),
-    'textures/hell/lavasharpyblend': lava(own=QUIET, moves=HUB, rock=SHARPROCK2),
-    'textures/hell/lavasharpyblend2': lava(own=QUIET, moves=HUB, rock=SHARPROCK2),
-    'textures/hell/lavasharpydarkblend': lava(own=QUIET, moves=HUB, rock=SHARPROCK_DARK),
-    'textures/david/lavasharprock_dark': lava(own=QUIET, moves=HUB, rock=SHARPROCK_DARK),
-    'textures/hell/lavaboneyblend': lava(own=QUIET + ('stone',), moves=('scale .5 , .5', 'translate time * 0 , time * -0.02'), rock=BONEY),
-    'textures/hell/lavahelltower': lava(own=QUIET, moves=HUB, rock=TOWER),
-    'textures/david/sharprock_dark_lavascroll_xp': lava(own=('stone',), moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
-    'textures/rock/sharprock_dark_lavascroll': lava(own=('stone',), moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
-    'textures/rock/sharprock_dark_lavascroll_ns': lava(own=('stone',) + QUIET, moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
-    'textures/rock/greenrocks2_lavascroll': lava(moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
-    'textures/david/g2_lavascroll': lava(moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
-    'textures/hell/lavalanrockblend': lava(own=('stone',) + QUIET, moves=('translate time * 0 , time * 0.01',), rock=LANROCK),
+    'textures/hell/lavasharpyblend': lava(own=QUIET + RISE_SHOWN, moves=HUB, rock=SHARPROCK2),
+    'textures/hell/lavasharpyblend2': lava(own=QUIET + RISE_SHOWN, moves=HUB, rock=SHARPROCK2),
+    'textures/hell/lavasharpydarkblend': lava(own=QUIET + RISE_SHOWN, moves=HUB, rock=SHARPROCK_DARK),
+    'textures/david/lavasharprock_dark': lava(own=QUIET + RISE_SHOWN, moves=HUB, rock=SHARPROCK_DARK),
+    'textures/hell/lavaboneyblend': lava(own=QUIET + ('stone',) + RISE_SHOWN, moves=('scale .5 , .5', 'translate time * 0 , time * -0.02'), rock=BONEY),
+    'textures/hell/lavahelltower': lava(own=QUIET + RISE_SHOWN, moves=HUB, rock=TOWER),
+    'textures/david/sharprock_dark_lavascroll_xp': lava(own=('stone',) + RISE_INVERSE, moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/sharprock_dark_lavascroll': lava(own=('stone',) + RISE_INVERSE, moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/sharprock_dark_lavascroll_ns': lava(own=('stone',) + QUIET + RISE_INVERSE, moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/greenrocks2_lavascroll': lava(own=RISE_INVERSE, moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
+    'textures/david/g2_lavascroll': lava(own=RISE_INVERSE, moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
+    'textures/hell/lavalanrockblend': lava(own=('stone',) + QUIET + RISE_SHOWN, moves=('translate time * 0 , time * 0.01',), rock=LANROCK),
 }
 
 # floors with lava in their cracks keep their stages: the glow only gets the HDR brightness
@@ -136,9 +139,9 @@ def materials():
     return lines
 
 
-def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False):
+def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False, dead=0.0):
     lines = ['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}', f'\t\tanimationGrid\t\t{grid[0]} {grid[1]}',
-             f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', '\t\tcycles\t\t\t\t0.000', '\t\tbunching\t\t\t1.000',
+             f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', f'\t\tdeadTime\t\t\t{dead:.3f}', '\t\tcycles\t\t\t\t0.000', '\t\tbunching\t\t\t1.000',
              f'\t\tdistribution\t\trect {spread:.3f} {spread:.3f} 0.000', f'\t\tdirection\t\t\tcone "{cone:.3f}"', '\t\torientation\t\t\tview',
              f'\t\tspeed\t\t\t\t"{speed[0]:.3f}" to "{speed[1]:.3f}"', f'\t\tsize\t\t\t\t"{size[0]:.3f}" to "{size[1]:.3f}"', '\t\taspect\t\t\t\t"1.000"']
     if rotation:
@@ -158,6 +161,8 @@ def particles():
     lines += rise_stage('textures/fire/flame_hell', (8, 8), 22.0, 1, 2.2, 30.0, 6.0, (2.0, 4.0), (9.0, 13.0), (0.3, 0.5), (1, 1, 1, 1), 0.0, additive=True)
     # a mist lies on the melt and glows with it: wide, slow, gone before it rises
     lines += rise_stage('textures/fire/mist', (8, 8), 4.0, 1, 9.0, 30.0, 80.0, (3.0, 1.0), (44.0, 96.0), (0.4, 0.6), (0.42, 0.1, 0.02, 1.0), 0.0, (2.0, 6.0))
+    # now and then a column of pale steam goes up from the melt, high and wide
+    lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 1, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.62, 0.36, 0.26, 0.3), -6.0, (3.0, 8.0), dead=42.0)
     # the air over the melt shimmers
     lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (40.0, 70.0), (0.35, 0.45), (0.6, 0.6, 0.6, 1), -4.0, additive=True)
     lines += ['}', '']

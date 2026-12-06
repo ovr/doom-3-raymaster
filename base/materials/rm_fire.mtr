@@ -129,7 +129,7 @@ textures/fire/explosion
 	emissiveRamp textures/fire/ramp_fire.tga 3
 	particleNearFade 96
 	{
-		blend add
+		blend gl_one, gl_one_minus_src_alpha
 		map textures/fire/explosion.tga
 		vertexColor
 		uncompressed
@@ -148,7 +148,7 @@ textures/fire/explosion_blue
 	emissiveRamp textures/fire/ramp_blue.tga 3
 	particleNearFade 96
 	{
-		blend add
+		blend gl_one, gl_one_minus_src_alpha
 		map textures/fire/explosion.tga
 		vertexColor
 		uncompressed

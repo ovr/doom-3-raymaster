@@ -130,6 +130,7 @@ void idMaterial::CommonInit() {
 	fastPathDiffuseImage = NULL;
 	fastPathSpecularImage = NULL;
 	deformDecl = NULL;
+	deformColorWeight = 0;
 
 	decalInfo.stayTime = 10000;
 	decalInfo.fadeTime = 4000;
@@ -1726,6 +1727,15 @@ void idMaterial::ParseDeform( idLexer &src ) {
 			return;
 		}
 		deformDecl = declManager->FindType( DECL_PARTICLE, token.c_str(), true );
+		if ( src.ReadTokenOnLine( &token ) ) {
+			if ( !token.Icmp( "vertexColor" ) ) {
+				deformColorWeight = 1;
+			} else if ( !token.Icmp( "inverseVertexColor" ) ) {
+				deformColorWeight = -1;
+			} else {
+				src.Warning( "deform particle: unknown weight '%s'", token.c_str() );
+			}
+		}
 		return;
 	}
 	if ( !token.Icmp( "particle2" ) ) {

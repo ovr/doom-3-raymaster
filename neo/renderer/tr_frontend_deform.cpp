@@ -773,6 +773,7 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 	const viewDef_t * viewDef = tr.viewDef;
 	const idDeclParticle * particleSystem = (const idDeclParticle *)surf->material->GetDeformDecl();
 	const srfTriangles_t * srcTri = surf->frontEndGeo;
+	const int colorWeight = surf->material->GetDeformColorWeight();
 
 	if ( r_skipParticles.GetBool() ) {
 		return NULL;
@@ -938,6 +939,14 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 				f1 *= ft;
 				f2 *= ft;
 				f3 *= ft;
+
+				// a blend into rock: nothing rises from the rock
+				if ( colorWeight != 0 ) {
+					const float shown = ( v1.color[0] * f1 + v2.color[0] * f2 + v3.color[0] * f3 ) * ( 1.0f / 255.0f );
+					if ( ( colorWeight > 0 ? shown : 1.0f - shown ) < 0.5f ) {
+						continue;
+					}
+				}
 
 				g.origin = v1.xyz * f1 + v2.xyz * f2 + v3.xyz * f3;
 				g.axis[0] = v1.GetTangent() * f1 + v2.GetTangent() * f2 + v3.GetTangent() * f3;

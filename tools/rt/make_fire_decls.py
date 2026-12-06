@@ -260,7 +260,7 @@ EXPLODE_LIGHTS = {
 
 
 # flames that cover what burns behind them (premultiplied) instead of adding to it: layers of an add sum to a pale white
-COVERING = ('flame', 'flame_hell')
+COVERING = ('flame', 'flame_hell', 'explosion', 'explosion_blue')
 
 
 def materials():

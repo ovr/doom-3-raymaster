@@ -546,6 +546,10 @@ public:
 						// particle system to emit from surface and table for turbulent
 	const idDecl		*GetDeformDecl() const { return deformDecl; }
 
+						// "deform particle <decl> vertexColor | inverseVertexColor": 1 or -1, the particles rise only
+						// where the vertex colour (or its inverse) is over a half; 0 everywhere
+	int					GetDeformColorWeight() const { return deformColorWeight; }
+
 						// currently a surface can only have one unique texgen for all the stages
 	texgen_t			Texgen() const;
 
@@ -713,6 +717,7 @@ private:
 	deform_t			deform;
 	int					deformRegisters[4];		// numeric parameter for deforms
 	const idDecl		*deformDecl;			// for surface emitted particle deforms and tables
+	int					deformColorWeight;
 
 	int					texGenRegisters[MAX_TEXGEN_REGISTERS];	// for wobbleSky
 

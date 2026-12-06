@@ -10,6 +10,7 @@ particle rm_lava_rise {
 		animationGrid		4 4
 		animationRate		5.000
 		time				5.000
+		deadTime			0.000
 		cycles				0.000
 		bunching			1.000
 		distribution		rect 30.000 30.000 0.000
@@ -32,6 +33,7 @@ particle rm_lava_rise {
 		animationGrid		8 8
 		animationRate		6.000
 		time				7.000
+		deadTime			0.000
 		cycles				0.000
 		bunching			1.000
 		distribution		rect 30.000 30.000 0.000
@@ -55,6 +57,7 @@ particle rm_lava_rise {
 		animationGrid		8 8
 		animationRate		22.000
 		time				2.200
+		deadTime			0.000
 		cycles				0.000
 		bunching			1.000
 		distribution		rect 30.000 30.000 0.000
@@ -77,6 +80,7 @@ particle rm_lava_rise {
 		animationGrid		8 8
 		animationRate		4.000
 		time				9.000
+		deadTime			0.000
 		cycles				0.000
 		bunching			1.000
 		distribution		rect 30.000 30.000 0.000
@@ -96,10 +100,35 @@ particle rm_lava_rise {
 	}
 	{
 		count				1
+		material			textures/fire/fumes
+		animationGrid		8 8
+		animationRate		5.000
+		time				6.000
+		deadTime			42.000
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "6.000"
+		orientation			view
+		speed				"46.000" to "22.000"
+		size				"30.000" to "150.000"
+		aspect				"1.000"
+		rotation			"3.000" to "8.000"
+		randomDistribution	1
+		fadeIn				0.250
+		fadeOut				0.700
+		color				0.620 0.360 0.260 0.300
+		fadeColor			0.620 0.360 0.260 0.000
+		offset				0.000 0.000 2.000
+		gravity				world -6.000
+	}
+	{
+		count				1
 		material			textures/fire/haze_lava
 		animationGrid		1 1
 		animationRate		0.000
 		time				4.000
+		deadTime			0.000
 		cycles				0.000
 		bunching			1.000
 		distribution		rect 30.000 30.000 0.000
