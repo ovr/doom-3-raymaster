@@ -61,7 +61,10 @@ static bool R_GpuSceneSurface( const modelSurface_t & surf, const idMaterial * s
 	if ( hull ) {
 		return shader->SurfaceCastsShadow();
 	}
-	return shader->IsDrawn() && shader->Coverage() != MC_TRANSLUCENT && shader->Deform() == DFRM_NONE && !shader->IsPortalSky();
+	// a particle deform adds particles and leaves the surface as it is (lava with its sparks)
+	const deform_t deform = shader->Deform();
+	const bool still = ( deform == DFRM_NONE || deform == DFRM_PARTICLE || deform == DFRM_PARTICLE2 );
+	return shader->IsDrawn() && shader->Coverage() != MC_TRANSLUCENT && still && !shader->IsPortalSky();
 }
 
 // A stage that samples one plain texture with the surface's own texture coordinates.
@@ -158,6 +161,13 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 				record.alphaTest.x = Min( record.alphaTest.x, reference );
 			}
 		}
+	}
+	// the emissive colour's alpha is free: how much brighter the HDR scene draws the stage (hdrEmissive)
+	record.colors[2].w = ( shader.GetHdrEmissive() > 0.0f ) ? shader.GetHdrEmissive() : 1.0f;
+	// the lava program's boost never reaches the rays: about what it adds to the texture's mean
+	if ( shader.GetLavaFlow() != nullptr ) {
+		constexpr float LAVA_BOUNCE_BOOST = 0.25f;
+		record.colors[2].w *= 1.0f + LAVA_BOUNCE_BOOST * shader.GetEmissiveRampBoost();
 	}
 	// its own masks, as the raster reads them (r_pbrMaps)
 	if ( r_pbrMaps.GetBool() ) {

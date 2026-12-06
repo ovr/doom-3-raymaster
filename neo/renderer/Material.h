@@ -580,6 +580,11 @@ public:
 	// of it, so a fire or a smoke the eye is inside does not fill the screen
 	float				GetParticleNearFade() const { return particleNearFade; }
 
+	// "lavaFlow <image> <reach> <speed>": the material's adds go through the lava program, which carries the
+	// stage's texture along the image's field (RG) by up to reach repeats a cycle; its emissiveRamp colours the heat
+	idImage *			GetLavaFlow() const { return lavaFlow; }
+	const idVec2 &		GetLavaFlowParms() const { return lavaFlowParms; }	// reach, speed
+
 	float				GetSurfaceArea() const { return surfaceArea; }
 	void				AddToSurfaceArea( float area ) { surfaceArea += area; }
 
@@ -689,6 +694,8 @@ private:
 	idImage *			emissiveRamp;
 	float				emissiveRampBoost;
 	float				particleNearFade;
+	idImage *			lavaFlow;
+	idVec2				lavaFlowParms;
 
 	int					contentFlags;		// content flags
 	int					surfaceFlags;		// surface flags	

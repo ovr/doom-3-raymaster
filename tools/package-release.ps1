@@ -76,7 +76,7 @@ if ( -not ( Test-Path ( Join-Path $stage 'editor\Doom3EditorUI.dll' ) ) ) {
 }
 
 # the data of the repository the exe reads from base\; shaders\include\nrd comes from the configure
-Copy-Listed $repoRoot $stage 'base\shaders', 'base\vdemos', 'base\maps\rt', 'base\textures\rt', 'base\textures\fire', 'base\def', 'base\particles'
+Copy-Listed $repoRoot $stage 'base\shaders', 'base\vdemos', 'base\maps\rt', 'base\textures\rt', 'base\textures\fire', 'base\textures\lava', 'base\def', 'base\particles'
 $materials = Join-Path $stage 'base\materials'
 New-Item -ItemType Directory -Force $materials | Out-Null
 Copy-Item ( Join-Path $repoRoot 'base\materials\*.mtr' ) $materials -Force

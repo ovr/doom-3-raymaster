@@ -4704,8 +4704,10 @@ struct particleCase_t {
 };
 
 // Draws the cases as columns with the texture in slot 0 and the ramp in slot 2 and returns the target's top row.
+// The lava program takes the same quads: its flow image is `second`, in slot 1.
 static std::vector<uint32> ParticleColumns( idTestGpu & gpu, idTestRecorder & fixture, const particleCase_t * cases, int numCases, textureHandle_t texture,
-	textureHandle_t ramp, const idVec4 & particle, const idVec4 & grid ) {
+	textureHandle_t ramp, const idVec4 & particle, const idVec4 & grid, const char * program = "particle", textureHandle_t second = textureHandle_t::NONE,
+	const idVec4 & lava = vec4_zero ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	std::vector<idDrawVert> verts( static_cast<size_t>( numCases ) * 4 );
 	std::vector<triIndex_t> indexes( static_cast<size_t>( numCases ) * 6 );
@@ -4744,13 +4746,14 @@ static std::vector<uint32> ParticleColumns( idTestGpu & gpu, idTestRecorder & fi
 	parms[RENDERPARM_SOFTPARTICLE].Set( 0.0f, -1.0f, 0.0f, 0.0f ); // no fade: slot 1 is not read
 	parms[RENDERPARM_PARTICLE] = particle;
 	parms[RENDERPARM_PARTICLE_GRID] = grid;
+	parms[RENDERPARM_LAVA] = lava;
 	renderLatch_t latch;
 	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK; // no blend: the shader's result as it is
 	latch.viewport = { 0, 0, SIZE, SIZE };
 	latch.scissor = latch.viewport;
-	latch.program = fixture.Program( "particle" );
+	latch.program = fixture.Program( program );
 	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = texture;
-	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = texture;
+	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = ( second != textureHandle_t::NONE ) ? second : texture;
 	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = ramp;
 	pipelineKey_t key = {};
 	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
@@ -4874,6 +4877,74 @@ void ParticleRamp( idTestGpu & gpu ) {
 	}
 	gpu.textures.Destroy( texture );
 	gpu.textures.Destroy( rampTexture );
+	CheckNoLayerErrors( gpu );
+}
+
+// The lava program without a ramp: a reading at each phase of the flow, cross faded (one alone in the middle of its
+// phase, the other alone where the first wraps), the crust field's dimming and reddening, the pulse, the boost by
+// luminance. The phase starts by the flow image's alpha, so each run's clock is set against it.
+void LavaFlow( idTestGpu & gpu ) {
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	// the second reading is 0.37 and a cycle's jump further along: from 0.25 it lands in the other texel
+	constexpr byte TEXELS[2][4] = { { 120, 60, 20, 255 }, { 40, 100, 160, 255 } };
+	// no direction; B the crust (thin, thick), A the pulse's phase (a quarter and three quarters of a turn)
+	constexpr byte THIN[4] = { 128, 128, 255, 64 };
+	constexpr byte THICK[4] = { 128, 128, 0, 191 };
+	const textureHandle_t texture = gpu.textures.Create( Opts( FMT_RGBA8, 2, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test lava" );
+	const textureHandle_t thin = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test thin crust" );
+	const textureHandle_t thick = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test thick crust" );
+	if ( !Check( texture != textureHandle_t::NONE && thin != textureHandle_t::NONE && thick != textureHandle_t::NONE, "the textures" ) ) {
+		return;
+	}
+	gpu.textures.Upload( texture, 0, 0, 2, 1, TEXELS[0], 0 );
+	gpu.textures.Upload( thin, 0, 0, 1, 1, THIN, 0 );
+	gpu.textures.Upload( thick, 0, 0, 1, 1, THICK, 0 );
+	const particleCase_t cases[] = {
+		{ { 255, 255, 255, 255 }, { 0, 0, 0, 0 }, { 0.25f, 0.5f } },
+		{ { 128, 255, 64, 255 }, { 0, 0, 0, 0 }, { 0.25f, 0.5f } },
+	};
+	constexpr int CASES = static_cast<int>( std::size( cases ) );
+	struct lavaRun_t {
+		const char * name;
+		float phase;
+		float boost;
+		bool thick;
+	};
+	const lavaRun_t runs[] = {
+		{ "the first reading alone", 0.5f, 0.0f, false },
+		{ "the second reading alone", 0.001f, 0.0f, false },
+		{ "half of each", 0.25f, 0.0f, false },
+		{ "a thick crust", 0.5f, 0.0f, true },
+		{ "the boost", 0.5f, 2.0f, true },
+	};
+	for ( const lavaRun_t & run : runs ) {
+		const float start = ( run.thick ? THICK[3] : THIN[3] ) / 255.0f;
+		const idVec4 lava( run.phase - start + 1.0f, 1.0f, run.boost, 0.0f );
+		const std::vector<uint32> got = ParticleColumns( gpu, fixture, cases, CASES, texture, texture, vec4_zero, vec4_zero, "lava", run.thick ? thick : thin, lava );
+		const double weight = idMath::Fabs( 1.0f - 2.0f * run.phase );
+		// thin: the field and the pulse both at their top, 1.25 times; thick: both at their bottom, 0.42 times and redder
+		const double heat = run.thick ? 0.42 : 1.25;
+		const double tint[3] = { 1.0, run.thick ? 0.72 + 0.28 * heat : 1.0, run.thick ? 0.5 + 0.5 * heat : 1.0 };
+		for ( int n = 0; n < static_cast<int>( got.size() ); n++ ) {
+			double rgb[3];
+			for ( int c = 0; c < 3; c++ ) {
+				rgb[c] = ( TEXELS[0][c] * ( 1.0 - weight ) + TEXELS[1][c] * weight ) / 255.0 * heat * tint[c];
+			}
+			const double luminance = Min( 1.0, 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] );
+			bool matches = true;
+			for ( int c = 0; c < 3; c++ ) {
+				const double want = Min( 1.0, rgb[c] * ( 1.0 + run.boost * luminance * luminance ) * cases[n].color[c] / 255.0 );
+				matches = matches && std::abs( static_cast<int>( ( got[n] >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want * 255.0 + 0.5 ) ) <= 2;
+			}
+			Check( matches, va( "%s, column %d: 0x%08x", run.name, n, got[n] ) );
+		}
+	}
+	gpu.textures.Destroy( texture );
+	gpu.textures.Destroy( thin );
+	gpu.textures.Destroy( thick );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -14191,6 +14262,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_ParticleFlipbook", OnGpu<ParticleFlipbook> },
 	{ "Warp_ParticleRamp", OnWarp<ParticleRamp> },
 	{ "Gpu_ParticleRamp", OnGpu<ParticleRamp> },
+	{ "Warp_LavaFlow", OnWarp<LavaFlow> },
+	{ "Gpu_LavaFlow", OnGpu<LavaFlow> },
 	{ "Gpu_DrawFrameBuffers", OnGpu<DrawFrameBufferPlacements> },
 	{ "Warp_RenderGraph", OnWarp<RenderGraph> },
 	{ "Warp_GraphExternal", OnWarp<RenderGraphExternal> },

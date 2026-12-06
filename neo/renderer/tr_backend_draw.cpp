@@ -34,6 +34,15 @@ If you have questions concerning this license or the applicable additional terms
 idCVar r_drawEyeColor( "r_drawEyeColor", "0", CVAR_RENDERER | CVAR_BOOL, "Draw a colored box, red = left eye, blue = right eye, grey = non-stereo" );
 idCVar r_motionBlur( "r_motionBlur", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "1 - 5, log2 of the number of motion blur samples" );
 idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "fade particles out where they meet the scene behind them, instead of cutting them at a line" );
+idCVar r_lavaFlow( "r_lavaFlow", "1", CVAR_RENDERER | CVAR_BOOL, "the adds of lavaFlow materials go through the lava program: the texture flows, cools and pulses; 0: the plain scrolling texture" );
+
+// A flow cycle (the texture slides from one reset to the next) per second at speed 1, the drift of the crust field
+// in its tiles per second, and the pulse's own clock.
+constexpr double LAVA_CYCLES_PER_SECOND = 0.125;
+constexpr double LAVA_CYCLE_WRAP = 64.0;
+constexpr double LAVA_DRIFT_PER_SECOND = 0.012;
+constexpr double LAVA_PULSES_PER_SECOND = 0.07;
+
 idCVar r_hdrEmissiveLinear( "r_hdrEmissiveLinear", "1", CVAR_RENDERER | CVAR_BOOL, "the additive stages of hdrEmissive materials add in linear light, after the fog; 0: in gamma with the other unlit stages, where overlapping layers grow too bright" );
 idCVar r_softParticleScale( "r_softParticleScale", "0.1", CVAR_RENDERER | CVAR_FLOAT, "the depth a particle fades over, times its stage's largest size; more thins the big glows set into walls" );
 idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDERER | CVAR_BOOL, "force Z-pass rendering for performance testing" );
@@ -2158,7 +2167,8 @@ static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMateri
 		return stage;
 	}
 	stage.soft = RB_SoftParticleMode( surf, stateBits );
-	stage.ramp = shader->GetEmissiveRamp();
+	// a lava's ramp is the lava program's: with r_lavaFlow 0 its add is the plain texture
+	stage.ramp = ( shader->GetLavaFlow() == nullptr ) ? shader->GetEmissiveRamp() : nullptr;
 	stage.flipbook = surf->particleGrid != 0;
 	if ( shader->GetParticleNearFade() > 0.0f && !surf->space->weaponDepthHack ) {
 		stage.nearFade = GLS_SoftParticleMode( stateBits );
@@ -2192,6 +2202,26 @@ static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader,
 	// a slot the stage does not read still holds a texture
 	( soft ? globalImages->currentDepthImage : globalImages->whiteImage )->Bind( 1 );
 	( stage.ramp != nullptr ? stage.ramp : globalImages->whiteImage )->Bind( 2 );
+}
+
+// The lava program for an add of a lavaFlow material. The clocks come from the view's time, wrapped here: a float
+// of the shader would lose the fraction after some hours. The cycle count wraps where the shader's jump is whole.
+static void RB_BindLava( const idMaterial * shader ) {
+	const idVec2 & parms = shader->GetLavaFlowParms();
+	const double seconds = backEnd.viewDef->renderView.time[0] * 0.001;
+	const double cycle = seconds * parms.y * LAVA_CYCLES_PER_SECOND;
+	idImage * ramp = shader->GetEmissiveRamp();
+	const float flow[4] = { static_cast<float>( fmod( cycle, LAVA_CYCLE_WRAP ) ), parms.x, backEnd.hdrPhase ? shader->GetEmissiveRampBoost() : 0.0f,
+		ramp != nullptr ? 1.0f : 0.0f };
+	const double drift = seconds * parms.y * LAVA_DRIFT_PER_SECOND;
+	const double pulse = seconds * LAVA_PULSES_PER_SECOND;
+	const float slow[4] = { static_cast<float>( drift - floor( drift ) ), static_cast<float>( drift * 0.61 - floor( drift * 0.61 ) ),
+		static_cast<float>( pulse - floor( pulse ) ), 0.0f };
+	renderProgManager.BindShader_Lava();
+	SetFragmentParm( RENDERPARM_LAVA, flow );
+	SetFragmentParm( RENDERPARM_LAVA_DRIFT, slow );
+	shader->GetLavaFlow()->Bind( 1 );
+	( ramp != nullptr ? ramp : globalImages->whiteImage )->Bind( 2 );
 }
 
 /*
@@ -2247,7 +2277,9 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 			}
 		}
 
-		const bool emissiveSurface = filter != shaderPassFilter_t::ALL && shader->GetHdrEmissive() > 0.0f && !surf->space->isGuiSurface;
+		// an opaque surface's add stays in its place: drawn after the fog it would shine through the smoke before it
+		const bool emissiveSurface = filter != shaderPassFilter_t::ALL && shader->GetHdrEmissive() > 0.0f && !surf->space->isGuiSurface
+			&& shader->Coverage() == MC_TRANSLUCENT;
 		if ( filter == shaderPassFilter_t::ONLY_EMISSIVE && !emissiveSurface && shader->GetSort() < static_cast<float>( SS_POST_PROCESS ) ) {
 			continue;
 		}
@@ -2482,6 +2514,9 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				renderProgManager.BindShader_TextureTexGenVertexColor();
 			} else if ( pStage->texture.cinematic ) {
 				renderProgManager.BindShader_Bink();
+			} else if ( shader->GetLavaFlow() != nullptr && r_lavaFlow.GetBool() && surf->jointCache == 0
+				&& ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) {
+				RB_BindLava( shader );
 			} else if ( const particleStage_t particle = RB_ParticleStage( surf, shader, stageGLState ); particle.Any() ) {
 				RB_BindParticle( surf, shader, particle );
 			} else {

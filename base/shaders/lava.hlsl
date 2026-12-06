@@ -1,0 +1,142 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+/*
+	An add of a lavaFlow material (RB_BindLava): a heavy liquid that creeps. The stage's texture holds what the
+	lava emits (rgb) and its heat (alpha: 0 a thick plate of crust, 1 open melt); the flow image is data.
+
+	  the flow     the flow image's RG is a direction (0.5 = none). The heat is read twice, each reading carried
+	               along the direction through its phase and faded out where the phase wraps. The phase starts
+	               at another time in every place (the image's A) and each cycle reads another part of the
+	               texture (LAVA_JUMP), so neither a pulse nor a loop shows
+	  the swell    the image's B is how thin the crust is; two readings of it drift across each other and a slow
+	               pulse breathes. Thin crust lowers the heat a plate needs to glow: the plates part along
+	               their cracks and close again, instead of dimming as a whole
+	  the colour   a material's emissiveRamp at the heat, the hottest 1 + boost times brighter (rpLava.z);
+	               without a ramp the texture's rgb, dimmed and reddened by the crust
+
+	The stage's own matrix still scrolls and scales the whole, as in the material.
+*/
+
+#include "include/common.hlsli"
+
+cbuffer VertexParms : register( b0 ) {
+	float4 rpVertexColorModulate;
+	float4 rpVertexColorAdd;
+	float4 rpColor;
+	float4 rpMVPmatrixX;
+	float4 rpMVPmatrixY;
+	float4 rpMVPmatrixZ;
+	float4 rpMVPmatrixW;
+	float4 rpTextureMatrixS;
+	float4 rpTextureMatrixT;
+};
+
+cbuffer PixelParms : register( b1 ) {
+	float4 rpAlphaTest;
+	float4 rpLava;			// the flow's cycle count (wrapped to 0..64), its reach in texture repeats, the boost, 1: a ramp
+	float4 rpLavaDrift;		// xy the drift of the crust field, z the pulse's time (wrapped to 0..1)
+};
+
+TEXTURE2D( Texture2D, textureMap, 0 );
+SAMPLER( textureSampler, 0 );
+TEXTURE2D( Texture2D, flowMap, 1 );
+SAMPLER( flowSampler, 1 );
+TEXTURE2D( Texture2D, rampMap, 2 );
+SAMPLER( rampSampler, 2 );
+
+// the flow field covers this many repeats of the texture, the crust field more
+static const float FLOW_SCALE = 1.0 / 3.0;
+static const float CRUST_SCALE = 1.0 / 5.0;
+static const float NOISE_SCALE = 0.9;
+// a cycle's step through the texture: 64 of them are whole repeats, where the cycle count wraps
+static const float2 LAVA_JUMP = float2( 13.0, 29.0 ) / 64.0;
+// the heat a plate needs to glow under the thickest and the thinnest crust
+static const float THICK_CRUST = 0.34;
+static const float THIN_CRUST = -0.22;
+static const float PULSE = 0.16;
+// without a ramp: how far the crust dims the texture and the thin crust brightens it
+static const float CRUST_DARK = 0.42;
+static const float CRUST_BRIGHT = 1.25;
+
+struct VSInput {
+	float4 position : POSITION;
+	float2 texcoord : TEXCOORD0;
+	float4 color : COLOR0;
+};
+
+struct VSOutput {
+	float4 position : SV_Position;
+	float4 texcoord : TEXCOORD0;	// xy through the stage's matrix, zw without its scroll: the fields stay with the surface
+	float4 color : COLOR0;
+};
+
+VSOutput VSMain( VSInput input ) {
+	VSOutput output;
+	float4 glPosition;
+	glPosition.x = dot4( input.position, rpMVPmatrixX );
+	glPosition.y = dot4( input.position, rpMVPmatrixY );
+	glPosition.z = dot4( input.position, rpMVPmatrixZ );
+	glPosition.w = dot4( input.position, rpMVPmatrixW );
+	precise float4 position = GLClipToD3D( glPosition );
+	output.position = position;
+
+	output.texcoord.x = dot4( input.texcoord.xy, rpTextureMatrixS );
+	output.texcoord.y = dot4( input.texcoord.xy, rpTextureMatrixT );
+	output.texcoord.z = dot( input.texcoord.xy, rpTextureMatrixS.xy );
+	output.texcoord.w = dot( input.texcoord.xy, rpTextureMatrixT.xy );
+
+	const float4 vertexColor = ( DecodeColor( input.color ) * rpVertexColorModulate ) + rpVertexColorAdd;
+	output.color = saturate( vertexColor * rpColor );
+	return output;
+}
+
+float4 PSMain( VSOutput input ) : SV_Target {
+	const float2 uv = input.texcoord.xy;
+	const float2 still = input.texcoord.zw;
+	const float4 flow = flowMap.Sample( flowSampler, still * FLOW_SCALE );
+	const float2 reach = ( flow.rg - 0.5 ) * 2.0 * rpLava.y;
+
+	// two readings half a cycle apart, each at rest in the middle of its phase and gone at its ends
+	const float start = flowMap.Sample( flowSampler, still * NOISE_SCALE ).a;
+	const float2 time = rpLava.x + start + float2( 0.0, 0.5 );
+	const float2 phase = frac( time );
+	const float2 cycle = time - phase;
+	const float4 first = textureMap.Sample( textureSampler, uv + reach * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP );
+	const float4 second = textureMap.Sample( textureSampler, uv + reach * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ) );
+	const float4 texel = lerp( first, second, abs( 1.0 - 2.0 * phase.x ) );
+
+	// how thin the crust is here and now
+	const float one = flowMap.Sample( flowSampler, still * CRUST_SCALE + rpLavaDrift.xy ).b;
+	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx * 1.3 + 0.5 ).b;
+	const float pulse = sin( 6.2831853 * ( rpLavaDrift.z + start ) );
+	const float thin = saturate( one + two - 0.5 + PULSE * pulse );
+
+	float4 color;
+	if ( rpLava.w > 0.5 ) {
+		const float level = lerp( THICK_CRUST, THIN_CRUST, thin );
+		const float heat = saturate( ( texel.a - level ) / ( 1.0 - level ) );
+		// the ramp is an 8 bit colour: the boost is light, so in the gamma phase it goes through linear
+		const float3 ramp = rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb;
+		const float gain = 1.0 + rpLava.z * heat * heat * heat;
+		color.rgb = GammaPhase() ? LinearToSRGB( SRGBToLinear( ramp ) * gain ) : DecodeColor( ramp ) * gain;
+		color.a = 1.0;
+	} else {
+		color = SceneColor( texel, 0 );
+		const float heat = lerp( CRUST_DARK, CRUST_BRIGHT, smoothstep( 0.2, 0.8, thin ) );
+		// cooling takes the green and blue first: yellow goes to orange, orange to red
+		color.rgb *= heat * float3( 1.0, lerp( 0.72, 1.0, saturate( heat ) ), lerp( 0.5, 1.0, saturate( heat ) ) );
+		if ( rpLava.z > 0.0 ) {
+			const bool gamma = GammaPhase();
+			float3 radiance = gamma ? SRGBToLinear( color.rgb ) : color.rgb;
+			const float luminance = saturate( dot( radiance, float3( 0.2126, 0.7152, 0.0722 ) ) );
+			radiance *= 1.0 + rpLava.z * luminance * luminance;
+			color.rgb = gamma ? LinearToSRGB( radiance ) : radiance;
+		}
+	}
+
+	color *= input.color;
+	clip( color.a - rpAlphaTest.x );
+	return SceneOutput( color );
+}

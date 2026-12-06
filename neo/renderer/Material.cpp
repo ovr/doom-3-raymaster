@@ -120,6 +120,8 @@ void idMaterial::CommonInit() {
 	emissiveRamp = nullptr;
 	emissiveRampBoost = 0.0f;
 	particleNearFade = 0.0f;
+	lavaFlow = nullptr;
+	lavaFlowParms.Zero();
 	suppressInSubview = false;
 	refCount = 0;
 	portalSky = false;
@@ -1923,6 +1925,13 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 		}
 		else if ( !token.Icmp( "particleNearFade" ) ) {
 			particleNearFade = Max( 0.0f, src.ParseFloat() );
+			continue;
+		}
+		else if ( !token.Icmp( "lavaFlow" ) ) {
+			src.ReadTokenOnLine( &token );
+			lavaFlow = globalImages->ImageFromFile( token, TF_LINEAR, TR_REPEAT, TD_LOOKUP_TABLE_RGBA );
+			lavaFlowParms.x = idMath::ClampFloat( 0.0f, 4.0f, src.ParseFloat() );
+			lavaFlowParms.y = idMath::ClampFloat( 0.0f, 16.0f, src.ParseFloat() );
 			continue;
 		}
 		else if ( !token.Icmp( "polygonOffset" ) ) {

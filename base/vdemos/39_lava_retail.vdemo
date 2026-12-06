@@ -1,0 +1,42 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 39_lava_retail: retail lava on hell, 20 s. The two lava stops of 37_fire_retail, each from several heights and angles a
+# few units apart: the lava pool at a grazing angle, from above and turned to its edge, then the lava path from above
+# and from low over it with a slow move forward, straight down and turned to its edge.
+map game/hell
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# the lava pool: along its surface
+at 1 setviewpos 1688 -3740 -250 90
+move 1 2 pitch=120
+capture 61 141 every=40 fps=60
+# from 32 units higher, 40 degrees down
+at 151 setviewpos 1688 -3740 -218 90
+move 151 152 pitch=2400
+capture 211 291 every=40 fps=60
+# turned 40 degrees right, to where it meets the rock
+at 301 setviewpos 1688 -3740 -250 50
+move 301 302 pitch=900
+capture 361 441 every=40 fps=60
+# the lava path, looking down, moving on
+at 451 setviewpos 142 -695 110 90
+move 451 452 pitch=1200
+move 452 675 forward=6
+capture 511 671 every=40 fps=60
+# 30 units lower, along its surface, moving on
+at 676 setviewpos 142 -695 80 90
+move 676 677 pitch=240
+move 677 900 forward=6
+capture 736 896 every=40 fps=60
+# from 40 units higher, 50 degrees down
+at 901 setviewpos 142 -695 150 90
+move 901 902 pitch=3000
+capture 961 1041 every=40 fps=60
+# turned 30 degrees right, to its edge
+at 1051 setviewpos 142 -695 110 60
+move 1051 1052 pitch=1800
+capture 1111 1191 every=40 fps=60
+end 1200

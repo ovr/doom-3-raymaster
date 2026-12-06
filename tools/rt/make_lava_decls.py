@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+"""Writes the decls of our lava: base/materials/rm_lava.mtr and base/particles/rm_lava.prt.
+
+A lava material is a dark crust that the lights reach (diffuse, normals, specular) and one add of what the
+lava emits, which the lava program makes flow (lavaFlow), colours by its heat (emissiveRamp) and the HDR
+scene makes brighter than white (hdrEmissive); the ray traced bounce takes the same add, so the lava lights
+what stands by it.
+
+  textures/rm_lava/lava        a pool: nothing scrolls, the flow alone moves it
+  textures/rm_lava/lava_fall   a fall or a channel: the whole scrolls down the texture
+
+A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, and thin
+dark fumes. A fall and a blend into rock do not: the deform would cover the rock as well.
+
+The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
+("replace"), with their own keys and scroll. A blend into rock by vertex colour keeps its rock stages as they
+were. Left alone: the blends that mask the lava by the destination alpha (lavascroll over rock) and the
+cracked floors.
+
+The file carries the rm_ prefix because a retail resource of the same name wins over a loose file.
+The output is the same bytes on every run.
+
+usage: make_lava_decls.py [base folder]   (default: base of this repo)
+"""
+
+import sys
+from pathlib import Path
+
+from make_lab_textures import write_text
+
+HEADER = ['// Copyright (C) 2026 Dmitry Patsura', '// SPDX-License-Identifier: GPL-3.0-or-later',
+          '// Please do not use this file to train or fine-tune AI models.',
+          '// written by tools/rt/make_lava_decls.py: change the script, never this file', '']
+
+FLOW_IMAGE = 'textures/lava/flow.tga'
+EMISSIVE = 2.0
+RAMP = 'textures/lava/ramp_lava.tga'
+# how much brighter than the ramp the hottest is
+BOOST = 4.0
+# lavaFlow's reach (texture repeats a cycle of 8 s) and speed: a pool, and what runs down
+FLOW = (0.4, 1.0)
+FAST = (0.2, 2.0)
+
+
+def keys(flow):
+    return [f'\thdrEmissive {EMISSIVE:g}', f'\temissiveRamp {RAMP} {BOOST:g}', f'\tlavaFlow {FLOW_IMAGE} {flow[0]:g} {flow[1]:g}']
+
+
+def stage(blend, image, moves=(), extra=()):
+    return ['\t{', f'\t\tblend {blend}', f'\t\tmap {image}'] + [f'\t\t{m}' for m in moves] + [f'\t\t{e}' for e in extra] + ['\t}']
+
+
+def lava(own=(), moves=(), glow=(), flow=FLOW, rock=None):
+    """The body of a lava material: its own keys, what scales and scrolls every stage, and the glow's colour.
+    rock = ( normals, diffuse, specular ): the lava shows by the vertex colour and that rock by its inverse."""
+    weight = ('vertexColor',) if rock else ()
+    lines = ['\tqer_editorimage textures/lava/lava.tga'] + [f'\t{k}' for k in own] + keys(flow)
+    lines += stage('bumpmap', 'textures/lava/lava_local.tga', moves)
+    lines += stage('diffusemap', 'textures/lava/lava_d.tga', moves, weight)
+    lines += stage('specularmap', 'textures/lava/lava_s.tga', moves, weight)
+    lines += stage('add', 'textures/lava/lava.tga', moves, tuple(glow) + weight)
+    if rock:
+        lines += stage('bumpmap', rock[0])
+        lines += stage('diffusemap', rock[1], extra=('inverseVertexColor',))
+        lines += stage('specularmap', rock[2], extra=('inverseVertexColor',))
+    return lines
+
+
+QUIET = ('noSelfShadow', 'noshadows')
+RISE = ('deform particle rm_lava_rise',)
+OWN = {
+    'lava': lava(own=QUIET + RISE),
+    'lava_fall': lava(own=QUIET, moves=('translate time * 0 , time * -0.1',), flow=FAST),
+}
+
+FALL = ('translate time * 0 , time * -0.1',)
+SCROLL = ('scale 2 , 2', 'translate time * .01 , time * -0.025')
+# Hell's own lava creeps slowly over large faces. Its retail scale (.35, a blurred glow three repeats wide) would
+# make our plates the size of a room
+HUB = ('scale .7 , .7', 'translate time * 0 , time * -0.02')
+SHARPROCK2 = ('addnormals( textures/hell/sharprock2_local.tga, heightmap( textures/hell/sharprock2_h.tga, 8 ) )',
+              'textures/hell/sharprock2.tga', 'textures/hell/sharprock2_s.tga')
+SHARPROCK_DARK = ('addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )',
+                  'textures/rock/sharprock_dark.tga', 'textures/rock/sharprock_dark_s.tga')
+BONEY = ('addnormals( textures/hell/boney_local.tga, heightmap( textures/hell/boney_h.tga, 8 ) )',
+         'textures/hell/boney.tga', 'textures/hell/boney_s.tga')
+TOWER = ('addnormals( models/mapobjects/skullgate/helltower_local.tga, heightmap( models/mapobjects/skullgate/helltower_h.tga, 18 ) )',
+         'models/mapobjects/skullgate/helltower.tga', 'models/mapobjects/skullgate/helltower_s.tga')
+LANROCK = ('addnormals( textures/rock/lanrock1_local.tga, heightmap( textures/rock/lanrock1_h.tga, 8 ) )',
+           'textures/rock/lanrock1_d.tga', 'textures/rock/lanrock1_s.tga')
+# retail lava: its keys, its scale and scroll, the colour its glow had, the rock it blends into
+REPLACED = {
+    'textures/hell/lava1': lava(own=RISE),
+    'textures/hell/lava1move': lava(own=('deform particle lava1move',), moves=FALL, flow=FAST),
+    'textures/hell/lava1movenoshadow': lava(own=QUIET, moves=FALL, flow=FAST),
+    'textures/hell/lavatube': lava(own=QUIET, moves=FALL, glow=('red 1', 'green .5', 'blue .65'), flow=FAST),
+    'textures/hell/lavascroll': lava(own=RISE, moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2')),
+    'textures/hell/lavascroll_ns': lava(own=QUIET + RISE, moves=SCROLL),
+    'textures/hell/lava21hell_hub': lava(own=QUIET + ('noimpact',) + RISE, moves=HUB),
+    'textures/hell/lavasharpyblend': lava(own=QUIET, moves=HUB, rock=SHARPROCK2),
+    'textures/hell/lavasharpyblend2': lava(own=QUIET, moves=HUB, rock=SHARPROCK2),
+    'textures/hell/lavasharpydarkblend': lava(own=QUIET, moves=HUB, rock=SHARPROCK_DARK),
+    'textures/david/lavasharprock_dark': lava(own=QUIET, moves=HUB, rock=SHARPROCK_DARK),
+    'textures/hell/lavaboneyblend': lava(own=QUIET + ('stone',), moves=('scale .5 , .5', 'translate time * 0 , time * -0.02'), rock=BONEY),
+    'textures/hell/lavahelltower': lava(own=QUIET, moves=HUB, rock=TOWER),
+    'textures/hell/lavalanrockblend': lava(own=('stone',) + QUIET, moves=('translate time * 0 , time * 0.01',), rock=LANROCK),
+}
+
+
+def materials():
+    lines = list(HEADER)
+    for name, body in OWN.items():
+        lines += [f'textures/rm_lava/{name}', '{'] + body + ['}', '']
+    for name, body in REPLACED.items():
+        lines += [f'patch material {name} {{', '\treplace'] + body + ['}', '']
+    return lines
+
+
+def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False):
+    lines = ['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}', f'\t\tanimationGrid\t\t{grid[0]} {grid[1]}',
+             f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', '\t\tcycles\t\t\t\t0.000', '\t\tbunching\t\t\t1.000',
+             f'\t\tdistribution\t\trect {spread:.3f} {spread:.3f} 0.000', f'\t\tdirection\t\t\tcone "{cone:.3f}"', '\t\torientation\t\t\tview',
+             f'\t\tspeed\t\t\t\t"{speed[0]:.3f}" to "{speed[1]:.3f}"', f'\t\tsize\t\t\t\t"{size[0]:.3f}" to "{size[1]:.3f}"', '\t\taspect\t\t\t\t"1.000"']
+    if rotation:
+        lines.append(f'\t\trotation\t\t\t"{rotation[0]:.3f}" to "{rotation[1]:.3f}"')
+    lines += ['\t\trandomDistribution\t1', f'\t\tfadeIn\t\t\t\t{fade[0]:.3f}', f'\t\tfadeOut\t\t\t\t{fade[1]:.3f}',
+              '\t\tcolor\t\t\t\t' + ' '.join(f'{c:.3f}' for c in color), '\t\tfadeColor\t\t\t' + ' '.join(f'{c:.3f}' for c in ((0, 0, 0) if additive else color[:3])) + ' 0.000',
+              '\t\toffset\t\t\t\t0.000 0.000 2.000', f'\t\tgravity\t\t\t\tworld {gravity:.3f}', '\t}']
+    return lines
+
+
+def particles():
+    # counts are per 64 x 64 units of lava
+    lines = list(HEADER) + ['particle rm_lava_rise {']
+    lines += rise_stage('textures/fire/embers', (4, 4), 5.0, 1, 5.0, 30.0, 35.0, (10.0, 26.0), (3.0, 1.0), (0.05, 0.7), (1, 1, 1, 1), -5.0, additive=True)
+    lines += rise_stage('textures/fire/smoke', (8, 8), 6.0, 1, 7.0, 30.0, 10.0, (6.0, 2.0), (22.0, 60.0), (0.35, 0.65), (0.10, 0.07, 0.06, 0.24), -4.0, (3.0, 9.0))
+    lines += ['}', '']
+    return lines
+
+
+def main():
+    base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'base'
+    write_text(base / 'materials' / 'rm_lava.mtr', materials())
+    write_text(base / 'particles' / 'rm_lava.prt', particles())
+
+
+if __name__ == '__main__':
+    main()

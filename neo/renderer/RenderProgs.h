@@ -61,6 +61,7 @@ public:
 	void	BindShader_TextureVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_VERTEXCOLOR ); };
 	void	BindShader_TextureVertexColorSkinned() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_VERTEXCOLOR_SKINNED ); };
 	void	BindShader_Particle() { BindShader_Builtin( renderProgBuiltin_t::PARTICLE ); }
+	void	BindShader_Lava() { BindShader_Builtin( renderProgBuiltin_t::LAVA ); }
 	void	BindShader_TextureTexGenVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_TEXGEN_VERTEXCOLOR ); };
 	void	BindShader_Interaction()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION ); }
 	void	BindShader_InteractionSkinned()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_SKINNED ); }

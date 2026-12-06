@@ -1,0 +1,52 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_lava_decls.py: change the script, never this file
+
+particle rm_lava_rise {
+	{
+		count				1
+		material			textures/fire/embers
+		animationGrid		4 4
+		animationRate		5.000
+		time				5.000
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "35.000"
+		orientation			view
+		speed				"10.000" to "26.000"
+		size				"3.000" to "1.000"
+		aspect				"1.000"
+		randomDistribution	1
+		fadeIn				0.050
+		fadeOut				0.700
+		color				1.000 1.000 1.000 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 2.000
+		gravity				world -5.000
+	}
+	{
+		count				1
+		material			textures/fire/smoke
+		animationGrid		8 8
+		animationRate		6.000
+		time				7.000
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "10.000"
+		orientation			view
+		speed				"6.000" to "2.000"
+		size				"22.000" to "60.000"
+		aspect				"1.000"
+		rotation			"3.000" to "9.000"
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.650
+		color				0.100 0.070 0.060 0.240
+		fadeColor			0.100 0.070 0.060 0.000
+		offset				0.000 0.000 2.000
+		gravity				world -4.000
+	}
+}
