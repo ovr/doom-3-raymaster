@@ -674,24 +674,24 @@ particle fire_ball_imp {
 
 particle fire_trail_imp {
 	{
-		count				28
+		count				80
 		material			textures/fire/fireball
 		animationGrid		8 8
 		animationRate		40.000
-		time				0.500
+		time				0.450
 		cycles				0.000
 		bunching			1.000
-		distribution		rect 2.000 2.000 2.000
+		distribution		rect 1.500 1.500 1.500
 		direction			cone "0.000"
 		orientation			view
 		speed				"4.000" to "10.000"
-		size				"12.000" to "1.920"
+		size				"12.800" to "2.240"
 		aspect				"1.000"
 		rotation			"30.000" to "80.000"
 		randomDistribution	1
 		fadeIn				0.000
 		fadeOut				1.000
-		color				0.620 0.620 0.620 1.000
+		color				0.500 0.500 0.500 1.000
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 0.000
 		gravity				world -10.000
@@ -989,24 +989,24 @@ particle fire_ball_hellknight {
 
 particle fire_trail_hellknight {
 	{
-		count				28
+		count				80
 		material			textures/fire/fireball_blue
 		animationGrid		8 8
 		animationRate		40.000
-		time				0.500
+		time				0.450
 		cycles				0.000
 		bunching			1.000
-		distribution		rect 2.000 2.000 2.000
+		distribution		rect 1.500 1.500 1.500
 		direction			cone "0.000"
 		orientation			view
 		speed				"4.000" to "10.000"
-		size				"15.000" to "2.400"
+		size				"16.000" to "2.800"
 		aspect				"1.000"
 		rotation			"30.000" to "80.000"
 		randomDistribution	1
 		fadeIn				0.000
 		fadeOut				1.000
-		color				0.620 0.620 0.620 1.000
+		color				0.500 0.500 0.500 1.000
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 0.000
 		gravity				world -10.000

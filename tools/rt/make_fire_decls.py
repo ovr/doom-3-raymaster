@@ -44,9 +44,9 @@ HEADER = ['// Copyright (C) 2026 Dmitry Patsura', '// SPDX-License-Identifier: G
 EMISSIVE = {
     'flame': ('flame', 'ramp_fire', 2.0, 5.0),
     'flame_hell': ('flame', 'ramp_hell', 2.0, 4.0),
-    'fireball': ('fireball', 'ramp_fire', 3.0, 6.0),
+    'fireball': ('fireball', 'ramp_fire', 3.0, 3.5),
     'fireball_hell': ('fireball', 'ramp_hell', 3.0, 5.0),
-    'fireball_blue': ('fireball', 'ramp_blue', 3.0, 6.0),
+    'fireball_blue': ('fireball', 'ramp_blue', 3.0, 3.5),
     'explosion': ('explosion', 'ramp_fire', 2.0, 3.0),
     'explosion_blue': ('explosion', 'ramp_blue', 2.0, 3.0),
     'glow': ('glow', 'ramp_fire', 1.5, 2.0),
@@ -150,8 +150,9 @@ def ball_stages(s, ball):
 
 def trail_stages(s, ball, embers):
     """smoke_fly: idSmokeParticles leaves these along the flight."""
-    stages = stage(f'textures/fire/{ball}', 28, 0.5, (s * 0.75, s * 0.12), grid=(8, 8), rate=40.0, distribution='rect 2.000 2.000 2.000',
-                   speed=(4.0, 10.0), rotation=(30.0, 80.0), fade_in=0.0, fade_out=1.0, color=(0.62, 0.62, 0.62, 1.0), gravity=-10.0)
+    # many and small steps: the flight leaves a tapering tongue (the game spreads a tic's particles along the way)
+    stages = stage(f'textures/fire/{ball}', 80, 0.45, (s * 0.8, s * 0.14), grid=(8, 8), rate=40.0, distribution='rect 1.500 1.500 1.500',
+                   speed=(4.0, 10.0), rotation=(30.0, 80.0), fade_in=0.0, fade_out=1.0, color=(0.5, 0.5, 0.5, 1.0), gravity=-10.0)
     stages += stage(f'textures/fire/{embers}', 8, 0.9, (1.6, 0.3), grid=(4, 4), rate=5.0, distribution='rect 5.000 5.000 5.000',
                     spread=90.0, speed=(15.0, 45.0), fade_in=0.0, fade_out=0.7, gravity=110.0)
     stages += stage('textures/fire/smoke', 12, 1.2, (s * 0.5, s * 1.4), grid=(8, 8), rate=14.0, distribution='rect 3.000 3.000 3.000',

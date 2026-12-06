@@ -50,7 +50,7 @@ textures/fire/fireball
 	nonsolid
 	noimpact
 	hdrEmissive 3
-	emissiveRamp textures/fire/ramp_fire.tga 6
+	emissiveRamp textures/fire/ramp_fire.tga 3.5
 	particleNearFade 96
 	{
 		blend add
@@ -88,7 +88,7 @@ textures/fire/fireball_blue
 	nonsolid
 	noimpact
 	hdrEmissive 3
-	emissiveRamp textures/fire/ramp_blue.tga 6
+	emissiveRamp textures/fire/ramp_blue.tga 3.5
 	particleNearFade 96
 	{
 		blend add

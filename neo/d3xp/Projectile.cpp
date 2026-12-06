@@ -519,7 +519,8 @@ void idProjectile::AddParticlesAndLight() {
 		dir.Normalize();
 		SetTimeState ts(originalTimeGroup);
 
-		if ( !gameLocal.smokeParticles->EmitSmoke( smokeFly, smokeFlyTime, gameLocal.random.RandomFloat(), GetPhysics()->GetOrigin(), dir.ToMat3(), timeGroup /*_D3XP*/ ) ) {
+		const idVec3 travel = GetPhysics()->GetLinearVelocity() * MS2SEC( gameLocal.time - gameLocal.previousTime );
+		if ( !gameLocal.smokeParticles->EmitSmoke( smokeFly, smokeFlyTime, gameLocal.random.RandomFloat(), GetPhysics()->GetOrigin(), dir.ToMat3(), timeGroup /*_D3XP*/, &travel ) ) {
 			smokeFlyTime = gameLocal.time;
 		}
 	}
