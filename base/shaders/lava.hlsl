@@ -77,8 +77,13 @@ static const float REGION = 0.9;
 static const float2 MELT_OPEN = float2( 0.28, 0.56 );
 static const float MELT_SCALE = 13.0;
 static const float MELT_LENGTH = 2.2;
-static const float2 MELT_HEAT = float2( 0.4, 0.9 );
+static const float2 MELT_HEAT = float2( 0.5, 1.0 );
 static const int MELT_TAPS = 12;
+// the melt's bands of heat (its gain at the two ends of the crust field), how dark a smear of crust floats in it,
+// and how much of the plates' cracks shows through it
+static const float2 MELT_BANDS = float2( 0.76, 1.12 );
+static const float MELT_SMEAR = 0.8;
+static const float MELT_CRACKS = 0.5;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
@@ -184,10 +189,14 @@ float4 PSMain( VSOutput input ) : SV_Target {
 			const float2 carried = run * rpLava.y * MELT_SCALE;
 			// a slow flow draws threads as well, only the still points keep the grain
 			const float2 along = run * ( MELT_LENGTH / max( length( run ), 0.3 ) );
-			const float one = Threads( grain + carried * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, along );
-			const float two = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), along );
-			const float threads = lerp( one, two, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
-			heat = lerp( heat, max( heat, lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) ), open );
+			const float early = Threads( grain + carried * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, along );
+			const float late = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), along );
+			const float threads = lerp( early, late, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
+			// wide bands of hotter and cooler melt drift with the crust field, and smears of crust float in it
+			float melt = lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) * lerp( MELT_BANDS.x, MELT_BANDS.y, two );
+			melt *= 1.0 - MELT_SMEAR * smoothstep( 0.42, 0.2, patch ) * ( 0.6 + 0.4 * threads );
+			// a melt has no plates: little is left of their cracks
+			heat = lerp( heat, max( melt, heat * MELT_CRACKS ), open );
 		}
 		// the ramp is an 8 bit colour: the boost is light, so in the gamma phase it goes through linear
 		const float3 ramp = rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb;
