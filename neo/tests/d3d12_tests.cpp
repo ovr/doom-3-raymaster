@@ -1900,7 +1900,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 45, va( "renderProgInfo.txt has %d programs, 45 expected", programs ) );
+	Check( programs == 47, va( "renderProgInfo.txt has %d programs, 47 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -7094,14 +7094,21 @@ void Test_GpuSceneShadowLatch() {
 	latch.View( 9, 6, true );
 	Check( latch.EndFrame() == rtTracedScene_t(), "a held eye before a traced one" );
 
-	// a view that keeps its stencil shadows makes its volumes; one without volumes is one that traces
+	// a subview of what the main view's scene holds traces hard shadows; another view keeps the stencil ones
 	rtShadowSettings_t shadow;
 	Check( shadow.volumes && !shadow.WithoutVolumes(), "by default a view has its volumes" );
 	shadow.enabled = true;
 	shadow.volumes = false;
 	Check( shadow.WithoutVolumes(), "a traced view without them" );
+	rtShadowSettings_t sub = shadow;
+	sub.TraceHard();
+	Check( !sub.enabled && sub.hard && sub.WithoutVolumes(), "a mirror traces hard shadows" );
+	sub.TraceHard();
+	Check( !sub.enabled && sub.hard, "and so does a mirror in it" );
+	sub.KeepStencil();
+	Check( !sub.hard && sub.volumes && !sub.WithoutVolumes(), "a camera elsewhere in it keeps the stencil shadows" );
 	shadow.KeepStencil();
-	Check( !shadow.enabled && shadow.volumes && !shadow.WithoutVolumes(), "a subview keeps the stencil shadows" );
+	Check( !shadow.enabled && !shadow.hard && shadow.volumes && !shadow.WithoutVolumes(), "so does a portal sky's view" );
 	rtShadowSettings_t cleared;
 	memset( &cleared, 0, sizeof( cleared ) );
 	Check( !cleared.WithoutVolumes(), "a cleared view (a GUI's) asks for nothing" );
@@ -9740,6 +9747,11 @@ void Skinning( idTestGpu & gpu ) {
 	}
 	Check( refits == idD3D12RayTracing::SKINNED_REBUILD - 1 && lastBuild == idD3D12RayTracing::SKINNED_REBUILD,
 		va( "then %d refits, not %d, and a build on the %dth build", refits, idD3D12RayTracing::SKINNED_REBUILD - 1, lastBuild ) );
+	scene.rt.Invalidate();
+	rtTestFrame_t afterGap( 4 + idD3D12RayTracing::SKINNED_REBUILD, false );
+	addSkinned( afterGap, movedJoints );
+	Check( scene.Apply( afterGap, stats ) && stats.skinned == 1 && stats.refitted == 0,
+		va( "after an update that built nothing, built again: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	gpu.WaitIdle();
 	gpu.buffers.Destroy( movedJoints );

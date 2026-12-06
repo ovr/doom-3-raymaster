@@ -207,7 +207,11 @@ If you have questions concerning this license or the applicable additional terms
 		world's main view, the front end makes no shadow volume for the lights that view traces
 		(rtShadowSettings_t::volumes, rtShadowLatch_t), in the one view of a frame it leaves unmarked as
 		the main one (viewDef_t::notMainView): a frame that then cannot trace has no shadow of its own
-		(rtView_t::held, R18), says so, and the views two frames on have their volumes again.
+		(rtView_t::held, R18), says so, and the views two frames on have their volumes again. Shared code
+		sends the main view's update before the frame's first view, and its subviews of what that scene
+		holds (a mirror, a camera the view's areas reach) draw their lights' opaque interactions with
+		interaction_rt_hard: one ray to the light's centre, the pixel shadowed in place, without the light
+		target (rtShadowSettings_t::hard).
 	R18	A ray traced pass may keep a history per eye for the next frame: that of its filter, NVIDIA NRD
 		(rtDenoiser_t::NRD, with caps.nrd), or with settings.reference the plain mean of its rays while the
 		eye stands still (it starts again when the eye moves). It reads only what the frame before of the
@@ -284,8 +288,6 @@ If you have questions concerning this license or the applicable additional terms
 		GEO_FRAME_INDEXES): its offsets are into the buffers of the frame being drawn, which the update
 		names, and stand for that frame only. Its instance (INST_FRAME) is built into a BLAS of its own in
 		every frame that has it; one whose frame buffers the update lacks waits.
-		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
-		the light target. Shared code then draws those lights' interactions for the other surfaces only.
 	R28	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
 		surface, sRGB-encoded as before with 1.0 at settings.uiWhiteNits and the same curve above it, so
 		everything drawn after the resolve blends as in SDR. HDR10 presents its nits, cut at

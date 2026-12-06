@@ -748,6 +748,11 @@ struct backEndState_t {
 	const gpuSceneDraw_t *	sceneDraws;			// R21, of the view being drawn: by drawSurfs index, the surfaces the G-buffer pass draws from the tables with their depth
 	bool				tracedShadows;			// it is the HDR main view and its lights trace their shadows (R16, R17)
 	bool				tracedHeld;				// they have no volumes and the frame cannot trace: the history's shadows stand (R18)
+	bool				hardShadows;			// a subview of what the frame's scene holds: its lights trace hard shadows (R17)
+	bool				frameSceneApplied;		// RB_UpdateFrameScene: the main view's update was applied
+	bool				frameSceneTraceable;	// and the frame may trace it
+	const gpuSceneFrame_t *		frameScene;		// that update, nullptr without one
+	const idRenderWorldLocal *	frameSceneWorld;	// its world, compared, never read
 	rtShadowLatch_t		shadowLatch;			// of the frame being drawn
 	rtTracedScene_t		tracedScene;			// its result, of the last frame drawn: idRenderSystemLocal's copy is the front end's
 	bool				viewFollows;			// the HDR main view follows its eye's gbufferLast: the frame before, the same view
@@ -1092,6 +1097,7 @@ extern idCVar r_debugRenderToTexture;
 extern idCVar stereoRender_deGhost;			// subtract from opposite eye to reduce ghosting
 
 extern idCVar r_useGPUSkinning;
+extern idCVar r_sceneFrameGeometry;		// GpuScene.cpp
 extern idCVar r_rtStats;					// GpuScene.cpp
 extern idCVar r_skipInteractionFastPath;	// tr_backend_draw.cpp
 extern idCVar r_pbrMaps;					// tr_backend_draw.cpp
@@ -1446,6 +1452,8 @@ rtView_t RB_RayTracingView( const viewDef_t & viewDef );
 void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool debugTools = true );
 // hdrMainView: the view whose end resolves the HDR scene; its debug tools draw after the resolve.
 void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView = false );
+// R15 before the frame's (or eye's) first view: its main view's update of the GPU scene, nullptr for none
+void RB_UpdateFrameScene( const viewDef_t * mainView );
 // The view draws something: RB_DrawView returns early for none.
 bool RB_ViewDraws( const viewDef_t * viewDef );
 void RB_CopyRender( const void *data );

@@ -95,6 +95,8 @@ public:
 	void	BindShader_InteractionPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR ); }
 	void	BindShader_InteractionRtPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR ); }
 	void	BindShader_InteractionRt() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT ); }
+	void	BindShader_InteractionRtHard() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD ); }
+	void	BindShader_InteractionRtHardPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD_PBR ); }
 
 	// the joints buffer should only be bound for vertex programs that use joints
 	bool	ShaderUsesJoints() const { return vertexShaders[currentVertexShader].usesJoints; }
