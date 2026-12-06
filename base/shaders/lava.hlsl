@@ -17,6 +17,8 @@
 	               lake does not repeat one size of plate
 	  the regions  over a lake the crust is thicker and thinner in regions many plates wide: a field of dark
 	               plates here, open cracks there, not one net of cracks to the horizon
+	  the melt     where the crust is thinnest it opens: no plates, a melt of bright and dark threads drawn out along
+	               the flow (the image's A read at several points down the direction), carried as the heat is
 	  the shore    where a material blends the lava into rock by the vertex colour, the crust is thin half way:
 	               the lava glows along the rock it meets
 	  the colour   a material's emissiveRamp at the heat, the hottest 1 + boost times brighter (rpLava.z);
@@ -70,6 +72,13 @@ static const float SHORE = 0.55;
 // regions many plates wide of thicker and thinner crust: the difference of two readings, none over a flat image
 static const float REGION_SCALE = 1.0 / 19.0;
 static const float REGION = 0.9;
+// the open melt: the crust's thinness it opens between, its grain, the threads' length in repeats of the grain and
+// the heats of its dark and bright threads
+static const float2 MELT_OPEN = float2( 0.42, 0.7 );
+static const float MELT_SCALE = 13.0;
+static const float MELT_LENGTH = 1.3;
+static const float2 MELT_HEAT = float2( 0.3, 1.0 );
+static const int MELT_TAPS = 10;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
@@ -81,6 +90,16 @@ float4 Plates( float2 uv, float large ) {
 		return small;
 	}
 	return lerp( small, textureMap.Sample( textureSampler, float2( uv.y, -uv.x ) * LARGE_PLATES + 0.17 ), large );
+}
+
+// The grain averaged along the flow about a point: threads where it flows, the grain itself where it rests.
+float Threads( float2 at, float2 along ) {
+	float sum = 0.0;
+	for ( int tap = 0; tap < MELT_TAPS; tap++ ) {
+		sum += flowMap.Sample( flowSampler, at + along * ( ( tap + 0.5 ) / MELT_TAPS - 0.5 ) ).a;
+	}
+	// the average of many readings is flat: back to the grain's contrast
+	return saturate( ( sum / MELT_TAPS - 0.5 ) * 3.6 + 0.5 );
 }
 
 struct VSInput {
@@ -150,7 +169,17 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		const float level = lerp( THICK_CRUST, THIN_CRUST, thin );
 		const float warm = saturate( ( texel.a - level ) / ( 1.0 - level ) );
 		// a plate's inside is nearly black, as on a real lake: the low heats fall off faster than the cracks
-		const float heat = warm * smoothstep( 0.0, PLATE_DARK, warm );
+		float heat = warm * smoothstep( 0.0, PLATE_DARK, warm );
+		const float open = smoothstep( MELT_OPEN.x, MELT_OPEN.y, thin );
+		if ( open > 0.0 ) {
+			const float2 run = ( flow.rg - 0.5 ) * 2.0;
+			const float2 grain = still * MELT_SCALE;
+			const float2 carried = run * rpLava.y * MELT_SCALE;
+			const float one = Threads( grain + carried * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, run * MELT_LENGTH );
+			const float two = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), run * MELT_LENGTH );
+			const float threads = lerp( one, two, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
+			heat = lerp( heat, max( heat, lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) ), open );
+		}
 		// the ramp is an 8 bit colour: the boost is light, so in the gamma phase it goes through linear
 		const float3 ramp = rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb;
 		const float gain = 1.0 + rpLava.z * heat * heat * heat;
