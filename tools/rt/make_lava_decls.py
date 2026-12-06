@@ -17,8 +17,8 @@ dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fa
 
 The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
 ("replace"), with their own keys and scroll. A blend into rock by vertex colour keeps its rock stages as they
-were, and so do the blends of lavascroll over rock that masked the glow by the destination alpha. Left
-alone: the cracked floors.
+were, and so do the blends of lavascroll over rock that masked the glow by the destination alpha. The cracked
+floors keep their stages and only get hdrEmissive.
 
 The file carries the rm_ prefix because a retail resource of the same name wins over a loose file.
 The output is the same bytes on every run.
@@ -119,6 +119,9 @@ REPLACED = {
     'textures/hell/lavalanrockblend': lava(own=('stone',) + QUIET, moves=('translate time * 0 , time * 0.01',), rock=LANROCK),
 }
 
+# floors with lava in their cracks keep their stages: the glow only gets the HDR brightness
+CRACKED = ('textures/hell/cracked2lava',)
+
 
 def materials():
     lines = list(HEADER)
@@ -126,6 +129,8 @@ def materials():
         lines += [f'textures/rm_lava/{name}', '{'] + body + ['}', '']
     for name, body in REPLACED.items():
         lines += [f'patch material {name} {{', '\treplace'] + body + ['}', '']
+    for name in CRACKED:
+        lines += [f'patch material {name} {{', f'\thdrEmissive {EMISSIVE:g}', '}', '']
     return lines
 
 

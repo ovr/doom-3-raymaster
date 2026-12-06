@@ -894,3 +894,7 @@ patch material textures/hell/lavalanrockblend {
 		inverseVertexColor
 	}
 }
+
+patch material textures/hell/cracked2lava {
+	hdrEmissive 2
+}
