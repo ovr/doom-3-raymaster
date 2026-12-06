@@ -171,7 +171,15 @@ constexpr const char * renderParmNames[] = {
 	"rpParticle",
 	"rpParticleGrid",
 	"rpLava",
-	"rpLavaDrift"
+	"rpLavaDrift",
+	"rpParticleLightOrigin0",
+	"rpParticleLightOrigin1",
+	"rpParticleLightOrigin2",
+	"rpParticleLightOrigin3",
+	"rpParticleLightColor0",
+	"rpParticleLightColor1",
+	"rpParticleLightColor2",
+	"rpParticleLightColor3"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 

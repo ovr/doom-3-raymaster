@@ -1636,7 +1636,7 @@ brushDef3
 "classname" "func_emitter"
 "name" "cross_smoke"
 "origin" "700 1500 24"
-"model" "mc1_smoke1.prt"
+"model" "fire_smoke.prt"
 }
 // entity 18
 {
@@ -1651,14 +1651,14 @@ brushDef3
 "classname" "func_emitter"
 "name" "smoke1_column"
 "origin" "1216 1360 16"
-"model" "mc1_smoke1.prt"
+"model" "fire_smoke.prt"
 }
 // entity 20
 {
 "classname" "func_emitter"
 "name" "smoke2_column"
 "origin" "1728 1360 16"
-"model" "mc1_smoke1.prt"
+"model" "fire_smoke.prt"
 }
 // entity 21
 {
@@ -1673,7 +1673,7 @@ brushDef3
 "classname" "func_emitter"
 "name" "smoke3_column"
 "origin" "2240 1360 16"
-"model" "mc1_smoke1.prt"
+"model" "fire_smoke.prt"
 }
 // entity 23
 {
@@ -1688,7 +1688,7 @@ brushDef3
 "classname" "func_emitter"
 "name" "smoke4_column"
 "origin" "2776 1360 16"
-"model" "mc1_smoke1.prt"
+"model" "fire_smoke.prt"
 }
 // entity 25
 {

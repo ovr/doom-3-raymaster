@@ -297,6 +297,7 @@ textures/fire/smoke
 	nonsolid
 	noimpact
 	particleNearFade 96
+	particleLit 0.3
 	{
 		blend blend
 		map textures/fire/smoke.tga

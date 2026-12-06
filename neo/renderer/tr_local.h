@@ -359,6 +359,7 @@ struct viewLight_t {
 	const float	*			shaderRegisters;			// shader registers used by backend
 	idImage *				falloffImage;				// falloff image used by backend
 	float					emitterRadius;				// R_LightEmitterRadius: the disk a ray traced shadow samples
+	float					pointRadius;				// a point light's largest radius, 0 for a projected light
 	bool					castsShadows;				// the lightDef's LightCastsShadows
 	bool					fillLight;					// R_FillLight: it stands in for bounced light
 	int						lightIndex;				// the lightDef's index: its traced shadow's noise, whatever else the view lists

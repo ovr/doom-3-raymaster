@@ -193,6 +193,7 @@ static void R_AddSingleLight( viewLight_t * vLight ) {
 	vLight->lightShader = light->lightShader;
 	vLight->shaderRegisters = lightRegs;
 	vLight->emitterRadius = R_LightEmitterRadius( *light, viewDef->rayTracing.lightSize );
+	vLight->pointRadius = light->parms.pointLight ? Max( light->parms.lightRadius.x, Max( light->parms.lightRadius.y, light->parms.lightRadius.z ) ) : 0.0f;
 	vLight->castsShadows = light->LightCastsShadows();
 	vLight->fillLight = R_FillLight( light->lightShader->IsAmbientLight(), light->parms.pointLight, vLight->castsShadows );
 	vLight->lightIndex = light->index;

@@ -145,6 +145,16 @@ enum renderParm_t {
 	RENDERPARM_PARTICLE_GRID,		// the size of a flipbook cell in texture coordinates
 	RENDERPARM_LAVA,				// the flow's cycle count (wrapped), its reach in texture repeats, the boost, 1: a ramp
 	RENDERPARM_LAVA_DRIFT,			// xy the drift of the crust field, z the pulse's time (all wrapped to 0..1)
+	// a particleLit material: four point lights in the surface's space, xyz the origin and w 1 / radius, then
+	// their colours; the first colour's w is the material's ambient
+	RENDERPARM_PARTICLE_LIGHT_ORIGIN_0,
+	RENDERPARM_PARTICLE_LIGHT_ORIGIN_1,
+	RENDERPARM_PARTICLE_LIGHT_ORIGIN_2,
+	RENDERPARM_PARTICLE_LIGHT_ORIGIN_3,
+	RENDERPARM_PARTICLE_LIGHT_COLOR_0,
+	RENDERPARM_PARTICLE_LIGHT_COLOR_1,
+	RENDERPARM_PARTICLE_LIGHT_COLOR_2,
+	RENDERPARM_PARTICLE_LIGHT_COLOR_3,
 
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,

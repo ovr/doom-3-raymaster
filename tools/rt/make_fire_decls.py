@@ -63,6 +63,7 @@ RETAIL_EMISSIVE = {
     'textures/particles/pfirebig': 2.0, 'textures/particles/pfirebig2': 2.0, 'textures/particles/pfirebig2_sort10': 2.0,
     'textures/particles/firestrip': 2.0, 'textures/sfx/flamesparks': 3.0, 'textures/particles/ember_small': 3.0,
 }
+SMOKE_AMBIENT = 0.3   # particleLit: the light our smoke has where no point light reaches
 NEAR_FADE = 96.0     # our fire and smoke fade out from this view depth to a quarter of it
 HAZE = 'textures/fire/haze'
 # heatHazeSoft materials: the mask that shapes the distortion and its magnitude. The bump is retail's
@@ -210,6 +211,10 @@ PARTICLES = {
     'fire_explosion_hellknight': explosion_stages(56.0, 'explosion_blue', 'embers_blue', 'flash_blue', 'ring_blue'),
     'fire_ball_mancubus': ball_stages(24.0, 'fireball_hell'),
     'fire_explosion_mancubus': explosion_stages(48.0, 'explosion', 'embers'),
+    # smoke alone, as fire_medium's: the lab shows it under several lights
+    'fire_smoke': stage('textures/fire/smoke', 10, 3.6, (20.0, 62.0), grid=(8, 8), rate=10.0, distribution='cylinder 8.000 8.000 6.000 0.000',
+                        speed=(4.0, 0.0), rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.5, 0.48, 0.46, 0.4),
+                        fade_color=(0.5, 0.48, 0.46, 0.0), offset=(0.0, 0.0, 10.0), gravity=-16.0),
     'fire_haze': stage(HAZE, 3, 1.6, (34.0, 48.0), distribution='rect 8.000 8.000 0.000', fade_in=0.4, fade_out=0.5,
                        color=(0.7, 0.7, 0.7, 1.0), offset=(0.0, 0.0, 30.0), gravity=-24.0),
     'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5, light=False),
@@ -246,7 +251,7 @@ def materials():
                   f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend add', f'\t\tmap textures/fire/{sheet}.tga',
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
-              '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
+              '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', f'\tparticleLit {SMOKE_AMBIENT:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
     # the light of a fire (a particle's "light"): a point light that flickers, each emitter from its own time (parm4)
     flicker = ', '.join(f'{v:g}' for v in (0.86, 1.0, 0.9, 0.78, 0.95, 0.84, 1.0, 0.88, 0.97, 0.8, 0.92, 1.0, 0.83, 0.9, 0.98, 0.87))
     lines += [f'table rm_fire_flicker {{ {{ {flicker} }} }}', '', 'lights/rm_fire', '{', '\t{', '\t\tmap lights/squarelight1.tga', '\t\tcolored',

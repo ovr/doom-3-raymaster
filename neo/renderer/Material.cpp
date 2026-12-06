@@ -120,6 +120,7 @@ void idMaterial::CommonInit() {
 	emissiveRamp = nullptr;
 	emissiveRampBoost = 0.0f;
 	particleNearFade = 0.0f;
+	particleLit = -1.0f;
 	lavaFlow = nullptr;
 	lavaFlowParms.Zero();
 	suppressInSubview = false;
@@ -1921,6 +1922,10 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			src.ReadTokenOnLine( &token );
 			emissiveRamp = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
 			emissiveRampBoost = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 64.0f, token.GetFloatValue() ) : 0.0f;
+			continue;
+		}
+		else if ( !token.Icmp( "particleLit" ) ) {
+			particleLit = Max( 0.0f, src.ParseFloat() );
 			continue;
 		}
 		else if ( !token.Icmp( "particleNearFade" ) ) {

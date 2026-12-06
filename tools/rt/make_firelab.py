@@ -58,7 +58,7 @@ PARTICLES = {
     'FLAME_LARGE': 'fire_large',        # 160
     'FLAME_HUGE': 'fire_huge',          # 320
     'FLAME_WALL': 'fire_wall',          # 700
-    'SMOKE': 'mc1_smoke1',              # retail: puffs of 36 to 82 rising 170 units
+    'SMOKE': 'fire_smoke',              # ours: puffs of 20 to 62 that the lights around them light (particleLit)
     'BRAZIER': 'fire_medium',
     'HAZE': 'mc1_hotgrate',             # retail: a heat haze quad and thin smoke
     'HAZE_SOFT': 'fire_haze',           # ours: the haze alone, of the program that reads the depth

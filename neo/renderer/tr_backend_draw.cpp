@@ -44,6 +44,7 @@ constexpr double LAVA_DRIFT_PER_SECOND = 0.012;
 constexpr double LAVA_PULSES_PER_SECOND = 0.07;
 
 idCVar r_hdrEmissiveLinear( "r_hdrEmissiveLinear", "1", CVAR_RENDERER | CVAR_BOOL, "the additive stages of hdrEmissive materials add in linear light, after the fog; 0: in gamma with the other unlit stages, where overlapping layers grow too bright" );
+idCVar r_particleLit( "r_particleLit", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "smoke of a particleLit material takes the light of the point lights around it" );
 idCVar r_softParticleScale( "r_softParticleScale", "0.1", CVAR_RENDERER | CVAR_FLOAT, "the depth a particle fades over, times its stage's largest size; more thins the big glows set into walls" );
 idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDERER | CVAR_BOOL, "force Z-pass rendering for performance testing" );
 idCVar r_useStencilShadowPreload( "r_useStencilShadowPreload", "1", CVAR_RENDERER | CVAR_BOOL, "use stencil shadow preload algorithm instead of Z-fail" );
@@ -2163,7 +2164,8 @@ struct particleStage_t {
 	idImage *			ramp = nullptr;
 	bool				flipbook = false;
 	softParticleMode_t	nearFade = softParticleMode_t::NONE;	// the material's particleNearFade, by the stage's blend
-	[[nodiscard]] bool	Any() const { return soft != softParticleMode_t::NONE || ramp != nullptr || flipbook || nearFade != softParticleMode_t::NONE; }
+	bool				lit = false;							// the material's particleLit
+	[[nodiscard]] bool	Any() const { return soft != softParticleMode_t::NONE || ramp != nullptr || flipbook || nearFade != softParticleMode_t::NONE || lit; }
 };
 
 static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMaterial * shader, uint64 stateBits ) {
@@ -2175,6 +2177,7 @@ static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMateri
 	// a lava's ramp is the lava program's: with r_lavaFlow 0 its add is the plain texture
 	stage.ramp = ( shader->GetLavaFlow() == nullptr ) ? shader->GetEmissiveRamp() : nullptr;
 	stage.flipbook = surf->particleGrid != 0;
+	stage.lit = r_particleLit.GetBool() && shader->GetParticleLit() >= 0.0f;
 	if ( shader->GetParticleNearFade() > 0.0f && !surf->space->weaponDepthHack ) {
 		stage.nearFade = GLS_SoftParticleMode( stateBits );
 	}
@@ -2194,6 +2197,56 @@ static void RB_CopyViewDepth() {
 	backEnd.softParticleDepth = true;
 }
 
+// The lights of a particleLit material: the four point lights that count most where the surface is, in its space.
+// The back end has no bounds of the surface, so the place is the entity's origin, or the eye for an entity at the
+// world's origin (the smoke that projectiles leave, one entity for the whole world). No shadows.
+static void RB_ParticleLights( const drawSurf_t * surf, float ambient ) {
+	constexpr int LIGHTS = 4;
+	constexpr float REACH = 256.0f;		// a column of smoke stands this far from its entity's origin
+	struct pick_t {
+		float score = 0.0f;
+		idVec4 origin = vec4_zero;
+		idVec4 color = vec4_zero;
+	};
+	pick_t picks[LIGHTS];
+	const float * model = surf->space->modelMatrix;
+	idVec3 place( model[12], model[13], model[14] );
+	if ( place.LengthSqr() < 1.0f ) {
+		place = backEnd.viewDef->renderView.vieworg;
+	}
+	for ( const viewLight_t * vLight = backEnd.viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
+		const idMaterial * lightShader = vLight->lightShader;
+		if ( vLight->pointRadius <= 0.0f || lightShader->IsFogLight() || lightShader->IsBlendLight() || lightShader->GetNumStages() == 0 ) {
+			continue;
+		}
+		const float distance = ( vLight->globalLightOrigin - place ).Length();
+		if ( distance > vLight->pointRadius + REACH ) {
+			continue;
+		}
+		const shaderStage_t * stage = lightShader->GetStage( 0 );
+		pick_t pick;
+		pick.color.Set( vLight->shaderRegisters[stage->color.registers[0]], vLight->shaderRegisters[stage->color.registers[1]],
+			vLight->shaderRegisters[stage->color.registers[2]], 0.0f );
+		pick.score = ( pick.color.x + pick.color.y + pick.color.z ) * vLight->pointRadius / Max( distance, 32.0f );
+		if ( pick.score <= 0.0f ) {
+			continue;
+		}
+		idVec3 local;
+		R_GlobalPointToLocal( model, vLight->globalLightOrigin, local );
+		pick.origin.Set( local.x, local.y, local.z, 1.0f / vLight->pointRadius );
+		for ( int i = 0; i < LIGHTS; i++ ) {
+			if ( pick.score > picks[i].score ) {
+				std::swap( pick, picks[i] );
+			}
+		}
+	}
+	picks[0].color.w = ambient;
+	for ( int i = 0; i < LIGHTS; i++ ) {
+		SetVertexParm( static_cast<renderParm_t>( RENDERPARM_PARTICLE_LIGHT_ORIGIN_0 + i ), picks[i].origin.ToFloatPtr() );
+		SetVertexParm( static_cast<renderParm_t>( RENDERPARM_PARTICLE_LIGHT_COLOR_0 + i ), picks[i].color.ToFloatPtr() );
+	}
+}
+
 // The particle program; its soft fade reads the view's depth.
 static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader, const particleStage_t & stage ) {
 	const idScreenRect & viewport = backEnd.viewDef->viewport;
@@ -2211,8 +2264,12 @@ static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader,
 	SetFragmentParm( RENDERPARM_PARTICLE, ramp );
 	const int columns = surf->particleGrid & 255;
 	const int rows = surf->particleGrid >> 8;
-	const float grid[4] = { stage.flipbook ? 1.0f / columns : 0.0f, stage.flipbook ? 1.0f / rows : 0.0f, 0.0f, 0.0f };
+	const bool lit = stage.lit && backEnd.viewDef->viewEntitys != NULL;
+	const float grid[4] = { stage.flipbook ? 1.0f / columns : 0.0f, stage.flipbook ? 1.0f / rows : 0.0f, lit ? 1.0f : 0.0f, 0.0f };
 	SetVertexParm( RENDERPARM_PARTICLE_GRID, grid );
+	if ( lit ) {
+		RB_ParticleLights( surf, shader->GetParticleLit() );
+	}
 	// a slot the stage does not read still holds a texture
 	( soft ? globalImages->currentDepthImage : globalImages->whiteImage )->Bind( 1 );
 	( stage.ramp != nullptr ? stage.ramp : globalImages->whiteImage )->Bind( 2 );

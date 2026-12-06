@@ -579,6 +579,9 @@ public:
 	// "particleNearFade <distance>": a stage of the particle program fades out from that view depth to a quarter
 	// of it, so a fire or a smoke the eye is inside does not fill the screen
 	float				GetParticleNearFade() const { return particleNearFade; }
+	// "particleLit <ambient>": the particle program lights the stages by the point lights around the surface, over
+	// that much light of their own; below 0: not lit
+	float				GetParticleLit() const { return particleLit; }
 
 	// "lavaFlow <image> <reach> <speed>": the material's adds go through the lava program, which carries the
 	// stage's texture along the image's field (RG) by up to reach repeats a cycle; its emissiveRamp colours the heat
@@ -694,6 +697,7 @@ private:
 	idImage *			emissiveRamp;
 	float				emissiveRampBoost;
 	float				particleNearFade;
+	float				particleLit;
 	idImage *			lavaFlow;
 	idVec2				lavaFlowParms;
 

@@ -11,6 +11,8 @@
 	  the heat ramp     a material's emissiveRamp (rpParticle.z): the texture's red times the vertex colour is a
 	                    heat, the ramp gives its colour and rpParticle.w how much brighter the hottest is; alpha
 	                    stays the texture's times the vertex colour's
+	  the light         a material's particleLit (rpParticleGrid.z): four point lights around the surface, per vertex,
+	                    without shadows, over the material's own ambient (RB_ParticleLights)
 	  the near fade     a material's particleNearFade (rpParticle.z = 1 / distance, w the blend's mode): out from
 	                    that view depth to a quarter of it
 
@@ -29,7 +31,15 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpMVPmatrixW;
 	float4 rpTextureMatrixS;
 	float4 rpTextureMatrixT;
-	float4 rpParticleGrid;		// the size of a flipbook cell in texture coordinates
+	float4 rpParticleGrid;		// xy the size of a flipbook cell in texture coordinates, z 1: lit
+	float4 rpParticleLightOrigin0;	// a point light in the surface's space, w = 1 / its radius
+	float4 rpParticleLightOrigin1;
+	float4 rpParticleLightOrigin2;
+	float4 rpParticleLightOrigin3;
+	float4 rpParticleLightColor0;	// its colour; the first one's w is the light the material has of its own
+	float4 rpParticleLightColor1;
+	float4 rpParticleLightColor2;
+	float4 rpParticleLightColor3;
 };
 
 cbuffer PixelParms : register( b1 ) {
@@ -67,7 +77,17 @@ struct VSOutput {
 	float4 color : COLOR0;
 	float3 nextFrame : TEXCOORD1;	// the next frame's coordinates and its weight
 	float4 heatColor : COLOR1;		// the vertex colour not decoded: a heat is no colour
+	float3 light : TEXCOORD2;		// what lights a particleLit material here; 1 without
 };
+
+static const float PARTICLE_LIGHT_GAIN = 2.0;
+
+// A point light without a shadow: full at its origin, none at its radius.
+float3 PointLight( float4 origin, float3 color, float3 position ) {
+	const float d = length( position - origin.xyz ) * origin.w;
+	// smoke scatters to every side: more of the light than a wall that faces away gets
+	return color * ( PARTICLE_LIGHT_GAIN * saturate( 1.0 - d * d ) );
+}
 
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
@@ -89,6 +109,14 @@ VSOutput VSMain( VSInput input ) {
 	output.nextFrame.y = dot4( next, rpTextureMatrixT );
 	output.nextFrame.z = flipbook ? input.color2.z : 0.0;
 
+	output.light = 1.0;
+	if ( rpParticleGrid.z > 0.5 ) {
+		output.light = rpParticleLightColor0.w + PointLight( rpParticleLightOrigin0, rpParticleLightColor0.rgb, input.position.xyz )
+			+ PointLight( rpParticleLightOrigin1, rpParticleLightColor1.rgb, input.position.xyz )
+			+ PointLight( rpParticleLightOrigin2, rpParticleLightColor2.rgb, input.position.xyz )
+			+ PointLight( rpParticleLightOrigin3, rpParticleLightColor3.rgb, input.position.xyz );
+	}
+
 	output.heatColor = saturate( ( ( input.color * rpVertexColorModulate ) + rpVertexColorAdd ) * rpColor );
 	const float4 vertexColor = ( DecodeColor( input.color ) * rpVertexColorModulate ) + rpVertexColorAdd;
 	output.color = saturate( vertexColor * rpColor );
@@ -109,6 +137,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		color.a = texel.a * input.color.a;
 	} else {
 		color = SceneColor( texel, 0 ) * input.color;
+		color.rgb *= input.light;
 	}
 	clip( color.a - rpAlphaTest.x );
 
