@@ -169,7 +169,7 @@ def flame():
     # streaks: the ridges of a noise stretched upwards are the bright threads of a real flame, the dark between
     # them parts its tongues
     streak = (1 - np.abs(noise(x * 8.0, y * 3.0 - t * 8, t * 4, (0, 8, 4), 59)) * 2) ** 3
-    field = field * (0.90 + 0.32 * streak)
+    field = field * (1.0 + 0.24 * streak)
     alpha = smoothstep(0.03, 0.18, field)
     heat = smoothstep(0.06, 0.95, field) ** 0.85 * (1.0 - 0.30 * v) * (0.80 + 0.30 * streak)
     return pack(heat, alpha, CELL)
