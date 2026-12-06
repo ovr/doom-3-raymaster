@@ -66,7 +66,8 @@ RETAIL_EMISSIVE = {
 NEAR_FADE = 96.0     # our fire and smoke fade out from this view depth to a quarter of it
 HAZE = 'textures/fire/haze'
 # heatHazeSoft materials: the mask that shapes the distortion and its magnitude. The bump is retail's
-HAZES = {'haze': ('textures/sfx/vp1_alpha.tga', 3.0), 'shock': ('textures/fire/ring.tga', 10.0)}
+HAZES = {'haze': ('textures/sfx/vp1_alpha.tga', 3.0), 'shock': ('textures/fire/ring.tga', 10.0),
+         'haze_lava': ('textures/sfx/vp1_alpha.tga', 6.0)}
 
 
 def num(value):
@@ -108,7 +109,7 @@ def stage(material, count, time, size, **keys):
 FLAME_ASPECT = 1.5      # the sheet's tongue stands 2.5 times as high as its half-width
 
 
-def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, glow=0.0):
+def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, glow=0.0, light=True):
     """A standing fire whose flames are about 1.2 s wide and 2.5 s high, their base at the origin.
 
     spread: how far from the origin the flames stand, in s. glow: the half-width of a glow that lies on the ground.
@@ -134,6 +135,10 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
                         distribution=f'cylinder {num(s * 0.25)} {num(s * 0.25)} {num(s * 0.2)} 0.000', speed=(s * 0.12, 0.0),
                         rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
                         offset=(0.0, 0.0, s * 1.9), gravity=-s * 0.45)
+    if light:
+        # what an emitter of the fire lights (idFuncEmitter): its reach, colour and height by the fire's size
+        k = min(0.55, 0.25 + s / 160.0)
+        stages.append(f'\tlight\t\t\t\t{num(min(640.0, max(70.0, s * 8.0)))} {num(1.0 * k)} {num(0.52 * k)} {num(0.2 * k)} {num(s * 1.2)}')
     if haze:
         stages += stage(HAZE, 2, 1.4, (s * 1.1, s * 1.5), distribution=f'rect {num(s * 0.2)} {num(s * 0.2)} 0.000', fade_in=0.5,
                         fade_out=0.5, color=(0.6, 0.6, 0.6, 1.0), offset=(0.0, 0.0, s * 2.2), gravity=-s * 0.6)
@@ -207,7 +212,7 @@ PARTICLES = {
     'fire_explosion_mancubus': explosion_stages(48.0, 'explosion', 'embers'),
     'fire_haze': stage(HAZE, 3, 1.6, (34.0, 48.0), distribution='rect 8.000 8.000 0.000', fade_in=0.4, fade_out=0.5,
                        color=(0.7, 0.7, 0.7, 1.0), offset=(0.0, 0.0, 30.0), gravity=-24.0),
-    'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5),
+    'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5, light=False),
 }
 # retail particles that maps place by name: flames of this size are added to their stages. Replaced, Hell lost
 # the mist that lies on its lava and fills its pits; the retail stages are that mist, ours the tongues in it
@@ -242,6 +247,11 @@ def materials():
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
               '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
+    # the light of a fire (a particle's "light"): a point light that flickers, each emitter from its own time (parm4)
+    flicker = ', '.join(f'{v:g}' for v in (0.86, 1.0, 0.9, 0.78, 0.95, 0.84, 1.0, 0.88, 0.97, 0.8, 0.92, 1.0, 0.83, 0.9, 0.98, 0.87))
+    lines += [f'table rm_fire_flicker {{ {{ {flicker} }} }}', '', 'lights/rm_fire', '{', '\t{', '\t\tmap lights/squarelight1.tga', '\t\tcolored',
+              '\t\tzeroClamp', '\t\tred parm0 * rm_fire_flicker[ time * 1.3 + parm4 ]', '\t\tgreen parm1 * rm_fire_flicker[ time * 1.3 + parm4 ]',
+              '\t\tblue parm2 * rm_fire_flicker[ time * 1.3 + parm4 ]', '\t}', '}', '']
     for name, (mask, magnitude) in HAZES.items():
         lines += [f'textures/fire/{name}', '{', '	noSelfShadow', '	noShadows', '	translucent', '	nonsolid', '	noimpact', '	{',
                   '		vertexProgram heatHazeSoft.vfp', '		vertexParm 0 time * 0.8 , time * 0.5', f'		vertexParm 1 {magnitude:g}',
@@ -257,7 +267,7 @@ def particles():
     for name, stages in PARTICLES.items():
         lines += [f'particle {name} {{'] + stages + ['}', '']
     for name, (size, flame) in ADDED.items():
-        stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False)
+        stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False, light=False)
         lines += [f'patch particle {name} {{'] + stages + ['}', '']
     lines += ['patch particle archvile_flamewall {', '\treplace'] + PARTICLES['fire_flamewall'] + ['}', '']
     return lines

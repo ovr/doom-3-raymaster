@@ -13,6 +13,8 @@
 	  the swell    the image's B is how thin the crust is; two readings of it drift across each other and a slow
 	               pulse breathes. Thin crust lowers the heat a plate needs to glow: the plates part along
 	               their cracks and close again, instead of dimming as a whole
+	  the plates   in patches (both ends of the image's A at another scale) the texture is read turned and larger, so a
+	               lake does not repeat one size of plate
 	  the colour   a material's emissiveRamp at the heat, the hottest 1 + boost times brighter (rpLava.z);
 	               without a ramp the texture's rgb, dimmed and reddened by the crust
 
@@ -50,6 +52,9 @@ SAMPLER( rampSampler, 2 );
 static const float FLOW_SCALE = 1.0 / 3.0;
 static const float CRUST_SCALE = 1.0 / 5.0;
 static const float NOISE_SCALE = 0.9;
+// the patches of large plates, and their size against the texture's own
+static const float PATCH_SCALE = 1.0 / 7.0;
+static const float LARGE_PLATES = 0.59;
 // a cycle's step through the texture: 64 of them are whole repeats, where the cycle count wraps
 static const float2 LAVA_JUMP = float2( 13.0, 29.0 ) / 64.0;
 // the heat a plate needs to glow under the thickest and the thinnest crust
@@ -59,6 +64,15 @@ static const float PULSE = 0.16;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
+
+// The texture, and where large is 1 the same turned a quarter and 1.7 times as large.
+float4 Plates( float2 uv, float large ) {
+	const float4 small = textureMap.Sample( textureSampler, uv );
+	if ( large <= 0.0 ) {
+		return small;
+	}
+	return lerp( small, textureMap.Sample( textureSampler, float2( uv.y, -uv.x ) * LARGE_PLATES + 0.17 ), large );
+}
 
 struct VSInput {
 	float4 position : POSITION;
@@ -103,8 +117,11 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float2 time = rpLava.x + start + float2( 0.0, 0.5 );
 	const float2 phase = frac( time );
 	const float2 cycle = time - phase;
-	const float4 first = textureMap.Sample( textureSampler, uv + reach * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP );
-	const float4 second = textureMap.Sample( textureSampler, uv + reach * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ) );
+	// plates of two sizes, in patches: one size over a whole lake shows the texture's period
+	const float patch = flowMap.Sample( flowSampler, still * PATCH_SCALE + 0.31 ).a;
+	const float large = 1.0 - smoothstep( 0.1, 0.24, patch ) + smoothstep( 0.76, 0.9, patch );
+	const float4 first = Plates( uv + reach * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, large );
+	const float4 second = Plates( uv + reach * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), large );
 	// a quick change from one reading to the other: half and half, two nets of cracks lie over each other and
 	// the plates read as ripples
 	const float4 texel = lerp( first, second, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );

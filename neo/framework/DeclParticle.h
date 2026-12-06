@@ -221,6 +221,10 @@ public:
 	idList<idParticleStage *, TAG_IDLIB_LIST_DECL>stages;
 	idBounds				bounds;
 	float					depthHack;
+	// "light <radius> <r> <g> <b> <height>": what an emitter of this particle lights (idFuncEmitter); radius 0 = nothing
+	float					lightRadius;
+	idVec3					lightColor;
+	float					lightHeight;
 
 private:
 	bool					RebuildTextSource();

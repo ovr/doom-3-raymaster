@@ -33,8 +33,8 @@ idCVar binaryLoadParticles( "binaryLoadParticles", "1", 0, "enable binary load/w
 extern idCVar com_enhancedEffects;
 idCVar r_particleFlipbook( "r_particleFlipbook", "1", CVAR_RENDERER | CVAR_BOOL, "an animated particle is one quad whose two frames the particle program blends; 0: two cross faded quads, as before" );
 
-// 102 adds animationGridRows; the retail files are 101 and still load
-static const byte BPRT_VERSION = 102;
+// 102 adds animationGridRows, 103 the light; the retail files are 101 and still load
+static const byte BPRT_VERSION = 103;
 static const unsigned int BPRT_MAGIC_BASE = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 );
 static const unsigned int BPRT_MAGIC = BPRT_MAGIC_BASE | BPRT_VERSION;
 
@@ -468,6 +468,9 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	src.SkipUntilString( "{" );
 
 	depthHack = 0.0f;
+	lightRadius = 0.0f;
+	lightColor.Zero();
+	lightHeight = 0.0f;
 
 	while (1) {
 		if ( !src.ReadToken( &token ) ) {
@@ -496,6 +499,15 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 
 		if ( !token.Icmp( "depthHack" ) ) {
 			depthHack = src.ParseFloat();
+			continue;
+		}
+
+		if ( !token.Icmp( "light" ) ) {
+			lightRadius = Max( 0.0f, src.ParseFloat() );
+			lightColor.x = src.ParseFloat();
+			lightColor.y = src.ParseFloat();
+			lightColor.z = src.ParseFloat();
+			lightHeight = src.ParseFloat();
 			continue;
 		}
 
@@ -560,10 +572,11 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 
 	unsigned int magic = 0;
 	file->ReadBig( magic );
-	if ( magic != BPRT_MAGIC && magic != ( BPRT_MAGIC_BASE | 101 ) ) {
+	const int version = magic & 0xff;
+	if ( ( magic & ~0xffu ) != BPRT_MAGIC_BASE || version < 101 || version > BPRT_VERSION ) {
 		return false;
 	}
-	const bool hasGrid = ( magic & 0xff ) >= 102;
+	const bool hasGrid = version >= 102;
 
 	unsigned int loadedChecksum;
 	file->ReadBig( loadedChecksum );
@@ -631,6 +644,14 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 	file->ReadVec3( bounds[0] );
 	file->ReadVec3( bounds[1] );
 	file->ReadFloat( depthHack );
+	lightRadius = 0.0f;
+	lightColor.Zero();
+	lightHeight = 0.0f;
+	if ( version >= 103 ) {
+		file->ReadFloat( lightRadius );
+		file->ReadVec3( lightColor );
+		file->ReadFloat( lightHeight );
+	}
 
 	return true;
 }
@@ -712,6 +733,9 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteVec3( bounds[0] );
 	file->WriteVec3( bounds[1] );
 	file->WriteFloat( depthHack );
+	file->WriteFloat( lightRadius );
+	file->WriteVec3( lightColor );
+	file->WriteFloat( lightHeight );
 }
 
 /*
@@ -868,6 +892,9 @@ bool idDeclParticle::RebuildTextSource() {
 
 	if ( depthHack ) {
 		f.WriteFloatString( "\tdepthHack\t%f\n", depthHack );
+	}
+	if ( lightRadius > 0.0f ) {
+		f.WriteFloatString( "\tlight\t%f %f %f %f %f\n", lightRadius, lightColor.x, lightColor.y, lightColor.z, lightHeight );
 	}
 
 	for ( int i = 0; i < stages.Num(); i++ ) {

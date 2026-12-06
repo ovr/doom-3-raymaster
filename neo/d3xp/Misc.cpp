@@ -1684,6 +1684,48 @@ idFuncEmitter::idFuncEmitter
 */
 idFuncEmitter::idFuncEmitter() {
 	hidden = false;
+	lightHandle = -1;
+}
+
+idFuncEmitter::~idFuncEmitter() {
+	if ( lightHandle != -1 && gameRenderWorld != NULL ) {
+		gameRenderWorld->FreeLightDef( lightHandle );
+	}
+}
+
+// The fire's light is on while the emitter runs. Its flicker starts at another time for every emitter.
+void idFuncEmitter::UpdateLight() {
+	const idDeclParticle * particle = NULL;
+	if ( !hidden ) {
+		const char * model = spawnArgs.GetString( "model" );
+		if ( idStr::Icmp( idStr( model ).Right( 4 ), ".prt" ) == 0 ) {
+			particle = static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, model, false ) );
+		}
+	}
+	if ( particle == NULL || particle->lightRadius <= 0.0f ) {
+		if ( lightHandle != -1 ) {
+			gameRenderWorld->FreeLightDef( lightHandle );
+			lightHandle = -1;
+		}
+		return;
+	}
+	renderLight_t light;
+	memset( &light, 0, sizeof( light ) );
+	light.axis.Identity();
+	light.origin = GetPhysics()->GetOrigin() + idVec3( 0.0f, 0.0f, particle->lightHeight );
+	light.pointLight = true;
+	light.lightRadius.Set( particle->lightRadius, particle->lightRadius, particle->lightRadius );
+	light.shader = declManager->FindMaterial( "lights/rm_fire", false );
+	light.shaderParms[SHADERPARM_RED] = particle->lightColor.x;
+	light.shaderParms[SHADERPARM_GREEN] = particle->lightColor.y;
+	light.shaderParms[SHADERPARM_BLUE] = particle->lightColor.z;
+	light.shaderParms[SHADERPARM_ALPHA] = 1.0f;
+	light.shaderParms[SHADERPARM_TIMEOFFSET] = entityNumber * 0.37f;
+	if ( lightHandle == -1 ) {
+		lightHandle = gameRenderWorld->AddLightDef( &light );
+	} else {
+		gameRenderWorld->UpdateLightDef( lightHandle, &light );
+	}
 }
 
 /*
@@ -1699,6 +1741,7 @@ void idFuncEmitter::Spawn() {
 	} else {
 		hidden = false;
 	}
+	UpdateLight();
 }
 
 /*
@@ -1717,6 +1760,7 @@ idFuncEmitter::Restore
 */
 void idFuncEmitter::Restore( idRestoreGame *savefile ) {
 	savefile->ReadBool( hidden );
+	UpdateLight();
 }
 
 /*
@@ -1734,6 +1778,7 @@ void idFuncEmitter::Event_Activate( idEntity *activator ) {
 		hidden = true;
 	}
 	UpdateVisuals();
+	UpdateLight();
 }
 
 /*

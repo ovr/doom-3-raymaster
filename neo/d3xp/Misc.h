@@ -356,6 +356,8 @@ public:
 	void				Save( idSaveGame *savefile ) const;
 	void				Restore( idRestoreGame *savefile );
 
+						~idFuncEmitter();
+
 	void				Spawn();
 	void				Event_Activate( idEntity *activator );
 
@@ -364,6 +366,10 @@ public:
 
 private:
 	bool				hidden;
+	// the light of the particle decl's "light", while the emitter runs; not saved, a restore makes it again
+	qhandle_t			lightHandle;
+
+	void				UpdateLight();
 
 };
 
