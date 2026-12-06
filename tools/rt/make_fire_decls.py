@@ -111,7 +111,7 @@ def stage(material, count, time, size, **keys):
 FLAME_ASPECT = 1.5      # the sheet's tongue stands 2.5 times as high as its half-width
 
 
-def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, glow=0.0, light=True):
+def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, glow=0.0, light=True, sparks=1):
     """A standing fire whose flames are about 1.2 s wide and 2.5 s high, their base at the origin.
 
     spread: how far from the origin the flames stand, in s. glow: the half-width of a glow that lies on the ground.
@@ -128,7 +128,7 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
     stages += stage(f'textures/fire/{flame}', max(2, count // 2), 1.3, (s * 0.6, s * 0.5), grid=(8, 8), rate=28.0, aspect=FLAME_ASPECT,
                     angle=360.0, distribution=f'rect {num(s * (spread + 0.1))} {num(s * (spread + 0.1))} 0.000', fade_in=0.3, fade_out=0.45,
                     offset=(0.0, 0.0, s * FLAME_ASPECT * 0.45))
-    stages += stage('textures/fire/embers', max(3, count), 2.2, (max(0.6, s * 0.03), max(0.2, s * 0.01)), grid=(4, 4), rate=5.0,
+    stages += stage('textures/fire/embers', max(3, count) * sparks, 2.2, (max(0.6, s * 0.03), max(0.2, s * 0.01)), grid=(4, 4), rate=5.0,
                     distribution=f'rect {num(s * 0.35)} {num(s * 0.35)} {num(s * 0.2)}', spread=25.0, speed=(s * 0.5, s * 0.9),
                     fade_in=0.05, fade_out=0.6, offset=(0.0, 0.0, s * 0.6), gravity=-s * 0.35)
     if glow > 0.0:
@@ -235,6 +235,7 @@ PARTICLES = {
 }
 # retail particles that maps place by name: flames of this size are added to their stages. Replaced, Hell lost
 # the mist that lies on its lava and fills its pits; the retail stages are that mist, ours the tongues in it
+HELL_SCALE = 1.2
 ADDED = {
     'hh_fire1': (56.0, 'flame_hell'), 'hh_fire1small': (30.0, 'flame_hell'), 'hh_fire1huge': (140.0, 'flame_hell'),
     'kpillar_fire1': (15.0, 'flame_hell'), 'mancroom_fire1': (34.0, 'flame_hell'),
@@ -323,7 +324,11 @@ def particles():
     for name, stages in PARTICLES.items():
         lines += [f'particle {name} {{'] + stages + ['}', '']
     for name, (size, flame) in ADDED.items():
-        stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False, light=False)
+        if flame == 'flame_hell':
+            # Hell's fires stand out: more and larger tongues, twice the sparks, and a light of their own over the map's
+            stages = fire_stages(size * HELL_SCALE, flame=flame, count=8, spread=0.7, smoke=False, haze=False, sparks=2)
+        else:
+            stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False, light=False)
         lines += [f'patch particle {name} {{'] + stages + ['}', '']
     lines += ['patch particle archvile_flamewall {', '\treplace'] + PARTICLES['fire_flamewall'] + ['}', '']
     # a burning barrel keeps its retail particles: only the rays' stand-in
