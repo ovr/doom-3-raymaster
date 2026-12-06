@@ -453,7 +453,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			}
 			// the view's suppressions as the stencil shadows take them: what it does not draw of itself (the player's
 			// body) still casts, and what it suppresses the shadow of casts nothing, drawn or not
-			const bool visible = ( parms.suppressSurfaceInViewID == 0 || parms.suppressSurfaceInViewID != viewID );
+			const bool visible = parms.rayOnly || ( parms.suppressSurfaceInViewID == 0 || parms.suppressSurfaceInViewID != viewID );
 			const bool casts = !parms.noShadow && ( parms.suppressShadowInViewID == 0 || parms.suppressShadowInViewID != viewID );
 			if ( !visible && !casts ) {
 				continue;

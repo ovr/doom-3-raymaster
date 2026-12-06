@@ -373,6 +373,27 @@ textures/fire/haze_lava
 	}
 }
 
+textures/fire/proxy
+{
+	qer_editorimage textures/fire/proxy.tga
+	noSelfShadow
+	noShadows
+	nonsolid
+	noimpact
+	twoSided
+	hdrEmissive 6
+	{
+		blend diffusemap
+		map textures/fire/proxy.tga
+		alphaTest 0.5
+		rgb 0
+	}
+	{
+		blend add
+		map textures/fire/proxy.tga
+	}
+}
+
 textures/fire/fumes
 {
 	qer_editorimage textures/fire/smoke.tga

@@ -1685,11 +1685,15 @@ idFuncEmitter::idFuncEmitter
 idFuncEmitter::idFuncEmitter() {
 	hidden = false;
 	lightHandle = -1;
+	proxyHandle = -1;
 }
 
 idFuncEmitter::~idFuncEmitter() {
 	if ( lightHandle != -1 && gameRenderWorld != NULL ) {
 		gameRenderWorld->FreeLightDef( lightHandle );
+	}
+	if ( proxyHandle != -1 && gameRenderWorld != NULL ) {
+		gameRenderWorld->FreeEntityDef( proxyHandle );
 	}
 }
 
@@ -1700,6 +1704,30 @@ void idFuncEmitter::UpdateLight() {
 		const char * model = spawnArgs.GetString( "model" );
 		if ( idStr::Icmp( idStr( model ).Right( 4 ), ".prt" ) == 0 ) {
 			particle = static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, model, false ) );
+		}
+	}
+	if ( particle == NULL || particle->proxyWidth <= 0.0f ) {
+		if ( proxyHandle != -1 ) {
+			gameRenderWorld->FreeEntityDef( proxyHandle );
+			proxyHandle = -1;
+		}
+	} else {
+		renderEntity_t proxy;
+		memset( &proxy, 0, sizeof( proxy ) );
+		proxy.hModel = renderModelManager->FindModel( "_FIREPROXY" );
+		proxy.origin = GetPhysics()->GetOrigin();
+		proxy.axis[0].Set( particle->proxyWidth, 0.0f, 0.0f );
+		proxy.axis[1].Set( 0.0f, particle->proxyWidth, 0.0f );
+		proxy.axis[2].Set( 0.0f, 0.0f, particle->proxyHeight );
+		proxy.bounds = proxy.hModel->Bounds( &proxy );
+		proxy.rayOnly = true;
+		proxy.noShadow = true;
+		proxy.shaderParms[SHADERPARM_RED] = proxy.shaderParms[SHADERPARM_GREEN] = proxy.shaderParms[SHADERPARM_BLUE] = 1.0f;
+		proxy.shaderParms[SHADERPARM_ALPHA] = 1.0f;
+		if ( proxyHandle == -1 ) {
+			proxyHandle = gameRenderWorld->AddEntityDef( &proxy );
+		} else {
+			gameRenderWorld->UpdateEntityDef( proxyHandle, &proxy );
 		}
 	}
 	if ( particle == NULL || particle->lightRadius <= 0.0f ) {
@@ -1732,7 +1760,7 @@ void idFuncEmitter::UpdateLight() {
 void idFuncEmitter::Present() {
 	const bool moved = ( thinkFlags & TH_UPDATEVISUALS ) != 0;
 	idStaticEntity::Present();
-	if ( moved && lightHandle != -1 ) {
+	if ( moved && ( lightHandle != -1 || proxyHandle != -1 ) ) {
 		UpdateLight();
 	}
 }

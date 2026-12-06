@@ -72,6 +72,7 @@ particle fire_candle {
 		offset				0.000 0.000 3.000
 		gravity				world -1.750
 	}
+	proxy				8.000 13.000
 	light				70.000 0.281 0.146 0.056 6.000
 }
 
@@ -167,6 +168,7 @@ particle fire_small {
 		offset				0.000 0.000 26.600
 		gravity				world -6.300
 	}
+	proxy				22.400 36.400
 	light				112.000 0.338 0.176 0.068 16.800
 }
 
@@ -262,6 +264,7 @@ particle fire_medium {
 		offset				0.000 0.000 57.000
 		gravity				world -13.500
 	}
+	proxy				48.000 78.000
 	light				240.000 0.438 0.228 0.088 36.000
 	{
 		count				2
@@ -377,6 +380,7 @@ particle fire_large {
 		offset				0.000 0.000 121.600
 		gravity				world -28.800
 	}
+	proxy				102.400 166.400
 	light				512.000 0.550 0.286 0.110 76.800
 	{
 		count				2
@@ -492,6 +496,7 @@ particle fire_huge {
 		offset				0.000 0.000 243.200
 		gravity				world -57.600
 	}
+	proxy				204.800 332.800
 	light				640.000 0.550 0.286 0.110 153.600
 	{
 		count				2
@@ -607,6 +612,7 @@ particle fire_wall {
 		offset				0.000 0.000 532.000
 		gravity				world -126.000
 	}
+	proxy				448.000 728.000
 	light				640.000 0.550 0.286 0.110 336.000
 	{
 		count				2

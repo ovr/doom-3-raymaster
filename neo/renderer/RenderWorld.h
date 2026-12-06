@@ -111,6 +111,10 @@ typedef struct renderEntity_s {
 	// will only show up in the specific view, ie: player weapons
 	int						allowSurfaceInViewID;
 
+	// no view draws it and it casts nothing: only the rays of the ray traced passes meet it (a fire's stand-in
+	// for the reflections). Its axis may scale
+	bool					rayOnly;
+
 	// positioning
 	// axis rotation vectors must be unit length for many
 	// R_LocalToGlobal functions to work, so don't scale models!

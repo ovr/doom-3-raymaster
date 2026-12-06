@@ -212,9 +212,12 @@ def brazier(m, name, x0, lit):
     cx, cy = x0 + 256, 3008
     w.append(bevel_box((cx - 24, cy - 24, 0), (cx + 24, cy + 24, 40), 6, DARK))
     w.append(box((cx - 14, cy - 14, 40), (cx + 14, cy + 14, 42), COALS))
-    emitter(m, f'{name}_fire', 'BRAZIER', (cx, cy, 42 + FLAME_BASE))
+    emitter(m, f'{name}_fire', 'BRAZIER', (cx, cy, 48))
     if lit:
         m.light(f'{name}_light', (cx, 2880, 224), (400, 400, 300), (2, 2, 2))
+        # mirrors behind the fire and on the floor under it: the rays see the fire's proxy, not its particles
+        w.append(box((cx - 120, r.y1 - 4, 16), (cx + 120, r.y1, 200), DARK, {'-y': CHROME}))
+        w.append(box((cx - 110, cy - 110, 0), (cx + 110, cy + 110, 1), DARK, {"+z": CHROME}))
     else:
         # a pan that slides across the room (a bobber's reach is 0.64 of height times speed, both ways): the fire's light goes with the
         # emitter bound to it

@@ -33,8 +33,8 @@ idCVar binaryLoadParticles( "binaryLoadParticles", "1", 0, "enable binary load/w
 extern idCVar com_enhancedEffects;
 idCVar r_particleFlipbook( "r_particleFlipbook", "1", CVAR_RENDERER | CVAR_BOOL, "an animated particle is one quad whose two frames the particle program blends; 0: two cross faded quads, as before" );
 
-// 102 adds animationGridRows, 103 the light; the retail files are 101 and still load
-static const byte BPRT_VERSION = 103;
+// 102 adds animationGridRows, 103 the light, 104 the proxy; the retail files are 101 and still load
+static const byte BPRT_VERSION = 104;
 static const unsigned int BPRT_MAGIC_BASE = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 );
 static const unsigned int BPRT_MAGIC = BPRT_MAGIC_BASE | BPRT_VERSION;
 
@@ -471,6 +471,8 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	lightRadius = 0.0f;
 	lightColor.Zero();
 	lightHeight = 0.0f;
+	proxyWidth = 0.0f;
+	proxyHeight = 0.0f;
 
 	while (1) {
 		if ( !src.ReadToken( &token ) ) {
@@ -508,6 +510,12 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 			lightColor.y = src.ParseFloat();
 			lightColor.z = src.ParseFloat();
 			lightHeight = src.ParseFloat();
+			continue;
+		}
+
+		if ( !token.Icmp( "proxy" ) ) {
+			proxyWidth = Max( 0.0f, src.ParseFloat() );
+			proxyHeight = Max( 0.0f, src.ParseFloat() );
 			continue;
 		}
 
@@ -652,6 +660,12 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 		file->ReadVec3( lightColor );
 		file->ReadFloat( lightHeight );
 	}
+	proxyWidth = 0.0f;
+	proxyHeight = 0.0f;
+	if ( version >= 104 ) {
+		file->ReadFloat( proxyWidth );
+		file->ReadFloat( proxyHeight );
+	}
 
 	return true;
 }
@@ -736,6 +750,8 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteFloat( lightRadius );
 	file->WriteVec3( lightColor );
 	file->WriteFloat( lightHeight );
+	file->WriteFloat( proxyWidth );
+	file->WriteFloat( proxyHeight );
 }
 
 /*
@@ -895,6 +911,9 @@ bool idDeclParticle::RebuildTextSource() {
 	}
 	if ( lightRadius > 0.0f ) {
 		f.WriteFloatString( "\tlight\t%f %f %f %f %f\n", lightRadius, lightColor.x, lightColor.y, lightColor.z, lightHeight );
+	}
+	if ( proxyWidth > 0.0f ) {
+		f.WriteFloatString( "\tproxy\t%f %f\n", proxyWidth, proxyHeight );
 	}
 
 	for ( int i = 0; i < stages.Num(); i++ ) {

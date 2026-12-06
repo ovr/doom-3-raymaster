@@ -137,6 +137,8 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
                         rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
                         offset=(0.0, 0.0, s * 1.9), gravity=-s * 0.45)
     if light:
+        # what the rays see in place of the particles (reflections): a still flame as wide and high as the fire
+        stages.append(f'\tproxy\t\t\t\t{num(s * 1.6)} {num(s * 2.6)}')
         # what an emitter of the fire lights (idFuncEmitter): its reach, colour and height by the fire's size
         k = min(0.55, 0.25 + s / 160.0)
         stages.append(f'\tlight\t\t\t\t{num(min(640.0, max(70.0, s * 8.0)))} {num(1.0 * k)} {num(0.52 * k)} {num(0.2 * k)} {num(s * 1.2)}')
@@ -262,6 +264,10 @@ def materials():
                   '		vertexProgram heatHazeSoft.vfp', '		vertexParm 0 time * 0.8 , time * 0.5', f'		vertexParm 1 {magnitude:g}',
                   '		fragmentProgram heatHazeSoft.vfp', '		fragmentMap 0 _currentRender', '		fragmentMap 1 textures/sfx/vp1.tga',
                   f'		fragmentMap 3 {mask}', '	}', '}', '']
+    # the fire's stand-in for the rays: opaque with holes for the scene, black to the lights, all its colour emitted
+    lines += ['textures/fire/proxy', '{', '	qer_editorimage textures/fire/proxy.tga', '	noSelfShadow', '	noShadows', '	nonsolid', '	noimpact',
+              '	twoSided', '	hdrEmissive 6', '	{', '		blend diffusemap', '		map textures/fire/proxy.tga', '		alphaTest 0.5', '		rgb 0', '	}',
+              '	{', '		blend add', '		map textures/fire/proxy.tga', '	}', '}', '']
     # the fumes over lava: dark by their colour. Lit, Hell's strong lights would make a yellow murk of them
     lines += ['textures/fire/fumes', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
               '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']

@@ -1517,6 +1517,30 @@ brushDef3
 ( 0 0 -1 40 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/firelab_coals" 0 0 0
 }
 }
+// primitive 124
+{
+brushDef3
+{
+( 1 0 0 -3960 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( -1 0 0 3720 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 1 0 -3200 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 -1 0 3196 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/chrome" 0 0 0
+( 0 0 1 -200 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 -1 16 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+}
+}
+// primitive 125
+{
+brushDef3
+{
+( 1 0 0 -3950 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( -1 0 0 3730 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 1 0 -3118 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 -1 0 2898 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 1 -1 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/chrome" 0 0 0
+( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+}
+}
 }
 // entity 1
 {
@@ -1836,7 +1860,7 @@ brushDef3
 {
 "classname" "func_emitter"
 "name" "brazier_dark_fire"
-"origin" "3072 3008 62"
+"origin" "3072 3008 48"
 "model" "fire_medium.prt"
 }
 // entity 45
@@ -1873,7 +1897,7 @@ brushDef3
 {
 "classname" "func_emitter"
 "name" "brazier_lit_fire"
-"origin" "3840 3008 62"
+"origin" "3840 3008 48"
 "model" "fire_medium.prt"
 }
 // entity 48

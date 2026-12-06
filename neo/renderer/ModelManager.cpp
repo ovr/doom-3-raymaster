@@ -230,6 +230,13 @@ void idRenderModelManagerLocal::Init() {
 	beamModel = beam;
 	AddModel( beam );
 
+	// a fire's stand-in for the rays (idFuncEmitter, a particle decl's "proxy")
+	idRenderModelStatic * crossed = new ( TAG_MODEL ) idRenderModelStatic;
+	crossed->InitEmpty( "_FIREPROXY" );
+	crossed->MakeCrossedQuadsModel( declManager->FindMaterial( "textures/fire/proxy" ) );
+	crossed->SetLevelLoadReferenced( true );
+	AddModel( crossed );
+
 	idRenderModelStatic *sprite = new (TAG_MODEL) idRenderModelSprite;
 	sprite->InitEmpty( "_SPRITE" );
 	sprite->SetLevelLoadReferenced( true );

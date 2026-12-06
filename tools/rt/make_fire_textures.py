@@ -424,6 +424,16 @@ def previews(folder, sheets):
     Image.fromarray(np.tile(n[..., :3], (2, 2, 1))).save(folder / 'haze_2x2.png')
 
 
+def proxy(flames):
+    """One frame of the flame sheet in its colours (ramp_fire) with its cover in alpha: what the rays see of a fire."""
+    frame = flames[20]
+    lut = ramp_colors(RAMPS['fire'])
+    # one layer stands for the many of a flame: its heat spans orange (no dark rim at the alpha test's edge) to the hottest
+    heat = frame[..., 0].astype(np.float64)
+    index = np.rint(150 + 105 * (heat / max(heat.max(), 1.0)) ** 0.6).astype(np.uint8)
+    return np.concatenate([lut[index], frame[..., 3:4]], axis=2)
+
+
 def main():
     args = sys.argv[1:]
     preview = None
@@ -439,6 +449,7 @@ def main():
     for name, (frames, columns) in sheets.items():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
+    write_tga(textures / 'proxy.tga', proxy(sheets['flame'][0]))
     write_tga(textures / 'glow.tga', glow())
     write_tga(textures / 'ring.tga', ring())
     write_tga(textures / 'haze.tga', haze())

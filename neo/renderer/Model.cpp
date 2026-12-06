@@ -260,6 +260,40 @@ void idRenderModelStatic::MakeDefaultModel() {
 	FinishSurfaces();
 }
 
+// Two upright quads crossed at their middle, one unit wide and high, their foot a little under the origin as a flame's
+// is under its emitter: what the rays see of a fire (a rayOnly entity scales it by its axis).
+void idRenderModelStatic::MakeCrossedQuadsModel( const idMaterial * material ) {
+	PurgeModel();
+	modelSurface_t surf;
+	srfTriangles_t * tri = R_AllocStaticTriSurf();
+	surf.shader = material;
+	surf.geometry = tri;
+	R_AllocStaticTriSurfVerts( tri, 8 );
+	R_AllocStaticTriSurfIndexes( tri, 12 );
+	const idVec3 across[2] = { idVec3( 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, 0.5f, 0.0f ) };
+	for ( int quad = 0; quad < 2; quad++ ) {
+		const idVec3 foot( 0.0f, 0.0f, -0.15f );
+		const idVec3 head( 0.0f, 0.0f, 0.85f );
+		const idVec3 corners[4] = { foot - across[quad], foot + across[quad], head + across[quad], head - across[quad] };
+		const float st[4][2] = { { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f }, { 0.0f, 0.0f } };
+		for ( int i = 0; i < 4; i++ ) {
+			idDrawVert & vert = tri->verts[tri->numVerts + i];
+			vert.Clear();
+			vert.xyz = corners[i];
+			vert.SetTexCoord( st[i][0], st[i][1] );
+		}
+		const int order[6] = { 0, 1, 2, 0, 2, 3 };
+		for ( int i = 0; i < 6; i++ ) {
+			tri->indexes[tri->numIndexes + i] = static_cast<triIndex_t>( tri->numVerts + order[i] );
+		}
+		tri->numVerts += 4;
+		tri->numIndexes += 6;
+	}
+	tri->generateNormals = true;
+	AddSurface( surf );
+	FinishSurfaces();
+}
+
 /*
 ================
 idRenderModelStatic::PartialInitFromFile
