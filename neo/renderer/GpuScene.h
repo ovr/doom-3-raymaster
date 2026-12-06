@@ -136,6 +136,32 @@ struct gpuSceneLight_t {
 };
 static_assert( sizeof( gpuSceneLight_t ) == 144 );
 
+// R22: how a view finds its lights by pixel (include/lightClusters.hlsli). Tiles of TILE pixels of the viewport by
+// SLICES of the view's depth; a cluster is `words` uint32 of bits, one per light of the table, in its order.
+struct lightClusterGrid_t {
+	static constexpr int TILE = 64;
+	static constexpr int SLICES = 24;			// slice i begins at nearDepth x ( FAR_DEPTH / nearDepth )^( i / SLICES )
+	static constexpr float FAR_DEPTH = 8192.0f; // the last slice has what is beyond, the first what is before nearDepth
+	static constexpr int MAX_LIGHTS = 4096;		// the lights past it are in no cluster
+	int tilesX = 0;
+	int tilesY = 0;
+	int words = 0;
+	int numLights = 0;
+	float nearDepth = 0.0f;
+	[[nodiscard]] int Clusters() const { return tilesX * tilesY * SLICES; }
+	[[nodiscard]] uint64 Bytes() const { return static_cast<uint64>( Clusters() ) * words * 4; }
+};
+
+[[nodiscard]] inline lightClusterGrid_t R_LightClusterGrid( int width, int height, int numLights, float nearDepth ) {
+	lightClusterGrid_t grid;
+	grid.tilesX = ( width + lightClusterGrid_t::TILE - 1 ) / lightClusterGrid_t::TILE;
+	grid.tilesY = ( height + lightClusterGrid_t::TILE - 1 ) / lightClusterGrid_t::TILE;
+	grid.numLights = Min( numLights, lightClusterGrid_t::MAX_LIGHTS );
+	grid.words = Max( 1, ( grid.numLights + 31 ) / 32 );
+	grid.nearDepth = nearDepth;
+	return grid;
+}
+
 struct gpuSceneLightWrite_t {
 	gpuSceneLight_t light;
 	const idMaterial * material; // the light's: EnsureNotPurged

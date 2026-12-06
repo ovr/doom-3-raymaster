@@ -1,0 +1,7 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _xe_light_clusters: the lights per cluster (r_lightClusterDebug) on 35_light_grid's hall of 248 lights: nearly black
+# none, blue one, red 64 and more; lines along the 64-pixel tiles, every other depth slice darker.
+include 35_light_grid
+set r_lightClusterDebug 1
