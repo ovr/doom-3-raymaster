@@ -32,7 +32,7 @@ textures/fire/flame_hell
 	nonsolid
 	noimpact
 	hdrEmissive 2
-	emissiveRamp textures/fire/ramp_hell.tga 4
+	emissiveRamp textures/fire/ramp_hell.tga 5.5
 	flipbookMotion textures/fire/flame_motion.tga 0.0625
 	particleNearFade 96
 	{
