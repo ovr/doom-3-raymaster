@@ -145,6 +145,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
 																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
+																									lightClusters( device, computeRootSignature, passes, graveyard, srvPool ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
@@ -611,6 +612,7 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
 	recorder.EndPass();
 	recorder.SetSceneTables( std::nullopt );
+	lightClusters.Drop();
 	const bool applied = gpuScene.Update( update );
 	if ( applied && gpuScene.Traces() ) {
 		static_cast<void>( rayTracing.Build( graph, gpuScene, ( groups.Depth() > 0 ) ? &groups : nullptr, stats ) );
@@ -636,6 +638,19 @@ bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces 
 		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
 	}
 	return written;
+}
+
+bool idD3D12Context::BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) {
+	recorder.EndPass();
+	const bool built = lightClusters.Build( graph, gpuScene, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return built;
+}
+
+void idD3D12Context::DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {
+	recorder.EndPass();
+	lightClusters.Debug( graph, scene, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
 }
 
 void idD3D12Context::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {
