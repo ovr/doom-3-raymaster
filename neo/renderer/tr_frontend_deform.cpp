@@ -768,6 +768,10 @@ R_ParticleDeform
 Emit particles from the surface.
 =====================
 */
+// a shore stage's traces on a surface without a colour weight: this far to each side, this high over the surface
+static const float SHORE_TRACE_REACH = 28.0f;
+static const float SHORE_TRACE_LIFT = 4.0f;
+
 static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 	const renderEntity_t * renderEntity = &surf->space->entityDef->parms;
 	const viewDef_t * viewDef = tr.viewDef;
@@ -948,7 +952,22 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 						continue;
 					}
 				} else if ( stage->shoreOnly ) {
-					continue;
+					// a plain surface: the shore is where the map's solid stands within reach, by two crossed traces
+					// along the surface, lifted off it
+					const idVec3 normal = v1.GetNormal() * f1 + v2.GetNormal() * f2 + v3.GetNormal() * f3;
+					const idVec3 across = v1.GetTangent() * f1 + v2.GetTangent() * f2 + v3.GetTangent() * f3;
+					const idVec3 local = v1.xyz * f1 + v2.xyz * f2 + v3.xyz * f3 + normal * SHORE_TRACE_LIFT;
+					idVec3 spot, right, forward;
+					R_LocalPointToGlobal( surf->space->modelMatrix, local, spot );
+					R_LocalVectorToGlobal( surf->space->modelMatrix, across, right );
+					R_LocalVectorToGlobal( surf->space->modelMatrix, normal.Cross( across ), forward );
+					right *= SHORE_TRACE_REACH;
+					forward *= SHORE_TRACE_REACH;
+					modelTrace_t hit;
+					if ( !viewDef->renderWorld->FastWorldTrace( hit, spot - right, spot + right )
+						&& !viewDef->renderWorld->FastWorldTrace( hit, spot - forward, spot + forward ) ) {
+						continue;
+					}
 				}
 
 				g.origin = v1.xyz * f1 + v2.xyz * f2 + v3.xyz * f3;

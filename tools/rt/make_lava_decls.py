@@ -164,7 +164,7 @@ def particles():
     # a mist lies on the melt and glows with it: wide, slow, gone before it rises
     lines += rise_stage('textures/fire/mist', (8, 8), 4.0, 1, 9.0, 30.0, 80.0, (3.0, 1.0), (44.0, 96.0), (0.4, 0.6), (0.42, 0.1, 0.02, 1.0), 0.0, (2.0, 6.0))
     # where the melt meets the rock (a blend's shore) columns of warm steam go up, high and wide
-    lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 3, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.7, 0.45, 0.34, 0.5), -6.0, (3.0, 8.0), dead=5.0, shore=True)
+    lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 2, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.7, 0.45, 0.34, 0.4), -6.0, (3.0, 8.0), dead=5.0, shore=True)
     # the air over the melt shimmers
     lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (40.0, 70.0), (0.35, 0.45), (0.6, 0.6, 0.6, 1), -4.0, additive=True)
     lines += ['}', '']

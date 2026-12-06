@@ -99,7 +99,7 @@ particle rm_lava_rise {
 		gravity				world 0.000
 	}
 	{
-		count				3
+		count				2
 		material			textures/fire/fumes
 		animationGrid		8 8
 		animationRate		5.000
@@ -118,7 +118,7 @@ particle rm_lava_rise {
 		randomDistribution	1
 		fadeIn				0.250
 		fadeOut				0.700
-		color				0.700 0.450 0.340 0.500
+		color				0.700 0.450 0.340 0.400
 		fadeColor			0.700 0.450 0.340 0.000
 		offset				0.000 0.000 2.000
 		gravity				world -6.000
