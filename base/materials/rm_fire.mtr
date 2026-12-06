@@ -325,6 +325,7 @@ textures/fire/smoke
 	noimpact
 	particleNearFade 96
 	particleLit 0.3
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
 	{
 		blend blend
 		map textures/fire/smoke.tga
@@ -457,6 +458,7 @@ textures/fire/fumes
 	nonsolid
 	noimpact
 	particleNearFade 96
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
 	{
 		blend blend
 		map textures/fire/smoke.tga
@@ -473,6 +475,7 @@ textures/fire/mist
 	nonsolid
 	noimpact
 	particleNearFade 96
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
 	{
 		blend gl_src_alpha, gl_one
 		map textures/fire/smoke.tga

@@ -484,7 +484,7 @@ def main():
     for name, (frames, columns) in sheets.items():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
-    for name, loop in (('flame', True), ('fireball', True), ('explosion', False)):
+    for name, loop in (('flame', True), ('fireball', True), ('explosion', False), ('smoke', True)):
         write_tga(textures / f'{name}_motion.tga', atlas(motion(sheets[name][0], loop), sheets[name][1]))
     write_tga(textures / 'proxy.tga', proxy(sheets['flame'][0]))
     write_tga(textures / 'proxy_ball.tga', proxy_ball())

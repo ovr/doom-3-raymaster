@@ -282,7 +282,7 @@ def materials():
         lines += [f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend ' + ('gl_one, gl_one_minus_src_alpha' if name in COVERING else 'add'), f'\t\tmap textures/fire/{sheet}.tga',
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
-              '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', f'\tparticleLit {SMOKE_AMBIENT:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
+              '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', f'\tparticleLit {SMOKE_AMBIENT:g}', '\tflipbookMotion textures/fire/smoke_motion.tga 0.0625', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
     # the light of a fire (a particle's "light"): a point light that flickers, each emitter from its own time (parm4)
     flicker = ', '.join(f'{v:g}' for v in (0.86, 1.0, 0.9, 0.78, 0.95, 0.84, 1.0, 0.88, 0.97, 0.8, 0.92, 1.0, 0.83, 0.9, 0.98, 0.87))
     lines += [f'table rm_fire_flicker {{ {{ {flicker} }} }}', '', 'lights/rm_fire', '{', '\t{', '\t\tmap lights/squarelight1.tga', '\t\tcolored',
@@ -302,10 +302,10 @@ def materials():
               '\t{', '\t\tblend add', '\t\tmap textures/fire/proxy_ball.tga', '\t\tred parm0', '\t\tgreen parm1', '\t\tblue parm2', '\t}', '}', '']
     # the fumes over lava: dark by their colour. Lit, Hell's strong lights would make a yellow murk of them
     lines += ['textures/fire/fumes', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
-              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']
+              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	flipbookMotion textures/fire/smoke_motion.tga 0.0625', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']
     # the mist that lies on lava and takes its glow: the smoke's cover added in the lava's colour, never darker than the scene
     lines += ['textures/fire/mist', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
-              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend gl_src_alpha, gl_one', '		map textures/fire/smoke.tga',
+              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	flipbookMotion textures/fire/smoke_motion.tga 0.0625', '	{', '		blend gl_src_alpha, gl_one', '		map textures/fire/smoke.tga',
               '		vertexColor', '	}', '}', '']
     for name, emissive in RETAIL_EMISSIVE.items():
         lines += [f'patch material {name} {{', f'\thdrEmissive {emissive:g}', '}', '']
