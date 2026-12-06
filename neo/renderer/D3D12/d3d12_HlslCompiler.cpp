@@ -71,7 +71,7 @@ constexpr UINT JOINTS = 2;
 			expected = "preExposure";
 			expectedType = D3D_SVT_FLOAT;
 		} else if ( v >= d3d12DrawResources_t::SCENE_SPACES ) {
-			constexpr std::array<const char *, 4> SCENE = { "sceneSpaces", "sceneMaterials", "sceneRecord0", "sceneRecord1" };
+			constexpr std::array<const char *, 5> SCENE = { "sceneSpaces", "sceneMaterials", "sceneRecord0", "sceneRecord1", "sceneRecord2" };
 			expected = SCENE[v - d3d12DrawResources_t::SCENE_SPACES];
 		}
 		if ( idStr::Cmp( variableDesc.Name, expected ) != 0 || variableDesc.StartOffset != v * sizeof( uint32 ) || type.Class != D3D_SVC_SCALAR

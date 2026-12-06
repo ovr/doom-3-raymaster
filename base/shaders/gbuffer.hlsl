@@ -40,8 +40,8 @@ cbuffer VertexParms : register( b0 ) {
 #endif
 };
 
-// rpGBufferParms: x the gloss scale, y flags (1 may reflect, 2 two-sided, 4 the weapon's depth hack), zw half the
-// viewport in pixels
+// rpGBufferParms: x the gloss scale, y flags (1 may reflect, 2 two-sided, 4 the weapon's depth hack, 8 lit by the
+// forward path only), zw half the viewport in pixels
 cbuffer PixelParms : register( b1 ) {
 	float4 rpDiffuseModifier;
 	float4 rpSpecularModifier;
@@ -151,6 +151,7 @@ struct PSOutput {
 	float4 material : SV_Target1;
 	float2 motion : SV_Target2;
 	float4 albedo : SV_Target3;
+	uint id : SV_Target4;
 };
 
 PSOutput PSMain( VSOutput input ) {
@@ -182,8 +183,11 @@ PSOutput PSMain( VSOutput input ) {
 	PSOutput output;
 	output.normal = EncodeOctahedral( normalize( worldNormal ) );
 
-	float3 f0 = ( ( flags & 1 ) != 0 ) ? saturate( specMap.rgb * rpSpecularModifier.rgb ) : float3( 0.0, 0.0, 0.0 );
-	const float gloss = saturate( sqrt( dot( f0, float3( 0.2126, 0.7152, 0.0722 ) ) ) * rpGBufferParms.x );
+	// the roughness is that of what the scene is reflected by: nothing where the surface must not reflect
+	const bool reflects = ( flags & 1 ) != 0;
+	float3 f0 = saturate( specMap.rgb * rpSpecularModifier.rgb );
+	const float3 reflectedF0 = reflects ? f0 : float3( 0.0, 0.0, 0.0 );
+	const float gloss = saturate( sqrt( dot( reflectedF0, float3( 0.2126, 0.7152, 0.0722 ) ) ) * rpGBufferParms.x );
 	float roughness = 1.0 - gloss;
 
 	// interaction.hlsl's diffuse without the light; the vertex colour white, as for a traced hit
@@ -196,7 +200,7 @@ PSOutput PSMain( VSOutput input ) {
 	if ( ( pbr & PBR_METALNESS ) != 0 ) {
 		// a metal reflects in its own colour and scatters nothing; one that does not reflect here keeps its albedo
 		const float metal = metalnessMap.Sample( metalnessSampler, input.diffuseUV ).g;
-		if ( ( flags & 1 ) != 0 ) {
+		if ( reflects ) {
 			f0 = lerp( f0, albedo, metal );
 			albedo *= 1.0 - metal;
 		}
@@ -216,5 +220,6 @@ PSOutput PSMain( VSOutput input ) {
 	if ( input.prevClip.z > 0.0 ) {
 		output.motion = ( input.clip.xy / input.clip.z - input.prevClip.xy / input.prevClip.z ) * rpGBufferParms.zw;
 	}
+	output.id = ( reflects ? 0u : GBUFFER_ID_NO_REFLECT ) | ( ( ( flags & 8 ) != 0 ) ? GBUFFER_ID_FORWARD : 0u );
 	return output;
 }

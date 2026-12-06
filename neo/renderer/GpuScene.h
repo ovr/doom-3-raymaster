@@ -103,6 +103,8 @@ struct gpuSceneMaterial_t {
 	static constexpr uint32 MAT_POLYGON_OFFSET = 1u << 6; // drawn with polygonOffset
 	// perforated, and alphaTest with textures[ALPHA] is all the depth pass draws of it: one plain stage, no offset of its own
 	static constexpr uint32 MAT_ALPHA_TEST = 1u << 7;
+	// its lights cannot be told from one bump, diffuse and specular: several stage groups, or a vertex colour on them
+	static constexpr uint32 MAT_FORWARD = 1u << 8;
 
 	uint32 flags; // MAT_*
 	float polygonOffset;
@@ -229,12 +231,15 @@ struct gpuSceneSpace_t {
 };
 static_assert( sizeof( gpuSceneSpace_t ) == 176 );
 
-// A draw surface of a view by the records: its viewDef_t::sceneSpaces entry and its material record + 1; material 0
-// is a surface the tables do not hold, drawn with parms.
+// A draw surface of a view by the records: its viewDef_t::sceneSpaces entry, its material record + 1 and what the
+// G-buffer's id gets (R14); material 0 is a surface the tables do not hold, drawn with parms.
 struct gpuSceneDraw_t {
-	static constexpr uint32 MATERIAL_BITS = 20; // of the constant a draw sends; the row of the previous joints is above
+	static constexpr uint32 MATERIAL_BITS = 20;	 // of the constant a draw sends; the row of the previous joints is above
+	static constexpr uint32 ID_RECORD_BITS = 24; // of the id: the geometry record + 1
+	static constexpr uint32 ID_FORWARD = 1u << 25;
 	uint32 space;
 	uint32 material;
+	uint32 id;
 };
 
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
@@ -519,6 +524,7 @@ private:
 		uint64 blasKey[GPU_SCENE_GROUPS] = {};
 		bool animated = false; // a material that is not constant: built again every frame
 		bool skinned = false;
+		uint32 gathered = 0; // the gather that took it last: a skipped entity keeps a slot of an older model
 	};
 	// A gather of this frame, by the view it was made for.
 	struct gather_t {
@@ -571,6 +577,7 @@ private:
 	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
 	bool full = true;		 // the next gather drops every slot
+	bool fastPath = false;	 // the interaction fast path, likewise
 	bool pbrMaps = true;	 // r_pbrMaps the records were built with
 	bool traces = false;	 // the last gather's view traced
 	uint32 samplerEpoch = 0; // R_GpuSceneSamplersChanged's count the records were written at

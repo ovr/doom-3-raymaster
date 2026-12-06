@@ -13,7 +13,7 @@
 // Colour and depth are TYPELESS (UNORM + SRGB render target views, an R24 depth shader view), one sample each.
 // The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase, with
 // one more that the gamma composite draws into and then trades places with (OtherHdr, SwapHdr); the
-// G-buffer (R14) four more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
+// G-buffer (R14) five more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
 // (R16) one more of RGBA16F, made at the first BeginTracedLights.
 // For an HDR display the colour is RGBA16F with one view (OutputFloat): encoded as before, white at 1, values above it.
 class idD3D12SceneTarget {
@@ -24,6 +24,7 @@ public:
 		d3d12Descriptor_t srv; // colour: UNORM or RGBA16F; depth: R24_UNORM_X8_TYPELESS
 	};
 	static constexpr size_t GBUFFER_TARGETS = d3d12TargetId_t::GBUFFER_FORMATS.size();
+	static constexpr size_t GBUFFER_ID = 4; // the id target: Texture2D<uint>
 
 	idD3D12SceneTarget( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
 		idD3D12DescriptorPool & rtvPool, idD3D12DescriptorPool & dsvPool );

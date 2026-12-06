@@ -20,6 +20,15 @@ void R_GpuSceneSamplersChanged() {
 	gpuSceneSamplerEpoch++;
 }
 
+bool R_StageNeedsForwardLight( const shaderStage_t & stage, bool bump, bool diffuse, bool specular ) {
+	switch ( stage.lighting ) {
+		case SL_BUMP:	  return bump;
+		case SL_DIFFUSE:  return diffuse || stage.vertexColor != SVC_IGNORE;
+		case SL_SPECULAR: return specular || stage.vertexColor != SVC_IGNORE;
+		default:		  return false;
+	}
+}
+
 void R_GpuSceneMaterialFreed() {
 	gpuSceneSamplerEpoch++;
 }
@@ -170,7 +179,9 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 	write.images[static_cast<int>( gpuSceneTexture_t::BUMP )] = globalImages->flatNormalMap;
 
 	bool found[GPU_SCENE_TEXTURES] = {};
-	if ( shader.GetFastPathBumpImage() != nullptr && !r_skipInteractionFastPath.GetBool() ) {
+	// the fast path is one group without a vertex colour (idMaterial::SetFastPathImages)
+	const bool fastPath = ( shader.GetFastPathBumpImage() != nullptr && !r_skipInteractionFastPath.GetBool() );
+	if ( fastPath ) {
 		write.images[static_cast<int>( gpuSceneTexture_t::BUMP )] = shader.GetFastPathBumpImage();
 		write.images[static_cast<int>( gpuSceneTexture_t::DIFFUSE )] = shader.GetFastPathDiffuseImage();
 		write.images[static_cast<int>( gpuSceneTexture_t::SPECULAR )] = shader.GetFastPathSpecularImage();
@@ -188,6 +199,9 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 		const shaderStage_t & stage = *shader.GetStage( i );
 		if ( regs[stage.conditionRegister] == 0.0f || stage.texture.image == nullptr ) {
 			continue;
+		}
+		if ( !fastPath && R_StageNeedsForwardLight( stage, found[static_cast<int>( gpuSceneTexture_t::BUMP )], found[static_cast<int>( gpuSceneTexture_t::DIFFUSE )], found[static_cast<int>( gpuSceneTexture_t::SPECULAR )] ) ) {
+			record.flags |= gpuSceneMaterial_t::MAT_FORWARD;
 		}
 		gpuSceneTexture_t texture = gpuSceneTexture_t::COUNT;
 		idVec4 * color = nullptr;
@@ -514,8 +528,9 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		full = true;
 	}
 	// a record keeps the masks it was built with
-	if ( pbrMaps != r_pbrMaps.GetBool() ) {
+	if ( pbrMaps != r_pbrMaps.GetBool() || fastPath != !r_skipInteractionFastPath.GetBool() ) {
 		pbrMaps = r_pbrMaps.GetBool();
+		fastPath = !r_skipInteractionFastPath.GetBool();
 		full = true;
 	}
 	staticGeneration = vertexCache.StaticGeneration();
@@ -595,6 +610,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			if ( slot.numGeometries == 0 ) {
 				continue;
 			}
+			slot.gathered = static_cast<uint32>( gatherCount );
 			numGeometries += slot.numGeometries;
 
 			// an instance per group of the slot's records
@@ -720,10 +736,11 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 			continue;
 		}
 		const slot_t & slot = slots[entity];
-		if ( slot.model == nullptr || slot.skinned != ( surf.jointCache != 0 ) ) {
+		if ( slot.model == nullptr || slot.gathered != static_cast<uint32>( gatherCount ) || slot.skinned != ( surf.jointCache != 0 ) ) {
 			continue;
 		}
 		int material = -1;
+		int geometry = -1;
 		const int numSurfaces = slot.model->NumSurfaces();
 		for ( int g = slot.firstGeometry; g < slot.firstGeometry + slot.numGeometries; g++ ) {
 			const gpuSceneGeometry_t & record = sent[g].record;
@@ -731,10 +748,12 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 			if ( ( record.flags & gpuSceneGeometry_t::GEO_SHADOW_ONLY ) == 0 && static_cast<int>( record.surface ) < numSurfaces
 				&& slot.model->Surface( static_cast<int>( record.surface ) )->geometry == surf.frontEndGeo ) {
 				material = owned[g];
+				geometry = g;
 				break;
 			}
 		}
-		if ( material < 0 || material >= ( 1 << gpuSceneDraw_t::MATERIAL_BITS ) - 1 || materials[material].held.material != shader ) {
+		if ( material < 0 || material >= ( 1 << gpuSceneDraw_t::MATERIAL_BITS ) - 1 || geometry >= ( 1 << gpuSceneDraw_t::ID_RECORD_BITS ) - 1
+			|| materials[material].held.material != shader ) {
 			continue;
 		}
 		// a perforated surface only when the record says all of its depth
@@ -752,6 +771,8 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 		}
 		draws[i].space = static_cast<uint32>( index );
 		draws[i].material = static_cast<uint32>( material + 1 );
+		const bool forward = ( materials[material].held.record.flags & gpuSceneMaterial_t::MAT_FORWARD ) != 0;
+		draws[i].id = static_cast<uint32>( geometry + 1 ) | ( forward ? gpuSceneDraw_t::ID_FORWARD : 0 );
 	}
 	if ( drawSpaces.Num() == 0 ) {
 		return;

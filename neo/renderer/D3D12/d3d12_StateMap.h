@@ -8,9 +8,9 @@
 
 /*
 	pipelineKey_t::target, what a draw's pass renders into, always with the scene's depth: the output's UNORM or
-	sRGB view, the float HDR scene (R13), the thin G-buffer (R14, four targets) or the HDR scene with the light
-	target (R16, two targets of the scene's format). OUTPUT_FLOAT is the output as RGBA16F, for an HDR display:
-	encoded as the UNORM one, with values above 1. Normalized() is the id every accessor sees: UNORM for a byte
+	sRGB view, the float HDR scene (R13), the thin G-buffer (R14, its targets and the scene) or the HDR scene
+	with the light target (R16, two targets of the scene's format). OUTPUT_FLOAT is the output as RGBA16F, for an
+	HDR display: encoded as the UNORM one, with values above 1. Normalized() is the id every accessor sees: UNORM for a byte
 	that is none of them.
 */
 struct d3d12TargetId_t {
@@ -43,9 +43,9 @@ struct d3d12TargetId_t {
 	constexpr bool operator==( const d3d12TargetId_t & ) const = default;
 	static constexpr DXGI_FORMAT DEPTH = DXGI_FORMAT_D24_UNORM_S8_UINT;
 	static constexpr DXGI_FORMAT HDR_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	// include/gbuffer.hlsli: the octahedral normal, F0 and roughness, the motion, the albedo and what was drawn
-	static constexpr std::array<DXGI_FORMAT, 4> GBUFFER_FORMATS = { DXGI_FORMAT_R16G16_SNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-		DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
+	// include/gbuffer.hlsli: the octahedral normal, F0 and roughness, the motion, the albedo and what was drawn, the id
+	static constexpr std::array<DXGI_FORMAT, 5> GBUFFER_FORMATS = { DXGI_FORMAT_R16G16_SNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+		DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R32_UINT };
 };
 
 /*

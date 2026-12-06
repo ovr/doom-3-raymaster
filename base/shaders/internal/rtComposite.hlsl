@@ -33,8 +33,8 @@ cbuffer CompositeParms : register( b1 ) {
 	uint flags;					// NRD=1: bit 0 the frame's rays are there
 	uint raysSrv;				// NRD=1: rt reflect's
 	uint normalRoughnessSrv;	// NRD=1: NRD's guide, which tells a glossy pixel from a mirror
-	uint unused0;
-	uint unused1;
+	uint idSrv;					// GB4
+	uint unused;
 };
 
 #if NRD
@@ -59,8 +59,10 @@ float3 NrdReflection( Texture2D<float4> denoised, int2 texel ) {
 
 float4 PSMain( float4 position : SV_Position ) : SV_Target {
 	Texture2D<float4> materialMap = ResourceDescriptorHeap[materialSrv];
+	Texture2D<uint> idMap = ResourceDescriptorHeap[idSrv];
 	const int2 pixel = int2( position.xy );
-	const float4 material = materialMap.Load( int3( pixel, 0 ) );
+	float4 material = materialMap.Load( int3( pixel, 0 ) );
+	material.rgb = GBufferReflectedF0( material.rgb, idMap.Load( int3( pixel, 0 ) ) );
 	RtView eye;
 	eye.clipToWorld = clipToWorld;
 	eye.eye = origin.xyz;

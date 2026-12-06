@@ -160,11 +160,14 @@ If you have questions concerning this license or the applicable additional terms
 		after BeginTaaResponsive overwrote what was kept); under FSR its reactive mask is that change times
 		settings.fsrReactive.
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
-		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
-		depth, and into the scene as a fifth, which alone obeys the colour masks and the blend of the state
+		thin G-buffer (all zero) and sends the draws until EndGBuffer into its five targets with the scene's
+		depth, and into the scene as a sixth, which alone obeys the colour masks and the blend of the state
 		(a draw that only fills the G-buffer masks it off): GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
-		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
+		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon; GB4 the
+		id (R32_UINT): the surface's geometry record of the GPU scene + 1 in the low 24 bits (0: the tables do
+		not hold it), bit 24 the scene is not reflected in it (the weapon, a GUI, a mirror: F0 is still its
+		own, the roughness that of F0 0 or its map's), bit 25 its lights cannot be told from the G-buffer (include/gbuffer.hlsli).
 		Under TAA or FSR every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
 		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
 		surface under a still camera still has no motion to the bit.
@@ -246,8 +249,8 @@ If you have questions concerning this license or the applicable additional terms
 	R21	A program whose stages read the scene members of b3 (include/sceneDraw.hlsli) draws from the GPU
 		scene's tables: SetGpuSceneSpaces, after an applied UpdateGpuScene of the view, writes the view
 		entities its draws name (gpuSceneSpace_t, whole, every time), and a draw of such a program sends
-		drawCall_t::sceneRecord: the view entity, and the material record of that update with the row of the
-		previous joints. The stages take the matrices, the textures and their samplers from the records; the
+		drawCall_t::sceneRecord: the view entity, the material record of that update with the row of the
+		previous joints, and R14's id of the surface. The stages take the matrices, the textures and their samplers from the records; the
 		draw's parms are the pass's only (reuseParms from the second on), its geometry and joints the
 		draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
 		not returned true since the last UpdateGpuScene it is skipped, so shared code sends none.

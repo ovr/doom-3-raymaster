@@ -5,7 +5,7 @@
 #pragma once
 
 /*
-	The thin G-buffer (R14 of RenderBackend.h), written by gbuffer.hlsl after the depth pass:
+	The thin G-buffer (R14 of RenderBackend.h), written by gbuffer.hlsl and gbuffer_scene.hlsl after the depth pass:
 
 	  GB0  R16G16_SNORM         the world normal, octahedral
 	  GB1  R8G8B8A8_UNORM_SRGB  rgb F0, the reflectance at normal incidence (linear; the view encodes it), a roughness
@@ -14,9 +14,23 @@
 	                            a what was drawn: 0 nothing, 1 a surface, 0.5 one under the weapon's depth hack,
 	                            whose clip z is a quarter of the true one; a material with an aomap writes its
 	                            occlusion below these: 13/16..1 a surface, 5/16..1/2 the weapon's (GBufferAlpha)
+	  GB4  R32_UINT             the id: in the low GBUFFER_ID_RECORD_BITS the surface's geometry record of the GPU
+	                            scene + 1 (0: the tables do not hold it), above them GBUFFER_ID_* flags
 
-	A cleared texel is no surface: normal (0, 0), F0 0, no motion, albedo and its alpha 0.
+	F0 is the surface's own also where it must not reflect the scene again (the weapon, a GUI, a mirror): the id
+	says so, and the roughness there is that of F0 0 (1) or its map's. A reader of reflections takes F0 through GBufferReflectedF0.
+
+	A cleared texel is no surface: normal (0, 0), F0 0, no motion, albedo and its alpha 0, id 0.
 */
+
+static const uint GBUFFER_ID_RECORD_BITS = 24;
+static const uint GBUFFER_ID_NO_REFLECT = 1u << 24;	// the scene is not reflected in it
+// its lights cannot be told from the G-buffer: several stage groups, or a vertex colour on them
+static const uint GBUFFER_ID_FORWARD = 1u << 25;
+
+float3 GBufferReflectedF0( float3 f0, uint id ) {
+	return ( ( id & GBUFFER_ID_NO_REFLECT ) != 0 ) ? float3( 0.0, 0.0, 0.0 ) : f0;
+}
 
 static const float GBUFFER_WEAPON = 0.5;
 
