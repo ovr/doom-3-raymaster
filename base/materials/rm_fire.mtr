@@ -41,6 +41,25 @@ textures/fire/flame_hell
 	}
 }
 
+textures/fire/flame_edge
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_hell.tga 1
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
 textures/fire/fireball
 {
 	qer_editorimage textures/fire/fireball.tga

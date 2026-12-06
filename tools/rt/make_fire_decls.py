@@ -44,6 +44,7 @@ HEADER = ['// Copyright (C) 2026 Dmitry Patsura', '// SPDX-License-Identifier: G
 EMISSIVE = {
     'flame': ('flame', 'ramp_fire', 2.0, 2.5),
     'flame_hell': ('flame', 'ramp_hell', 2.0, 4.0),
+    'flame_edge': ('flame', 'ramp_hell', 1.0, 1.0),
     'fireball': ('fireball', 'ramp_fire', 3.0, 3.5),
     'fireball_hell': ('fireball', 'ramp_hell', 3.0, 5.0),
     'fireball_blue': ('fireball', 'ramp_blue', 3.0, 3.5),
@@ -118,6 +119,11 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
     stages = stage(f'textures/fire/{flame}', count, 1.8, (s, s * 0.85), grid=(8, 8), rate=22.0, aspect=FLAME_ASPECT, angle=360.0,
                    distribution=f'rect {num(s * spread)} {num(s * spread)} 0.000', speed=s * 0.05, fade_in=0.3, fade_out=0.45,
                    offset=(0.0, 0.0, s * FLAME_ASPECT * 0.8), gravity=-s * 0.05)
+    if flame == 'flame':
+        # dim red tongues about the fire and over it: its ragged, cooler edge. A redder ramp of the fire itself goes pink
+        stages += stage('textures/fire/flame_edge', max(2, count // 2), 1.5, (s * 0.9, s * 1.1), grid=(8, 8), rate=18.0, aspect=FLAME_ASPECT,
+                        angle=360.0, distribution=f'rect {num(s * (spread + 0.16))} {num(s * (spread + 0.16))} 0.000', speed=s * 0.25,
+                        fade_in=0.35, fade_out=0.5, color=(0.7, 0.7, 0.7, 1.0), offset=(0.0, 0.0, s * FLAME_ASPECT * 1.0), gravity=-s * 0.2)
     # a second, smaller layer low in the fire, so its bed never opens between two tongues
     stages += stage(f'textures/fire/{flame}', max(2, count // 2), 1.3, (s * 0.6, s * 0.5), grid=(8, 8), rate=28.0, aspect=FLAME_ASPECT,
                     angle=360.0, distribution=f'rect {num(s * (spread + 0.1))} {num(s * (spread + 0.1))} 0.000', fade_in=0.3, fade_out=0.45,

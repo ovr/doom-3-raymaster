@@ -29,6 +29,29 @@ particle fire_candle {
 	}
 	{
 		count				2
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 2.300 2.300 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"1.250"
+		size				"4.500" to "5.500"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 7.500
+		gravity				world -1.000
+	}
+	{
+		count				2
 		material			textures/fire/flame
 		animationGrid		8 8
 		animationRate		28.000
@@ -99,6 +122,29 @@ particle fire_small {
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 16.800
 		gravity				world -0.700
+	}
+	{
+		count				2
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 6.440 6.440 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"3.500"
+		size				"12.600" to "15.400"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 21.000
+		gravity				world -2.800
 	}
 	{
 		count				2
@@ -195,6 +241,29 @@ particle fire_medium {
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 36.000
 		gravity				world -1.500
+	}
+	{
+		count				3
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 13.800 13.800 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"7.500"
+		size				"27.000" to "33.000"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 45.000
+		gravity				world -6.000
 	}
 	{
 		count				3
@@ -314,6 +383,29 @@ particle fire_large {
 	}
 	{
 		count				3
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 29.440 29.440 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"16.000"
+		size				"57.600" to "70.400"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 96.000
+		gravity				world -12.800
+	}
+	{
+		count				3
 		material			textures/fire/flame
 		animationGrid		8 8
 		animationRate		28.000
@@ -430,6 +522,29 @@ particle fire_huge {
 	}
 	{
 		count				4
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 58.880 58.880 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"32.000"
+		size				"115.200" to "140.800"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 192.000
+		gravity				world -25.600
+	}
+	{
+		count				4
 		material			textures/fire/flame
 		animationGrid		8 8
 		animationRate		28.000
@@ -543,6 +658,29 @@ particle fire_wall {
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 336.000
 		gravity				world -14.000
+	}
+	{
+		count				5
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 128.800 128.800 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"70.000"
+		size				"252.000" to "308.000"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 420.000
+		gravity				world -56.000
 	}
 	{
 		count				5
@@ -2011,6 +2149,29 @@ patch particle pfire {
 	}
 	{
 		count				2
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 32.680 32.680 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"9.500"
+		size				"34.200" to "41.800"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 57.000
+		gravity				world -7.600
+	}
+	{
+		count				2
 		material			textures/fire/flame
 		animationGrid		8 8
 		animationRate		28.000
@@ -2082,6 +2243,29 @@ patch particle comm_fire1 {
 	}
 	{
 		count				2
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 17.200 17.200 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"5.000"
+		size				"18.000" to "22.000"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 30.000
+		gravity				world -4.000
+	}
+	{
+		count				2
 		material			textures/fire/flame
 		animationGrid		8 8
 		animationRate		28.000
@@ -2150,6 +2334,29 @@ patch particle comm_fire2 {
 		fadeColor			0.000 0.000 0.000 0.000
 		offset				0.000 0.000 18.000
 		gravity				world -0.750
+	}
+	{
+		count				2
+		material			textures/fire/flame_edge
+		animationGrid		8 8
+		animationRate		18.000
+		time				1.500
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 12.900 12.900 0.000
+		direction			cone "0.000"
+		orientation			view
+		speed				"3.750"
+		size				"13.500" to "16.500"
+		aspect				"1.500"
+		angle				360.000
+		randomDistribution	1
+		fadeIn				0.350
+		fadeOut				0.500
+		color				0.700 0.700 0.700 1.000
+		fadeColor			0.000 0.000 0.000 0.000
+		offset				0.000 0.000 22.500
+		gravity				world -3.000
 	}
 	{
 		count				2
