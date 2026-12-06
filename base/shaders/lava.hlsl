@@ -93,7 +93,8 @@ static const float2 MELT_HEAT = float2( 0.5, 1.0 );
 static const int MELT_TAPS = 12;
 // the melt's bands of heat (its gain at the two ends of the crust field), how dark a smear of crust floats in it,
 // and how much of the plates' cracks shows through it
-static const float2 MELT_BANDS = float2( 0.76, 1.12 );
+static const float2 MELT_BANDS = float2( 0.62, 1.22 );
+static const float MELT_BROAD = 0.4;
 static const float MELT_SMEAR = 0.8;
 static const float MELT_CRACKS = 0.5;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
@@ -255,7 +256,10 @@ float4 PSMain( VSOutput input ) : SV_Target {
 			const float late = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), along );
 			const float threads = lerp( early, late, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
 			// wide bands of hotter and cooler melt drift with the crust field, and smears of crust float in it
-			float melt = lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) * lerp( MELT_BANDS.x, MELT_BANDS.y, two );
+			// the bands are of two widths: the wider ones read as the lake's own slow swirls from afar
+			const float broad = flowMap.Sample( flowSampler, still * CRUST_SCALE * MELT_BROAD + rpLavaDrift.yx * 0.7 + 0.27 ).b;
+			const float band = smoothstep( 0.25, 0.75, lerp( two, broad, 0.6 ) );
+			float melt = lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) * lerp( MELT_BANDS.x, MELT_BANDS.y, band );
 			melt *= 1.0 - MELT_SMEAR * smoothstep( 0.42, 0.2, patch ) * ( 0.6 + 0.4 * threads );
 			// a melt has no plates: little is left of their cracks
 			heat = lerp( heat, max( melt, heat * MELT_CRACKS ), open );
