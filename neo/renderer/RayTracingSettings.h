@@ -17,6 +17,7 @@ enum class gbufferDebug_t : uint8 {
 	ROUGHNESS,
 	MOTION, // direction as hue, length as brightness (8 pixels = full)
 	ALBEDO, // the diffuse map times its stage colour
+	ID,		// a hue per geometry record, grey without one; dim where it does not reflect, striped where lit forward
 	COUNT
 };
 

@@ -178,7 +178,7 @@ void idD3D12SceneTarget::SwapHdr() {
 // Not cleared here: BeginGBuffer clears the viewport it draws.
 bool idD3D12SceneTarget::EnsureGBuffer() {
 	static constexpr const wchar_t * NAMES[] = { L"doom3 G-buffer normal", L"doom3 G-buffer F0 roughness", L"doom3 G-buffer motion",
-		L"doom3 G-buffer albedo" };
+		L"doom3 G-buffer albedo", L"doom3 G-buffer id" };
 	static_assert( std::size( NAMES ) == GBUFFER_TARGETS );
 	for ( size_t i = 0; i < GBUFFER_TARGETS; i++ ) {
 		if ( gbuffer[i].resource ) {

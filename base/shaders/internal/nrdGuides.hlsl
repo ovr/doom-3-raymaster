@@ -45,7 +45,7 @@ cbuffer GuidesParms : register( b0 ) {
 	uint stride;				// pixels a side per texel
 	uint flags;					// bit 0: the plane, not the bumped normal; bit 1: write the specular view z
 	uint specViewZUav;
-	uint unused;
+	uint idSrv;					// GB4
 };
 
 [numthreads( 8, 8, 1 )]
@@ -86,7 +86,9 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 	const float w = dot( clipW, float4( position, 1.0 ) ) * scale;
 	const float prevW = dot( prevClipW, float4( position, 1.0 ) );
 
-	const float4 material = materialMap.Load( int3( pixel, 0 ) );
+	Texture2D<uint> idMap = ResourceDescriptorHeap[idSrv];
+	float4 material = materialMap.Load( int3( pixel, 0 ) );
+	material.rgb = GBufferReflectedF0( material.rgb, idMap.Load( int3( pixel, 0 ) ) );
 	const bool plane = ( flags & 1u ) != 0;
 	const float roughness = plane ? 1.0 : material.a;
 	const bool glossy = !plane && RtReflectWeight( roughness, limits.xy ) > 0.0 && any( material.rgb > 0.0 ) && roughness >= limits.z;

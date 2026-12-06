@@ -114,8 +114,8 @@ struct d3d12DrawResources_t {
 	static constexpr uint32 PRE_EXPOSURE = SLOTS + 1;		  // float
 	static constexpr uint32 SCENE_SPACES = SLOTS + 2;		  // the table of gpuSceneSpace_t
 	static constexpr uint32 SCENE_MATERIALS = SLOTS + 3;	  // the table of gpuSceneMaterial_t
-	static constexpr uint32 SCENE_RECORDS = SLOTS + 4;		  // drawCall_t::sceneRecord, two
-	static constexpr uint32 COUNT = SLOTS + 6;
+	static constexpr uint32 SCENE_RECORDS = SLOTS + 4;		  // drawCall_t::sceneRecord, three
+	static constexpr uint32 COUNT = SLOTS + 7;
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12DrawResources_t & ) const = default;
 	void SetTexture( int slot, bool cube, uint32 view ) { indices[( cube ? CUBES : 0 ) + slot] = view; }
@@ -124,11 +124,12 @@ struct d3d12DrawResources_t {
 		indices[FLAGS] = flags;
 		indices[PRE_EXPOSURE] = std::bit_cast<uint32>( preExposure );
 	}
-	void SetScene( uint32 spaces, uint32 materials, const uint32 records[2] ) {
+	void SetScene( uint32 spaces, uint32 materials, const uint32 records[3] ) {
 		indices[SCENE_SPACES] = spaces;
 		indices[SCENE_MATERIALS] = materials;
 		indices[SCENE_RECORDS] = records[0];
 		indices[SCENE_RECORDS + 1] = records[1];
+		indices[SCENE_RECORDS + 2] = records[2];
 	}
 };
 

@@ -115,7 +115,8 @@ struct PSOutput {
 	float4 material : SV_Target1;
 	float2 motion : SV_Target2;
 	float4 albedo : SV_Target3;
-	float4 scene : SV_Target4;
+	uint id : SV_Target4;
+	float4 scene : SV_Target5;
 };
 
 PSOutput PSMain( VSOutput input ) {
@@ -167,9 +168,10 @@ PSOutput PSMain( VSOutput input ) {
 	PSOutput output;
 	output.normal = EncodeOctahedral( normalize( worldNormal ) );
 
-	// the weapon must not reflect the scene again
-	float3 f0 = !weapon ? saturate( specMap.rgb * specularColor ) : float3( 0.0, 0.0, 0.0 );
-	const float gloss = saturate( sqrt( dot( f0, float3( 0.2126, 0.7152, 0.0722 ) ) ) * rpGBufferParms.x );
+	// the weapon must not reflect the scene again: its roughness is that of nothing reflected
+	float3 f0 = saturate( specMap.rgb * specularColor );
+	const float3 reflectedF0 = !weapon ? f0 : float3( 0.0, 0.0, 0.0 );
+	const float gloss = saturate( sqrt( dot( reflectedF0, float3( 0.2126, 0.7152, 0.0722 ) ) ) * rpGBufferParms.x );
 	float roughness = 1.0 - gloss;
 
 	// interaction.hlsl's diffuse without the light; the vertex colour white, as for a traced hit
@@ -197,6 +199,7 @@ PSOutput PSMain( VSOutput input ) {
 	if ( input.prevClip.z > 0.0 ) {
 		output.motion = ( input.clip.xy / input.clip.z - input.prevClip.xy / input.prevClip.z ) * rpGBufferParms.zw;
 	}
+	output.id = sceneRecord2 | ( weapon ? GBUFFER_ID_NO_REFLECT : 0u );
 	output.scene = float4( 0.0, 0.0, 0.0, sceneAlpha );
 	return output;
 }

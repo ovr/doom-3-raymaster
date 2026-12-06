@@ -106,7 +106,7 @@ struct nrdGuidesParms_t {
 	uint32 stride;
 	uint32 flags; // bit 0: the plane, roughness 1, no material; bit 1: the specular view z
 	uint32 specViewZUav;
-	uint32 unused;
+	uint32 idSrv; // the G-buffer's id
 };
 static_assert( sizeof( nrdGuidesParms_t ) == 208 );
 
@@ -679,7 +679,8 @@ bool idD3D12Nrd::WriteGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & s
 	idD3D12SceneTarget::surface_t & material = scene.GBuffer( 1 );
 	idD3D12SceneTarget::surface_t & motion = scene.GBuffer( 2 );
 	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
-	if ( !depth.resource || !normal.resource || !material.resource || !motion.resource || !albedo.resource ) {
+	idD3D12SceneTarget::surface_t & ids = scene.GBuffer( idD3D12SceneTarget::GBUFFER_ID );
+	if ( !depth.resource || !normal.resource || !material.resource || !motion.resource || !albedo.resource || !ids.resource ) {
 		return false;
 	}
 	const d3d12ComputePipeline_t * pipeline = ComputePipeline( guidesPipeline, "internal_nrdGuides", L"doom3 nrd guides" );
@@ -696,6 +697,7 @@ bool idD3D12Nrd::WriteGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & s
 	const d3d12GraphResource_t materialUse = importScene( "GBuffer material", material );
 	const d3d12GraphResource_t motionUse = importScene( "GBuffer motion", motion );
 	const d3d12GraphResource_t albedoUse = importScene( "GBuffer albedo", albedo );
+	const d3d12GraphResource_t idUse = importScene( "GBuffer id", ids );
 
 	nrdGuidesParms_t base = {};
 	memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
@@ -721,19 +723,21 @@ bool idD3D12Nrd::WriteGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & s
 	base.flags = ( set == GRID ? 1u : 0u ) | ( specular ? 2u : 0u );
 	std::vector<d3d12GraphUse_t> passUses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { normalUse, d3d12GraphAccess_t::SRV },
 		{ materialUse, d3d12GraphAccess_t::SRV }, { motionUse, d3d12GraphAccess_t::SRV }, { albedoUse, d3d12GraphAccess_t::SRV },
+		{ idUse, d3d12GraphAccess_t::SRV },
 		{ uses[GUIDE_VIEW_Z], d3d12GraphAccess_t::UAV, 0 }, { uses[GUIDE_NORMAL_ROUGHNESS], d3d12GraphAccess_t::UAV, 0 },
 		{ uses[GUIDE_MOTION], d3d12GraphAccess_t::UAV, 0 } };
 	if ( specular ) {
 		passUses.push_back( { uses[GUIDE_SPEC_VIEW_Z], d3d12GraphAccess_t::UAV, 0 } );
 	}
 	graph.AddPass( "nrd guides", d3d12GraphPass_t::COMPUTE, passUses,
-		[pipeline, base, depthUse, normalUse, materialUse, motionUse, albedoUse, uses, specular]( idD3D12GraphContext & context ) {
+		[pipeline, base, depthUse, normalUse, materialUse, motionUse, albedoUse, idUse, uses, specular]( idD3D12GraphContext & context ) {
 			nrdGuidesParms_t parms = base;
 			parms.depthSrv = context.Srv( depthUse );
 			parms.normalSrv = context.Srv( normalUse );
 			parms.materialSrv = context.Srv( materialUse );
 			parms.motionSrv = context.Srv( motionUse );
 			parms.albedoSrv = context.Srv( albedoUse );
+			parms.idSrv = context.Srv( idUse );
 			parms.viewZUav = context.Uav( uses[GUIDE_VIEW_Z] );
 			parms.normalRoughnessUav = context.Uav( uses[GUIDE_NORMAL_ROUGHNESS] );
 			parms.motionUav = context.Uav( uses[GUIDE_MOTION] );
