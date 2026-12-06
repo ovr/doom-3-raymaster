@@ -6852,7 +6852,7 @@ void Test_GpuSceneSides() {
 	}
 	Check( distinct, "a key per group, none 0" );
 	std::array<gpuSceneWrite_t, 2> other = { writes[5], writes[6] };
-	other[0].record.colors[0].Set( 1.0f, 2.0f, 3.0f, 4.0f );
+	other[0].record.material = 77;
 	other[0].record.flags ^= TWO_SIDED | LOCAL; // how an instance culls and whose rays meet it is not the BLAS's
 	Check( GpuScene_BlasKey( std::span<const gpuSceneWrite_t>( other ).first( 1 ) ) == GpuScene_BlasKey( all.subspan( 5, 1 ) ), "the key is of the geometry alone" );
 	other[0].record.flags ^= OPAQUE_BIT;
@@ -7052,12 +7052,48 @@ void Test_JointMotionLayout() {
 	Check( beyond == 0, va( "%d layouts of up to %d joints read beyond gbuffer_skinned's %d rows", beyond, maxJoints, gbufferRows ) );
 }
 
+// A geometry record of a test with a material record of its own, at the geometry's index.
+struct gpuSceneTestWrite_t {
+	int index;
+	gpuSceneGeometry_t record;
+	gpuSceneMaterial_t material;
+	textureHandle_t textures[GPU_SCENE_IMAGES];
+};
+
+// A test frame's writes as an update sends them: the geometries and the materials apart, both in index order.
+struct gpuSceneTestWrites_t {
+	std::vector<gpuSceneWrite_t> geometries;
+	std::vector<gpuSceneMaterialWrite_t> materials;
+
+	void Into( gpuSceneFrame_t & frame, std::span<const gpuSceneTestWrite_t> writes ) {
+		geometries.clear();
+		materials.clear();
+		for ( const gpuSceneTestWrite_t & write : writes ) {
+			gpuSceneWrite_t & geometry = geometries.emplace_back();
+			geometry.index = write.index;
+			geometry.record = write.record;
+			geometry.record.material = static_cast<uint32>( write.index );
+			gpuSceneMaterialWrite_t & material = materials.emplace_back();
+			memset( &material, 0, sizeof( material ) );
+			material.index = write.index;
+			material.record = write.material;
+			memcpy( material.textures, write.textures, sizeof( material.textures ) );
+		}
+		frame.writes = geometries.data();
+		frame.numWrites = static_cast<int>( geometries.size() );
+		frame.materialWrites = materials.data();
+		frame.numMaterialWrites = static_cast<int>( materials.size() );
+		frame.numMaterials = frame.numMaterialWrites;
+	}
+};
+
 struct gpuSceneTestFrame_t {
-	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneTestWrite_t> writes;
+	gpuSceneTestWrites_t sent;
 	std::vector<gpuSceneInstance_t> instances;
 	gpuSceneFrame_t frame = {};
 
-	// One gather a frame: its writes follow the update before.
+	// One gather a frame: its writes follow the update before. It does not trace, as a view without ray tracing.
 	gpuSceneTestFrame_t( uint32 sceneId, uint32 sequence, bool full, int capacity ) {
 		frame.sceneId = sceneId;
 		frame.sequence = sequence;
@@ -7065,60 +7101,103 @@ struct gpuSceneTestFrame_t {
 		frame.full = full;
 		frame.staticGeneration = 1;
 		frame.geometryCapacity = capacity;
+		frame.materialCapacity = capacity;
 	}
 	// A record whose bytes say its index and this frame's sequence.
 	void Write( int index, textureHandle_t diffuse, textureHandle_t bump ) {
-		gpuSceneWrite_t & write = writes.emplace_back();
+		gpuSceneTestWrite_t & write = writes.emplace_back();
 		memset( &write, 0, sizeof( write ) );
 		write.index = index;
 		write.record.vertexOffset = static_cast<uint32>( index * 32 );
 		write.record.numIndexes = frame.sequence;
 		write.record.flags = gpuSceneGeometry_t::GEO_OPAQUE;
-		write.record.colors[0].Set( static_cast<float>( index ), 0.5f, 0.25f, 1.0f );
+		write.material.spectrum = static_cast<int32>( frame.sequence );
+		write.material.colors[0].Set( static_cast<float>( index ), 0.5f, 0.25f, 1.0f );
 		write.textures[static_cast<int>( gpuSceneTexture_t::DIFFUSE )] = diffuse;
 		write.textures[static_cast<int>( gpuSceneTexture_t::BUMP )] = bump;
 	}
-	gpuSceneUpdate_t Update() {
-		frame.writes = writes.data();
-		frame.numWrites = static_cast<int>( writes.size() );
+	// An instance whose every field says its number.
+	void Instance( int number ) {
 		gpuSceneInstance_t & instance = instances.emplace_back();
 		memset( &instance, 0, sizeof( instance ) );
-		instance.numGeometries = 1;
+		const float base = static_cast<float>( number * 100 );
+		for ( int i = 0; i < 12; i++ ) {
+			instance.transform[i / 4][i % 4] = base + static_cast<float>( i );
+			instance.previous[i / 4][i % 4] = base + 20.0f + static_cast<float>( i );
+		}
+		for ( int i = 0; i < 3; i++ ) {
+			instance.boundsMin[i] = base + 40.0f + static_cast<float>( i );
+			instance.boundsMax[i] = base + 50.0f + static_cast<float>( i );
+		}
+		instance.flags = gpuSceneInstance_t::INST_DRAWN | ( ( number & 1 ) != 0 ? gpuSceneInstance_t::INST_DEPTH_HACK : gpuSceneInstance_t::INST_TWO_SIDED );
+		instance.depthHack = base + 60.0f;
+		instance.firstGeometry = static_cast<uint32>( number * 3 );
+		instance.numGeometries = static_cast<uint32>( number + 1 );
+		instance.mask = ( number & 1 ) != 0 ? 0 : gpuSceneInstance_t::MASK_VISIBLE;
+	}
+	gpuSceneUpdate_t Update() {
+		sent.Into( frame, writes );
+		if ( instances.empty() ) {
+			gpuSceneInstance_t & instance = instances.emplace_back();
+			memset( &instance, 0, sizeof( instance ) );
+			instance.numGeometries = 1;
+		}
 		frame.instances = instances.data();
 		frame.numInstances = static_cast<int>( instances.size() );
 		return { &frame, bufferHandle_t::NONE, bufferHandle_t::NONE };
 	}
 };
 
-// Writes in runs, the views of SAMPLED textures (the fallback for the rest), growth by a GPU copy, the same update
-// again as a no-op, a frame's later gather, and the refusals of R15: a gap, an older update, another scene, a
-// destroyed texture that a held record views (no other one); a full update recovers.
+// Writes in runs, a geometry's material with the views of SAMPLED textures and their samplers (the fallbacks for the
+// rest), growth by a GPU copy, the instance table, the same update again as a no-op, a frame's later gather, and the
+// refusals of R15: a gap, an older update, another scene, a destroyed texture a held record views; a full one recovers.
 void GpuScene( idTestGpu & gpu ) {
 	constexpr int DIFFUSE = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
 	constexpr int BUMP = static_cast<int>( gpuSceneTexture_t::BUMP );
+	constexpr samplerDesc_t LINEAR_REPEAT = { samplerFilter_t::LINEAR_MIP_LINEAR, samplerAddress_t::REPEAT, 1.0f, 0.0f };
 	const textureHandle_t sampled = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test scene a" );
-	const textureHandle_t doomed = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test scene b" );
+	const textureHandle_t doomed = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, LINEAR_REPEAT, "test scene b" );
 	const textureHandle_t copy = gpu.textures.Create( Opts( FMT_RGBA8, 4, 4, 1 ), textureRole_t::COLOR_COPY, POINT_CLAMP, "test scene copy" );
 	const uint32 sampledView = gpu.textures.SampledView( sampled, textureKind_t::TEX_2D ).index;
 	const uint32 doomedView = gpu.textures.SampledView( doomed, textureKind_t::TEX_2D ).index;
 	const uint32 fallback = gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+	// a record's sampler is its texture's, by the view it holds
+	const uint32 sampledSlot = gpu.textures.Find( sampled )->samplerSlot;
+	const uint32 doomedSlot = gpu.textures.Find( doomed )->samplerSlot;
+	const uint32 fallbackSlot = gpu.samplers.FallbackSlot();
+	Check( sampledSlot != doomedSlot && sampledSlot != fallbackSlot && doomedSlot != fallbackSlot, "a sampler slot per texture, none the fallback's" );
+	const auto slotOf = [&]( uint32 view ) {
+		return ( view == sampledView ) ? sampledSlot : ( ( view == doomedView ) ? doomedSlot : fallbackSlot );
+	};
 
-	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures );
-	auto readRecord = [&]( int index ) {
-		gpuSceneGeometry_t record;
-		const std::vector<byte> bytes = gpu.Read( *scene.Buffer(), &scene.BufferState(), static_cast<uint64>( index ) * sizeof( record ), sizeof( record ) );
+	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	// a record of a table as the GPU holds it; zeroes when it cannot be read
+	const auto read = [&]( auto & record, ID3D12Resource * buffer, d3d12ResourceState_t & state, int index ) {
 		memset( &record, 0, sizeof( record ) );
-		if ( bytes.size() == sizeof( record ) ) {
-			memcpy( &record, bytes.data(), sizeof( record ) );
+		if ( buffer != nullptr ) {
+			const std::vector<byte> bytes = gpu.Read( *buffer, &state, static_cast<uint64>( index ) * sizeof( record ), sizeof( record ) );
+			if ( bytes.size() == sizeof( record ) ) {
+				memcpy( &record, bytes.data(), sizeof( record ) );
+			}
 		}
-		return record;
 	};
 	auto matches = [&]( int index, uint32 sequence, uint32 diffuseView, uint32 bumpView ) {
-		const gpuSceneGeometry_t record = readRecord( index );
-		const bool ok = record.vertexOffset == static_cast<uint32>( index * 32 ) && record.numIndexes == sequence
-			&& record.colors[0].x == static_cast<float>( index ) && record.textures[DIFFUSE] == diffuseView && record.textures[BUMP] == bumpView
-			&& memcmp( &record, &scene.Geometries()[static_cast<size_t>( index )], sizeof( record ) ) == 0;
-		return Check( ok, va( "record %d: offset %u, sequence %u, views %u %u (want %u %u)", index, record.vertexOffset, record.numIndexes, record.textures[DIFFUSE], record.textures[BUMP], diffuseView, bumpView ) );
+		gpuSceneGeometry_t record;
+		read( record, scene.Buffer(), scene.BufferState(), index );
+		const bool geometry = record.vertexOffset == static_cast<uint32>( index * 32 ) && record.numIndexes == sequence
+			&& record.material == static_cast<uint32>( index ) && memcmp( &record, &scene.Geometries()[static_cast<size_t>( index )], sizeof( record ) ) == 0;
+		Check( geometry, va( "record %d: offset %u, sequence %u, material %u", index, record.vertexOffset, record.numIndexes, record.material ) );
+		idD3D12GpuScene::table_t & table = scene.MaterialTable();
+		gpuSceneMaterial_t material;
+		read( material, table.buffer.Get(), table.state, index );
+		bool ok = material.spectrum == static_cast<int32>( sequence ) && material.colors[0].x == static_cast<float>( index )
+			&& static_cast<size_t>( index ) < scene.Materials().size() && memcmp( &material, &scene.Materials()[static_cast<size_t>( index )], sizeof( material ) ) == 0;
+		// every image has a view and a sampler: the fallbacks where the material has none
+		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
+			const uint32 view = ( t == DIFFUSE ) ? diffuseView : ( ( t == BUMP ) ? bumpView : fallback );
+			ok &= material.textures[t] == view && material.samplers[t] == slotOf( view );
+		}
+		return Check( ok, va( "material %d: sequence %d, views %u %u (want %u %u), samplers %u %u (want %u %u)", index, material.spectrum, material.textures[DIFFUSE], material.textures[BUMP], diffuseView, bumpView, material.samplers[DIFFUSE], material.samplers[BUMP], slotOf( diffuseView ), slotOf( bumpView ) ) );
 	};
 
 	gpuSceneTestFrame_t first( 7, 1, true, 4 );
@@ -7127,20 +7206,41 @@ void GpuScene( idTestGpu & gpu ) {
 	first.Write( 3, sampled, sampled );
 	Check( scene.Update( first.Update() ) && scene.Valid(), "a full update applies" );
 	Check( scene.LastStats().copies == 2 && scene.LastStats().writes == 3, va( "two runs, %d copies", scene.LastStats().copies ) );
-	Check( scene.Instances().size() == 1, "the frame's instance" );
+	Check( scene.LastStats().materials == 3 && scene.LastStats().bytes == 3 * sizeof( gpuSceneGeometry_t ),
+		va( "three materials beside them, %d; the bytes are the geometries', %llu", scene.LastStats().materials, scene.LastStats().bytes ) );
+	Check( scene.Instances().size() == 1 && scene.InstanceTable().capacity >= 1, "the frame's instance" );
+	Check( !scene.Traces(), "an update of a view that does not trace asks for no structures" );
 	matches( 0, 1, sampledView, fallback );
 	matches( 1, 1, doomedView, fallback );
 	matches( 3, 1, sampledView, sampledView );
 	Check( scene.Update( first.Update() ), "the same update again (the second eye) is a no-op" );
 
 	gpuSceneTestFrame_t second( 7, 2, false, 2048 );
+	second.frame.trace = true;
 	second.Write( 1, sampled, sampled );
 	second.Write( 1500, doomed, doomed );
+	for ( int i = 0; i < 3; i++ ) {
+		second.Instance( i );
+	}
 	Check( scene.Update( second.Update() ) && scene.Capacity() >= 2048, va( "the next one grows the buffer to %d", scene.Capacity() ) );
+	Check( scene.MaterialTable().capacity >= 2048 && scene.LastStats().materials == 2 && scene.LastStats().writes == 2,
+		va( "and the materials' to %d, for its 2 (%d)", scene.MaterialTable().capacity, scene.LastStats().materials ) );
+	Check( scene.Traces(), "an update of a view that traces" );
 	matches( 0, 1, sampledView, fallback );
 	matches( 1, 2, sampledView, sampledView );
 	matches( 3, 1, sampledView, sampledView );
 	matches( 1500, 2, doomedView, doomedView );
+	// the instance table: the frame's instances in their order, the one no ray meets among them
+	Check( scene.Instances().size() == 3 && scene.InstanceTable().capacity >= 3, "the frame's three instances" );
+	for ( int i = 0; i < 3; i++ ) {
+		idD3D12GpuScene::table_t & table = scene.InstanceTable();
+		gpuSceneInstanceRecord_t got;
+		read( got, table.buffer.Get(), table.state, i );
+		const gpuSceneInstanceRecord_t want = GpuScene_InstanceRecord( second.instances[static_cast<size_t>( i )] );
+		Check( memcmp( &got, &want, sizeof( got ) ) == 0 && want.firstGeometry == static_cast<uint32>( i * 3 ) && want.depthHack == i * 100.0f + 60.0f,
+			va( "instance %d on the GPU: first %u, %u geometries, flags %u, depth hack %g, transform %g, previous %g, bounds %g .. %g", i, got.firstGeometry,
+				got.numGeometries, got.flags, got.depthHack, got.transform[0][0], got.previous[0][0], got.boundsMin[0], got.boundsMax[0] ) );
+	}
 
 	gpuSceneTestFrame_t gap( 7, 4, false, 2048 );
 	Check( !scene.Update( gap.Update() ) && !scene.Valid() && scene.Instances().empty(), "a gap is refused and nothing is traced" );
@@ -7424,7 +7524,8 @@ struct rtTestFrame_t {
 	static constexpr uint32 GRID_FIRST = 8;
 	static constexpr uint32 QUAD_FIRST = GRID_FIRST + ( GRID + 1 ) * ( GRID + 1 );
 	static constexpr uint32 QUAD_INDEX = 6 + GRID * GRID * 6;
-	std::vector<gpuSceneWrite_t> writes;
+	std::vector<gpuSceneTestWrite_t> writes;
+	gpuSceneTestWrites_t sent;
 	std::vector<gpuSceneInstance_t> instances;
 	gpuSceneFrame_t frame = {};
 
@@ -7433,11 +7534,13 @@ struct rtTestFrame_t {
 		frame.sequence = sequence;
 		frame.base = sequence - 1;
 		frame.full = full;
+		frame.trace = true;
 		frame.staticGeneration = generation;
 		frame.geometryCapacity = 64;
+		frame.materialCapacity = 64;
 	}
 	void Write( int index, uint32 firstVertex, uint32 numIndexes, uint32 flags, uint32 numVerts = 4, uint32 firstIndex = 0 ) {
-		gpuSceneWrite_t & write = writes.emplace_back();
+		gpuSceneTestWrite_t & write = writes.emplace_back();
 		memset( &write, 0, sizeof( write ) );
 		write.index = index;
 		write.record.vertexOffset = firstVertex * static_cast<uint32>( sizeof( idDrawVert ) );
@@ -7477,8 +7580,7 @@ struct rtTestFrame_t {
 		Instance( 11, gpuSceneInstance_t::MASK_VISIBLE, 0x100, idVec3( 100.0f, 0.0f, 0.0f ) );
 	}
 	gpuSceneUpdate_t Update( bufferHandle_t vertices, bufferHandle_t indexes ) {
-		frame.writes = writes.data();
-		frame.numWrites = static_cast<int>( writes.size() );
+		sent.Into( frame, writes );
 		frame.instances = instances.data();
 		frame.numInstances = static_cast<int>( instances.size() );
 		frame.numGeometries = frame.numInstances;
@@ -7514,7 +7616,7 @@ private:
 
 idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) : gpu( owner ),
 																							   rays( owner ),
-																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
 																							   rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
 	if ( !rays.Ready() ) {
 		return;
@@ -7574,6 +7676,11 @@ bool idTestRtScene::Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats ) {
 		stats = {};
 		return false;
 	}
+	if ( !gpuScene.Traces() ) {
+		rt.Invalidate();
+		stats = {};
+		return true;
+	}
 	return rt.Build( rays.graph, gpuScene, nullptr, stats );
 }
 
@@ -7615,14 +7722,42 @@ void RtTlas( idTestGpu & gpu ) {
 	const int passes = scene.rays.graph.LastStats().passes;
 	Check( scene.Apply( first, stats ) && scene.rays.graph.LastStats().passes == passes, "the same update again builds nothing" );
 
+	// with an instance no ray meets (the weapon), after the others and above the first quad: in the scene's table
+	// and in no structure, so the hits stay
 	rtTestFrame_t second( 2, false );
 	second.AddRayScene();
-	Check( scene.Apply( second, stats ) && stats.built == 0 && stats.blas == 2 && stats.tlasInstances == 3,
+	second.Instance( 10, 0, 0x100, idVec3( 0.0f, 0.0f, 5.0f ) ).flags = gpuSceneInstance_t::INST_DRAWN | gpuSceneInstance_t::INST_WEAPON;
+	Check( scene.Apply( second, stats ) && stats.built == 0 && stats.blas == 2 && stats.tlasInstances == 3 && stats.waiting == 0,
 		va( "a delta takes the BLAS from the cache: %s", RtStats( stats ).c_str() ) );
+	Check( scene.gpuScene.Instances().size() == 4 && scene.gpuScene.Instances()[3].mask == 0 && scene.rt.Instances().size() == table.size()
+			&& memcmp( scene.rt.Instances().data(), table.data(), sizeof( table ) ) == 0,
+		va( "an instance of mask 0 is the scene's, not the TLAS's: %d and %d", static_cast<int>( scene.gpuScene.Instances().size() ),
+			static_cast<int>( scene.rt.Instances().size() ) ) );
+	{
+		idD3D12GpuScene::table_t & sceneTable = scene.gpuScene.InstanceTable();
+		const gpuSceneInstanceRecord_t want = GpuScene_InstanceRecord( second.instances[3] );
+		const std::vector<byte> held = sceneTable.buffer ? gpu.Read( *sceneTable.buffer.Get(), &sceneTable.state, 3 * sizeof( want ), sizeof( want ) ) : std::vector<byte>();
+		Check( held.size() == sizeof( want ) && memcmp( held.data(), &want, sizeof( want ) ) == 0 && want.transform[2][3] == 5.0f
+				&& ( want.flags & gpuSceneInstance_t::INST_WEAPON ) != 0,
+			"and its record is in the scene's instance table" );
+	}
 	scene.Trace();
 	scene.rays.CheckResults( "from the cache" );
 
-	rtTestFrame_t third( 3, false );
+	// an update of a view that does not trace applies and builds nothing; the next one that traces builds again
+	rtTestFrame_t untraced( 3, false );
+	untraced.frame.trace = false;
+	untraced.AddRayScene();
+	Check( scene.Apply( untraced, stats ) && scene.gpuScene.Valid() && !scene.gpuScene.Traces() && !scene.rt.Valid() && stats.tlasInstances == 0,
+		va( "an update that does not trace: %s", RtStats( stats ).c_str() ) );
+	rtTestFrame_t traced( 4, false );
+	traced.AddRayScene();
+	Check( scene.Apply( traced, stats ) && scene.gpuScene.Traces() && scene.rt.Valid() && stats.built == 0 && stats.tlasInstances == 3,
+		va( "the one after it traces again, from the cache: %s", RtStats( stats ).c_str() ) );
+	scene.Trace();
+	scene.rays.CheckResults( "after an update that does not trace" );
+
+	rtTestFrame_t third( 5, false );
 	third.Write( 12, 0, 3, gpuSceneGeometry_t::GEO_OPAQUE );
 	third.AddRayScene();
 	third.Instance( 12, gpuSceneInstance_t::MASK_VISIBLE, 0x100, idVec3( 200.0f, 0.0f, 0.0f ) );
@@ -7644,15 +7779,15 @@ void RtTlas( idTestGpu & gpu ) {
 		}
 		return scene.Apply( frame, stats );
 	};
-	Check( withHeldKey( 4, true, true ) && stats.waiting == 1 && stats.lacking == 1, va( "a full update lacks it: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 5, false, true ) && stats.waiting == 1 && stats.lacking == 1, va( "and so do the deltas: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 6, false, false ) && stats.waiting == 0 && stats.lacking == 0, va( "until it is gone: %s", RtStats( stats ).c_str() ) );
-	Check( withHeldKey( 7, false, true ) && stats.waiting == 1 && stats.lacking == 0, va( "back in a delta, it only waits: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 6, true, true ) && stats.waiting == 1 && stats.lacking == 1, va( "a full update lacks it: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 7, false, true ) && stats.waiting == 1 && stats.lacking == 1, va( "and so do the deltas: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 8, false, false ) && stats.waiting == 0 && stats.lacking == 0, va( "until it is gone: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 9, false, true ) && stats.waiting == 1 && stats.lacking == 0, va( "back in a delta, it only waits: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	scene.rays.CheckResults( "lacking" );
 
 	// no instance (the editor's uncompiled view): a TLAS of none, which every ray misses, and the scene after it
-	for ( uint32 sequence = 8; sequence <= 9; sequence++ ) {
+	for ( uint32 sequence = 10; sequence <= 11; sequence++ ) {
 		rtTestFrame_t empty( sequence, true );
 		Check( scene.Apply( empty, stats ) && scene.rt.Valid() && stats.tlasInstances == 0 && scene.rt.Instances().empty(),
 			va( "a scene without instances, build %u: %s", sequence, RtStats( stats ).c_str() ) );
@@ -7660,7 +7795,7 @@ void RtTlas( idTestGpu & gpu ) {
 		const int hits = scene.rays.Hits();
 		Check( hits == 0, va( "no ray hits a scene without instances, build %u: %d hits", sequence, hits ) );
 	}
-	Check( withHeldKey( 10, true, false ) && stats.tlasInstances == 3, va( "the scene after it: %s", RtStats( stats ).c_str() ) );
+	Check( withHeldKey( 12, true, false ) && stats.tlasInstances == 3, va( "the scene after it: %s", RtStats( stats ).c_str() ) );
 	scene.Trace();
 	scene.rays.CheckResults( "after a scene without instances" );
 	CheckNoLayerErrors( gpu );
@@ -7919,32 +8054,36 @@ void RtSkin( idTestGpu & gpu ) {
 
 // Rays through include/raytracing.hlsli: per ray 32 dwords (hit, record, t, front face; position, instance index;
 // normal; face normal, area; the diffuse's uv, footprint; RtDiffuse, its alpha; specular; RtOccluded for a surface that
-// is not local and for a local one, RtShadowMask of both), then the record DUMP_RECORD.
+// is not local and for a local one, RtShadowMask of both), then the record DUMP_RECORD: what RtLoadGeometry read of
+// its gpuSceneGeometry_t and, after it, of its gpuSceneMaterial_t, each field where the struct has it.
 constexpr const char * RT_HIT_COMPUTE =
 	"#define RT_PBR 1\n"
 	"#include \"../include/raytracing.hlsli\"\n"
 	"cbuffer Parms : register( b0 ) { uint results; uint tlas; uint records; uint instances; uint vertices; uint indexes;\n"
-	"	uint skinned; uint linearSampler; uint dumpRecord; uint3 unused; };\n"
+	"	uint skinned; uint linearSampler; uint dumpRecord; uint materials; uint2 unused; };\n"
 	"%s"
 	"[numthreads( 16, 1, 1 )]\n"
 	"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
 	"	RWByteAddressBuffer output = ResourceDescriptorHeap[results];\n"
 	"	RtHeap heap;\n"
-	"	heap.tlas = tlas; heap.records = records; heap.instances = instances;\n"
+	"	heap.tlas = tlas; heap.records = records; heap.materials = materials; heap.instances = instances;\n"
 	"	heap.vertices = vertices; heap.indexes = indexes; heap.skinned = skinned;\n"
 	"	if ( id.x == RAYS ) {\n"
 	"		const RtGeometry g = RtLoadGeometry( heap, dumpRecord );\n"
 	"		const uint at = RAYS * 128;\n"
 	"		output.Store4( at, uint4( g.vertexOffset, g.indexOffset, g.numIndexes, g.numVerts ) );\n"
 	"		output.Store4( at + 16, uint4( g.flags, g.skinnedOffset, 0, 0 ) );\n"
-	"		output.Store4( at + 32, uint4( g.textures[0], g.textures[1], g.textures[2], g.textures[3] ) );\n"
-	"		output.Store4( at + 48, uint4( g.textures[4], g.roughnessMap, g.metalnessMap, 0 ) );\n"
-	"		for ( uint c = 0; c < 3; c++ ) { output.Store4( at + 64 + c * 16, asuint( g.colors[c] ) ); }\n"
+	"		const uint m = at + RT_GEOMETRY_BYTES;\n"
+	"		for ( uint zero = 0; zero < RT_MATERIAL_BYTES; zero += 16 ) { output.Store4( m + zero, uint4( 0, 0, 0, 0 ) ); }\n"
+	"		output.Store( m, g.materialFlags );\n"
+	"		output.Store4( m + 16, uint4( g.textures[0], g.textures[1], g.textures[2], g.textures[3] ) );\n"
+	"		output.Store3( m + 32, uint3( g.textures[4], g.roughnessMap, g.metalnessMap ) );\n"
+	"		for ( uint c = 0; c < 3; c++ ) { output.Store4( m + 112 + c * 16, asuint( g.colors[c] ) ); }\n"
 	"		for ( uint t = 0; t < RT_TEXTURES; t++ ) {\n"
-	"			output.Store4( at + 112 + t * 32, asuint( g.matrices[t][0] ) );\n"
-	"			output.Store4( at + 128 + t * 32, asuint( g.matrices[t][1] ) );\n"
+	"			output.Store4( m + 160 + t * 32, asuint( g.matrices[t][0] ) );\n"
+	"			output.Store4( m + 176 + t * 32, asuint( g.matrices[t][1] ) );\n"
 	"		}\n"
-	"		output.Store4( at + 272, asuint( g.alphaTest ) );\n"
+	"		output.Store4( m + 320, asuint( g.alphaTest ) );\n"
 	"		return;\n"
 	"	}\n"
 	"	if ( id.x > RAYS ) { return; }\n"
@@ -8118,10 +8257,10 @@ void RtHit( idTestGpu & gpu ) {
 
 	rtTestFrame_t frame( 1, true );
 	frame.WriteQuads();
-	const auto writeQuad = [&]( int index, uint32 flags ) -> gpuSceneWrite_t & {
+	const auto writeQuad = [&]( int index, uint32 flags ) -> gpuSceneTestWrite_t & {
 		frame.Write( index, rtTestFrame_t::QUAD_FIRST, 6, flags, 4, rtTestFrame_t::QUAD_INDEX );
-		gpuSceneWrite_t & write = frame.writes.back();
-		for ( auto & rows : write.record.matrices ) {
+		gpuSceneTestWrite_t & write = frame.writes.back();
+		for ( auto & rows : write.material.matrices ) {
 			rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 			rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 		}
@@ -8132,29 +8271,30 @@ void RtHit( idTestGpu & gpu ) {
 	constexpr int ALPHA = static_cast<int>( gpuSceneTexture_t::ALPHA );
 	constexpr uint32 DUMP_RECORD = 50;
 	{
-		gpuSceneWrite_t & write = writeQuad( 50, gpuSceneGeometry_t::GEO_OPAQUE );
+		gpuSceneTestWrite_t & write = writeQuad( 50, gpuSceneGeometry_t::GEO_OPAQUE );
+		write.material.flags = gpuSceneMaterial_t::MAT_POLYGON_OFFSET; // one no ray reads: the dump has to show it
 		write.textures[DIFFUSE] = diffuse;
 		write.textures[SPECULAR] = specular;
 		write.record.skinnedOffset = 0x40;
-		write.record.colors[0] = idVec4( 0.5f, 1.0f, 0.25f, 1.0f );
-		write.record.colors[1] = idVec4( 2.0f, 3.0f, 4.0f, 5.0f );
-		write.record.colors[2] = idVec4( 6.0f, 7.0f, 8.0f, 9.0f );
-		write.record.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f ); // u = t + 1/4, v = s - 1/4
-		write.record.matrices[DIFFUSE][1] = idVec4( 1.0f, 0.0f, 0.0f, -0.25f );
-		write.record.matrices[ALPHA][0] = idVec4( 10.0f, 11.0f, 12.0f, 13.0f );
-		write.record.alphaTest = idVec4( 0.125f, 0.75f, 14.0f, 15.0f );
+		write.material.colors[0] = idVec4( 0.5f, 1.0f, 0.25f, 1.0f );
+		write.material.colors[1] = idVec4( 2.0f, 3.0f, 4.0f, 5.0f );
+		write.material.colors[2] = idVec4( 6.0f, 7.0f, 8.0f, 9.0f );
+		write.material.matrices[DIFFUSE][0] = idVec4( 0.0f, 1.0f, 0.0f, 0.25f ); // u = t + 1/4, v = s - 1/4
+		write.material.matrices[DIFFUSE][1] = idVec4( 1.0f, 0.0f, 0.0f, -0.25f );
+		write.material.matrices[ALPHA][0] = idVec4( 10.0f, 11.0f, 12.0f, 13.0f );
+		write.material.alphaTest = idVec4( 0.125f, 0.75f, 14.0f, 15.0f );
 	}
 	writeQuad( 51, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
 	writeQuad( 52, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
 	writeQuad( 53, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 1.0f, 0.0f, 0.0f );
 	writeQuad( 54, 0 ).textures[ALPHA] = alpha;
-	frame.writes.back().record.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
+	frame.writes.back().material.alphaTest = idVec4( 0.5f, 0.25f, 0.0f, 0.0f );
 	writeQuad( 55, gpuSceneGeometry_t::GEO_OPAQUE );
 	writeQuad( 56, gpuSceneGeometry_t::GEO_OPAQUE );
-	for ( gpuSceneWrite_t & write : frame.writes ) {
+	for ( gpuSceneTestWrite_t & write : frame.writes ) {
 		if ( write.index != 53 && write.index != 55 ) {
 			write.record.flags |= gpuSceneGeometry_t::GEO_TWO_SIDED;
 		}
@@ -8195,7 +8335,7 @@ void RtHit( idTestGpu & gpu ) {
 	}
 	Check( readable, "MakeTexturesReadable leaves the records' textures in ALL_SHADER_RESOURCE" );
 
-	const uint32 bytes = static_cast<uint32>( rays.size() + 1 ) * 128 + sizeof( gpuSceneGeometry_t );
+	const uint32 bytes = static_cast<uint32>( rays.size() ) * 128 + sizeof( gpuSceneGeometry_t ) + sizeof( gpuSceneMaterial_t );
 	idComPtr<ID3D12Resource> results = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COMMON, L"test rt hit results",
 		D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	d3d12ResourceState_t resultsState;
@@ -8216,12 +8356,14 @@ void RtHit( idTestGpu & gpu ) {
 		idD3D12RenderGraph & graph = scene.rays.graph;
 		const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
 		const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
+		idD3D12GpuScene::table_t & materialTable = scene.gpuScene.MaterialTable();
+		const d3d12GraphResource_t materials = graph.Import( "materials", { materialTable.buffer.Get(), &materialTable.state, materialTable.srv, {}, {}, 0, 0 } );
 		const d3d12GraphResource_t instances = graph.Import( "instances", { scene.rt.InstanceTable(), &scene.rt.InstanceTableState(), scene.rt.InstanceTableSrv(), {}, {}, 0, 0 } );
 		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
 		const std::array<uint32, 4> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler };
-		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, instances, skinned]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { materials, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, materials, instances, skinned]( idD3D12GraphContext & context ) {
 			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
-				context.Srv( skinned ), fixed[3], DUMP_RECORD, 0, 0, 0 };
+				context.Srv( skinned ), fixed[3], DUMP_RECORD, context.Srv( materials ), 0, 0 };
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( pipeline, &span, static_cast<uint32>( rays.size() + 1 ), 1 );
 		} );
@@ -8288,11 +8430,22 @@ void RtHit( idTestGpu & gpu ) {
 				va( "ray %d: the specular %s at a footprint of %g, not mip %d", 4 + level, got.ToString(), footprint, level ) );
 		}
 
+		// what RtLoadGeometry does not return is 0 in the dump: the material's index, its occlusion and height maps,
+		// its samplers
 		gpuSceneGeometry_t want = scene.gpuScene.Geometries()[DUMP_RECORD];
-		want.unused[0] = want.unused[1] = 0;
-		want.textures[5] = want.textures[6] = want.textures[7] = 0;
-		Check( memcmp( &read[rays.size() * 128], &want, sizeof( want ) ) == 0 && want.textures[DIFFUSE] == gpu.textures.SampledView( diffuse, textureKind_t::TEX_2D ).index,
-			"RtLoadGeometry reads every field of gpuSceneGeometry_t" );
+		Check( want.material == DUMP_RECORD && want.skinnedOffset == 0x40, "the dumped record names its material" );
+		want.material = 0;
+		Check( memcmp( &read[rays.size() * 128], &want, sizeof( want ) ) == 0, "RtLoadGeometry reads every field of gpuSceneGeometry_t" );
+		gpuSceneMaterial_t wantMaterial = scene.gpuScene.Materials()[DUMP_RECORD];
+		const bool written = wantMaterial.flags == gpuSceneMaterial_t::MAT_POLYGON_OFFSET
+			&& wantMaterial.textures[DIFFUSE] == gpu.textures.SampledView( diffuse, textureKind_t::TEX_2D ).index
+			&& wantMaterial.textures[GPU_SCENE_METALNESS] == gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+		for ( int t = GPU_SCENE_OCCLUSION; t < static_cast<int>( std::size( wantMaterial.textures ) ); t++ ) {
+			wantMaterial.textures[t] = 0;
+		}
+		memset( wantMaterial.samplers, 0, sizeof( wantMaterial.samplers ) );
+		Check( written && memcmp( &read[rays.size() * 128 + sizeof( want )], &wantMaterial, sizeof( wantMaterial ) ) == 0,
+			"RtLoadGeometry reads the record's gpuSceneMaterial_t: flags, textures, colours, matrices, alpha test" );
 	}
 
 	// no instance, as the editor's uncompiled view after a compiled map: every ray misses. RtTrace read the committed
@@ -8409,11 +8562,11 @@ void RtReflection( idTestGpu & gpu ) {
 	// The scene as a full update, an instance per quad with its group's mask; the ceiling and S may be local.
 	const auto apply = [&]( uint32 sequence, bool localCeiling, bool localCaster ) {
 		rtTestFrame_t frame( sequence, true );
-		const auto quad = [&]( int record, uint32 flags, float x0, float x1, float y0, float y1, float z, uint64 blasKey ) -> gpuSceneWrite_t & {
+		const auto quad = [&]( int record, uint32 flags, float x0, float x1, float y0, float y1, float z, uint64 blasKey ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, flags );
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = flags;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
@@ -8423,17 +8576,17 @@ void RtReflection( idTestGpu & gpu ) {
 			instance.transform[1][1] = ( y1 - y0 ) * 0.25f;
 			return write;
 		};
-		gpuSceneWrite_t & ceiling = quad( 0, CASTER | ( localCeiling ? LOCAL : 0 ), -30.0f, 30.0f, 0.0f, 30.0f, 10.0f, 0x700 );
+		gpuSceneTestWrite_t & ceiling = quad( 0, CASTER | ( localCeiling ? LOCAL : 0 ), -30.0f, 30.0f, 0.0f, 30.0f, 10.0f, 0x700 );
 		ceiling.textures[DIFFUSE] = diffuse;
 		ceiling.textures[BUMP] = bump;
-		ceiling.record.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+		ceiling.material.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
 		// plates: the side that faces away from the light casts, and S and N show the light their drawn one
 		constexpr uint32 PLATE = gpuSceneGeometry_t::GEO_TWO_SIDED;
 		quad( 1, CASTER | PLATE | ( localCaster ? LOCAL : 0 ), -14.0f, -6.0f, 11.0f, 19.0f, 7.5f, 0x720 );
 		quad( 2, gpuSceneGeometry_t::GEO_OPAQUE | PLATE, 6.0f, 14.0f, 11.0f, 19.0f, 7.5f, 0x710 );
-		gpuSceneWrite_t & panel = quad( 3, CASTER, -30.0f, 30.0f, -30.0f, -15.0f, 10.0f, 0x700 );
+		gpuSceneTestWrite_t & panel = quad( 3, CASTER, -30.0f, 30.0f, -30.0f, -15.0f, 10.0f, 0x700 );
 		panel.textures[EMISSIVE] = white;
-		panel.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+		panel.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		frame.frame.lights = &light;
 		frame.frame.numLights = 1;
 
@@ -8702,7 +8855,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model: where the world has its corner and its three axes
 		const auto quad = [&]( int record, uint32 flags, const idVec3 & origin, const idVec3 & x, const idVec3 & y, const idVec3 & z,
-							  uint64 blasKey ) -> gpuSceneWrite_t & {
+							  uint64 blasKey ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, flags );
 			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( flags ), true, true ),
 				blasKey, origin );
@@ -8711,26 +8864,26 @@ void RtIndirect( idTestGpu & gpu ) {
 				instance.transform[row][1] = y[row];
 				instance.transform[row][2] = z[row];
 			}
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = flags;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
 			return write;
 		};
-		const auto surface = [&]( gpuSceneWrite_t & write, const idVec3 & color ) {
+		const auto surface = [&]( gpuSceneTestWrite_t & write, const idVec3 & color ) {
 			write.textures[DIFFUSE] = diffuse;
 			write.textures[BUMP] = bump;
-			write.record.colors[0] = idVec4( color.x, color.y, color.z, 1.0f );
+			write.material.colors[0] = idVec4( color.x, color.y, color.z, 1.0f );
 		};
 		if ( lamps.empty() ) {
 			// so wide that a ray a 2000th off the floor's plane still meets it
 			constexpr float REACH = 1e6f;
-			gpuSceneWrite_t & panel = quad( 0, CASTER, idVec3( -REACH, -REACH, 40.0f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, REACH * 0.5f, 0.0f ),
+			gpuSceneTestWrite_t & panel = quad( 0, CASTER, idVec3( -REACH, -REACH, 40.0f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, REACH * 0.5f, 0.0f ),
 				idVec3( 0.0f, 0.0f, 1.0f ), 0x700 );
 			panel.textures[EMISSIVE] = white;
-			panel.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+			panel.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		} else {
 			// the drawn side, -z of the model, toward the floor's middle
 			surface( quad( 0, CASTER, idVec3( WALL_X, -WALL_Y, 0.0f ), idVec3( 0.0f, SCALE_Y, 0.0f ), idVec3( 0.0f, 0.0f, SCALE_Z ),
@@ -9297,34 +9450,34 @@ void RtGlossy( idTestGpu & gpu ) {
 	const auto apply = [&]( bool ceiling, bool lamps = false ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model over x0..x1 and all of y at z, its drawn side down
-		const auto quad = [&]( int record, float x0, float x1, float y, float z ) -> gpuSceneWrite_t & {
+		const auto quad = [&]( int record, float x0, float x1, float y, float z ) -> gpuSceneTestWrite_t & {
 			frame.Write( record, 0, 6, CASTER );
 			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( CASTER ), true, true ),
 				0x700, idVec3( x0, -y, z ) );
 			instance.transform[0][0] = ( x1 - x0 ) * 0.25f;
 			instance.transform[1][1] = y * 0.5f;
-			gpuSceneWrite_t & write = frame.writes.back();
+			gpuSceneTestWrite_t & write = frame.writes.back();
 			write.record.flags = CASTER;
-			for ( auto & rows : write.record.matrices ) {
+			for ( auto & rows : write.material.matrices ) {
 				rows[0] = idVec4( 1.0f, 0.0f, 0.0f, 0.0f );
 				rows[1] = idVec4( 0.0f, 1.0f, 0.0f, 0.0f );
 			}
 			return write;
 		};
-		const auto emits = []( gpuSceneWrite_t & write, textureHandle_t image ) {
+		const auto emits = []( gpuSceneTestWrite_t & write, textureHandle_t image ) {
 			write.textures[EMISSIVE] = image;
-			write.record.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
+			write.material.colors[2] = idVec4( 1.0f, 0.25f, 0.0f, 1.0f );
 		};
 		if ( ceiling ) {
-			gpuSceneWrite_t & bright = quad( 0, -EXTENT, 0.0f, EXTENT, CEILING );
+			gpuSceneTestWrite_t & bright = quad( 0, -EXTENT, 0.0f, EXTENT, CEILING );
 			if ( lamps ) {
 				bright.textures[DIFFUSE] = diffuse;
 				bright.textures[BUMP] = bump;
-				bright.record.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+				bright.material.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
 			} else {
 				emits( bright, white );
 			}
-			gpuSceneWrite_t & black = quad( 1, 0.0f, EXTENT, EXTENT, CEILING );
+			gpuSceneTestWrite_t & black = quad( 1, 0.0f, EXTENT, EXTENT, CEILING );
 			black.textures[DIFFUSE] = diffuse;
 			black.textures[BUMP] = bump;
 		} else {
@@ -10049,7 +10202,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 															computeRoot( owner.device, owner.library ),
 															pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
 															graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
-															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures ),
+															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
 															rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, fixture.buffers ),
 															rtPasses( owner.device, computeRoot, fixture.passes, owner.samplers, fixture.buffers, owner.textures, owner.barriers ),
 															history( owner.device, owner.graveyard, owner.srvPool ) {

@@ -29,7 +29,8 @@ struct rtDebugParms_t {
 	uint32 depthSrv;
 	uint32 mode;
 	uint32 linearSampler;
-	uint32 unused[3];
+	uint32 sceneMaterialsSrv;
+	uint32 unused[2];
 };
 static_assert( sizeof( rtDebugParms_t ) == 144 );
 
@@ -62,8 +63,10 @@ struct rtReflectParms_t {
 	uint32 noiseIndex;
 	uint32 flags; // bit 0: the checkerboard
 	uint32 phase; // the checkerboard's, for rows from the bottom
+	uint32 sceneMaterialsSrv;
+	uint32 unused[3];
 };
-static_assert( sizeof( rtReflectParms_t ) == 208 );
+static_assert( sizeof( rtReflectParms_t ) == 224 );
 
 // b1 of internal/rtComposite.hlsl.
 struct rtCompositeParms_t {
@@ -155,7 +158,8 @@ struct rtIndirectParms_t {
 	int32 first[2];
 	uint32 size[2]; // texels
 	uint32 stride;
-	uint32 unused[3];
+	uint32 sceneMaterialsSrv;
+	uint32 unused[2];
 };
 static_assert( sizeof( rtIndirectParms_t ) == 208 );
 
@@ -213,6 +217,7 @@ constexpr float REFLECTION_FADE = rtReflectionSettings_t::FADE;
 struct rtSceneImports_t {
 	d3d12GraphResource_t tlas;
 	d3d12GraphResource_t records;
+	d3d12GraphResource_t materials;
 	d3d12GraphResource_t table;
 	d3d12GraphResource_t skinned;
 };
@@ -222,8 +227,11 @@ struct rtSceneImports_t {
 	rtSceneImports_t imports;
 	imports.tlas = graph.Import( "rt tlas", { rt.Tlas(), &rt.TlasState(), rt.TlasSrv(), {}, {}, 0, 0 } );
 	imports.records = graph.Import( "gpu scene records", { gpuScene.Buffer(), &gpuScene.BufferState(), gpuScene.BufferSrv(), {}, {}, 0, 0 } );
+	idD3D12GpuScene::table_t & materials = gpuScene.MaterialTable();
+	imports.materials = graph.Import( "gpu scene materials", { materials.buffer.Get(), &materials.state, materials.srv, {}, {}, 0, 0 } );
 	uses.push_back( { imports.tlas, d3d12GraphAccess_t::AS_READ } );
 	uses.push_back( { imports.records, d3d12GraphAccess_t::SRV } );
+	uses.push_back( { imports.materials, d3d12GraphAccess_t::SRV } );
 	if ( rt.InstanceTable() != nullptr ) {
 		imports.table = graph.Import( "rt instances", { rt.InstanceTable(), &rt.InstanceTableState(), rt.InstanceTableSrv(), {}, {}, 0, 0 } );
 		uses.push_back( { imports.table, d3d12GraphAccess_t::SRV } );
@@ -334,7 +342,7 @@ const d3d12ComputePipeline_t * idD3D12RtPasses::ComputePipeline( d3d12ComputePip
 }
 
 bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene ) {
-	if ( !rt.Valid() || !gpuScene.Valid() || rt.Tlas() == nullptr || gpuScene.Buffer() == nullptr ) {
+	if ( !rt.Valid() || !gpuScene.Valid() || rt.Tlas() == nullptr || gpuScene.Buffer() == nullptr || !gpuScene.MaterialTable().buffer ) {
 		return false;
 	}
 	// they decay with every list
@@ -357,6 +365,9 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 	}
 	// what the graph's passes import, here for a draw of the open list; the TLAS has one state for life
 	barriers.Transition( *gpuScene.Buffer(), gpuScene.BufferState(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	idD3D12GpuScene::table_t & materials = gpuScene.MaterialTable();
+	barriers.Transition( *materials.buffer.Get(), materials.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	trace.indices[d3d12TraceResources_t::MATERIALS] = materials.srv.index;
 	if ( rt.InstanceTable() != nullptr ) {
 		barriers.Transition( *rt.InstanceTable(), rt.InstanceTableState(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 		trace.indices[d3d12TraceResources_t::INSTANCES] = rt.InstanceTableSrv().index;
@@ -414,6 +425,7 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 		rtDebugParms_t parms = base;
 		parms.tlasSrv = context.Srv( imports.tlas );
 		parms.recordsSrv = context.Srv( imports.records );
+		parms.sceneMaterialsSrv = context.Srv( imports.materials );
 		parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 		parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 		parms.depthSrv = context.Srv( depthUse );
@@ -525,6 +537,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 			rtReflectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
+			parms.sceneMaterialsSrv = context.Srv( imports.materials );
 			parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 			parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 			parms.lightsSrv = lights.IsValid() ? context.Srv( lights ) : 0;
@@ -905,6 +918,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 			rtIndirectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
+			parms.sceneMaterialsSrv = context.Srv( imports.materials );
 			parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 			parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 			parms.lightsSrv = lights.IsValid() ? context.Srv( lights ) : 0;

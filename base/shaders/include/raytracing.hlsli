@@ -10,7 +10,8 @@
 	              the shadow rays of a local surface (RtShadowMask); the front face is the side Doom 3 draws,
 	              and only a two-sided geometry is hit from behind: an instance holds two-sided geometries
 	              only (it culls nothing) or none
-	  records     GpuScene.h's gpuSceneGeometry_t, 288 bytes; textures[] are SRV indices of 2D views
+	  records     GpuScene.h's gpuSceneGeometry_t, 32 bytes, which names its material
+	  materials   gpuSceneMaterial_t, 336 bytes; textures[] are SRV indices of 2D views
 	  instances   d3d12RtInstance_t, 16 bytes: first record, count, the bytes of its skinned vertices, scene instance
 	  vertices    idDrawVert, 32 bytes: xyz, st as halves, normal and tangent as bytes, two colours; a skinned
 	              geometry's are the frame's skinned ones (internal/rtSkin.hlsl), the others the static buffer's
@@ -34,8 +35,8 @@ static const uint RT_GEO_CASTS_SHADOW = 1u << 4;
 static const uint RT_GEO_NO_SELF_SHADOW = 1u << 5;
 #if RT_PBR
 // RT_PBR=1: the passes of a scene that holds a material with maps of its own; without it the text of before
-static const uint RT_GEO_ROUGHNESS = 1u << 7;
-static const uint RT_GEO_METALNESS = 1u << 8;
+static const uint RT_MAT_ROUGHNESS = 1u << 0;
+static const uint RT_MAT_METALNESS = 1u << 1;
 #endif
 
 // gpuSceneTexture_t
@@ -50,7 +51,8 @@ static const uint RT_MASK_VISIBLE = 1u << 0;
 static const uint RT_MASK_SHADOW = 1u << 1;
 static const uint RT_MASK_SHADOW_GLOBAL = 1u << 2;
 static const uint RT_NOT_SKINNED = 0xFFFFFFFF;
-static const uint RT_GEOMETRY_BYTES = 288;
+static const uint RT_GEOMETRY_BYTES = 32;
+static const uint RT_MATERIAL_BYTES = 336;
 static const uint RT_INSTANCE_BYTES = 16;
 static const uint RT_VERTEX_BYTES = 32;
 
@@ -58,6 +60,7 @@ static const uint RT_VERTEX_BYTES = 32;
 struct RtHeap {
 	uint tlas;
 	uint records;
+	uint materials;
 	uint instances;
 	uint vertices;		// the static vertex buffer
 	uint indexes;		// the static index buffer
@@ -73,7 +76,8 @@ struct RtGeometry {
 	uint	skinnedOffset;
 	uint	textures[RT_TEXTURES];
 #if RT_PBR
-	uint	roughnessMap;		// RT_GEO_ROUGHNESS, RT_GEO_METALNESS: masks in the green channel, laid as the diffuse map
+	uint	materialFlags;
+	uint	roughnessMap;		// RT_MAT_ROUGHNESS, RT_MAT_METALNESS: masks in the green channel, laid as the diffuse map
 	uint	metalnessMap;
 #endif
 	float4	colors[3];			// diffuse, specular, emissive
@@ -90,11 +94,13 @@ struct RtInstance {
 
 RtGeometry RtLoadGeometry( RtHeap heap, uint index ) {
 	ByteAddressBuffer records = ResourceDescriptorHeap[heap.records];
+	ByteAddressBuffer materials = ResourceDescriptorHeap[heap.materials];
 	const uint at = index * RT_GEOMETRY_BYTES;
 	RtGeometry g;
 	const uint4 head = records.Load4( at );
-	const uint2 flags = records.Load2( at + 16 );
-	const uint4 textures = records.Load4( at + 32 );
+	const uint3 flags = records.Load3( at + 16 );
+	const uint m = flags.z * RT_MATERIAL_BYTES;
+	const uint4 textures = materials.Load4( m + 16 );
 	g.vertexOffset = head.x;
 	g.indexOffset = head.y;
 	g.numIndexes = head.z;
@@ -105,22 +111,23 @@ RtGeometry RtLoadGeometry( RtHeap heap, uint index ) {
 	g.textures[1] = textures.y;
 	g.textures[2] = textures.z;
 	g.textures[3] = textures.w;
-	g.textures[4] = records.Load( at + 48 );
+	g.textures[4] = materials.Load( m + 32 );
 #if RT_PBR
-	const uint2 masks = records.Load2( at + 52 );
+	g.materialFlags = materials.Load( m );
+	const uint2 masks = materials.Load2( m + 36 );
 	g.roughnessMap = masks.x;
 	g.metalnessMap = masks.y;
 #endif
 	[unroll]
 	for ( uint c = 0; c < 3; c++ ) {
-		g.colors[c] = asfloat( records.Load4( at + 64 + c * 16 ) );
+		g.colors[c] = asfloat( materials.Load4( m + 112 + c * 16 ) );
 	}
 	[unroll]
 	for ( uint t = 0; t < RT_TEXTURES; t++ ) {
-		g.matrices[t][0] = asfloat( records.Load4( at + 112 + t * 32 ) );
-		g.matrices[t][1] = asfloat( records.Load4( at + 128 + t * 32 ) );
+		g.matrices[t][0] = asfloat( materials.Load4( m + 160 + t * 32 ) );
+		g.matrices[t][1] = asfloat( materials.Load4( m + 176 + t * 32 ) );
 	}
-	g.alphaTest = asfloat( records.Load4( at + 272 ) );
+	g.alphaTest = asfloat( materials.Load4( m + 320 ) );
 	return g;
 }
 
