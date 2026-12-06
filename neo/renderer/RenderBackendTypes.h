@@ -115,6 +115,7 @@ enum vertexLayoutType_t : uint8 {
 	LAYOUT_DRAW_VERT,					// idDrawVert, 32 bytes
 	LAYOUT_DRAW_SHADOW_VERT,			// idShadowVert, 16 bytes
 	LAYOUT_DRAW_SHADOW_VERT_SKINNED,	// idShadowVertSkinned, 32 bytes
+	LAYOUT_SKINNED_VERT,				// R26: skinned vertices, SKINNED_VERT_BYTES
 	NUM_VERTEX_LAYOUTS
 };
 enum class vertexAttribFormat_t : uint8 { FLOAT3, FLOAT4, HALF2, UBYTE4_NORM };
@@ -127,8 +128,19 @@ struct vertexLayoutDesc_t {
 	uint8				stride;
 	uint8				numAttribs;
 	uint16				attribMask;		// bit per PC_ATTRIB_INDEX_*
-	vertexAttribDesc_t	attribs[6];
+	vertexAttribDesc_t	attribs[7];
 };
+
+// R26: a vertex as SkinVertices writes it. Position, st and the colours as idDrawVert's; the normal and the tangent
+// are floats in its encoding, ( v + 1 ) / 2; then the position under the previous frame's joints.
+constexpr int SKINNED_VERT_BYTES		= 64;
+constexpr int SKINNEDVERT_XYZ_OFFSET	= 0;
+constexpr int SKINNEDVERT_ST_OFFSET		= 12;
+constexpr int SKINNEDVERT_NORMAL_OFFSET	= 16;
+constexpr int SKINNEDVERT_COLOR_OFFSET	= 28;
+constexpr int SKINNEDVERT_TANGENT_OFFSET = 32;
+constexpr int SKINNEDVERT_PREV_OFFSET	= 48;
+constexpr int SKINNEDVERT_COLOR2_OFFSET	= 60;
 
 static_assert( sizeof( idDrawVert ) == 32 && sizeof( idShadowVert ) == 16 && sizeof( idShadowVertSkinned ) == 32 );
 
@@ -166,6 +178,21 @@ inline constexpr vertexLayoutDesc_t vertexLayouts[NUM_VERTEX_LAYOUTS] = {
 			{ PC_ATTRIB_INDEX_VERTEX,	vertexAttribFormat_t::FLOAT4,		SHADOWVERTSKINNED_XYZW_OFFSET },
 			{ PC_ATTRIB_INDEX_COLOR,	vertexAttribFormat_t::UBYTE4_NORM,	SHADOWVERTSKINNED_COLOR_OFFSET },
 			{ PC_ATTRIB_INDEX_COLOR2,	vertexAttribFormat_t::UBYTE4_NORM,	SHADOWVERTSKINNED_COLOR2_OFFSET }
+		}
+	},
+	// LAYOUT_SKINNED_VERT
+	{
+		SKINNED_VERT_BYTES, 7,
+		( 1 << PC_ATTRIB_INDEX_VERTEX ) | ( 1 << PC_ATTRIB_INDEX_NORMAL ) | ( 1 << PC_ATTRIB_INDEX_COLOR ) | ( 1 << PC_ATTRIB_INDEX_COLOR2 )
+			| ( 1 << PC_ATTRIB_INDEX_ST ) | ( 1 << PC_ATTRIB_INDEX_TANGENT ) | ( 1 << PC_ATTRIB_INDEX_PREV ),
+		{
+			{ PC_ATTRIB_INDEX_VERTEX,	vertexAttribFormat_t::FLOAT3,		SKINNEDVERT_XYZ_OFFSET },
+			{ PC_ATTRIB_INDEX_NORMAL,	vertexAttribFormat_t::FLOAT3,		SKINNEDVERT_NORMAL_OFFSET },
+			{ PC_ATTRIB_INDEX_COLOR,	vertexAttribFormat_t::UBYTE4_NORM,	SKINNEDVERT_COLOR_OFFSET },
+			{ PC_ATTRIB_INDEX_COLOR2,	vertexAttribFormat_t::UBYTE4_NORM,	SKINNEDVERT_COLOR2_OFFSET },
+			{ PC_ATTRIB_INDEX_ST,		vertexAttribFormat_t::HALF2,		SKINNEDVERT_ST_OFFSET },
+			{ PC_ATTRIB_INDEX_TANGENT,	vertexAttribFormat_t::FLOAT4,		SKINNEDVERT_TANGENT_OFFSET },
+			{ PC_ATTRIB_INDEX_PREV,		vertexAttribFormat_t::FLOAT3,		SKINNEDVERT_PREV_OFFSET }
 		}
 	}
 };
@@ -224,7 +251,7 @@ struct drawCall_t {
 	primitive_t			topology;
 	bool				reuseParms;		// same program and same parm values as the previous DrawIndexed
 	// R21, of a program that draws from the GPU scene's tables: [0] the view entity (gpuSceneSpace_t), [1] the material
-	// record in the low gpuSceneDraw_t::MATERIAL_BITS and above them the row of the previous frame's joints, [2] R14's id
+	// record, below 1 << gpuSceneDraw_t::MATERIAL_BITS, [2] R14's id
 	uint32				sceneRecord[3];
 	const idVec4 *		parms;			// MAX_RENDER_PARMS vectors, read during the call only
 };

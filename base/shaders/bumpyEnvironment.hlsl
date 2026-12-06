@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // A cube map reflected about the bump-mapped normal in world space, times rpColor (renderprogs/bumpyenvironment).
-// SKINNED=1 is bumpyEnvironment_skinned: the joints in COLOR0 and COLOR1 move the position and the tangent frame.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpLocalViewOrigin;
@@ -32,10 +28,6 @@ struct VSInput {
 	float2 texcoord : TEXCOORD0;
 	float4 normal : NORMAL;
 	float4 tangent : TANGENT;
-#if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
-#endif
 };
 
 // The tangent-to-world rows: the world x, y and z of the tangent, the binormal and the normal.
@@ -54,18 +46,10 @@ VSOutput VSMain( VSInput input ) {
 	const float4 vNormal = input.normal * 2.0 - 1.0;
 	const float4 vTangent = input.tangent * 2.0 - 1.0;
 	const float3 vBinormal = cross( vNormal.xyz, vTangent.xyz ) * vTangent.w;
-#if SKINNED
-	const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-	const float3 normal = SkinDirection( skin, vNormal.xyz );
-	const float3 tangent = SkinDirection( skin, vTangent.xyz );
-	const float3 binormal = SkinDirection( skin, vBinormal );
-	const float4 modelPosition = SkinPosition( skin, input.position );
-#else
 	const float3 normal = vNormal.xyz;
 	const float3 tangent = vTangent.xyz;
 	const float3 binormal = vBinormal;
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

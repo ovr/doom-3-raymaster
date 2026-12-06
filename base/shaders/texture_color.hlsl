@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // A texture times the vertex colour, alpha-tested, through the texture matrix or the texgen (renderprogs/texture_color).
-// SKINNED=1 is texture_color_skinned: the joints in COLOR0, which is still the vertex colour, and the weights in COLOR1.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpVertexColorModulate;
@@ -36,9 +32,6 @@ struct VSInput {
 	float4 position : POSITION;
 	float2 texcoord : TEXCOORD0;
 	float4 color : COLOR0;
-#if SKINNED
-	float4 color2 : COLOR1;
-#endif
 };
 
 struct VSOutput {
@@ -49,11 +42,7 @@ struct VSOutput {
 
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
-#if SKINNED
-	const float4 modelPosition = SkinPosition( SkinningMatrix( input.color, input.color2 ), input.position );
-#else
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

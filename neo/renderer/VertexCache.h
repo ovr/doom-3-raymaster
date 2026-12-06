@@ -148,6 +148,10 @@ public:
 	static bool		CacheIsStatic( const vertCacheHandle_t handle ) {
 		return ( handle & VERTCACHE_STATIC ) != 0;
 	}
+	// what the allocation asked, a multiple of VERTCACHE_SIZE_UNIT
+	static int		CacheBytes( const vertCacheHandle_t handle ) {
+		return ( (int)( handle >> VERTCACHE_SIZE_SHIFT ) & VERTCACHE_SIZE_MASK ) * VERTCACHE_SIZE_UNIT;
+	}
 
 	// The buffer and the byte offset the back end draws a handle from: the static set, or the set
 	// of the frame being drawn. False when the handle is from another frame.

@@ -14,7 +14,7 @@
 	  materials   gpuSceneMaterial_t, 336 bytes; textures[] are SRV indices of 2D views
 	  instances   d3d12RtInstance_t, 16 bytes: first record, count, the bytes of its skinned vertices, scene instance
 	  vertices    idDrawVert, 32 bytes: xyz, st as halves, normal and tangent as bytes, two colours; a skinned
-	              geometry's are the frame's skinned ones (internal/rtSkin.hlsl), the others the static buffer's
+	              geometry's are R26's of the frame (internal/skin.hlsl), 64 bytes, normal and tangent as floats
 	  indexes     32-bit, from the geometry's first vertex
 
 	A geometry the BLAS holds not opaque is perforated, alpha-tested as the depth pass tests it (alpha texture times
@@ -55,6 +55,7 @@ static const uint RT_GEOMETRY_BYTES = 32;
 static const uint RT_MATERIAL_BYTES = 336;
 static const uint RT_INSTANCE_BYTES = 16;
 static const uint RT_VERTEX_BYTES = 32;
+static const uint RT_SKINNED_VERTEX_BYTES = 64; // R26: SKINNED_VERT_BYTES, the normal and the tangent as floats
 
 // The heap indices of what a hit reads.
 struct RtHeap {
@@ -176,7 +177,8 @@ RtSurface RtSurfaceOf( RtHeap heap, RtGeometry g, uint instanceIndex, uint primi
 	float3x4 worldToObject ) {
 	uint vertexBase = g.vertexOffset;
 	uint vertexSrv = heap.vertices;
-	if ( ( g.flags & RT_GEO_SKINNED ) != 0 ) {
+	const bool skinned = ( g.flags & RT_GEO_SKINNED ) != 0;
+	if ( skinned ) {
 		vertexBase = RtLoadInstance( heap, instanceIndex ).skinnedOffset + g.skinnedOffset;
 		vertexSrv = heap.skinned;
 	}
@@ -193,17 +195,28 @@ RtSurface RtSurfaceOf( RtHeap heap, RtGeometry g, uint instanceIndex, uint primi
 	const uint3 corners = indexes.Load3( g.indexOffset + primitive * 12 );
 	[unroll]
 	for ( uint i = 0; i < 3; i++ ) {
-		const uint at = vertexBase + corners[i] * RT_VERTEX_BYTES;
+		const uint at = vertexBase + corners[i] * ( skinned ? RT_SKINNED_VERTEX_BYTES : RT_VERTEX_BYTES );
 		const uint4 head = vertices.Load4( at );
-		const uint2 frame = vertices.Load2( at + 16 );
 		object[i] = asfloat( head.xyz );
 		world[i] = mul( objectToWorld, float4( object[i], 1.0 ) );
 		s.st[i] = float2( f16tof32( head.w & 0xFFFF ), f16tof32( head.w >> 16 ) );
-		const float3 normal = RtDecodeDirection( frame.x );
-		const float3 tangent = RtDecodeDirection( frame.y );
+		float3 normal;
+		float3 tangent;
+		float sign;
+		if ( skinned ) {
+			normal = asfloat( vertices.Load3( at + 16 ) ) * 2.0 - 1.0;
+			const float4 encoded = asfloat( vertices.Load4( at + 32 ) );
+			tangent = encoded.xyz * 2.0 - 1.0;
+			sign = encoded.w * 2.0 - 1.0;
+		} else {
+			const uint2 frame = vertices.Load2( at + 16 );
+			normal = RtDecodeDirection( frame.x );
+			tangent = RtDecodeDirection( frame.y );
+			sign = RtDecodeSign( frame.y );
+		}
 		s.objectNormal += normal * s.weights[i];
 		s.objectTangent += tangent * s.weights[i];
-		s.objectBinormal += cross( normal, tangent ) * RtDecodeSign( frame.y ) * s.weights[i];
+		s.objectBinormal += cross( normal, tangent ) * sign * s.weights[i];
 	}
 	s.objectPosition = object[0] * s.weights.x + object[1] * s.weights.y + object[2] * s.weights.z;
 	s.position = world[0] * s.weights.x + world[1] * s.weights.y + world[2] * s.weights.z;

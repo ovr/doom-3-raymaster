@@ -14,6 +14,7 @@
 #include "../renderer/D3D12/d3d12_GpuScene.h"
 #include "../renderer/D3D12/d3d12_LightClusters.h"
 #include "../renderer/D3D12/d3d12_RayTracing.h"
+#include "../renderer/D3D12/d3d12_Skinning.h"
 #include "../renderer/D3D12/d3d12_Hdr.h"
 #include "../renderer/D3D12/d3d12_Dxc.h"
 #include "../renderer/D3D12/d3d12_Fsr.h"
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -1898,16 +1900,17 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 55, va( "renderProgInfo.txt has %d programs, 55 expected", programs ) );
+	Check( programs == 45, va( "renderProgInfo.txt has %d programs, 45 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
 // stages and the skinned variant the table lists, each file is a program, each builtin is made once, and every
 // stage of the interface file is in the table.
 void Test_HlslProgramTable() {
-	const std::optional<renderProgStage_t> skinned = R_FindRenderProg( "INTERACTION_skinned.vfp" );
-	Check( skinned && skinned->skinned && idStr::Cmp( skinned->program->name, "interaction" ) == 0, "a skinned name, case ignored" );
-	Check( !R_FindRenderProg( "heatHaze_skinned.vfp" ) && !R_FindRenderProg( "ambientLight.vfp" ), "names the table lacks" );
+	const std::optional<renderProgStage_t> skinned = R_FindRenderProg( "GBUFFER_skinned.vfp" );
+	Check( skinned && skinned->skinned && idStr::Cmp( skinned->program->name, "gbuffer" ) == 0, "a skinned name, case ignored" );
+	Check( !R_FindRenderProg( "heatHaze_skinned.vfp" ) && !R_FindRenderProg( "interaction_skinned.vfp" ) && !R_FindRenderProg( "ambientLight.vfp" ),
+		"names the table lacks" );
 	Check( R_RenderProgHasStage( "shadow.vp", shaderStageType_t::VERTEX ) && !R_RenderProgHasStage( "shadow.vp", shaderStageType_t::FRAGMENT ),
 		"shadow is vertex only" );
 
@@ -2049,8 +2052,8 @@ void Test_HlslSceneDraw() {
 		bool joints;
 		uint16 samplerMask;
 	};
-	for ( const row_t & row : { row_t{ "gbuffer_scene", true, false, 0 }, row_t{ "gbuffer_scene_skinned", true, true, 0 }, row_t{ "gbuffer", false, false, 0x07 },
-			  row_t{ "gbuffer_pbr_skinned", false, true, 0x7F } } ) {
+	for ( const row_t & row : { row_t{ "gbuffer_scene", true, false, 0 }, row_t{ "gbuffer_scene_skinned", true, false, 0 }, row_t{ "gbuffer", false, false, 0x07 },
+			  row_t{ "gbuffer_pbr_skinned", false, false, 0x7F } } ) {
 		const auto vertex = RepoStage( compiler, row.name, shaderStageType_t::VERTEX );
 		const auto fragment = RepoStage( compiler, row.name, shaderStageType_t::FRAGMENT );
 		if ( !Check( vertex && fragment, va( "%s builds", row.name ) ) ) {
@@ -4539,9 +4542,10 @@ std::vector<uint32> idTestRecorder::ReadColor() {
 	return ReadTexels( gpu, *color.resource.Get(), color.state );
 }
 
-// A skinned quad per list from a FRAME set (vertices, indexes, joints) in one placement. A STAGED buffer decays to
-// COMMON with every list, so it transitions again in the next one, before the root CBV of its joints is set (the
-// layer's #527 otherwise). Joint set 0 moves the quad left, set 1 right; joints read as zeros would draw nothing.
+// A skinned quad per list from a FRAME set (vertices, indexes, joints) in one placement, by shadowDebug_skinned in
+// black. A STAGED buffer decays to COMMON with every list, so it transitions again in the next one, before the root
+// CBV of its joints is set (the layer's #527 otherwise). Joint set 0 moves the quad left, set 1 right; joints read
+// as zeros would draw nothing.
 void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr float HALF_WIDTH = 0.45f;
@@ -4554,18 +4558,18 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	if ( !fixture.Ready() ) {
 		return;
 	}
-	const programHandle_t program = fixture.Program( "depth_skinned" );
+	const programHandle_t program = fixture.Program( "shadowDebug_skinned" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
-	if ( !Check( linked != nullptr && linked->info.usesJoints, "depth_skinned reads joints" ) ) {
+	if ( !Check( linked != nullptr && linked->info.usesJoints, "shadowDebug_skinned reads joints" ) ) {
 		return;
 	}
 
-	std::array<idDrawVert, 4> verts;
+	std::array<idShadowVertSkinned, 4> verts;
 	constexpr float CORNERS[4][2] = { { -HALF_WIDTH, -HALF_HEIGHT }, { HALF_WIDTH, -HALF_HEIGHT }, { HALF_WIDTH, HALF_HEIGHT }, { -HALF_WIDTH, HALF_HEIGHT } };
 	for ( size_t i = 0; i < verts.size(); i++ ) {
-		verts[i].Clear();
-		verts[i].xyz.Set( CORNERS[i][0], CORNERS[i][1], 0.0f );
-		verts[i].color2[0] = 255; // joint 0 (color) with weight 1
+		memset( &verts[i], 0, sizeof( verts[i] ) );					   // Clear leaves the joints
+		verts[i].xyzw.Set( CORNERS[i][0], CORNERS[i][1], 0.0f, 1.0f ); // w 1: not extruded
+		verts[i].color2[0] = 255;									   // joint 0 (color) with weight 1
 	}
 	constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
 	// idVec4's constructor leaves it uninitialized, so "= {}" would zero nothing
@@ -4595,6 +4599,7 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	for ( int row = 0; row < 4; row++ ) {
 		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the joints' positions are GL clip space
 	}
+	parms[RENDERPARM_COLOR].Set( 0.0f, 0.0f, 0.0f, 1.0f ); // the light at the origin
 	renderLatch_t latch;
 	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
 	latch.viewport = { 0, 0, SIZE, SIZE };
@@ -4611,14 +4616,14 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 
 	pipelineKey_t key = {};
 	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
-	key.layout = LAYOUT_DRAW_VERT;
+	key.layout = LAYOUT_DRAW_SHADOW_VERT_SKINNED;
 	drawCall_t dc = {};
 	dc.vertexBuffer = vertexBuffer;
 	dc.indexBuffer = indexBuffer;
 	dc.jointBuffer = jointBuffer;
 	dc.numIndexes = static_cast<int>( INDEXES.size() );
 	dc.numJoints = 1;
-	dc.layout = LAYOUT_DRAW_VERT;
+	dc.layout = LAYOUT_DRAW_SHADOW_VERT_SKINNED;
 	dc.topology = primitive_t::TRIANGLES;
 	dc.parms = parms.data();
 	fixture.recorder.Draw( latch, key, dc );
@@ -6772,12 +6777,12 @@ void GBufferPbr( idTestGpu & gpu ) {
 }
 
 /*
-	gbuffer_skinned depth-equal over the depth of depth_skinned with the same joints, so the two skin to the bit.
-	One block of the most joints a skinned program takes, laid out as the front end does (R_JointMotionLayout): the
-	current ones (the identity), then the previous ones, the last of them a quarter of clip space to the left, in
-	the last rows gbuffer_skinned declares. Stripe 0 is skinned by that joint and names the previous joints' row:
-	8 pixels of motion to the right; stripe 1 is skinned by joint 0 and names row 0: none. Again with TAA's jitter
-	in both MVPs, as RB_SetGBufferSpace gives them: the same motion, none to the bit.
+	R26: the quads skinned once (idD3D12Skinning), drawn by depth and by gbuffer_skinned depth-equal over it. Two
+	blocks of the same joints, laid out as the front end does (R_JointMotionLayout): the current ones (the identity),
+	then the previous ones, the last of them a quarter of clip space to the left. Every vertex takes that joint.
+	Stripe 0 from block 0 with the previous joints' row: 8 pixels of motion to the right; stripe 1 from block 1
+	with row 0: none. Again with TAA's jitter in both MVPs, as RB_SetGBufferSpace gives them: the same motion, none
+	to the bit. A draw of joints no job named is skipped.
 */
 void MotionVectors( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -6789,22 +6794,22 @@ void MotionVectors( idTestGpu & gpu ) {
 	if ( !fixture.Ready() ) {
 		return;
 	}
-	const programHandle_t depth = fixture.Program( "depth_skinned" );
+	const programHandle_t depth = fixture.Program( "depth" );
 	const programHandle_t gbuffer = fixture.Program( "gbuffer_skinned" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( gbuffer );
-	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth_skinned and gbuffer_skinned" )
-		|| !Check( linked->info.usesJoints, "gbuffer_skinned reads joints" ) ) {
+	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth and gbuffer_skinned" )
+		|| !Check( !linked->info.usesJoints, "gbuffer_skinned reads no joints" ) ) {
 		return;
 	}
 	gbufferQuads_t quads;
-	for ( int i = 0; i < 4; i++ ) {
-		quads.verts[i].color[0] = JOINTS - 1;
+	for ( idDrawVert & vertex : quads.verts ) {
+		vertex.color[0] = JOINTS - 1;
 	}
-	std::vector<idVec4> joints( LAYOUT.bytes / sizeof( idVec4 ), vec4_zero );
-	for ( int block = 0; block < 2; block++ ) {
+	std::vector<idVec4> joints( 2 * LAYOUT.bytes / sizeof( idVec4 ), vec4_zero );
+	for ( int block = 0; block < 4; block++ ) {
 		for ( int joint = 0; joint < JOINTS; joint++ ) {
-			idVec4 * rows = &joints[block * PREVIOUS_ROW + joint * 3];
-			rows[0].Set( 1.0f, 0.0f, 0.0f, ( block == 1 && joint == JOINTS - 1 ) ? -0.25f : 0.0f );
+			idVec4 * rows = &joints[( block / 2 ) * ( LAYOUT.bytes / sizeof( idVec4 ) ) + ( block % 2 ) * PREVIOUS_ROW + joint * 3];
+			rows[0].Set( 1.0f, 0.0f, 0.0f, ( block % 2 == 1 && joint == JOINTS - 1 ) ? -0.25f : 0.0f );
 			rows[1].Set( 0.0f, 1.0f, 0.0f, 0.0f );
 			rows[2].Set( 0.0f, 0.0f, 1.0f, 0.0f );
 		}
@@ -6815,8 +6820,25 @@ void MotionVectors( idTestGpu & gpu ) {
 		quads.verts.data() );
 	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( quads.indexes ) ),
 		quads.indexes.data() );
-	const bufferHandle_t jointBuffer = fixture.buffers.Create( bufferType_t::JOINT, bufferUsage_t::FRAME, LAYOUT.bytes, joints.data() );
+	const bufferHandle_t jointBuffer = fixture.buffers.Create( bufferType_t::JOINT, bufferUsage_t::FRAME, 2 * LAYOUT.bytes, joints.data() );
 	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && jointBuffer != bufferHandle_t::NONE, "the buffers" ) ) {
+		return;
+	}
+	// as idD3D12Context::SkinVertices
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	idD3D12Skinning skinning( gpu.device, computeRoot, fixture.passes, gpu.graveyard, gpu.barriers, gpu.srvPool, fixture.buffers );
+	const int numVerts = static_cast<int>( quads.verts.size() );
+	const std::array<skinJob_t, 2> jobs = { skinJob_t{ vertexBuffer, 0, numVerts, jointBuffer, 0, PREVIOUS_ROW },
+		skinJob_t{ vertexBuffer, 0, numVerts, jointBuffer, LAYOUT.bytes, 0 } };
+	fixture.recorder.EndPass();
+	const bool skinned = skinning.Begin( graph, jobs, nullptr );
+	fixture.recorder.Invalidate();
+	fixture.recorder.SetSkinning( &skinning );
+	if ( !Check( skinned && skinning.NumVerts() == 2 * numVerts && skinning.Find( vertexBuffer, 0, jointBuffer, LAYOUT.bytes ) == static_cast<uint32>( numVerts ),
+			 "both blocks skinned, the second after the first" ) ) {
+		fixture.recorder.SetSkinning( nullptr );
 		return;
 	}
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
@@ -6834,16 +6856,18 @@ void MotionVectors( idTestGpu & gpu ) {
 	dc.jointBuffer = jointBuffer;
 	dc.numJoints = JOINTS;
 	dc.numIndexes = 6;
-	dc.layout = LAYOUT_DRAW_VERT;
+	dc.layout = LAYOUT_SKINNED_VERT;
 	dc.topology = primitive_t::TRIANGLES;
 	dc.parms = parms.data();
-	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits ) {
+	// stripe 0 from block 0, stripe 1 from block 1
+	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits, int block ) {
 		latch.program = program;
 		latch.stateBits = stateBits;
 		pipelineKey_t key = {};
 		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
-		key.layout = LAYOUT_DRAW_VERT;
+		key.layout = LAYOUT_SKINNED_VERT;
 		dc.indexOffset = stripe * 6 * static_cast<int>( sizeof( triIndex_t ) );
+		dc.jointOffset = block * LAYOUT.bytes;
 		fixture.recorder.Draw( latch, key, dc );
 	};
 
@@ -6855,7 +6879,6 @@ void MotionVectors( idTestGpu & gpu ) {
 			parms[RENDERPARM_MVPMATRIX_X + row].Set( jittered[row][0], jittered[row][1], jittered[row][2], jittered[row][3] );
 			parms[RENDERPARM_PREVMVPMATRIX_X + row] = parms[RENDERPARM_MVPMATRIX_X + row];
 		}
-		parms[RENDERPARM_JOINTMOTION] = vec4_zero;
 		fixture.recorder.SetHdr( true, 1.0f );
 		clearDesc_t clear = {};
 		clear.rect = latch.viewport;
@@ -6864,16 +6887,18 @@ void MotionVectors( idTestGpu & gpu ) {
 		renderLatch_t clearLatch = latch;
 		clearLatch.stateBits = 0;
 		fixture.recorder.Clear( clearLatch, clear );
-		draw( 0, depth, GLS_DEFAULT );
-		draw( 1, depth, GLS_DEFAULT );
+		draw( 0, depth, GLS_DEFAULT, 0 );
+		draw( 1, depth, GLS_DEFAULT, 1 );
 		if ( !BeginTestGBuffer( gpu, fixture ) ) {
+			fixture.recorder.SetSkinning( nullptr );
 			return;
 		}
-		parms[RENDERPARM_JOINTMOTION].Set( static_cast<float>( PREVIOUS_ROW ), 0.0f, 0.0f, 0.0f );
-		draw( 0, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
-		parms[RENDERPARM_JOINTMOTION] = vec4_zero;
-		draw( 1, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
+		draw( 0, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 0 );
+		draw( 1, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 1 );
+		draw( 2, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 2 );
 		fixture.recorder.SetGBuffer( false );
+		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
+		Check( stats.draws == 4 && stats.skipped == 1 && stats.unskinned == 1, va( "%d draws, %d skipped, %d unskinned: not 4, 1, 1", stats.draws, stats.skipped, stats.unskinned ) );
 
 		const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
 		if ( Check( texels.motion.size() == static_cast<size_t>( SIZE ) * SIZE && texels.normal.size() == texels.motion.size(), "the G-buffer is read" ) ) {
@@ -6889,14 +6914,16 @@ void MotionVectors( idTestGpu & gpu ) {
 					}
 				}
 				const size_t first = static_cast<size_t>( stripe ) * STRIPE;
-				Check( uncovered == 0, va( "jitter %g %g, stripe %d: %d texels failed depth-equal against depth_skinned", jitter[0], jitter[1], stripe, uncovered ) );
+				Check( uncovered == 0, va( "jitter %g %g, stripe %d: %d texels failed depth-equal against depth", jitter[0], jitter[1], stripe, uncovered ) );
 				Check( wrong == 0, va( "jitter %g %g, stripe %d: %d motions wrong (%s, not %s)", jitter[0], jitter[1], stripe, wrong, HalfPair( texels.motion[first] ).ToString( 3 ), expected[stripe].ToString( 3 ) ) );
 			}
 		}
 		fixture.recorder.SetHdr( false, 1.0f );
 		fixture.recorder.EndPass();
 	}
+	fixture.recorder.SetSkinning( nullptr );
 	gpu.WaitIdle();
+	skinning.End();
 	fixture.buffers.Destroy( vertexBuffer );
 	fixture.buffers.Destroy( indexBuffer );
 	fixture.buffers.Destroy( jointBuffer );
@@ -6969,9 +6996,9 @@ void Test_GpuSceneSides() {
 	const std::array<int, 8> group = { 0, 0, 0, 1, 1, 2, 2, 3 };
 	for ( size_t i = 0; i < writes.size(); i++ ) {
 		const gpuSceneGeometry_t & record = writes[i].record;
-		Check( record.vertexOffset == order[i] && record.skinnedOffset == offsets[i] * sizeof( idDrawVert ) && GpuScene_Group( record.flags ) == group[i],
+		Check( record.vertexOffset == order[i] && record.skinnedOffset == offsets[i] * SKINNED_VERT_BYTES && GpuScene_Group( record.flags ) == group[i],
 			va( "record %d: surface %u at skinned vertex %u of group %d", static_cast<int>( i ), record.vertexOffset / 1000,
-				record.skinnedOffset / static_cast<uint32>( sizeof( idDrawVert ) ), GpuScene_Group( record.flags ) ) );
+				record.skinnedOffset / static_cast<uint32>( SKINNED_VERT_BYTES ), GpuScene_Group( record.flags ) ) );
 	}
 
 	const std::span<const gpuSceneWrite_t> all( writes );
@@ -7154,23 +7181,18 @@ void Test_GpuSceneSettle() {
 	Check( settle.After( gpuSceneSettle_t::LIMIT - 16, false, 1 ) == state_t::GIVES_UP, "gives up again" ); // 0xFFFFFFF0 + LIMIT
 }
 
-// The joint block of the G-buffer's motion: the previous joints right after the drawn ones, so that the most joints
-// the skinned programs take still fit the rows gbuffer_skinned declares and the tail every joint buffer has.
+// The joint block of the G-buffer's motion: the previous joints right after the drawn ones, which R26's skinning
+// reads by their row; the tail every joint buffer has covers the rows a skinned vertex stage declares.
 void Test_JointMotionLayout() {
-	const auto rowsOf = []( const char * file ) {
-		const std::optional<idStr> text = ReadDiskText( RepoPath( file ) );
-		const int at = text ? text->Find( "#define JOINT_VECTORS " ) : -1;
-		return ( at >= 0 ) ? atoi( text->c_str() + at + 22 ) : 0;
-	};
-	const int skinnedRows = rowsOf( "base/shaders/include/skinning.hlsli" );
-	const int gbufferRows = rowsOf( "base/shaders/gbuffer.hlsl" );
-	if ( !Check( skinnedRows > 0 && skinnedRows % 3 == 0 && gbufferRows > 0, va( "JOINT_VECTORS of skinning.hlsli (%d) and gbuffer.hlsl (%d)", skinnedRows, gbufferRows ) ) ) {
+	const std::optional<idStr> text = ReadDiskText( RepoPath( "base/shaders/include/skinning.hlsli" ) );
+	const int at = text ? text->Find( "#define JOINT_VECTORS " ) : -1;
+	const int skinnedRows = ( at >= 0 ) ? atoi( text->c_str() + at + 22 ) : 0;
+	if ( !Check( skinnedRows > 0 && skinnedRows % 3 == 0, va( "JOINT_VECTORS of skinning.hlsli (%d)", skinnedRows ) ) ) {
 		return;
 	}
-	Check( gbufferRows * static_cast<int>( sizeof( idVec4 ) ) <= idD3D12BufferStore::JOINT_TAIL, "the joint buffers' tail covers gbuffer_skinned's rows" );
+	Check( skinnedRows * static_cast<int>( sizeof( idVec4 ) ) <= idD3D12BufferStore::JOINT_TAIL, "the joint buffers' tail covers skinning.hlsli's rows" );
 	const int maxJoints = skinnedRows / 3;
 	int wrong = 0;
-	int beyond = 0;
 	for ( const int alignment : { 16, 64, 256 } ) {
 		for ( int joints = 1; joints <= maxJoints; joints++ ) {
 			const jointMotionLayout_t layout = R_JointMotionLayout( joints, alignment );
@@ -7179,11 +7201,9 @@ void Test_JointMotionLayout() {
 						 && layout.motionRow * static_cast<int>( sizeof( idVec4 ) ) == layout.jointBytes )
 				? 0
 				: 1;
-			beyond += ( layout.motionRow + joints * 3 <= gbufferRows ) ? 0 : 1;
 		}
 	}
 	Check( wrong == 0, va( "%d layouts are not two copies and the alignment's padding", wrong ) );
-	Check( beyond == 0, va( "%d layouts of up to %d joints read beyond gbuffer_skinned's %d rows", beyond, maxJoints, gbufferRows ) );
 }
 
 // A geometry record of a test with a material record of its own, at the geometry's index.
@@ -7912,8 +7932,6 @@ void SceneIndirect( idTestGpu & gpu ) {
 	for ( int i = 0; i < 4; i++ ) {
 		quads.verts[3 * 4 + i].SetTexCoord( 0.5f, ( i < 2 ) ? 0.0f : 1.0f );
 	}
-	std::array<idVec4, 16> zeros; // a joint set's worth
-	zeros.fill( vec4_zero );
 	fixture.NewList();
 	fixture.scene.EnsureHdr( gpu.barriers, gpu );
 	const auto create = [&]( bufferType_t type, const void * data, size_t bytes ) {
@@ -7924,8 +7942,7 @@ void SceneIndirect( idTestGpu & gpu ) {
 	// the same quads under handles the list was not begun with
 	const bufferHandle_t otherVertices = create( bufferType_t::VERTEX, quads.verts.data(), sizeof( quads.verts ) );
 	const bufferHandle_t otherIndexes = create( bufferType_t::INDEX, quads.indexes.data(), sizeof( quads.indexes ) );
-	const bufferHandle_t joints = create( bufferType_t::JOINT, zeros.data(), sizeof( zeros ) );
-	const std::array<bufferHandle_t, 5> buffers = { vertexBuffer, indexBuffer, otherVertices, otherIndexes, joints };
+	const std::array<bufferHandle_t, 4> buffers = { vertexBuffer, indexBuffer, otherVertices, otherIndexes };
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && std::ranges::none_of( buffers, []( bufferHandle_t handle ) { return handle == bufferHandle_t::NONE; } ),
 			 "the HDR scene and the buffers" ) ) {
 		return;
@@ -7990,7 +8007,7 @@ void SceneIndirect( idTestGpu & gpu ) {
 	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
 	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
 	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
-	idD3D12SceneDraws sceneDraws( gpu.device, fixture.root, computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool, fixture.buffers, gpu.uploader );
+	idD3D12SceneDraws sceneDraws( gpu.device, fixture.root, computeRoot, fixture.passes, gpu.graveyard, gpu.barriers, gpu.srvPool, fixture.buffers, gpu.uploader );
 	// the commands die with sceneDraws, the tables with the scenes: the GPU is done with them first, on every return
 	struct idle_t {
 		idTestGpu & gpu;
@@ -8266,11 +8283,6 @@ void SceneIndirect( idTestGpu & gpu ) {
 	gpuSceneTestFrame_t gap( 26, 3, false, 8 );
 	Check( bare.WriteSpaces( spaces ) && begin( listed, bare ) && !bare.Update( gap.Update() ) && !bare.Valid() && !begin( listed, bare ),
 		"nor one whose last update was refused, which took them before" );
-	std::array<sceneDraw_t, STRIPES> jointed = listed;
-	jointed[1].jointBuffer = joints;
-	const bool jointsTaken = begin( jointed, gpuScene );
-	fixture.buffers.Destroy( joints );
-	Check( jointsTaken && !begin( jointed, gpuScene ), "a command whose joint buffer is gone: none taken, all while it lived" );
 
 	sceneDraws.End();
 	fixture.recorder.SetSceneTables( std::nullopt );
@@ -9195,6 +9207,8 @@ public:
 	idTestRayScene rays;
 	idD3D12GpuScene gpuScene;
 	idD3D12RayTracing rt;
+	idD3D12Skinning skinning;
+	std::map<int, gpuSceneGeometry_t> held; // the records the updates wrote, by index
 	static constexpr uint32 GRID = rtTestFrame_t::GRID;
 	static constexpr uint32 GRID_FIRST = rtTestFrame_t::GRID_FIRST;
 	std::vector<idDrawVert> vertices;
@@ -9208,11 +9222,13 @@ private:
 idTestRtScene::idTestRtScene( idTestGpu & owner, uint64 unusedBuilds, uint64 scratchBudget ) : gpu( owner ),
 																							   rays( owner ),
 																							   gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
-																							   rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ) {
+																							   rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.buffers, unusedBuilds, scratchBudget ),
+																							   skinning( owner.device, rays.computeRoot, rays.fixture.passes, owner.graveyard, owner.barriers, owner.srvPool, owner.buffers ) {
 	if ( !rays.Ready() ) {
 		return;
 	}
-	rt.CreateDefaults( rays.fixture.passes.Stage( "internal_rtSkin" ), rays.computeRoot );
+	rt.CreateDefaults();
+	rt.SetSkinning( &skinning );
 	// the skinned quad: joint 0 alone, half and half, joint 1 alone, three joints
 	constexpr byte JOINTS[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 0 }, { 1, 0, 0, 0 }, { 0, 1, 1, 0 } };
 	constexpr byte WEIGHTS[4][4] = { { 255, 0, 0, 0 }, { 128, 127, 0, 0 }, { 255, 0, 0, 0 }, { 64, 96, 95, 0 } };
@@ -9262,6 +9278,23 @@ idTestRtScene::~idTestRtScene() {
 
 bool idTestRtScene::Apply( rtTestFrame_t & frame, gpuSceneStats_t & stats ) {
 	rays.fixture.Bind();
+	if ( frame.frame.full ) {
+		held.clear();
+	}
+	for ( const gpuSceneTestWrite_t & write : frame.writes ) {
+		held[write.index] = write.record;
+	}
+	std::vector<skinJob_t> jobs;
+	for ( const gpuSceneInstance_t & instance : frame.instances ) {
+		for ( uint32 g = 0; instance.jointBuffer != bufferHandle_t::NONE && g < instance.numGeometries; g++ ) {
+			const auto found = held.find( static_cast<int>( instance.firstGeometry + g ) );
+			if ( found != held.end() ) {
+				jobs.push_back( { vertexBuffer, static_cast<int>( found->second.vertexOffset / sizeof( idDrawVert ) ), static_cast<int>( found->second.numVerts ),
+					instance.jointBuffer, instance.jointOffset, 0 } );
+			}
+		}
+	}
+	static_cast<void>( skinning.Begin( rays.graph, jobs, nullptr ) );
 	if ( !gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) ) {
 		rt.Invalidate();
 		stats = {};
@@ -9283,8 +9316,8 @@ void idTestRtScene::Trace() {
 }
 
 [[nodiscard]] idStr RtStats( const gpuSceneStats_t & stats ) {
-	return va( "tlas %d (%d waiting, %d lacking), blas %d (%d built, %d compacted, %llu bytes), skinned %d (%d verts)", stats.tlasInstances, stats.waiting, stats.lacking,
-		stats.blas, stats.built, stats.compacted, stats.blasBytes, stats.skinned, stats.skinnedVerts );
+	return va( "tlas %d (%d waiting, %d lacking), blas %d (%d built, %d compacted, %llu bytes), skinned %d (%d refitted, %d verts)", stats.tlasInstances,
+		stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes, stats.skinned, stats.refitted, stats.skinnedVerts );
 }
 
 // RayQuery's scene out of the GPU scene: the same hits with InstanceID the first record, the instance table, one BLAS
@@ -9545,18 +9578,24 @@ void RtBlasCache( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
-// internal/rtSkin.hlsl against the CPU's skinning of four vertices under mixed weights, then the skinned BLAS: a quad
-// its joints move as a whole is hit where they put it.
-void RtSkin( idTestGpu & gpu ) {
+// R26: internal/skin.hlsl against the CPU's skinning of four vertices under mixed weights, with and without the
+// joints of the frame before; the jobs it takes and refuses; then the skinned BLAS: a quad its joints move as a
+// whole is hit where they put it.
+void Skinning( idTestGpu & gpu ) {
 	idTestRtScene scene( gpu );
 	if ( !scene.Ready() ) {
 		return;
 	}
-	std::array<idJointMat, 2> bent;
+	std::array<idJointMat, 4> bent; // two joints, then those of the frame before: unbent
 	bent[0].SetRotation( idAngles( 0.0f, 30.0f, 0.0f ).ToMat3() );
 	bent[0].SetTranslation( idVec3( 1.0f, 2.0f, 0.5f ) );
 	bent[1].SetRotation( idAngles( 20.0f, 0.0f, 10.0f ).ToMat3() );
 	bent[1].SetTranslation( idVec3( -1.0f, 0.5f, 1.0f ) );
+	for ( int i = 2; i < 4; i++ ) {
+		bent[i].SetRotation( mat3_identity );
+		bent[i].SetTranslation( vec3_origin );
+	}
+	constexpr int PREVIOUS_ROW = 2 * 3;
 	std::array<idJointMat, 2> moved;
 	for ( idJointMat & joint : moved ) {
 		joint.SetRotation( mat3_identity );
@@ -9573,33 +9612,43 @@ void RtSkin( idTestGpu & gpu ) {
 		instance.numJoints = 2;
 		instance.jointBuffer = joints;
 	};
-	// the skinned vertices against GetSkinnedDrawVert, whose normal and tangent the shader also normalizes
-	const auto checkVertices = [&]( const char * label, const idJointMat * joints ) {
-		const std::vector<byte> read = gpu.Read( *scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), 0, 4 * sizeof( idDrawVert ) );
-		if ( !Check( read.size() == 4 * sizeof( idDrawVert ), va( "%s: the skinned vertices are read", label ) ) ) {
+	// the first four skinned vertices against GetSkinnedDrawVert, whose normal and tangent the shader also normalizes;
+	// without previous joints the previous position is the position to the bit
+	const auto checkVertices = [&]( const char * label, const idJointMat * joints, const idJointMat * previous ) {
+		const std::vector<byte> read = gpu.Read( *scene.skinning.Buffer(), &scene.skinning.State(), 0, 4 * SKINNED_VERT_BYTES );
+		if ( !Check( read.size() == 4 * SKINNED_VERT_BYTES, va( "%s: the skinned vertices are read", label ) ) ) {
 			return;
 		}
 		for ( int i = 0; i < 4; i++ ) {
 			const idDrawVert & source = scene.vertices[4 + i];
 			const idDrawVert want = idDrawVert::GetSkinnedDrawVert( source, joints );
-			idDrawVert got;
-			memcpy( &got, &read[i * sizeof( idDrawVert )], sizeof( got ) );
+			const byte * vertex = &read[i * SKINNED_VERT_BYTES];
+			idVec3 position;
+			idVec3 normal;
+			idVec4 tangent;
+			idVec3 before;
+			memcpy( position.ToFloatPtr(), vertex + SKINNEDVERT_XYZ_OFFSET, sizeof( position ) );
+			memcpy( normal.ToFloatPtr(), vertex + SKINNEDVERT_NORMAL_OFFSET, sizeof( normal ) );
+			memcpy( tangent.ToFloatPtr(), vertex + SKINNEDVERT_TANGENT_OFFSET, sizeof( tangent ) );
+			memcpy( before.ToFloatPtr(), vertex + SKINNEDVERT_PREV_OFFSET, sizeof( before ) );
 			idJointMat accum;
 			idJointMat::Mul( accum, joints[source.color[0]], source.color2[0] * ( 1.0f / 255.0f ) );
 			for ( int j = 1; j < 4; j++ ) {
 				idJointMat::Mad( accum, joints[source.color[j]], source.color2[j] * ( 1.0f / 255.0f ) );
 			}
-			idVec3 normal = accum * source.GetNormal();
-			idVec3 tangent = accum * source.GetTangent();
-			normal.Normalize();
-			tangent.Normalize();
-			bool directions = true;
+			idVec3 wantNormal = accum * source.GetNormal();
+			idVec3 wantTangent = accum * source.GetTangent();
+			wantNormal.Normalize();
+			wantTangent.Normalize();
+			bool directions = idMath::Fabs( tangent.w - source.tangent[3] / 255.0f ) < 1e-6f;
 			for ( int c = 0; c < 3; c++ ) {
-				directions &= abs( got.normal[c] - VERTEX_FLOAT_TO_BYTE( normal[c] ) ) <= 1 && abs( got.tangent[c] - VERTEX_FLOAT_TO_BYTE( tangent[c] ) ) <= 1;
+				directions &= idMath::Fabs( normal[c] * 2.0f - 1.0f - wantNormal[c] ) < 1e-4f && idMath::Fabs( tangent[c] * 2.0f - 1.0f - wantTangent[c] ) < 1e-4f;
 			}
-			const bool same = got.xyz.Compare( want.xyz, 1e-5f ) && memcmp( got.st, want.st, sizeof( got.st ) ) == 0 && directions
-				&& got.tangent[3] == source.tangent[3] && memcmp( got.color, source.color, 4 ) == 0 && memcmp( got.color2, source.color2, 4 ) == 0;
-			Check( same, va( "%s, vertex %d: ( %g %g %g ), normal %d %d %d; the CPU's ( %g %g %g ), %d %d %d", label, i, got.xyz.x, got.xyz.y, got.xyz.z, got.normal[0], got.normal[1], got.normal[2], want.xyz.x, want.xyz.y, want.xyz.z, VERTEX_FLOAT_TO_BYTE( normal[0] ), VERTEX_FLOAT_TO_BYTE( normal[1] ), VERTEX_FLOAT_TO_BYTE( normal[2] ) ) );
+			const bool moves = ( previous != nullptr ) ? before.Compare( idDrawVert::GetSkinnedDrawVert( source, previous ).xyz, 1e-5f )
+													   : memcmp( vertex + SKINNEDVERT_PREV_OFFSET, vertex + SKINNEDVERT_XYZ_OFFSET, sizeof( before ) ) == 0;
+			const bool same = position.Compare( want.xyz, 1e-5f ) && memcmp( vertex + SKINNEDVERT_ST_OFFSET, source.st, sizeof( source.st ) ) == 0 && directions
+				&& memcmp( vertex + SKINNEDVERT_COLOR_OFFSET, source.color, 4 ) == 0 && memcmp( vertex + SKINNEDVERT_COLOR2_OFFSET, source.color2, 4 ) == 0;
+			Check( same && moves, va( "%s, vertex %d: ( %g %g %g ) before ( %g %g %g ), normal ( %g %g %g ); the CPU's ( %g %g %g ), ( %g %g %g )", label, i, position.x, position.y, position.z, before.x, before.y, before.z, normal.x * 2.0f - 1.0f, normal.y * 2.0f - 1.0f, normal.z * 2.0f - 1.0f, want.xyz.x, want.xyz.y, want.xyz.z, wantNormal.x, wantNormal.y, wantNormal.z ) );
 		}
 	};
 
@@ -9607,15 +9656,27 @@ void RtSkin( idTestGpu & gpu ) {
 	rtTestFrame_t first( 1, true );
 	first.WriteQuads();
 	addSkinned( first, bentJoints );
-	Check( scene.Apply( first, stats ) && stats.skinned == 1 && stats.skinnedVerts == 4 && stats.tlasInstances == 1 && stats.blas == 0,
-		va( "a skinned instance: %s", RtStats( stats ).c_str() ) );
+	Check( scene.Apply( first, stats ) && stats.skinned == 1 && stats.refitted == 0 && stats.skinnedVerts == 4 && stats.tlasInstances == 1 && stats.blas == 0
+			&& scene.rt.NumSkinnedBlas() == 1,
+		va( "a skinned instance, its BLAS built: %s", RtStats( stats ).c_str() ) );
 	Check( scene.rt.Instances().size() == 1 && scene.rt.Instances()[0].skinnedOffset == 0, "its vertices first in the skinned ones" );
-	checkVertices( "bent", bent.data() );
+	checkVertices( "bent", bent.data(), nullptr );
+
+	// a geometry under the same joints once, one of no vertices never; the previous joints' row
+	const skinJob_t bentJob = { scene.vertexBuffer, 4, 4, bentJoints, 0, PREVIOUS_ROW };
+	const std::array<skinJob_t, 3> jobs = { bentJob, skinJob_t{ scene.vertexBuffer, 0, 0, bentJoints, 0, 0 }, bentJob };
+	scene.rays.fixture.Bind();
+	Check( scene.skinning.Begin( scene.rays.graph, jobs, nullptr ) && scene.skinning.NumVerts() == 4 && scene.skinning.Find( scene.vertexBuffer, 4, bentJoints, 0 ) == 0u
+			&& !scene.skinning.Find( scene.vertexBuffer, 4, bentJoints, 48 ) && !scene.skinning.Find( scene.vertexBuffer, 0, bentJoints, 0 ),
+		va( "a job twice: 4 vertices, not %d, found by its key alone", scene.skinning.NumVerts() ) );
+	checkVertices( "bent, unbent before", bent.data(), bent.data() + 2 );
 
 	rtTestFrame_t second( 2, false );
 	addSkinned( second, movedJoints );
-	Check( scene.Apply( second, stats ) && stats.skinned == 1, va( "skinned again: %s", RtStats( stats ).c_str() ) );
-	checkVertices( "moved", moved.data() );
+	// staggered by record 30: one refit, then built again every SKINNED_REBUILD builds
+	Check( scene.Apply( second, stats ) && stats.skinned == 1 && stats.refitted == 1 && scene.rt.NumSkinnedBlas() == 1,
+		va( "skinned again, its BLAS refitted: %s", RtStats( stats ).c_str() ) );
+	checkVertices( "moved", moved.data(), nullptr );
 	scene.Trace();
 	const std::vector<byte> read = gpu.Read( *scene.rays.results.Get(), &scene.rays.resultsState, 0, idTestRayScene::BYTES );
 	if ( Check( read.size() == idTestRayScene::BYTES, "the results are read" ) ) {
@@ -9639,6 +9700,32 @@ void RtSkin( idTestGpu & gpu ) {
 	}
 	gpu.WaitIdle();
 	gpu.buffers.Destroy( bentJoints );
+	scene.rays.fixture.Bind();
+	Check( !scene.skinning.Begin( scene.rays.graph, std::span( &bentJob, 1 ), nullptr ) && !scene.skinning.Valid(),
+		"a job whose joint buffer is gone: none skinned" );
+	const std::array<skinJob_t, 2> mixed = { bentJob, skinJob_t{ scene.vertexBuffer, 4, 4, movedJoints, 0, 0 } };
+	scene.rays.fixture.Bind();
+	Check( scene.skinning.Begin( scene.rays.graph, mixed, nullptr ) && scene.skinning.NumVerts() == 4 && !scene.skinning.Find( scene.vertexBuffer, 4, bentJoints, 0 )
+			&& scene.skinning.Find( scene.vertexBuffer, 4, movedJoints, 0 ) == 0u,
+		va( "beside a good job: that one alone skinned, %d vertices", scene.skinning.NumVerts() ) );
+	rtTestFrame_t third( 3, false );
+	addSkinned( third, movedJoints );
+	Check( scene.Apply( third, stats ) && stats.skinned == 1 && stats.refitted == 0 && scene.skinning.Valid(),
+		va( "and skinned from the next jobs, its BLAS built again: %s", RtStats( stats ).c_str() ) );
+	int refits = 0;
+	int lastBuild = 0;
+	for ( int n = 1; n <= idD3D12RayTracing::SKINNED_REBUILD; n++ ) {
+		rtTestFrame_t next( 3 + n, false );
+		addSkinned( next, movedJoints );
+		if ( scene.Apply( next, stats ) && stats.skinned == 1 ) {
+			refits += stats.refitted;
+			lastBuild = ( stats.refitted == 0 ) ? n : lastBuild;
+		}
+	}
+	Check( refits == idD3D12RayTracing::SKINNED_REBUILD - 1 && lastBuild == idD3D12RayTracing::SKINNED_REBUILD,
+		va( "then %d refits, not %d, and a build on the %dth build", refits, idD3D12RayTracing::SKINNED_REBUILD - 1, lastBuild ) );
+	scene.Trace();
+	gpu.WaitIdle();
 	gpu.buffers.Destroy( movedJoints );
 	CheckNoLayerErrors( gpu );
 }
@@ -12405,6 +12492,8 @@ public:
 		uint64 depthFunc = GLS_DEPTHFUNC_ALWAYS );
 	// The quad with the parms and textures as they are.
 	void DrawQuad( programHandle_t program, uint64 stateBits );
+	// R26: from here on the floor draws from its vertices skinned under one joint at rest, which the rays read too.
+	[[nodiscard]] bool Skin();
 	[[nodiscard]] pair_t Read( bool lights );
 	// How deep ( x, y ) of the floor lies in the hard shadows casters throw from origin, in units of the floor;
 	// negative outside.
@@ -12422,6 +12511,7 @@ public:
 	idD3D12RayTracing rt;
 	idD3D12RtPasses rtPasses;
 	idD3D12RtHistory history;
+	idD3D12Skinning skinning;
 	programHandle_t traced = programHandle_t::NONE; // interaction_rt
 	programHandle_t plain = programHandle_t::NONE;	// interaction
 	bool traceable = true;							// false: the recorder is told that nothing may be traced
@@ -12435,6 +12525,7 @@ public:
 private:
 	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t joints = bufferHandle_t::NONE;
 	textureHandle_t diffuse = textureHandle_t::NONE;
 	textureHandle_t bump = textureHandle_t::NONE;
 	textureHandle_t leaning = textureHandle_t::NONE;
@@ -12453,7 +12544,8 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 															gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
 															rt( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, fixture.buffers ),
 															rtPasses( owner.device, computeRoot, fixture.passes, owner.samplers, fixture.buffers, owner.textures, owner.barriers ),
-															history( owner.device, owner.graveyard, owner.srvPool ) {
+															history( owner.device, owner.graveyard, owner.srvPool ),
+															skinning( owner.device, computeRoot, fixture.passes, owner.graveyard, owner.barriers, owner.srvPool, fixture.buffers ) {
 	if ( !fixture.Ready() ) {
 		return;
 	}
@@ -12473,6 +12565,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 		verts[i].SetNormal( idVec3( 0.0f, 0.0f, -1.0f ) );
 		verts[i].SetTangent( idVec3( 1.0f, 0.0f, 0.0f ) );
 		verts[i].SetBiTangentSign( 1.0f );
+		verts[i].color2[0] = 255; // all on joint 0 when skinned; interaction reads only the first colour
 	}
 	fixture.NewList();
 	fixture.scene.EnsureHdr( gpu.barriers, gpu );
@@ -12490,7 +12583,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 	bump = texture( { 128, 128, 128, 128 }, "test rt draw bump" );
 	leaning = texture( { 128, 128, 128, 230 }, "test rt draw leaning bump" );
 	white = texture( { 255, 255, 255, 255 }, "test rt draw white" );
-	rt.CreateDefaults( fixture.passes.Stage( "internal_rtSkin" ), computeRoot );
+	rt.CreateDefaults();
 	rtPasses.CreateDefaults();
 	defaults = true;
 	if ( !Check( fixture.scene.Color( true ).resource != nullptr && vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE
@@ -12546,9 +12639,13 @@ idTestTracedFloor::~idTestTracedFloor() {
 	}
 	fixture.recorder.SetLights( false );
 	fixture.recorder.SetTraceSource( {} );
+	fixture.recorder.SetSkinning( nullptr );
 	fixture.recorder.EndPass();
 	gpu.WaitIdle();
 	history.Drop();
+	if ( joints != bufferHandle_t::NONE ) {
+		fixture.buffers.Destroy( joints );
+	}
 	if ( defaults ) {
 		rtPasses.DestroyDefaults();
 	}
@@ -12638,8 +12735,31 @@ void idTestTracedFloor::DrawQuad( programHandle_t program, uint64 stateBits ) {
 	latch.stateBits = stateBits;
 	pipelineKey_t key = {};
 	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
-	key.layout = LAYOUT_DRAW_VERT;
+	key.layout = dc.layout;
 	fixture.recorder.Draw( latch, key, dc );
+}
+
+bool idTestTracedFloor::Skin() {
+	idJointMat rest;
+	rest.SetRotation( mat3_identity );
+	rest.SetTranslation( vec3_origin );
+	joints = fixture.buffers.Create( bufferType_t::JOINT, bufferUsage_t::FRAME, sizeof( rest ), &rest );
+	if ( !Check( joints != bufferHandle_t::NONE, "the joint at rest" ) ) {
+		return false;
+	}
+	const skinJob_t job = { vertexBuffer, 0, 4, joints, 0, 0 };
+	fixture.recorder.EndPass();
+	const bool skinned = skinning.Begin( graph, std::span( &job, 1 ), nullptr );
+	fixture.recorder.Invalidate();
+	if ( !Check( skinned && skinning.Find( vertexBuffer, 0, joints, 0 ) == 0u, "the floor skinned" ) ) {
+		return false;
+	}
+	fixture.recorder.SetSkinning( &skinning );
+	rt.SetSkinning( &skinning );
+	dc.layout = LAYOUT_SKINNED_VERT;
+	dc.jointBuffer = joints;
+	dc.jointOffset = 0;
+	return true;
 }
 
 idTestTracedFloor::pair_t idTestTracedFloor::Read( bool lights ) {
@@ -12906,6 +13026,12 @@ void RtDraw( idTestGpu & gpu ) {
 		Check( edgeShadowed * 5 > edge && edgeShadowed * 5 < edge * 4, va( "radius %g: %d of %d penumbra pixels in shadow", LIGHT_RADIUS, edgeShadowed, edge ) );
 		Check( moved * 10 > edge && movedOutside == 0, va( "noise index 1 moves %d of %d penumbra pixels and %d others", moved, edge, movedOutside ) );
 		Check( first.lights == again.lights && first.scene == again.scene, va( "the same noise index gives the same frame" ) );
+	}
+
+	// a skinned draw of interaction_rt reads the vertices the rays read, in one state (the layer would say)
+	if ( bed.Skin() && begin( true ) ) {
+		draw( traced, EVERY, 0.0f, 0 );
+		checkHard( "every caster, the floor skinned", read( true ), BOTH, reference, 1.0f );
 	}
 }
 
@@ -16616,8 +16742,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RtBlasArena", OnWarp<RtBlasArena> },
 	{ "Warp_RtBlasCache", OnWarp<RtBlasCache> },
 	{ "Gpu_RtBlasCache", OnGpu<RtBlasCache> },
-	{ "Warp_RtSkin", OnWarp<RtSkin> },
-	{ "Gpu_RtSkin", OnGpu<RtSkin> },
+	{ "Warp_Skinning", OnWarp<Skinning> },
+	{ "Gpu_Skinning", OnGpu<Skinning> },
 	{ "Warp_RtHit", OnWarp<RtHit> },
 	{ "Gpu_RtHit", OnGpu<RtHit> },
 	{ "Warp_RtReflection", OnWarp<RtReflection> },

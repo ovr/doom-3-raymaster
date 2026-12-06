@@ -7,7 +7,7 @@
 #include "common.hlsli"
 
 // Three rows of a 3x4 matrix per joint. A vertex names up to four joints in COLOR0 and weighs them in COLOR1.
-// gbuffer_skinned reads a second block of joints after the first (R14), so it declares twice the rows.
+// Only the shadow volumes skin in a vertex stage; internal/skin.hlsl skins the rest once a frame (R26).
 #ifndef JOINT_VECTORS
 #define JOINT_VECTORS 408
 #endif

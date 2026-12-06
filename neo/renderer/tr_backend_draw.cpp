@@ -202,28 +202,22 @@ void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology, 
 
 	RENDERLOG_PRINTF( "Binding Buffers: %p:%i %p:%i\n", (void *)dc.vertexBuffer, vertOffset, (void *)dc.indexBuffer, dc.indexOffset );
 
-	if ( surf->jointCache ) {
-		if ( !verify( renderProgManager.ShaderUsesJoints() ) ) {
-			return;
-		}
-	} else {
-		if ( !verify( !renderProgManager.ShaderUsesJoints() || renderProgManager.ShaderHasOptionalSkinning() ) ) {
-			return;
-		}
-	}
-
-
-	if ( surf->jointCache ) {
-		if ( !vertexCache.ResolveJoint( surf->jointCache, dc.jointBuffer, dc.jointOffset, dc.numJoints ) ) {
-			idLib::Warning( "RB_DrawElementsWithCounters, jointBuffer == NULL" );
-			return;
-		}
-		assert( ( dc.jointOffset & ( renderBackend->Caps().uniformBufferOffsetAlignment - 1 ) ) == 0 );
+	// the shadow volumes skin in the vertex stage, and draw elsewhere
+	if ( !verify( !renderProgManager.ShaderUsesJoints() ) ) {
+		return;
 	}
 
 	dc.baseVertex = vertOffset / sizeof ( idDrawVert );
 	dc.numIndexes = r_singleTriangle.GetBool() ? 3 : surf->numIndexes;
 	dc.layout = LAYOUT_DRAW_VERT;
+	// R26: a skinned surface draws its vertices of the frame's skinning, which its joints name
+	if ( surf->jointCache ) {
+		if ( !vertexCache.ResolveJoint( surf->jointCache, dc.jointBuffer, dc.jointOffset, dc.numJoints ) ) {
+			idLib::Warning( "RB_DrawElementsWithCounters, jointBuffer == NULL" );
+			return;
+		}
+		dc.layout = LAYOUT_SKINNED_VERT;
+	}
 	dc.topology = topology;
 	dc.parms = renderProgManager.GetRenderParms();
 
@@ -404,18 +398,10 @@ static void RB_PrepareStageTexturing( const shaderStage_t * pStage,  const drawS
 			bumpStage->texture.image->Bind( 1 );
 
 			RENDERLOG_PRINTF( "TexGen: TG_REFLECT_CUBE: Bumpy Environment\n" );
-			if ( surf->jointCache ) {
-				renderProgManager.BindShader_BumpyEnvironmentSkinned();
-			} else {
-				renderProgManager.BindShader_BumpyEnvironment();
-			}
+			renderProgManager.BindShader_BumpyEnvironment();
 		} else {
 			RENDERLOG_PRINTF( "TexGen: TG_REFLECT_CUBE: Environment\n" );
-			if ( surf->jointCache ) {
-				renderProgManager.BindShader_EnvironmentSkinned();
-			} else {
-				renderProgManager.BindShader_Environment();
-			}
+			renderProgManager.BindShader_Environment();
 		}
 
 	} else if ( pStage->texture.texgen == TG_SKYBOX_CUBE ) {
@@ -662,11 +648,7 @@ static void RB_FillDepthBufferGeneric( const drawSurf_t * const * drawSurfs, int
 				idVec4 alphaTestValue( regs[ pStage->alphaTestRegister ] );
 				SetFragmentParm( RENDERPARM_ALPHA_TEST, alphaTestValue.ToFloatPtr() );
 
-				if ( drawSurf->jointCache ) {
-					renderProgManager.BindShader_TextureVertexColorSkinned();
-				} else {
-					renderProgManager.BindShader_TextureVertexColor();
-				}
+				renderProgManager.BindShader_TextureVertexColor();
 
 				RB_SetVertexColorParms( SVC_IGNORE );
 
@@ -703,11 +685,7 @@ static void RB_FillDepthBufferGeneric( const drawSurf_t * const * drawSurfs, int
 				RB_SetColor( color );
 				renderBackend->State( surfGLState );
 			} else {
-				if ( drawSurf->jointCache ) {
-					renderProgManager.BindShader_DepthSkinned();
-				} else {
-					renderProgManager.BindShader_Depth();
-				}
+				renderProgManager.BindShader_Depth();
 				renderBackend->State( surfGLState | GLS_ALPHAMASK );
 			}
 
@@ -807,11 +785,7 @@ static void RB_FillDepthBufferFast( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 
 		renderLog.OpenBlock( shader->GetName() );
 
-		if ( surf->jointCache ) {
-			renderProgManager.BindShader_DepthSkinned();
-		} else {
-			renderProgManager.BindShader_Depth();
-		}
+		renderProgManager.BindShader_Depth();
 
 		// must render with less-equal for Z-Cull to work properly
 		assert( ( renderBackend->GetStateBits() & GLS_DEPTHFUNC_BITS ) == GLS_DEPTHFUNC_LESS );
@@ -1075,14 +1049,13 @@ struct sceneRun_t {
 	int		first = 0;
 	int		count = 0;
 	int		numIndexes = 0;
-	bool	skinned = false;
 	bool	offset = false;
 	float	offsetUnits = 0.0f;
 	bool	reuseParms = false;
 };
 
 // R25: the commands of the G-buffer's draws from the tables, in the order of the draws; one in other buffers than
-// the first draws on its own. False: the backend takes none, and the draws go one by one.
+// the first, or skinned (R26), draws on its own. False: the backend takes none, and the draws go one by one.
 static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 	sceneCommands.SetNum( 0 );
 	sceneCommandSurfaces.SetNum( 0 );
@@ -1093,17 +1066,15 @@ static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		sceneSurfaceCommands[i] = -1;
 		const drawSurf_t * surf = drawSurfs[i];
 		const gpuSceneDraw_t & record = backEnd.sceneDraws[i];
-		if ( surf->material->Coverage() == MC_TRANSLUCENT || record.material == 0 ) {
+		if ( surf->material->Coverage() == MC_TRANSLUCENT || record.material == 0 || surf->jointCache != 0 ) {
 			continue;
 		}
 		sceneDraw_t draw;
 		bufferHandle_t vertices;
 		bufferHandle_t indexes;
 		int vertexOffset = 0;
-		int numJoints = 0;
 		// what cannot resolve goes to the draw, which warns
-		if ( !vertexCache.ResolveVertex( surf->ambientCache, vertices, vertexOffset ) || !vertexCache.ResolveIndex( surf->indexCache, indexes, draw.indexOffset )
-			|| ( surf->jointCache != 0 && !vertexCache.ResolveJoint( surf->jointCache, draw.jointBuffer, draw.jointOffset, numJoints ) ) ) {
+		if ( !vertexCache.ResolveVertex( surf->ambientCache, vertices, vertexOffset ) || !vertexCache.ResolveIndex( surf->indexCache, indexes, draw.indexOffset ) ) {
 			continue;
 		}
 		if ( sceneCommands.Num() == 0 ) {
@@ -1112,10 +1083,8 @@ static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		} else if ( vertices != vertexBuffer || indexes != indexBuffer ) {
 			continue;
 		}
-		const bool skinned = ( surf->jointCache != 0 );
-		assert( !skinned || ( draw.jointOffset & ( renderBackend->Caps().uniformBufferOffsetAlignment - 1 ) ) == 0 );
 		draw.sceneRecord[0] = record.space;
-		draw.sceneRecord[1] = ( record.material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 );
+		draw.sceneRecord[1] = record.material - 1;
 		draw.sceneRecord[2] = record.id;
 		draw.numIndexes = r_singleTriangle.GetBool() ? 3 : surf->numIndexes;
 		draw.baseVertex = vertexOffset / static_cast<int>( sizeof( idDrawVert ) );
@@ -1142,9 +1111,6 @@ static void RB_DrawSceneRun( sceneRun_t & run, drawSurf_t ** drawSurfs ) {
 		&& vertexCache.ResolveIndex( surf->indexCache, dc.indexBuffer, dc.indexOffset );
 	dc.baseVertex = first.baseVertex;
 	dc.numIndexes = first.numIndexes;
-	if ( surf->jointCache != 0 ) {
-		static_cast<void>( vertexCache.ResolveJoint( surf->jointCache, dc.jointBuffer, dc.jointOffset, dc.numJoints ) );
-	}
 	dc.layout = LAYOUT_DRAW_VERT;
 	dc.topology = primitive_t::TRIANGLES;
 	dc.parms = renderProgManager.GetRenderParms();
@@ -1263,7 +1229,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 			const float offsetUnits = offset ? shader.GetPolygonOffset() : 0.0f;
 			const int command = indirect ? sceneSurfaceCommands[i] : -1;
 			// the latch still holds the run's state: a run takes the next command of the same one only
-			if ( run.count > 0 && ( command != run.first + run.count || skinned != run.skinned || offset != run.offset || offsetUnits != run.offsetUnits ) ) {
+			if ( run.count > 0 && ( command != run.first + run.count || offset != run.offset || offsetUnits != run.offsetUnits ) ) {
 				RB_DrawSceneRun( run, drawSurfs );
 			}
 			if ( !sceneParms ) {
@@ -1281,19 +1247,16 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 				renderBackend->PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * shader.GetPolygonOffset() );
 			}
 			renderBackend->State( GLS_DEPTHFUNC_LESS | ( offset ? GLS_POLYGON_OFFSET : 0 ) );
-			assert( surf->prevJointRow >= 0 && surf->prevJointRow < ( 1 << ( 32 - gpuSceneDraw_t::MATERIAL_BITS ) ) );
 			if ( command >= 0 ) {
 				if ( run.count == 0 ) {
-					run = { command, 0, 0, skinned, offset, offsetUnits, sceneParms };
+					run = { command, 0, 0, offset, offsetUnits, sceneParms };
 				}
 				run.count++;
 				run.numIndexes += sceneCommands[command].numIndexes;
 				sceneParms = true;
 				continue;
 			}
-			const uint32 sceneRecord[3] = { backEnd.sceneDraws[i].space,
-				( backEnd.sceneDraws[i].material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 ),
-				backEnd.sceneDraws[i].id };
+			const uint32 sceneRecord[3] = { backEnd.sceneDraws[i].space, backEnd.sceneDraws[i].material - 1, backEnd.sceneDraws[i].id };
 			renderLog.OpenBlock( shader.GetName() );
 			RB_DrawElementsWithCounters( surf, primitive_t::TRIANGLES, sceneRecord, sceneParms );
 			renderLog.CloseBlock();
@@ -1339,8 +1302,6 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		const float gbufferParms[4] = { viewDef->rayTracing.gloss, static_cast<float>( flags ), v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
 		SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
 		if ( surf->jointCache ) {
-			const float jointMotion[4] = { static_cast<float>( surf->prevJointRow ), 0.0f, 0.0f, 0.0f };
-			SetVertexParm( RENDERPARM_JOINTMOTION, jointMotion );
 			if ( pbr ) {
 				renderProgManager.BindShader_GBufferPbrSkinned();
 			} else {
@@ -1617,38 +1578,23 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 			// the occlusion is the G-buffer's alone: it dims the traced indirect light
 			const int pbr = lightShader->IsAmbientLight() ? 0 : ( RB_PbrFlags( surf->material ) & ~PBR_FLAG_OCCLUSION );
 			if ( lightShader->IsAmbientLight() ) {
-				if ( surf->jointCache ) {
-					renderProgManager.BindShader_InteractionAmbientSkinned();
-				} else {
-					renderProgManager.BindShader_InteractionAmbient();
-				}
+				renderProgManager.BindShader_InteractionAmbient();
 			} else if ( pbr ) {
 				// the same light through the material's own roughness and metalness
 				if ( traced != nullptr ) {
-					if ( surf->jointCache ) {
-						renderProgManager.BindShader_InteractionRtPbrSkinned();
-					} else {
-						renderProgManager.BindShader_InteractionRtPbr();
-					}
-				} else if ( surf->jointCache ) {
-					renderProgManager.BindShader_InteractionPbrSkinned();
+					renderProgManager.BindShader_InteractionRtPbr();
 				} else {
 					renderProgManager.BindShader_InteractionPbr();
 				}
 				RB_BindPbrMaps( surf->material, pbr, INTERACTION_TEXUNIT_ROUGHNESS, false );
 			} else if ( traced != nullptr ) {
-				if ( surf->jointCache ) {
-					renderProgManager.BindShader_InteractionRtSkinned();
-				} else {
-					renderProgManager.BindShader_InteractionRt();
-				}
+				renderProgManager.BindShader_InteractionRt();
 			} else {
-				if ( surf->jointCache ) {
-					renderProgManager.BindShader_InteractionSkinned();
-				} else {
-					renderProgManager.BindShader_Interaction();
-				}
+				renderProgManager.BindShader_Interaction();
 			}
+			// a skinned vertex's colour bytes are its joints: id's skinned interactions took no vertex colour, the
+			// ambient one took them as they are
+			const bool colorless = ( surf->jointCache != 0 ) && !lightShader->IsAmbientLight();
 
 			const idMaterial * surfaceShader = surf->material;
 			const float * surfaceRegs = surf->shaderRegisters;
@@ -1785,7 +1731,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 							RB_DrawSingleInteraction( &inter );
 						}
 						inter.diffuseImage = surfaceStage->texture.image;
-						inter.vertexColor = surfaceStage->vertexColor;
+						inter.vertexColor = colorless ? SVC_IGNORE : surfaceStage->vertexColor;
 						RB_SetupInteractionStage( surfaceStage, surfaceRegs, diffuseColor.ToFloatPtr(),
 												inter.diffuseMatrix, inter.diffuseColor.ToFloatPtr() );
 						break;
@@ -1800,7 +1746,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 							RB_DrawSingleInteraction( &inter );
 						}
 						inter.specularImage = surfaceStage->texture.image;
-						inter.vertexColor = surfaceStage->vertexColor;
+						inter.vertexColor = colorless ? SVC_IGNORE : surfaceStage->vertexColor;
 						RB_SetupInteractionStage( surfaceStage, surfaceRegs, specularColor.ToFloatPtr(),
 												inter.specularMatrix, inter.specularColor.ToFloatPtr() );
 						break;
@@ -2559,12 +2505,6 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				}
 				SetFragmentParm( RENDERPARM_OUTPUT, R_OutputParm().ToFloatPtr() );
 
-				// set rpEnableSkinning if the shader has optional support for skinning
-				if ( surf->jointCache && renderProgManager.ShaderHasOptionalSkinning() ) {
-					const idVec4 skinningParm( 1.0f );
-					SetVertexParm( RENDERPARM_ENABLE_SKINNING, skinningParm.ToFloatPtr() );
-				}
-
 				// bind texture units
 				for ( int j = 0; j < newStage->numFragmentProgramImages; j++ ) {
 					idImage * image = newStage->fragmentProgramImages[j];
@@ -2575,12 +2515,6 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 
 				// draw it
 				RB_DrawElementsWithCounters( surf );
-
-				// clear rpEnableSkinning if it was set
-				if ( surf->jointCache && renderProgManager.ShaderHasOptionalSkinning() ) {
-					const idVec4 skinningParm( 0.0f );
-					SetVertexParm( RENDERPARM_ENABLE_SKINNING, skinningParm.ToFloatPtr() );
-				}
 
 				renderProgManager.Unbind();
 
@@ -2637,11 +2571,7 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 						// Old style guis do not, and we don't want them to use the new GUI renderProg
 						renderProgManager.BindShader_GUI();
 					} else {
-						if ( surf->jointCache ) {
-							renderProgManager.BindShader_TextureVertexColorSkinned();
-						} else {
-							renderProgManager.BindShader_TextureVertexColor();
-						}
+						renderProgManager.BindShader_TextureVertexColor();
 					}
 				}
 			} else if ( ( pStage->texture.texgen == TG_SCREEN ) || ( pStage->texture.texgen == TG_SCREEN2 ) ) {
@@ -2649,11 +2579,7 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 			} else if ( pStage->texture.cinematic ) {
 				renderProgManager.BindShader_Bink();
 			} else {
-				if ( surf->jointCache ) {
-					renderProgManager.BindShader_TextureVertexColorSkinned();
-				} else {
-					renderProgManager.BindShader_TextureVertexColor();
-				}
+				renderProgManager.BindShader_TextureVertexColor();
 			}
 		
 			RB_SetVertexColorParms( svc );
@@ -2915,11 +2841,7 @@ static void RB_T_BasicFog( const drawSurf_t *drawSurfs, const idPlane fogPlanes[
 			backEnd.currentSpace = ( inverseBaseLightProject == NULL ) ? drawSurf->space : NULL;
 		}
 
-		if ( drawSurf->jointCache ) {
-			renderProgManager.BindShader_FogSkinned();
-		} else {
-			renderProgManager.BindShader_Fog();
-		}
+		renderProgManager.BindShader_Fog();
 
 		RB_DrawElementsWithCounters( drawSurf );
 	}
@@ -3383,12 +3305,7 @@ void RB_MotionBlur() {
 			backEnd.currentSpace = surf->space;
 		}
 
-		// this could just be a color, but we don't have a skinned color-only prog
-		if ( surf->jointCache ) {
-			renderProgManager.BindShader_TextureVertexColorSkinned();
-		} else {
-			renderProgManager.BindShader_TextureVertexColor();
-		}
+		renderProgManager.BindShader_TextureVertexColor();
 
 		// draw it solid
 		RB_DrawElementsWithCounters( surf );

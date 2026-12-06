@@ -7,6 +7,7 @@
 
 #include "../tr_local.h"
 #include "d3d12_Draw.h"
+#include "d3d12_Skinning.h"
 
 idCVar r_d3d12SubmitDraws( "r_d3d12SubmitDraws", "256", CVAR_RENDERER | CVAR_INTEGER,
 	"Direct3D 12 submits the open list after the first 64 draws of a frame, then after every N more; 0 = only at the end of a frame and on full rings",
@@ -194,11 +195,22 @@ void idD3D12DrawRecorder::NextDraw() {
 	static_cast<void>( submitter.List() );
 }
 
-void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc ) {
+void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & shared ) {
 	d3d12Program_t * program = shaders.FindProgram( latch.program );
 	if ( !Drawable( latch, program ) ) {
 		stats.skipped++;
 		return;
+	}
+	// R26: the geometry's first vertex among the skinned ones
+	drawCall_t dc = shared;
+	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
+		const std::optional<uint32> first = ( skinning != nullptr ) ? skinning->Find( dc.vertexBuffer, dc.baseVertex, dc.jointBuffer, dc.jointOffset ) : std::nullopt;
+		if ( !first ) {
+			stats.skipped++;
+			stats.unskinned++;
+			return;
+		}
+		dc.baseVertex = static_cast<int>( *first );
 	}
 	NextDraw();
 	const std::optional<prepared_t> prepared = Prepare( latch, key, dc, *program );
@@ -356,13 +368,6 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 		for ( const uint32 material : run->materials ) {
 			sceneUse( material );
 		}
-		bufferHandle_t lastJoints = bufferHandle_t::NONE;
-		for ( const bufferHandle_t joints : run->joints ) {
-			if ( joints != bufferHandle_t::NONE && joints != lastJoints ) {
-				static_cast<void>( buffers.Use( joints ) );
-				lastJoints = joints;
-			}
-		}
 		barriers.Transition( *run->commands, *run->state, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT );
 	}
 	if ( !bound.passOpen ) {
@@ -382,8 +387,7 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 	BindGeometry( list, prepared, dc, used );
 	if ( run != nullptr ) {
 		list.ExecuteIndirect( run->signature, run->count, run->commands, run->offset, nullptr, 0 );
-		// the commands set b2 and b3's records
-		bound.joints.reset();
+		// the commands set b3's records
 		bound.resources.reset();
 		return;
 	}
@@ -459,12 +463,19 @@ void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const re
 
 // A STAGED buffer decays to COMMON with every list, so it transitions in each list it is drawn from, also when it
 // stays bound, and an upload may have put a texture back into COPY_DEST. A skinned program drawn without joints
-// (heatHaze with rpEnableSkinning 0) reads the zero block.
+// reads the zero block.
 idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program ) {
 	used_t used;
-	used.vertex = buffers.Use( dc.vertexBuffer );
+	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
+		barriers.Transition( *skinning->Buffer(), skinning->State(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+		used.vertexView = skinning->VertexView();
+	} else {
+		used.vertex = buffers.Use( dc.vertexBuffer );
+		assert( used.vertex != nullptr );
+		used.vertexView = { used.vertex->gpu, static_cast<UINT>( used.vertex->size ), vertexLayouts[dc.layout].stride };
+	}
 	used.index = buffers.Use( dc.indexBuffer );
-	assert( used.vertex != nullptr && used.index != nullptr );
+	assert( used.index != nullptr );
 	if ( program.info.usesJoints ) {
 		used.joints = buffers.ZeroJoints();
 		if ( const d3d12Buffer_t * joints = buffers.Use( dc.jointBuffer ) ) {
@@ -523,10 +534,11 @@ void idD3D12DrawRecorder::BindTrace( ID3D12GraphicsCommandList4 & list, const st
 }
 
 void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const used_t & used ) {
-	const std::pair<bufferHandle_t, uint8> vertexBuffer( dc.vertexBuffer, static_cast<uint8>( dc.layout ) );
+	// the skinned vertices are one buffer whatever the geometry names (R26)
+	const bufferHandle_t named = ( dc.layout == LAYOUT_SKINNED_VERT ) ? bufferHandle_t::NONE : dc.vertexBuffer;
+	const std::pair<bufferHandle_t, uint8> vertexBuffer( named, static_cast<uint8>( dc.layout ) );
 	if ( bound.vertexBuffer != vertexBuffer ) {
-		const D3D12_VERTEX_BUFFER_VIEW view = { used.vertex->gpu, static_cast<UINT>( used.vertex->size ), vertexLayouts[dc.layout].stride };
-		list.IASetVertexBuffers( 0, 1, &view );
+		list.IASetVertexBuffers( 0, 1, &used.vertexView );
 		bound.vertexBuffer = vertexBuffer;
 	}
 	if ( prepared.defaultAttribs && !bound.defaultAttribs ) {

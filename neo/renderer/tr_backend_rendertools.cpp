@@ -168,15 +168,11 @@ static void RB_SetTextureColorParms( bool useVertexColor ) {
 ================
 RB_DrawSurfaceOneColor
 
-There is no skinned colour-only program, so the texture_color pair draws with the white image.
+texture_color draws with the white image.
 ================
 */
 static void RB_DrawSurfaceOneColor( const drawSurf_t * surf ) {
-	if ( surf->jointCache ) {
-		renderProgManager.BindShader_TextureVertexColorSkinned();
-	} else {
-		renderProgManager.BindShader_TextureVertexColor();
-	}
+	renderProgManager.BindShader_TextureVertexColor();
 	RB_DrawElementsWithCounters( surf );
 }
 

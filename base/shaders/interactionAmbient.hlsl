@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // An ambient light on a surface: interaction's maps lit from a fixed tangent-space direction (renderprogs/interactionAmbient).
-// SKINNED=1 is interactionAmbient_skinned: the joints in COLOR0 and COLOR1; the colour is still made of COLOR0, as id's is.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpLocalLightOrigin;
@@ -53,9 +49,6 @@ struct VSInput {
 	float4 normal : NORMAL;
 	float4 tangent : TANGENT;
 	float4 color : COLOR0;
-#if SKINNED
-	float4 color2 : COLOR1;
-#endif
 };
 
 struct VSOutput {
@@ -74,18 +67,10 @@ VSOutput VSMain( VSInput input ) {
 	const float4 vNormal = input.normal * 2.0 - 1.0;
 	const float4 vTangent = input.tangent * 2.0 - 1.0;
 	const float3 vBinormal = cross( vNormal.xyz, vTangent.xyz ) * vTangent.w;
-#if SKINNED
-	const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-	const float3 normal = SkinDirection( skin, vNormal.xyz );
-	const float3 tangent = SkinDirection( skin, vTangent.xyz );
-	const float3 binormal = SkinDirection( skin, vBinormal );
-	const float4 modelPosition = SkinPosition( skin, input.position );
-#else
 	const float3 normal = vNormal.xyz;
 	const float3 tangent = vTangent.xyz;
 	const float3 binormal = vBinormal;
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

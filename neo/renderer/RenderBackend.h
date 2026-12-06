@@ -249,10 +249,9 @@ If you have questions concerning this license or the applicable additional terms
 	R21	A program whose stages read the scene members of b3 (include/sceneDraw.hlsli) draws from the GPU
 		scene's tables: SetGpuSceneSpaces, after an applied UpdateGpuScene of the view, writes the view
 		entities its draws name (gpuSceneSpace_t, whole, every time), and a draw of such a program sends
-		drawCall_t::sceneRecord: the view entity, the material record of that update with the row of the
-		previous joints, and R14's id of the surface. The stages take the matrices, the textures and their samplers from the records; the
-		draw's parms are the pass's only (reuseParms from the second on), its geometry and joints the
-		draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
+		drawCall_t::sceneRecord: the view entity, the material record of that update, and R14's id of the
+		surface. The stages take the matrices, the textures and their samplers from the records; the
+		draw's parms are the pass's only (reuseParms from the second on), its geometry the draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
 		not returned true since the last UpdateGpuScene it is skipped, so shared code sends none.
 	R22	BuildLightClusters, after an applied UpdateGpuScene of the view, sorts the lights of the scene's
 		table into the clusters of viewport (lightClusterGrid_t): a light is in every cluster its bounds
@@ -270,10 +269,17 @@ If you have questions concerning this license or the applicable additional terms
 		fog or blendlight would draw it there, with the blend asked. Shared code then draws that light
 		for the other surfaces only; the fog volume's back faces stay its draw.
 	R25	BeginSceneDraws, between BeginGBuffer and EndGBuffer of a view whose SetGpuSceneSpaces returned
-		true: the view's R21 draws as commands (sceneDraw_t), all from one vertex and one index buffer,
-		which the GPU culls to the view's frustum by their bounds. DrawSceneDraws then draws a run of them
+		true: the view's R21 draws as commands (sceneDraw_t), all from one vertex and one index buffer and
+		none of R26's vertices, which the GPU culls to the view's frustum by their bounds. DrawSceneDraws then draws a run of them
 		with the latched state and program and dc's parms, as that many DrawIndexed would in their order.
 		The commands stand until EndGBuffer.
+	R26	SkinVertices, in a frame before its first draw: every skinned geometry the frame draws or traces
+		(skinJob_t: its idDrawVert vertices, its joint block, the row of the previous joints in it), each
+		skinned once into vertices of the backend's (SKINNED_VERT_BYTES), as skinning.hlsli would in a
+		vertex stage. A draw of layout LAYOUT_SKINNED_VERT names a geometry of the frame's jobs by
+		vertexBuffer, baseVertex, jointBuffer and jointOffset, and reads its skinned vertices, binding no
+		joints; one the jobs do not hold is skipped. R15's skinned instances are built from them too. The
+		vertices stand until the next SkinVertices; a frame without one draws none.
 		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
 		the light target. Shared code then draws those lights' interactions for the other surfaces only.
 	R28	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
@@ -305,9 +311,17 @@ struct sceneDraw_t {
 	int				numIndexes = 0;
 	int				indexOffset = 0;	// bytes, as drawCall_t's
 	int				baseVertex = 0;
-	bufferHandle_t	jointBuffer = bufferHandle_t::NONE;
-	int				jointOffset = 0;
 	float			bounds[2][3] = {};
+};
+
+// R26: a skinned geometry of the frame.
+struct skinJob_t {
+	bufferHandle_t	vertexBuffer = bufferHandle_t::NONE;	// idDrawVert
+	int				baseVertex = 0;
+	int				numVerts = 0;
+	bufferHandle_t	jointBuffer = bufferHandle_t::NONE;
+	int				jointOffset = 0;	// bytes, as drawCall_t's
+	int				prevJointRow = 0;	// float4 rows past jointOffset of the previous frame's joints; 0 the same
 };
 
 // R24: a fog light or a blend light's stage over the depth, in world space, as RB_FogPass and RB_BlendLight
@@ -423,6 +437,9 @@ public:
 	[[nodiscard]] virtual bool	BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) { return false; }
 	// R25: commands [first, first + count) of the last BeginSceneDraws. False: nothing was drawn.
 	[[nodiscard]] bool			DrawSceneDraws( const drawCall_t & dc, int first, int count, int numIndexes );
+	// R26, in a frame before its first draw. Ends the pass of a pipeline backend. False: none taken (no skinned
+	// vertex will draw).
+	[[nodiscard]] virtual bool	SkinVertices( const skinJob_t * jobs, int numJobs ) { return false; }
 	// R24, in the gamma phase. False: nothing was drawn.
 	[[nodiscard]] virtual bool	DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.

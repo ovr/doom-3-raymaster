@@ -46,6 +46,7 @@ constexpr int PC_ATTRIB_INDEX_COLOR		= 3;
 constexpr int PC_ATTRIB_INDEX_COLOR2	= 4;
 constexpr int PC_ATTRIB_INDEX_ST		= 8;
 constexpr int PC_ATTRIB_INDEX_TANGENT	= 9;
+constexpr int PC_ATTRIB_INDEX_PREV		= 10;	// R26: a skinned vertex's position under the previous joints
 
 // This enum list corresponds to the global constant register indecies as defined in global.inc for all
 // shaders.  We used a shared pool to keeps things simple.  If something changes here then it also
@@ -121,15 +122,13 @@ enum renderParm_t {
 	RENDERPARM_WOBBLESKY_Z,
 
 	RENDERPARM_OVERBRIGHT,
-	RENDERPARM_ENABLE_SKINNING,
 	RENDERPARM_ALPHA_TEST,
 
-	// the G-buffer (R14): the previous frame's MVP, the row of the previous joints, the viewport and the gloss
+	// the G-buffer (R14): the previous frame's MVP, the viewport and the gloss
 	RENDERPARM_PREVMVPMATRIX_X,
 	RENDERPARM_PREVMVPMATRIX_Y,
 	RENDERPARM_PREVMVPMATRIX_Z,
 	RENDERPARM_PREVMVPMATRIX_W,
-	RENDERPARM_JOINTMOTION,
 	RENDERPARM_GBUFFER,
 
 	// the traced interactions: the light's world origin and its emitter's radius; x the mask of the casters

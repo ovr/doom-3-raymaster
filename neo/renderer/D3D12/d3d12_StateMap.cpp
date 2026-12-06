@@ -54,6 +54,7 @@ constexpr vertexInput_t VERTEX_INPUTS[] = {
 	{ PC_ATTRIB_INDEX_TANGENT, "TANGENT", 0 },
 	{ PC_ATTRIB_INDEX_COLOR, "COLOR", 0 },
 	{ PC_ATTRIB_INDEX_COLOR2, "COLOR", 1 },
+	{ PC_ATTRIB_INDEX_PREV, "PREVPOSITION", 0 },
 };
 
 [[nodiscard]] constexpr int Field( uint64 bits, uint64 mask ) {

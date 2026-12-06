@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // Fog: the fog by distance times its fade at the entering plane, times rpColor (renderprogs/fog).
-// SKINNED=1 is fog_skinned: the joints in COLOR0 and COLOR1 move the position.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpMVPmatrixX;
@@ -32,10 +28,6 @@ SAMPLER( fogEnterSampler, 1 );
 
 struct VSInput {
 	float4 position : POSITION;
-#if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
-#endif
 };
 
 struct VSOutput {
@@ -46,11 +38,7 @@ struct VSOutput {
 
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
-#if SKINNED
-	const float4 modelPosition = SkinPosition( SkinningMatrix( input.color, input.color2 ), input.position );
-#else
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

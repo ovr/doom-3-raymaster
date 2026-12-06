@@ -82,6 +82,7 @@ public:
 	[[nodiscard]] bool BeginGBuffer( const renderRect_t & viewport ) override;
 	void EndGBuffer() override;
 	[[nodiscard]] bool BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) override;
+	[[nodiscard]] bool SkinVertices( const skinJob_t * jobs, int numJobs ) override;
 	[[nodiscard]] bool BeginTracedLights( const renderRect_t & rect ) override;
 	void EndTracedLights() override;
 	void ResolveTracedShadows( const rtShadowSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) override;

@@ -5,7 +5,6 @@
 // Masked heat haze whose mask the vertex colour scales as well (renderprogs/heatHazeWithMaskAndVertex).
 
 #include "include/common.hlsli"
-#include "include/skinning.hlsli"
 #include "include/heatHaze.hlsli"
 
 cbuffer VertexParms : register( b0 ) {
@@ -16,7 +15,6 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpProjectionMatrixY;
 	float4 rpProjectionMatrixW;
 	float4 rpModelViewMatrixZ;
-	float4 rpEnableSkinning;
 	float4 rpUser0;		// the scroll
 	float4 rpUser1;		// the deform magnitude
 };
@@ -36,16 +34,11 @@ struct VSInput {
 	float4 position : POSITION;
 	float2 texcoord : TEXCOORD0;
 	float4 color : COLOR0;
-	float4 color2 : COLOR1;
 };
 
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
-	float4 modelPosition = input.position;
-	if ( rpEnableSkinning.x > 0.0 ) {
-		const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-		modelPosition = SkinPosition( skin, input.position );
-	}
+	const float4 modelPosition = input.position;
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

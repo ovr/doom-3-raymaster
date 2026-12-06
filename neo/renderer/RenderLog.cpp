@@ -110,6 +110,7 @@ static constexpr const char * RenderPassName( const renderLogMainBlock_t pass ) 
 		case MRB_SCREEN_LIGHTS:				return "Screen lights";
 		case MRB_LIGHT_CLUSTERS:			return "Light clusters";
 		case MRB_RT_DEBUG:					return "Ray tracing debug";
+		case MRB_SKINNING:					return "Skinning";
 		case MRB_GPU_SYNC:					return "GPU sync";
 		case MRB_END_FRAME:					return "End frame";
 		case MRB_BINK_FRAME:				return "Bink frame";

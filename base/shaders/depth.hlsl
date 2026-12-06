@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // The depth pass: only the depth counts, the colour is black (renderprogs/depth).
-// SKINNED=1 is depth_skinned: the joints in COLOR0 and the weights in COLOR1.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpMVPmatrixX;
@@ -19,10 +15,6 @@ cbuffer VertexParms : register( b0 ) {
 
 struct VSInput {
 	float4 position : POSITION;
-#if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
-#endif
 };
 
 struct VSOutput {
@@ -31,11 +23,7 @@ struct VSOutput {
 
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
-#if SKINNED
-	const float4 modelPosition = SkinPosition( SkinningMatrix( input.color, input.color2 ), input.position );
-#else
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

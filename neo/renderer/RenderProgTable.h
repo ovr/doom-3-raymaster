@@ -53,19 +53,13 @@ enum class renderProgBuiltin_t : uint8 {
 	SIMPLESHADE,
 	TEXTURED,
 	TEXTURE_VERTEXCOLOR,
-	TEXTURE_VERTEXCOLOR_SKINNED,
 	TEXTURE_TEXGEN_VERTEXCOLOR,
 	INTERACTION,
-	INTERACTION_SKINNED,
 	INTERACTION_AMBIENT,
-	INTERACTION_AMBIENT_SKINNED,
 	ENVIRONMENT,
-	ENVIRONMENT_SKINNED,
 	BUMPY_ENVIRONMENT,
-	BUMPY_ENVIRONMENT_SKINNED,
 
 	DEPTH,
-	DEPTH_SKINNED,
 	SHADOW,
 	SHADOW_SKINNED,
 	SHADOW_DEBUG,
@@ -73,7 +67,6 @@ enum class renderProgBuiltin_t : uint8 {
 
 	BLENDLIGHT,
 	FOG,
-	FOG_SKINNED,
 	SKYBOX,
 	WOBBLESKY,
 	POSTPROCESS,
@@ -87,13 +80,10 @@ enum class renderProgBuiltin_t : uint8 {
 	GBUFFER,
 	GBUFFER_SKINNED,
 	INTERACTION_RT,
-	INTERACTION_RT_SKINNED,
 	GBUFFER_PBR,
 	GBUFFER_PBR_SKINNED,
 	INTERACTION_PBR,
-	INTERACTION_PBR_SKINNED,
 	INTERACTION_RT_PBR,
-	INTERACTION_RT_PBR_SKINNED,
 	GBUFFER_SCENE,
 	GBUFFER_SCENE_SKINNED,
 
@@ -104,9 +94,9 @@ enum class renderProgBuiltin_t : uint8 {
 struct renderProgDef_t {
 	const char *		name;										// "interaction": the file stem
 	renderProgBuiltin_t	builtin = renderProgBuiltin_t::NONE;		// NONE: a program only materials name
-	renderProgBuiltin_t	skinned = renderProgBuiltin_t::NONE;		// <name>_skinned; NONE: no skinned variant
+	renderProgBuiltin_t	skinned = renderProgBuiltin_t::NONE;		// <name>_skinned, for skinned surfaces; NONE: no such variant
+	bool				skinsInVertexStage = false;					// _skinned skins from the joints (b2); else it draws R26's vertices
 	bool				fragment = true;							// false: vertex only (shadow volumes)
-	bool				optionalSkinning = false;					// skins only when rpEnableSkinning is set
 	bool				own = false;								// ours, made last: the game data has no such program
 	bool				traces = false;								// its pixel stage reads the GPU scene (R15) through b4
 };

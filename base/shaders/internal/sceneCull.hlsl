@@ -15,10 +15,10 @@ cbuffer SceneCullParms : register( b0 ) {
 	uint boundsOffset; // bytes: two float4 per command, min then max
 };
 
-// d3d12SceneCommand_t: b2's address, the three records, then D3D12_DRAW_INDEXED_ARGUMENTS
-static const uint COMMAND_BYTES = 40;
-static const uint COMMAND_SPACE = 8;
-static const uint COMMAND_INSTANCES = 24;
+// d3d12SceneCommand_t: the three records, then D3D12_DRAW_INDEXED_ARGUMENTS
+static const uint COMMAND_BYTES = 32;
+static const uint COMMAND_SPACE = 0;
+static const uint COMMAND_INSTANCES = 16;
 // gpuSceneSpace_t, its mvp rows first (include/sceneDraw.hlsli)
 static const uint SCENE_SPACE_BYTES = 176;
 

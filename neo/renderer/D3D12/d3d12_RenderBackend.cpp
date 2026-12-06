@@ -220,6 +220,11 @@ void idRenderBackendD3D12::EndGBuffer() {
 	context->EndGBuffer();
 }
 
+bool idRenderBackendD3D12::SkinVertices( const skinJob_t * jobs, int numJobs ) {
+	assert( IsOwnerThread() && inFrame );
+	return context->SkinVertices( std::span( jobs, static_cast<size_t>( Max( 0, numJobs ) ) ) );
+}
+
 bool idRenderBackendD3D12::BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) {
 	assert( IsOwnerThread() && inFrame );
 	return numDraws > 0 && context->BeginSceneDraws( std::span( draws, static_cast<size_t>( numDraws ) ), vertexBuffer, indexBuffer );

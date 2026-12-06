@@ -11,6 +11,8 @@
 #include "d3d12_InternalPasses.h"
 #include "d3d12_Textures.h"
 
+class idD3D12Skinning;
+
 /*
 	A draw in three steps, so nothing submits once recording has begun:
 
@@ -28,6 +30,7 @@
 struct d3d12DrawStats_t {
 	int draws = 0;
 	int skipped = 0;		  // program NONE or dead, a dead buffer, a lost device, no scissor left, no tables to draw from
+	int unskinned = 0;		  // of them: skinned vertices the frame's skinning lacks (R26)
 	int sceneDraws = 0;		  // draws from the GPU scene's tables (R21)
 	int indirect = 0;		  // ExecuteIndirect calls for runs of them (R25), counted in draws
 	int indirectCommands = 0; // the commands of those runs, culled or not, counted in sceneDraws
@@ -66,8 +69,7 @@ struct d3d12SceneRun_t {
 	d3d12ResourceState_t * state = nullptr;
 	uint64 offset = 0; // bytes
 	uint32 count = 0;
-	std::span<const uint32> materials;		// of each command, whose textures are made readable
-	std::span<const bufferHandle_t> joints; // of each command, NONE for none
+	std::span<const uint32> materials; // of each command, whose textures are made readable
 };
 
 // What the open list has bound. Empty means unknown: a new list and every internal pass clear it.
@@ -101,7 +103,9 @@ public:
 	// key: idRenderBackend::PipelineKey; the target and the depth bias slot are set here.
 	void Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc );
 	void SkippedDraw() { stats.skipped++; } // R12: program NONE
-	// R25: as Draw of dc, with ExecuteIndirect over run's commands, each of which sets b2, the records of b3 and its
+	// R26: what the draws of LAYOUT_SKINNED_VERT read; without it, or a geometry it lacks, they are skipped.
+	void SetSkinning( idD3D12Skinning * source ) { skinning = source; }
+	// R25: as Draw of dc, with ExecuteIndirect over run's commands, each of which sets the records of b3 and its
 	// draw. False: skipped.
 	[[nodiscard]] bool DrawScene( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, const d3d12SceneRun_t & run );
 	// GL_FRAMEBUFFER_SRGB: draws and clears write through the scene's sRGB view, which blends in linear space and
@@ -166,8 +170,9 @@ private:
 		std::optional<d3d12UploadSpan_t> vertexParms;
 		std::optional<d3d12UploadSpan_t> fragmentParms;
 	};
-	struct used_t { // what the draw reads, its transitions queued
-		const d3d12Buffer_t * vertex = nullptr;
+	struct used_t {								// what the draw reads, its transitions queued
+		const d3d12Buffer_t * vertex = nullptr; // none for LAYOUT_SKINNED_VERT
+		D3D12_VERTEX_BUFFER_VIEW vertexView = {};
 		const d3d12Buffer_t * index = nullptr;
 		std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints; // b2 of a program with usesJoints
 		std::optional<d3d12TraceResources_t> trace;		 // b4 of a program that traces
@@ -209,6 +214,7 @@ private:
 	idD3D12UploadRing & constants;
 	idD3D12SamplerHeap & samplers;
 	traceSource_t traceSource;
+	idD3D12Skinning * skinning = nullptr;
 	std::optional<sceneTables_t> sceneTables;
 	sceneUse_t sceneUse;
 	d3d12BoundState_t bound;
