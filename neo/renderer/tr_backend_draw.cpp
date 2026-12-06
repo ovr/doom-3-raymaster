@@ -1062,6 +1062,107 @@ static void RB_SetSceneSpaces( const viewDef_t & viewDef ) {
 	}
 }
 
+idCVar r_sceneIndirect( "r_sceneIndirect", "1", CVAR_RENDERER | CVAR_BOOL,
+	"the G-buffer draws the surfaces of the GPU scene's tables from one list of commands the GPU culls, a call per run of one state (R25)" );
+
+// R25: the view's commands, the draw surface of each and the command of each draw surface (-1 none).
+static idList<sceneDraw_t> sceneCommands;
+static idList<int> sceneCommandSurfaces;
+static idList<int> sceneSurfaceCommands;
+
+// A run of consecutive commands drawn with one latched state.
+struct sceneRun_t {
+	int		first = 0;
+	int		count = 0;
+	int		numIndexes = 0;
+	bool	skinned = false;
+	bool	offset = false;
+	float	offsetUnits = 0.0f;
+	bool	reuseParms = false;
+};
+
+// R25: the commands of the G-buffer's draws from the tables, in the order of the draws; one in other buffers than
+// the first draws on its own. False: the backend takes none, and the draws go one by one.
+static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
+	sceneCommands.SetNum( 0 );
+	sceneCommandSurfaces.SetNum( 0 );
+	sceneSurfaceCommands.SetNum( numDrawSurfs );
+	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
+	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
+	for ( int i = 0; i < numDrawSurfs; i++ ) {
+		sceneSurfaceCommands[i] = -1;
+		const drawSurf_t * surf = drawSurfs[i];
+		const gpuSceneDraw_t & record = backEnd.sceneDraws[i];
+		if ( surf->material->Coverage() == MC_TRANSLUCENT || record.material == 0 ) {
+			continue;
+		}
+		sceneDraw_t draw;
+		bufferHandle_t vertices;
+		bufferHandle_t indexes;
+		int vertexOffset = 0;
+		int numJoints = 0;
+		// what cannot resolve goes to the draw, which warns
+		if ( !vertexCache.ResolveVertex( surf->ambientCache, vertices, vertexOffset ) || !vertexCache.ResolveIndex( surf->indexCache, indexes, draw.indexOffset )
+			|| ( surf->jointCache != 0 && !vertexCache.ResolveJoint( surf->jointCache, draw.jointBuffer, draw.jointOffset, numJoints ) ) ) {
+			continue;
+		}
+		if ( sceneCommands.Num() == 0 ) {
+			vertexBuffer = vertices;
+			indexBuffer = indexes;
+		} else if ( vertices != vertexBuffer || indexes != indexBuffer ) {
+			continue;
+		}
+		const bool skinned = ( surf->jointCache != 0 );
+		assert( !skinned || ( draw.jointOffset & ( renderBackend->Caps().uniformBufferOffsetAlignment - 1 ) ) == 0 );
+		draw.sceneRecord[0] = record.space;
+		draw.sceneRecord[1] = ( record.material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 );
+		draw.sceneRecord[2] = record.id;
+		draw.numIndexes = r_singleTriangle.GetBool() ? 3 : surf->numIndexes;
+		draw.baseVertex = vertexOffset / static_cast<int>( sizeof( idDrawVert ) );
+		memcpy( draw.bounds, record.bounds, sizeof( draw.bounds ) );
+		sceneSurfaceCommands[i] = sceneCommands.Num();
+		sceneCommandSurfaces.Append( i );
+		sceneCommands.Append( draw );
+	}
+	return sceneCommands.Num() > 0 && renderBackend->BeginSceneDraws( sceneCommands.Ptr(), sceneCommands.Num(), vertexBuffer, indexBuffer );
+}
+
+// The run with the state latched for it; draw by draw when the backend does not take it.
+static void RB_DrawSceneRun( sceneRun_t & run, drawSurf_t ** drawSurfs ) {
+	if ( run.count == 0 ) {
+		return;
+	}
+	const sceneDraw_t & first = sceneCommands[run.first];
+	drawCall_t dc = {};
+	memcpy( dc.sceneRecord, first.sceneRecord, sizeof( dc.sceneRecord ) );
+	dc.reuseParms = run.reuseParms;
+	const drawSurf_t * surf = drawSurfs[sceneCommandSurfaces[run.first]];
+	int vertexOffset = 0;
+	const bool resolved = vertexCache.ResolveVertex( surf->ambientCache, dc.vertexBuffer, vertexOffset )
+		&& vertexCache.ResolveIndex( surf->indexCache, dc.indexBuffer, dc.indexOffset );
+	dc.baseVertex = first.baseVertex;
+	dc.numIndexes = first.numIndexes;
+	if ( surf->jointCache != 0 ) {
+		static_cast<void>( vertexCache.ResolveJoint( surf->jointCache, dc.jointBuffer, dc.jointOffset, dc.numJoints ) );
+	}
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = renderProgManager.GetRenderParms();
+	renderLog.OpenBlock( "scene draws" );
+	if ( resolved && renderBackend->DrawSceneDraws( dc, run.first, run.count, run.numIndexes ) ) {
+		// a call, with the indexes of its commands before the GPU's cull
+		backEnd.pc.c_drawElements++;
+		backEnd.pc.c_drawIndexes += run.numIndexes;
+	} else {
+		for ( int c = run.first; c < run.first + run.count; c++ ) {
+			RB_DrawElementsWithCounters( drawSurfs[sceneCommandSurfaces[c]], primitive_t::TRIANGLES, sceneCommands[c].sceneRecord,
+				c > run.first || run.reuseParms );
+		}
+	}
+	renderLog.CloseBlock();
+	run.count = 0;
+}
+
 // A polygon offset the depth pass writes a surface's depth at.
 struct gbufferOffset_t {
 	bool	enabled;
@@ -1147,6 +1248,8 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 
 	backEnd.currentSpace = nullptr;
 	bool sceneParms = false; // the parms are those of the draw before, one from the tables
+	const bool indirect = backEnd.sceneDraws != nullptr && r_sceneIndirect.GetBool() && RB_BeginSceneDraws( drawSurfs, numDrawSurfs );
+	sceneRun_t run;
 	for ( int i = 0; i < numDrawSurfs; i++ ) {
 		const drawSurf_t * surf = drawSurfs[i];
 		const idMaterial & shader = *surf->material;
@@ -1154,25 +1257,40 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 			continue;
 		}
 		if ( backEnd.sceneDraws != nullptr && backEnd.sceneDraws[i].material != 0 ) {
+			const bool skinned = ( surf->jointCache != 0 );
+			// the depth pass draws an opaque surface without its offset, a perforated one with the material's
+			const bool offset = ( shader.Coverage() == MC_PERFORATED && shader.TestMaterialFlag( MF_POLYGONOFFSET ) );
+			const float offsetUnits = offset ? shader.GetPolygonOffset() : 0.0f;
+			const int command = indirect ? sceneSurfaceCommands[i] : -1;
+			// the latch still holds the run's state: a run takes the next command of the same one only
+			if ( run.count > 0 && ( command != run.first + run.count || skinned != run.skinned || offset != run.offset || offsetUnits != run.offsetUnits ) ) {
+				RB_DrawSceneRun( run, drawSurfs );
+			}
 			if ( !sceneParms ) {
 				const float gbufferParms[4] = { viewDef->rayTracing.gloss, 0.0f, v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
 				SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
 				const float drawParms[4] = { renderBackend->GetTextureLodBias(), r_parallax.GetBool() ? 1.0f : 0.0f, 0.0f, 0.0f };
 				SetFragmentParm( RENDERPARM_SCENEDRAW, drawParms );
 			}
-			const bool skinned = ( surf->jointCache != 0 );
 			if ( skinned ) {
 				renderProgManager.BindShader_GBufferSceneSkinned();
 			} else {
 				renderProgManager.BindShader_GBufferScene();
 			}
-			// the depth pass draws an opaque surface without its offset, a perforated one with the material's
-			const bool offset = ( shader.Coverage() == MC_PERFORATED && shader.TestMaterialFlag( MF_POLYGONOFFSET ) );
 			if ( offset ) {
 				renderBackend->PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * shader.GetPolygonOffset() );
 			}
 			renderBackend->State( GLS_DEPTHFUNC_LESS | ( offset ? GLS_POLYGON_OFFSET : 0 ) );
 			assert( surf->prevJointRow >= 0 && surf->prevJointRow < ( 1 << ( 32 - gpuSceneDraw_t::MATERIAL_BITS ) ) );
+			if ( command >= 0 ) {
+				if ( run.count == 0 ) {
+					run = { command, 0, 0, skinned, offset, offsetUnits, sceneParms };
+				}
+				run.count++;
+				run.numIndexes += sceneCommands[command].numIndexes;
+				sceneParms = true;
+				continue;
+			}
 			const uint32 sceneRecord[3] = { backEnd.sceneDraws[i].space,
 				( backEnd.sceneDraws[i].material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 ),
 				backEnd.sceneDraws[i].id };
@@ -1182,6 +1300,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 			sceneParms = true;
 			continue;
 		}
+		RB_DrawSceneRun( run, drawSurfs );
 		sceneParms = false;
 		const float * regs = surf->shaderRegisters;
 		const bool subview = ( shader.GetSort() == static_cast<float>( SS_SUBVIEW ) );
@@ -1251,6 +1370,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		}
 		renderLog.CloseBlock();
 	}
+	RB_DrawSceneRun( run, drawSurfs );
 	renderBackend->EndGBuffer();
 
 	renderLog.CloseBlock();

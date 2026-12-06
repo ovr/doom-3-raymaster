@@ -129,6 +129,9 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	const d3d12FrameStats_t & last = context.LastFrameStats();
 	sum.draw.draws += last.draw.draws;
 	sum.draw.skipped += last.draw.skipped;
+	sum.draw.sceneDraws += last.draw.sceneDraws;
+	sum.draw.indirect += last.draw.indirect;
+	sum.draw.indirectCommands += last.draw.indirectCommands;
 	sum.draw.psoBinds += last.draw.psoBinds;
 	sum.draw.resourceBinds += last.draw.resourceBinds;
 	sum.draw.unboundSlots += last.draw.unboundSlots;
@@ -160,7 +163,8 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	const double perFrame = 1.0 / frames;
 	const idD3D12BufferStore & buffers = context.buffers;
 	const d3d12DrawStats_t & draw = sum.draw;
-	common->Printf( "d3d12 stats: %d frames; per frame: %.1f draws (%.1f skipped, %.1f unbound, %.1f incomplete), %.1f PSO binds, %.1f PSOs created, "
+	common->Printf( "d3d12 stats: %d frames; per frame: %.1f draws (%.1f skipped, %.1f unbound, %.1f incomplete, %.1f from the tables, %.1f indirect for %.1f of them), "
+					"%.1f PSO binds, %.1f PSOs created, "
 					"%d depth biases (%.1f draws with the nearest one), "
 					"%.1f resource binds, %.1f KB parms, %.1f debug groups; uploads %.1f KB staged (max %.1f KB) + %.1f KB in place, "
 					"%.1f submits (%.1f after their draws), %.1f waits (%.1f in Reserve), "
@@ -168,7 +172,8 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
 					"staging %.1f of %.0f MB, constants %.1f of %.0f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
 					"%d PSOs created by draws in these frames, %d warmed since Init\n",
-		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.psoBinds * perFrame,
+		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.sceneDraws * perFrame,
+		draw.indirect * perFrame, draw.indirectCommands * perFrame, draw.psoBinds * perFrame,
 		sum.psoCreated * perFrame, context.pipelines.Bias().Num(), sum.nearestBiases * perFrame, draw.resourceBinds * perFrame,
 		Kilobytes( draw.parmBytes ) * perFrame, sum.debugGroups * perFrame,
 		Kilobytes( sum.uploadBytes ) * perFrame, Kilobytes( maxUploadBytes ), Kilobytes( sum.inPlaceBytes ) * perFrame,

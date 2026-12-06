@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <span>
 
 #include "d3d12_Buffers.h"
 #include "d3d12_InternalPasses.h"
@@ -26,8 +27,10 @@
 
 struct d3d12DrawStats_t {
 	int draws = 0;
-	int skipped = 0;	// program NONE or dead, a dead buffer, a lost device, no scissor left, no tables to draw from
-	int sceneDraws = 0; // draws from the GPU scene's tables (R21)
+	int skipped = 0;		  // program NONE or dead, a dead buffer, a lost device, no scissor left, no tables to draw from
+	int sceneDraws = 0;		  // draws from the GPU scene's tables (R21)
+	int indirect = 0;		  // ExecuteIndirect calls for runs of them (R25), counted in draws
+	int indirectCommands = 0; // the commands of those runs, culled or not, counted in sceneDraws
 	int psoBinds = 0;
 	int resourceBinds = 0;	 // b3 root constants set
 	int unboundSlots = 0;	 // draws with a sampled slot without a texture of its kind (R11)
@@ -54,6 +57,17 @@ struct d3d12FrameStats_t {
 	int colorCopies = 0;		// CopyOutputToTexture
 	int depthCopies = 0;		// CopyDepthToTexture
 	int copySurfaces = 0;		// copy targets created for a new size
+};
+
+// R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.
+struct d3d12SceneRun_t {
+	ID3D12CommandSignature * signature = nullptr;
+	ID3D12Resource * commands = nullptr;
+	d3d12ResourceState_t * state = nullptr;
+	uint64 offset = 0; // bytes
+	uint32 count = 0;
+	std::span<const uint32> materials;		// of each command, whose textures are made readable
+	std::span<const bufferHandle_t> joints; // of each command, NONE for none
 };
 
 // What the open list has bound. Empty means unknown: a new list and every internal pass clear it.
@@ -87,6 +101,9 @@ public:
 	// key: idRenderBackend::PipelineKey; the target and the depth bias slot are set here.
 	void Draw( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc );
 	void SkippedDraw() { stats.skipped++; } // R12: program NONE
+	// R25: as Draw of dc, with ExecuteIndirect over run's commands, each of which sets b2, the records of b3 and its
+	// draw. False: skipped.
+	[[nodiscard]] bool DrawScene( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, const d3d12SceneRun_t & run );
 	// GL_FRAMEBUFFER_SRGB: draws and clears write through the scene's sRGB view, which blends in linear space and
 	// encodes. Copies, the readback and the blit move the stored bytes as they are. Ends the pass.
 	void SetSrgb( bool enable );
@@ -121,6 +138,7 @@ public:
 	using sceneUse_t = std::function<void( uint32 material )>;
 	void SetSceneTables( std::optional<sceneTables_t> tables ) { sceneTables = tables; }
 	void SetSceneUse( sceneUse_t use ) { sceneUse = std::move( use ); }
+	[[nodiscard]] bool SceneTables() const { return sceneTables.has_value(); }
 	void EndPass() { bound.passOpen = false; } // R10: before a copy, a readback, the blit and in EndFrame
 	void Invalidate() { bound = {}; }		   // after an internal pass
 	void NewList() {
@@ -159,8 +177,11 @@ private:
 		d3d12Program_t & program );
 	[[nodiscard]] std::optional<reserved_t> TryReserve( const prepared_t & prepared, const renderLatch_t & latch, const drawCall_t & dc );
 	[[nodiscard]] reserved_t Reserve( const prepared_t & prepared, const renderLatch_t & latch, const drawCall_t & dc );
+	// What Draw and DrawScene check first; false: the draw is skipped.
+	[[nodiscard]] bool Drawable( const renderLatch_t & latch, const d3d12Program_t * program ) const;
+	void NextDraw(); // a full chunk is submitted before the draw
 	void Record( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const reserved_t & reserved,
-		const renderLatch_t & latch, const drawCall_t & dc, const d3d12Program_t & program );
+		const renderLatch_t & latch, const drawCall_t & dc, const d3d12Program_t & program, const d3d12SceneRun_t * run = nullptr );
 	void BeginPass( ID3D12GraphicsCommandList4 & list ); // R10: the first draw or clear after EndPass
 	// The latched scissor cut to the scene: left, top, right, bottom.
 	[[nodiscard]] std::array<int, 4> SceneScissor( const renderLatch_t & latch ) const;
