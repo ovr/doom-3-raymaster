@@ -203,8 +203,8 @@ struct drawCall_t {
 	primitive_t			topology;
 	bool				reuseParms;		// same program and same parm values as the previous DrawIndexed
 	// R21, of a program that draws from the GPU scene's tables: [0] the view entity (gpuSceneSpace_t), [1] the material
-	// record in the low gpuSceneDraw_t::MATERIAL_BITS and above them the row of the previous frame's joints
-	uint32				sceneRecord[2];
+	// record in the low gpuSceneDraw_t::MATERIAL_BITS and above them the row of the previous frame's joints, [2] R14's id
+	uint32				sceneRecord[3];
 	const idVec4 *		parms;			// MAX_RENDER_PARMS vectors, read during the call only
 };
 

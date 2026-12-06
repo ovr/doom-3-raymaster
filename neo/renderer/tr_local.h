@@ -1410,6 +1410,10 @@ TR_BACKEND_DRAW
 ============================================================
 */
 
+// An enabled stage after the bump, diffuse and specular stages found so far makes the material one the G-buffer
+// cannot light: a second stage of its kind (another group of the interaction) or a vertex colour on its light.
+bool R_StageNeedsForwardLight( const shaderStage_t & stage, bool bump, bool diffuse, bool specular );
+
 // sceneRecord: drawCall_t's, of a program that draws from the GPU scene's tables; reuseParms: R7
 void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology = primitive_t::TRIANGLES, const uint32 * sceneRecord = nullptr,
 	bool reuseParms = false );

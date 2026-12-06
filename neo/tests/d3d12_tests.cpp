@@ -1986,15 +1986,33 @@ void Test_HlslProgramTable() {
 	printf( "  %d programs in the table, the stages of the file's %d in it\n", static_cast<int>( R_RenderProgs().size() ), held );
 }
 
-// R21: a program draws from the GPU scene's tables when a stage reads the scene members of b3, the last four; the
+// include/gbuffer.hlsli's flags of the id (GB4), above the record's bits
+constexpr uint32 GBUFFER_ID_NO_REFLECT = 1u << 24;
+constexpr uint32 GBUFFER_ID_FORWARD = 1u << 25;
+
+// R21: a program draws from the GPU scene's tables when a stage reads the scene members of b3, the last five; the
 // constants of include/sceneDraw.hlsli are the records' layout.
 void Test_HlslSceneDraw() {
 	d3d12DrawResources_t resources;
-	const uint32 records[2] = { 7, 9 };
+	const uint32 records[3] = { 7, 9, 11 };
 	resources.SetScene( 3, 5, records );
-	Check( d3d12DrawResources_t::COUNT == 30 && d3d12DrawResources_t::SCENE_SPACES == d3d12DrawResources_t::PRE_EXPOSURE + 1 && resources.indices[26] == 3
-			&& resources.indices[27] == 5 && resources.indices[28] == 7 && resources.indices[29] == 9,
-		"b3: the tables and the draw's two records after preExposure" );
+	Check( d3d12DrawResources_t::COUNT == 31 && d3d12DrawResources_t::SCENE_SPACES == d3d12DrawResources_t::PRE_EXPOSURE + 1 && resources.indices[26] == 3
+			&& resources.indices[27] == 5 && resources.indices[28] == 7 && resources.indices[29] == 9 && resources.indices[30] == 11,
+		"b3: the tables and the draw's three records after preExposure" );
+	static_assert( sizeof( drawCall_t::sceneRecord ) == 3 * sizeof( uint32 ) );
+
+	// the id's bits are include/gbuffer.hlsli's, and the two flags stand clear of the record and of each other
+	const std::optional<idStr> gbufferText = ReadDiskText( RepoPath( "base/shaders/include/gbuffer.hlsli" ) );
+	const auto idConstant = [&]( const char * name, const char * value ) {
+		const idStr key = va( "static const uint %s = %s", name, value );
+		const int at = gbufferText ? gbufferText->Find( key.c_str() ) : -1;
+		return ( at >= 0 ) ? static_cast<uint32>( atoi( gbufferText->c_str() + at + key.Length() ) ) : UINT32_MAX;
+	};
+	Check( idConstant( "GBUFFER_ID_RECORD_BITS", "" ) == gpuSceneDraw_t::ID_RECORD_BITS && 1u << idConstant( "GBUFFER_ID_FORWARD", "1u << " ) == GBUFFER_ID_FORWARD
+			&& 1u << idConstant( "GBUFFER_ID_NO_REFLECT", "1u << " ) == GBUFFER_ID_NO_REFLECT && GBUFFER_ID_FORWARD == gpuSceneDraw_t::ID_FORWARD
+			&& GBUFFER_ID_NO_REFLECT == 1u << gpuSceneDraw_t::ID_RECORD_BITS && idD3D12SceneTarget::GBUFFER_ID == 4
+			&& d3d12TargetId_t::GBUFFER_FORMATS[idD3D12SceneTarget::GBUFFER_ID] == DXGI_FORMAT_R32_UINT,
+		"gbuffer.hlsli's id: 24 bits of a record, then GBUFFER_ID_NO_REFLECT and gpuSceneDraw_t::ID_FORWARD, in GB4 of R32_UINT" );
 
 	const std::optional<idStr> text = ReadDiskText( RepoPath( "base/shaders/include/sceneDraw.hlsli" ) );
 	const auto constant = [&]( const char * name ) {
@@ -2475,10 +2493,10 @@ void Test_PipelineRaster() {
 	const d3d12PipelineDesc_t srgb = Desc( TargetKey( d3d12TargetId_t::Of( true ) ) );
 	Check( srgb.numTargets == 1 && srgb.colorFormats[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "the target id: the sRGB view" );
 	const d3d12PipelineDesc_t gbuffer = Desc( TargetKey( d3d12TargetId_t::GBuffer() ) );
-	Check( gbuffer.numTargets == 5 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+	Check( gbuffer.numTargets == 6 && gbuffer.colorFormats[0] == DXGI_FORMAT_R16G16_SNORM && gbuffer.colorFormats[1] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
 			&& gbuffer.colorFormats[2] == DXGI_FORMAT_R16G16_FLOAT && gbuffer.colorFormats[3] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-			&& gbuffer.colorFormats[4] == DXGI_FORMAT_R16G16B16A16_FLOAT,
-		"the G-buffer: four targets, then the HDR scene" );
+			&& gbuffer.colorFormats[4] == DXGI_FORMAT_R32_UINT && gbuffer.colorFormats[5] == DXGI_FORMAT_R16G16B16A16_FLOAT,
+		"the G-buffer: five targets, then the HDR scene" );
 	const d3d12PipelineDesc_t lights = Desc( TargetKey( d3d12TargetId_t::Lights(), GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) );
 	const D3D12_RENDER_TARGET_BLEND_DESC & second = lights.blend.RenderTarget[1];
 	Check( lights.numTargets == 2 && lights.colorFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT && lights.colorFormats[1] == DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -2740,7 +2758,7 @@ void Test_PipelineTargetIds() {
 	Check( !ldr.Hdr() && ldr.Srgb() && ldr.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB && !unorm.Srgb() && unorm.ColorView() == DXGI_FORMAT_R8G8B8A8_UNORM,
 		"the output: its sRGB and its UNORM view" );
 	const d3d12TargetId_t gbuffer = d3d12TargetId_t::GBuffer();
-	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 5 && !hdr.IsGBuffer() && !ldr.IsGBuffer()
+	Check( gbuffer.IsGBuffer() && !gbuffer.Hdr() && !gbuffer.Srgb() && gbuffer.NumTargets() == 6 && gbuffer.Format( 4 ) == DXGI_FORMAT_R32_UINT && !hdr.IsGBuffer() && !ldr.IsGBuffer()
 			&& ldr.NumTargets() == 1,
 		"the G-buffer is an id of its own" );
 	const d3d12TargetId_t lights = d3d12TargetId_t::Lights();
@@ -2754,8 +2772,8 @@ void Test_PipelineTargetIds() {
 	Check( normal.target == key.target && normal.raster == ( D3D12_KEY_LINES | D3D12_KEY_STRICT_DEPTH ), "the raster byte holds no target" );
 }
 
-// R14: the G-buffer's four targets are written whole whatever the state says; the colour masks and the blend are the
-// scene's, the fifth.
+// R14: the G-buffer's five targets are written whole whatever the state says; the colour masks and the blend are the
+// scene's, the sixth.
 void Test_PipelineGBufferTargets() {
 	constexpr uint64 ADD = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
 	constexpr UINT8 RGB = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
@@ -2769,7 +2787,7 @@ void Test_PipelineGBufferTargets() {
 			  row_t{ "added without alpha", GLS_ALPHAMASK | ADD, RGB, true },
 			  row_t{ "green and alpha", GLS_REDMASK | GLS_BLUEMASK, D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_ALPHA, false } } ) {
 		const d3d12PipelineDesc_t desc = Desc( TargetKey( d3d12TargetId_t::GBuffer(), row.bits ) );
-		if ( !Check( desc.numTargets == d3d12TargetId_t::GBUFFER_FORMATS.size() + 1 && desc.numTargets == 5, va( "%s: %u targets", row.what, desc.numTargets ) ) ) {
+		if ( !Check( desc.numTargets == d3d12TargetId_t::GBUFFER_FORMATS.size() + 1 && desc.numTargets == 6, va( "%s: %u targets", row.what, desc.numTargets ) ) ) {
 			continue;
 		}
 		int whole = 0;
@@ -2780,9 +2798,9 @@ void Test_PipelineGBufferTargets() {
 				? 1
 				: 0;
 		}
-		Check( desc.blend.IndependentBlendEnable && whole == 4, va( "%s: %d of the G-buffer's four targets are written whole", row.what, whole ) );
-		const D3D12_RENDER_TARGET_BLEND_DESC & scene = desc.blend.RenderTarget[4];
-		Check( desc.colorFormats[4] == DXGI_FORMAT_R16G16B16A16_FLOAT && scene.RenderTargetWriteMask == row.mask && ( scene.BlendEnable != FALSE ) == row.blend
+		Check( desc.blend.IndependentBlendEnable && whole == 5, va( "%s: %d of the G-buffer's five targets are written whole", row.what, whole ) );
+		const D3D12_RENDER_TARGET_BLEND_DESC & scene = desc.blend.RenderTarget[5];
+		Check( desc.colorFormats[5] == DXGI_FORMAT_R16G16B16A16_FLOAT && scene.RenderTargetWriteMask == row.mask && ( scene.BlendEnable != FALSE ) == row.blend
 				&& ( !row.blend || ( scene.SrcBlend == D3D12_BLEND_ONE && scene.DestBlend == D3D12_BLEND_ONE ) ),
 			va( "%s: the scene's mask is %x, not %x, its blend %d", row.what, scene.RenderTargetWriteMask, row.mask, scene.BlendEnable ) );
 	}
@@ -6155,12 +6173,14 @@ struct gbufferTexels_t {
 	std::vector<uint32> material; // RGBA8, rgb sRGB
 	std::vector<uint32> motion;	  // two halfs
 	std::vector<uint32> albedo;	  // RGBA8, rgb sRGB; a what was drawn
+	std::vector<uint32> id;		  // a record + 1 and GBUFFER_ID_*
 };
 
 [[nodiscard]] gbufferTexels_t ReadGBuffer( idTestGpu & gpu, idTestRecorder & fixture ) {
 	fixture.recorder.EndPass();
 	gbufferTexels_t texels;
-	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo };
+	std::vector<uint32> * const targets[] = { &texels.normal, &texels.material, &texels.motion, &texels.albedo, &texels.id };
+	static_assert( idD3D12SceneTarget::GBUFFER_ID == 4 );
 	static_assert( std::size( targets ) == idD3D12SceneTarget::GBUFFER_TARGETS );
 	for ( size_t i = 0; i < std::size( targets ); i++ ) {
 		idD3D12SceneTarget::surface_t & surface = fixture.scene.GBuffer( i );
@@ -6237,11 +6257,11 @@ struct gbufferQuads_t {
 
 	  0  a bump texel tilted along the tangent, a model matrix turned 90 degrees about z, a specular map of sRGB
 	     128 times ( 1, 0.5, 0.25 ), gloss 1.2, a YCoCg diffuse texel times ( 0.5, 1, 0.25 ): the world normal, F0,
-	     roughness and albedo, drawn 1; the previous MVP is this one
-	  1  the same, but the weapon: it must not reflect (F0 0, roughness 1) and is drawn 0.5; the previous MVP a
-	     quarter of clip space to the left: 8 pixels of motion to the right
-	  2  drawn by the G-buffer only: no depth of its own, so depth-equal leaves the cleared zeros
-	  3  drawn by neither
+	     roughness and albedo, drawn 1, id 0; the previous MVP is this one
+	  1  the same, but the weapon: it must not reflect (its own F0, roughness 1, id GBUFFER_ID_NO_REFLECT) and is
+	     drawn 0.5; the previous MVP a quarter of clip space to the left: 8 pixels of motion to the right
+	  2  drawn by the G-buffer only: no depth of its own, so depth-equal leaves the cleared zeros, the id's too
+	  3  stripe 0 again, lit by the forward path only: id GBUFFER_ID_FORWARD
 */
 void GBuffer( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -6334,6 +6354,7 @@ void GBuffer( idTestGpu & gpu ) {
 	fixture.recorder.Clear( clearLatch, clear );
 	draw( 0, depth, GLS_DEFAULT );
 	draw( 1, depth, GLS_DEFAULT );
+	draw( 3, depth, GLS_DEFAULT );
 	if ( !BeginTestGBuffer( gpu, fixture ) ) {
 		return;
 	}
@@ -6341,13 +6362,15 @@ void GBuffer( idTestGpu & gpu ) {
 	const float halfSize = SIZE * 0.5f;
 	parms[RENDERPARM_GBUFFER].Set( GLOSS, 1.0f, halfSize, halfSize );
 	draw( 0, gbuffer, EQUAL );
+	parms[RENDERPARM_GBUFFER].Set( GLOSS, 1.0f + 8.0f, halfSize, halfSize );
+	draw( 3, gbuffer, EQUAL );
 	parms[RENDERPARM_GBUFFER].Set( GLOSS, 4.0f, halfSize, halfSize );
 	parms[RENDERPARM_PREVMVPMATRIX_X].Set( 1.0f, 0.0f, 0.0f, -0.25f );
 	draw( 1, gbuffer, EQUAL );
 	draw( 2, gbuffer, EQUAL );
 	fixture.recorder.SetGBuffer( false );
 	const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
-	Check( stats.draws == 5 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
+	Check( stats.draws == 7 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
 
 	// the expected values, as the program computes them
 	const idVec4 vNormal = VertexDirection( quads.verts[0].normal );
@@ -6381,7 +6404,7 @@ void GBuffer( idTestGpu & gpu ) {
 
 	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
 	if ( !Check( texels.normal.size() == static_cast<size_t>( SIZE ) * SIZE && texels.material.size() == texels.normal.size()
-				 && texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size(),
+				 && texels.motion.size() == texels.normal.size() && texels.albedo.size() == texels.normal.size() && texels.id.size() == texels.normal.size(),
 			 "the G-buffer is read" ) ) {
 		return;
 	}
@@ -6399,22 +6422,28 @@ void GBuffer( idTestGpu & gpu ) {
 		std::array<int, 4> material;
 		idVec2 motion;
 		std::array<int, 4> albedo;
+		uint32 id;
 	};
+	// the weapon keeps its F0; its roughness is that of nothing reflected
+	const std::array<int, 4> weaponMaterial = { material[0], material[1], material[2], 255 };
 	const std::array<stripe_t, gbufferQuads_t::STRIPES> expected = { {
-		{ "a still reflecting surface", true, material, idVec2( 0.0f, 0.0f ), albedo },
-		{ "the moving weapon, which does not reflect", true, { 0, 0, 0, 255 }, idVec2( 8.0f, 0.0f ), weaponAlbedo },
-		{ "no depth of its own", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 } },
-		{ "not drawn", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 } },
+		{ "a still reflecting surface", true, material, idVec2( 0.0f, 0.0f ), albedo, 0 },
+		{ "the moving weapon, which does not reflect", true, weaponMaterial, idVec2( 8.0f, 0.0f ), weaponAlbedo, GBUFFER_ID_NO_REFLECT },
+		{ "no depth of its own", false, { 0, 0, 0, 0 }, idVec2( 0.0f, 0.0f ), { 0, 0, 0, 0 }, 0 },
+		{ "lit by the forward path only", true, material, idVec2( 0.0f, 0.0f ), albedo, GBUFFER_ID_FORWARD },
 	} };
+	Check( material[0] > 0 && material[3] < 255, va( "the test's F0 and roughness tell a weapon: %d and %d", material[0], material[3] ) );
 	for ( int stripe = 0; stripe < gbufferQuads_t::STRIPES; stripe++ ) {
 		const stripe_t & want = expected[stripe];
 		int wrongNormal = 0;
 		int wrongMaterial = 0;
 		int wrongMotion = 0;
 		int wrongAlbedo = 0;
+		int wrongId = 0;
 		for ( int row = 0; row < SIZE; row++ ) {
 			for ( int column = stripe * STRIPE; column < ( stripe + 1 ) * STRIPE; column++ ) {
 				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				wrongId += ( texels.id[at] == want.id ) ? 0 : 1;
 				wrongNormal += ( want.surface ? Snorm16Pair( texels.normal[at] ).Compare( normal, 2e-4f ) : texels.normal[at] == 0 ) ? 0 : 1;
 				wrongMaterial += byteNear( texels.material[at], want.material ) ? 0 : 1;
 				// what was not drawn is zero to the bit: a consumer tells a hole by it
@@ -6428,6 +6457,7 @@ void GBuffer( idTestGpu & gpu ) {
 		Check( wrongMaterial == 0, va( "stripe %d, %s: %d F0 and roughness wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongMaterial, texels.material[first], want.material[3], want.material[2], want.material[1], want.material[0] ) );
 		Check( wrongMotion == 0, va( "stripe %d, %s: %d motions wrong (%s, not %s)", stripe, want.what, wrongMotion, HalfPair( texels.motion[first] ).ToString( 3 ), want.motion.ToString( 3 ) ) );
 		Check( wrongAlbedo == 0, va( "stripe %d, %s: %d albedos wrong (%08x, not %02x%02x%02x%02x)", stripe, want.what, wrongAlbedo, texels.albedo[first], want.albedo[3], want.albedo[2], want.albedo[1], want.albedo[0] ) );
+		Check( wrongId == 0, va( "stripe %d, %s: %d ids wrong (%08x, not %08x)", stripe, want.what, wrongId, texels.id[first], want.id ) );
 	}
 	fixture.recorder.SetHdr( false, 1.0f );
 	fixture.recorder.EndPass();
@@ -7300,7 +7330,8 @@ void GpuSceneSpaces( idTestGpu & gpu ) {
 	  2  material 3 in space 1: a roughness, a metalness and an occlusion map
 	  3  from the tables only, material 4: tested at 0.3 against the alpha of a texel of 128 under one of 255, times 0.5
 
-	Space 0 is zeros: a draw that read it would cover nothing.
+	Space 0 is zeros: a draw that read it would cover nothing. The id is the third record of a draw from the tables,
+	with GBUFFER_ID_NO_REFLECT in the weapon's space, and the flags alone with parms.
 */
 void GBufferScene( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -7457,7 +7488,7 @@ void GBufferScene( idTestGpu & gpu ) {
 	dc.layout = LAYOUT_DRAW_VERT;
 	dc.topology = primitive_t::TRIANGLES;
 	dc.parms = parms.data();
-	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits, uint32 space = 0, uint32 record = 0 ) {
+	const auto draw = [&]( int stripe, programHandle_t program, uint64 stateBits, uint32 space = 0, uint32 record = 0, uint32 id = 0 ) {
 		latch.program = program;
 		latch.stateBits = stateBits;
 		pipelineKey_t key = {};
@@ -7466,6 +7497,7 @@ void GBufferScene( idTestGpu & gpu ) {
 		dc.indexOffset = stripe * 6 * static_cast<int>( sizeof( triIndex_t ) );
 		dc.sceneRecord[0] = space;
 		dc.sceneRecord[1] = record;
+		dc.sceneRecord[2] = id;
 		fixture.recorder.Draw( latch, key, dc );
 	};
 	// the scene and the depth cleared: a colour no draw writes, so what a pass left alone is told
@@ -7543,10 +7575,12 @@ void GBufferScene( idTestGpu & gpu ) {
 	refused++;
 	fixture.recorder.SetSceneTables( tables );
 #endif
-	draw( 0, fromScene, LESS, 1, 1 );
-	draw( 1, fromScene, LESS, 2, 1 );
-	draw( 2, fromScene, LESS, 1, 3 );
-	draw( 3, fromScene, LESS, 1, 4 );
+	// a record and the forward bit, the last record there is, one bit, and a record under the test
+	constexpr uint32 IDS[gbufferQuads_t::STRIPES] = { 0x00ABCDEu | GBUFFER_ID_FORWARD, ( 1u << gpuSceneDraw_t::ID_RECORD_BITS ) - 1, 1, 77 };
+	draw( 0, fromScene, LESS, 1, 1, IDS[0] );
+	draw( 1, fromScene, LESS, 2, 1, IDS[1] );
+	draw( 2, fromScene, LESS, 1, 3, IDS[2] );
+	draw( 3, fromScene, LESS, 1, 4, IDS[3] );
 	fixture.recorder.SetGBuffer( false );
 	stats = fixture.recorder.TakeStats();
 	Check( stats.draws == 4 && stats.sceneDraws == 4 && stats.skipped == refused && stats.unboundSlots == 0,
@@ -7564,7 +7598,7 @@ void GBufferScene( idTestGpu & gpu ) {
 
 	if ( Check( withParms.normal.size() == all && withParms.material.size() == all && withParms.motion.size() == all && withParms.albedo.size() == all
 				 && fromTables.normal.size() == all && fromTables.material.size() == all && fromTables.motion.size() == all && fromTables.albedo.size() == all
-				 && sceneKept.size() == all && sceneDrawn.size() == all && sceneLanded.size() == all,
+				 && withParms.id.size() == all && fromTables.id.size() == all && sceneKept.size() == all && sceneDrawn.size() == all && sceneLanded.size() == all,
 			 "the G-buffers and the scenes are read" ) ) {
 		const idVec4 kept = sceneKept[0];
 		int touched = 0;
@@ -7578,6 +7612,8 @@ void GBufferScene( idTestGpu & gpu ) {
 		const int occluded = static_cast<int>( idMath::Floor( ( 1.0f - 0.1875f * ( 1.0f - OCCLUSION[1] / 255.0f ) ) * 255.0f + 0.5f ) );
 		const int drawnAlpha[3] = { 255, 128, occluded };
 		const char * const names[3] = { "a still surface", "the moving weapon", "a material with maps of its own" };
+		const uint32 parmIds[3] = { 0, GBUFFER_ID_NO_REFLECT, 0 };
+		const uint32 tableIds[3] = { IDS[0], IDS[1] | GBUFFER_ID_NO_REFLECT, IDS[2] };
 		const idVec4 black( 0.0f, 0.0f, 0.0f, 1.0f );
 		for ( int stripe = 0; stripe < 3; stripe++ ) {
 			int holes = 0;
@@ -7585,6 +7621,8 @@ void GBufferScene( idTestGpu & gpu ) {
 			int materials = 0;
 			int motions = 0;
 			int albedos = 0;
+			int parmId = 0;
+			int tableId = 0;
 			int notBlack = 0;
 			int notLanded = 0;
 			for ( int row = 0; row < SIZE; row++ ) {
@@ -7595,6 +7633,8 @@ void GBufferScene( idTestGpu & gpu ) {
 					materials += ( fromTables.material[at] == withParms.material[at] ) ? 0 : 1;
 					motions += ( fromTables.motion[at] == withParms.motion[at] ) ? 0 : 1;
 					albedos += ( fromTables.albedo[at] == withParms.albedo[at] ) ? 0 : 1;
+					parmId += ( withParms.id[at] == parmIds[stripe] ) ? 0 : 1;
+					tableId += ( fromTables.id[at] == tableIds[stripe] ) ? 0 : 1;
 					notBlack += ( sceneDrawn[at] == black ) ? 0 : 1;
 					notLanded += sceneLanded[at].Compare( landed, 1e-3f ) ? 0 : 1;
 				}
@@ -7605,10 +7645,17 @@ void GBufferScene( idTestGpu & gpu ) {
 			Check( materials == 0, va( "stripe %d, %s: %d F0 and roughness differ (%08x, with parms %08x)", stripe, names[stripe], materials, fromTables.material[first], withParms.material[first] ) );
 			Check( motions == 0, va( "stripe %d, %s: %d motions differ (%s, with parms %s)", stripe, names[stripe], motions, HalfPair( fromTables.motion[first] ).ToString( 3 ), HalfPair( withParms.motion[first] ).ToString( 3 ) ) );
 			Check( albedos == 0, va( "stripe %d, %s: %d albedos differ (%08x, with parms %08x)", stripe, names[stripe], albedos, fromTables.albedo[first], withParms.albedo[first] ) );
+			Check( parmId == 0, va( "stripe %d, %s: %d ids with parms are not %08x (%08x)", stripe, names[stripe], parmId, parmIds[stripe], withParms.id[first] ) );
+			Check( tableId == 0, va( "stripe %d, %s: %d ids from the tables are not %08x (%08x)", stripe, names[stripe], tableId, tableIds[stripe], fromTables.id[first] ) );
 			Check( notBlack == 0, va( "stripe %d, %s: %d texels of the scene are not black with alpha 1 (%s)", stripe, names[stripe], notBlack, sceneDrawn[first].ToString( 3 ) ) );
 			Check( notLanded == 0, va( "stripe %d, %s: a depth-equal draw missed %d texels (%s)", stripe, names[stripe], notLanded, sceneLanded[first].ToString( 3 ) ) );
 		}
 		const size_t weapon = static_cast<size_t>( SIZE / 2 ) * SIZE + STRIPE;
+		// the weapon's F0 is the still surface's, its roughness 1: what the comparison above held the tables' draw to
+		Check( ( withParms.material[weapon] & 0xFFFFFF ) == ( withParms.material[weapon - STRIPE] & 0xFFFFFF ) && ( withParms.material[weapon] & 0xFFFFFF ) != 0
+				&& channel( withParms.material[weapon], 3 ) == 255 && channel( withParms.material[weapon - STRIPE], 3 ) < 255
+				&& ( withParms.albedo[weapon] & 0xFFFFFF ) == ( withParms.albedo[weapon - STRIPE] & 0xFFFFFF ),
+			va( "the weapon keeps its F0 and albedo, with a roughness of 1: %08x beside %08x", withParms.material[weapon], withParms.material[weapon - STRIPE] ) );
 		Check( HalfPair( withParms.motion[weapon] ).Compare( idVec2( 8.0f, 0.0f ), 1e-2f ) && withParms.motion[weapon - STRIPE] == 0,
 			va( "the weapon's space moves 8 pixels, the other none: %s", HalfPair( withParms.motion[weapon] ).ToString( 3 ) ) );
 
@@ -7623,12 +7670,14 @@ void GBufferScene( idTestGpu & gpu ) {
 				const size_t at = static_cast<size_t>( row ) * SIZE + column;
 				if ( passed ) {
 					passes += ( fromTables.normal[at] == fromTables.normal[at - 3 * STRIPE] && fromTables.material[at] == fromTables.material[at - 3 * STRIPE]
-								  && fromTables.albedo[at] == fromTables.albedo[at - 3 * STRIPE] && fromTables.motion[at] == 0 && sceneDrawn[at].Compare( through, 1e-3f ) )
+								  && fromTables.albedo[at] == fromTables.albedo[at - 3 * STRIPE] && fromTables.motion[at] == 0 && fromTables.id[at] == IDS[3]
+								  && sceneDrawn[at].Compare( through, 1e-3f ) )
 						? 0
 						: 1;
 					depths += sceneLanded[at].Compare( landed, 1e-3f ) ? 0 : 1;
 				} else {
-					kills += ( fromTables.normal[at] == 0 && fromTables.material[at] == 0 && fromTables.albedo[at] == 0 && fromTables.motion[at] == 0 && sceneDrawn[at] == kept )
+					kills += ( fromTables.normal[at] == 0 && fromTables.material[at] == 0 && fromTables.albedo[at] == 0 && fromTables.motion[at] == 0 && fromTables.id[at] == 0
+								 && sceneDrawn[at] == kept )
 						? 0
 						: 1;
 					depths += ( sceneLanded[at] == kept ) ? 0 : 1;
@@ -8977,6 +9026,11 @@ void RtReflection( idTestGpu & gpu ) {
 		const D3D12_RECT blackBand = { 24, 0, 28, SIZE };
 		list.ClearRenderTargetView( rtvs[1], rough, 1, &roughBand );
 		list.ClearRenderTargetView( rtvs[1], zero, 1, &blackBand );
+		// a mirror's F0 under an id that says it must not reflect: a UINT target takes the float's integer
+		const float noReflect[4] = { static_cast<float>( GBUFFER_ID_NO_REFLECT ), 0.0f, 0.0f, 0.0f };
+		const D3D12_RECT noReflectBand = { 20, 30, 24, SIZE };
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], noReflect, 1, &noReflectBand );
 	};
 
 	// The reflected radiance at a pixel as the passes compute it, with the plane the ray hits at z = 10.
@@ -9016,7 +9070,7 @@ void RtReflection( idTestGpu & gpu ) {
 		bool shadowed; // by S, while shadows are on
 	};
 	// floor x = column - 31.5, y = row - 31.5; one unit clear of every edge the rays could reach
-	const std::array<region_t, 7> regions = { {
+	const std::array<region_t, 8> regions = { {
 		{ "lit", 28, 35, 34, 59, true, false },
 		{ "behind S", 9, 13, 42, 51, true, true },
 		{ "behind N", 48, 54, 42, 51, true, false },
@@ -9024,6 +9078,7 @@ void RtReflection( idTestGpu & gpu ) {
 		{ "a miss", 4, 59, 19, 28, false, false },
 		{ "rough", 40, 47, 34, 39, false, false },
 		{ "F0 0", 24, 27, 34, 39, false, false },
+		{ "F0 1 that must not reflect", 20, 23, 34, 39, false, false },
 	} };
 	const rtView_t view = [&]() {
 		rtView_t v;
@@ -9304,6 +9359,7 @@ void RtIndirect( idTestGpu & gpu ) {
 		list.ClearRenderTargetView( rtvs[1], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[2], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
 		band( 3, black, BLACK );
 		band( 3, zero, UNDRAWN );
 	};
@@ -9892,6 +9948,7 @@ void RtGlossy( idTestGpu & gpu ) {
 		list.ClearRenderTargetView( rtvs[1], zero, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[2], moved, 0, nullptr );
 		list.ClearRenderTargetView( rtvs[3], drawn, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], zero, 0, nullptr );
 		for ( const band_t & band : bands ) {
 			const D3D12_RECT rect = rows ? D3D12_RECT{ 0, band.first, SIZE, band.end } : D3D12_RECT{ band.first, 0, band.end, SIZE };
 			const float material[4] = { band.f0.x, band.f0.y, band.f0.z, band.roughness };

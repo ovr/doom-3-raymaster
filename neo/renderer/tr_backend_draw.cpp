@@ -183,6 +183,7 @@ void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology, 
 	if ( sceneRecord != nullptr ) {
 		dc.sceneRecord[0] = sceneRecord[0];
 		dc.sceneRecord[1] = sceneRecord[1];
+		dc.sceneRecord[2] = sceneRecord[2];
 	}
 	dc.reuseParms = reuseParms;
 
@@ -942,6 +943,7 @@ struct gbufferMaterial_t {
 	idVec4		specularMatrix[2] = { idVec4( 1, 0, 0, 0 ), idVec4( 0, 1, 0, 0 ) };
 	idVec4		diffuseColor = vec4_zero;
 	idVec4		specularColor = vec4_zero;
+	bool		forward = false;	// R_StageNeedsForwardLight of a stage
 };
 
 static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const float * regs ) {
@@ -963,10 +965,13 @@ static gbufferMaterial_t RB_GBufferMaterial( const idMaterial & shader, const fl
 	bool bump = false;
 	bool diffuse = false;
 	bool specular = false;
-	for ( int i = 0; i < shader.GetNumStages() && !( bump && diffuse && specular ); i++ ) {
+	for ( int i = 0; i < shader.GetNumStages(); i++ ) {
 		const shaderStage_t * stage = shader.GetStage( i );
 		if ( regs[stage->conditionRegister] == 0 || stage->texture.image == nullptr ) {
 			continue;
+		}
+		if ( R_StageNeedsForwardLight( *stage, bump, diffuse, specular ) ) {
+			material.forward = true;
 		}
 		if ( stage->lighting == SL_BUMP && !bump ) {
 			material.bump = stage->texture.image;
@@ -1168,8 +1173,9 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 			}
 			renderBackend->State( GLS_DEPTHFUNC_LESS | ( offset ? GLS_POLYGON_OFFSET : 0 ) );
 			assert( surf->prevJointRow >= 0 && surf->prevJointRow < ( 1 << ( 32 - gpuSceneDraw_t::MATERIAL_BITS ) ) );
-			const uint32 sceneRecord[2] = { backEnd.sceneDraws[i].space,
-				( backEnd.sceneDraws[i].material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 ) };
+			const uint32 sceneRecord[3] = { backEnd.sceneDraws[i].space,
+				( backEnd.sceneDraws[i].material - 1 ) | ( skinned ? static_cast<uint32>( surf->prevJointRow ) << gpuSceneDraw_t::MATERIAL_BITS : 0 ),
+				backEnd.sceneDraws[i].id };
 			renderLog.OpenBlock( shader.GetName() );
 			RB_DrawElementsWithCounters( surf, primitive_t::TRIANGLES, sceneRecord, sceneParms );
 			renderLog.CloseBlock();
@@ -1210,7 +1216,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		const bool twoSided = ( shader.GetCullType() == CT_TWO_SIDED ) || surf->space->isGuiSurface;
 		// a material with maps of its own takes the programs that read them; any other the same ones as ever
 		const int pbr = RB_PbrFlags( &shader );
-		const int flags = ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 );
+		const int flags = ( reflects ? 1 : 0 ) | ( twoSided ? 2 : 0 ) | ( weapon ? 4 : 0 ) | ( material.forward ? 8 : 0 );
 		const float gbufferParms[4] = { viewDef->rayTracing.gloss, static_cast<float>( flags ), v.GetWidth() * 0.5f, v.GetHeight() * 0.5f };
 		SetFragmentParm( RENDERPARM_GBUFFER, gbufferParms );
 		if ( surf->jointCache ) {
