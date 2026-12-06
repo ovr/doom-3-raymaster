@@ -251,12 +251,16 @@ EXPLODE_LIGHTS = {
 }
 
 
+# flames that cover what burns behind them (premultiplied) instead of adding to it: layers of an add sum to a pale white
+COVERING = ('flame', 'flame_hell')
+
+
 def materials():
     lines = list(HEADER)
     for name, (sheet, ramp, emissive, boost) in EMISSIVE.items():
         lines += [f'textures/fire/{name}', '{', '\tqer_editorimage textures/fire/' + sheet + '.tga', '\tnoSelfShadow', '\tnoShadows',
                   '\ttranslucent', '\tnonsolid', '\tnoimpact', f'\thdrEmissive {emissive:g}',
-                  f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend add', f'\t\tmap textures/fire/{sheet}.tga',
+                  f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend ' + ('gl_one, gl_one_minus_src_alpha' if name in COVERING else 'add'), f'\t\tmap textures/fire/{sheet}.tga',
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
               '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', f'\tparticleLit {SMOKE_AMBIENT:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']

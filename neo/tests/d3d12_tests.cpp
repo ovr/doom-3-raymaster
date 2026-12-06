@@ -4967,10 +4967,13 @@ void ParticleFlipbook( idTestGpu & gpu ) {
 }
 
 // A material's emissiveRamp: the texture's red times the brightest channel of the vertex colour is a heat, the ramp's
-// texel at the heat the colour, 1 + boost * heat^3 its gain; alpha stays the texture's times the vertex colour's.
+// texel at the heat the colour, 1 + boost * heat^3 its gain; alpha is the texture's times the vertex colour's times the
+// cover, which follows the heat (particle.hlsl's COVER and COVER_HEAT): a covering stage hides as much as it glows.
 void ParticleRamp( idTestGpu & gpu ) {
 	constexpr int RAMP = 256;
 	constexpr double BOOST = 2.0;
+	constexpr double COVER = 0.7;
+	constexpr double COVER_HEAT = 2.4;
 	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
 	if ( !fixture.Ready() ) {
 		return;
@@ -5007,7 +5010,8 @@ void ParticleRamp( idTestGpu & gpu ) {
 		bool matches = false;
 		for ( int offset = -1; offset <= 1 && !matches; offset++ ) {
 			const int index = idMath::ClampInt( 0, RAMP - 1, static_cast<int>( heat * RAMP ) + offset );
-			matches = std::abs( static_cast<int>( ( got[n] >> 24 ) & 0xFF ) - static_cast<int>( TEXEL[3] * color[3] / 255.0 + 0.5 ) ) <= 1;
+			const double cover = COVER * Min( 1.0, heat * COVER_HEAT );
+			matches = std::abs( static_cast<int>( ( got[n] >> 24 ) & 0xFF ) - static_cast<int>( TEXEL[3] * color[3] / 255.0 * cover + 0.5 ) ) <= 1;
 			for ( int c = 0; c < 3; c++ ) {
 				const int want = Min( 255, static_cast<int>( ramp[index * 4 + c] * gain + 0.5 ) );
 				matches = matches && std::abs( static_cast<int>( ( got[n] >> ( 8 * c ) ) & 0xFF ) - want ) <= 2;

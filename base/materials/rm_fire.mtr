@@ -15,7 +15,7 @@ textures/fire/flame
 	emissiveRamp textures/fire/ramp_fire.tga 2.5
 	particleNearFade 96
 	{
-		blend add
+		blend gl_one, gl_one_minus_src_alpha
 		map textures/fire/flame.tga
 		vertexColor
 		uncompressed
@@ -34,7 +34,7 @@ textures/fire/flame_hell
 	emissiveRamp textures/fire/ramp_hell.tga 4
 	particleNearFade 96
 	{
-		blend add
+		blend gl_one, gl_one_minus_src_alpha
 		map textures/fire/flame.tga
 		vertexColor
 		uncompressed

@@ -2454,8 +2454,11 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 			if ( ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE ) ) {
 				continue;
 			}
-			// an add of an hdrEmissive material waits for the linear pass, where the other call draws nothing else
-			const bool emissiveStage = emissiveSurface && pStage->newStage == nullptr && ( stageGLState & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE;
+			// an add of an hdrEmissive material waits for the linear pass, where the other call draws nothing else; so does
+			// its premultiplied stage, an add that covers what is behind it (a flame whose layers do not sum to white)
+			const uint64 stageBlend = stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			const bool emissiveStage = emissiveSurface && pStage->newStage == nullptr && ( ( stageGLState & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE
+				|| stageBlend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) );
 			if ( filter == shaderPassFilter_t::DEFER_EMISSIVE && emissiveStage ) {
 				backEnd.emissiveDeferred = true;
 				continue;

@@ -64,6 +64,10 @@ float ViewDepth( float windowZ ) {
 	return ( denominator > 0.0 ) ? -rpProjectionMatrixZ.w / denominator : 1e30;
 }
 
+// a covering ramp particle: its cover at full glow, and the heat that reaches it
+static const float COVER = 0.7;
+static const float COVER_HEAT = 2.4;
+
 struct VSInput {
 	float4 position : POSITION;
 	float2 texcoord : TEXCOORD0;
@@ -134,7 +138,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		const float heat = saturate( texel.r * max( input.heatColor.r, max( input.heatColor.g, input.heatColor.b ) ) );
 		const float3 ramp = DecodeColor( rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb );
 		color.rgb = ramp * ( 1.0 + rpParticle.y * heat * heat * heat );
-		color.a = texel.a * input.color.a;
+		// what a covering (premultiplied) stage hides behind it: as much as it glows, so its cold rim darkens nothing
+		color.a = texel.a * input.color.a * COVER * saturate( heat * COVER_HEAT );
 	} else {
 		color = SceneColor( texel, 0 ) * input.color;
 		color.rgb *= input.light;
