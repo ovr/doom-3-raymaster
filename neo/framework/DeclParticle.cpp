@@ -33,8 +33,8 @@ idCVar binaryLoadParticles( "binaryLoadParticles", "1", 0, "enable binary load/w
 extern idCVar com_enhancedEffects;
 idCVar r_particleFlipbook( "r_particleFlipbook", "1", CVAR_RENDERER | CVAR_BOOL, "an animated particle is one quad whose two frames the particle program blends; 0: two cross faded quads, as before" );
 
-// 102 adds animationGridRows, 103 the light, 104 the proxy; the retail files are 101 and still load
-static const byte BPRT_VERSION = 104;
+// 102 adds animationGridRows, 103 the light, 104 the proxy, 105 a stage's shore; the retail files are 101 and still load
+static const byte BPRT_VERSION = 105;
 static const unsigned int BPRT_MAGIC_BASE = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 );
 static const unsigned int BPRT_MAGIC = BPRT_MAGIC_BASE | BPRT_VERSION;
 
@@ -352,6 +352,10 @@ idParticleStage *idDeclParticle::ParseParticleStage( idLexer &src ) {
 			stage->entityColor = src.ParseBool();
 			continue;
 		}
+		if ( !token.Icmp( "shore" ) ) {
+			stage->shoreOnly = src.ParseBool();
+			continue;
+		}
 		if ( !token.Icmp( "size" ) ) {
 			ParseParametric( src, &stage->size );
 			continue;
@@ -631,6 +635,9 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 		if ( hasGrid ) {
 			file->ReadBig( s->animationGridRows );
 		}
+		if ( version >= 105 ) {
+			file->ReadBig( s->shoreOnly );
+		}
 		file->ReadFloat( s->animationRate );
 		file->ReadFloat( s->initialAngle );
 		local::LoadParticleParm( file, s->rotationSpeed );
@@ -726,6 +733,7 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 		file->WriteVec3( s->offset );
 		file->WriteBig( s->animationFrames );
 		file->WriteBig( s->animationGridRows );
+		file->WriteBig( s->shoreOnly );
 		file->WriteFloat( s->animationRate );
 		file->WriteFloat( s->initialAngle );
 		local::WriteParticleParm( file, s->rotationSpeed );
@@ -857,6 +865,9 @@ void idDeclParticle::WriteStage( idFile *f, idParticleStage *stage ) {
 
 	if ( stage->entityColor ) {
 		f->WriteFloatString( "\t\tentityColor\t\t\t1\n" );
+	}
+	if ( stage->shoreOnly ) {
+		f->WriteFloatString( "\t\tshore\t\t\t\t1\n" );
 	}
 
 	WriteParticleParm( f, &stage->speed, "speed" );
@@ -1002,6 +1013,7 @@ idParticleStage::idParticleStage() {
 	animationRate = 0.0f;
 	randomDistribution = true;
 	entityColor = false;
+	shoreOnly = false;
 	initialAngle = 0.0f;
 	// idParticleParm		rotationSpeed;
 	orientation = POR_VIEW;
@@ -1089,6 +1101,7 @@ void idParticleStage::Default() {
 	boundsExpansion = 0.0f;
 	randomDistribution = true;
 	entityColor = false;
+	shoreOnly = false;
 	cycleMsec = ( particleLife + deadTime ) * 1000;
 }
 
@@ -1729,6 +1742,7 @@ void idParticleStage::operator=( const idParticleStage &src ) {
 	worldGravity = src.worldGravity;
 	randomDistribution = src.randomDistribution;
 	entityColor = src.entityColor;
+	shoreOnly = src.shoreOnly;
 	customPathType = src.customPathType;
 	customPathParms[0] = src.customPathParms[0];
 	customPathParms[1] = src.customPathParms[1];

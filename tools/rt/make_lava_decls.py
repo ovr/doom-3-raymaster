@@ -139,13 +139,15 @@ def materials():
     return lines
 
 
-def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False, dead=0.0):
+def rise_stage(material, grid, rate, count, time, spread, cone, speed, size, fade, color, gravity, rotation=None, additive=False, dead=0.0, shore=False):
     lines = ['\t{', f'\t\tcount\t\t\t\t{count}', f'\t\tmaterial\t\t\t{material}', f'\t\tanimationGrid\t\t{grid[0]} {grid[1]}',
              f'\t\tanimationRate\t\t{rate:.3f}', f'\t\ttime\t\t\t\t{time:.3f}', f'\t\tdeadTime\t\t\t{dead:.3f}', '\t\tcycles\t\t\t\t0.000', '\t\tbunching\t\t\t1.000',
              f'\t\tdistribution\t\trect {spread:.3f} {spread:.3f} 0.000', f'\t\tdirection\t\t\tcone "{cone:.3f}"', '\t\torientation\t\t\tview',
              f'\t\tspeed\t\t\t\t"{speed[0]:.3f}" to "{speed[1]:.3f}"', f'\t\tsize\t\t\t\t"{size[0]:.3f}" to "{size[1]:.3f}"', '\t\taspect\t\t\t\t"1.000"']
     if rotation:
         lines.append(f'\t\trotation\t\t\t"{rotation[0]:.3f}" to "{rotation[1]:.3f}"')
+    if shore:
+        lines.append('\t\tshore\t\t\t\t1')
     lines += ['\t\trandomDistribution\t1', f'\t\tfadeIn\t\t\t\t{fade[0]:.3f}', f'\t\tfadeOut\t\t\t\t{fade[1]:.3f}',
               '\t\tcolor\t\t\t\t' + ' '.join(f'{c:.3f}' for c in color), '\t\tfadeColor\t\t\t' + ' '.join(f'{c:.3f}' for c in ((0, 0, 0) if additive else color[:3])) + ' 0.000',
               '\t\toffset\t\t\t\t0.000 0.000 2.000', f'\t\tgravity\t\t\t\tworld {gravity:.3f}', '\t}']
@@ -161,8 +163,8 @@ def particles():
     lines += rise_stage('textures/fire/flame_hell', (8, 8), 22.0, 1, 2.2, 30.0, 6.0, (2.0, 4.0), (9.0, 13.0), (0.3, 0.5), (1, 1, 1, 1), 0.0, additive=True)
     # a mist lies on the melt and glows with it: wide, slow, gone before it rises
     lines += rise_stage('textures/fire/mist', (8, 8), 4.0, 1, 9.0, 30.0, 80.0, (3.0, 1.0), (44.0, 96.0), (0.4, 0.6), (0.42, 0.1, 0.02, 1.0), 0.0, (2.0, 6.0))
-    # now and then a column of pale steam goes up from the melt, high and wide
-    lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 1, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.62, 0.36, 0.26, 0.3), -6.0, (3.0, 8.0), dead=42.0)
+    # where the melt meets the rock (a blend's shore) columns of warm steam go up, high and wide
+    lines += rise_stage('textures/fire/fumes', (8, 8), 5.0, 3, 6.0, 30.0, 6.0, (46.0, 22.0), (30.0, 150.0), (0.25, 0.7), (0.7, 0.45, 0.34, 0.5), -6.0, (3.0, 8.0), dead=5.0, shore=True)
     # the air over the melt shimmers
     lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (40.0, 70.0), (0.35, 0.45), (0.6, 0.6, 0.6, 1), -4.0, additive=True)
     lines += ['}', '']

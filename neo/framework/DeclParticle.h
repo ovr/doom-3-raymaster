@@ -163,6 +163,8 @@ public:
 	bool					worldGravity;			// apply gravity in world space
 	bool					randomDistribution;		// randomly orient the quad on emission ( defaults to true ) 
 	bool					entityColor;			// force color from render entity ( fadeColor is still valid )
+	// "shore 1": of a deform by the vertex colour, only along the edge of what the colour shows (lava against rock)
+	bool					shoreOnly;
 	
 	//------------------------------	// custom path will completely replace the standard path calculations
 	
