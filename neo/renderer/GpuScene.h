@@ -121,13 +121,14 @@ static_assert( sizeof( gpuSceneMaterial_t ) == 336 );
 // A light stage as include/rtLighting.hlsli reads it, in world space; projection and falloff are the backend's views
 // on the GPU, beside the record shared code sends their textureHandle_t (gpuSceneLightWrite_t).
 struct gpuSceneLight_t {
-	static constexpr uint32 LIGHT_SHADOWS = 1u << 0; // LightCastsShadows
-	static constexpr uint32 LIGHT_AMBIENT = 1u << 1; // interactionAmbient's fixed direction, no shadows
+	static constexpr uint32 LIGHT_SHADOWS = 1u << 0;  // LightCastsShadows
+	static constexpr uint32 LIGHT_AMBIENT = 1u << 1;  // interactionAmbient's fixed direction, no shadows
+	static constexpr uint32 LIGHT_SPECTRUM = 1u << 2; // lights only the surfaces of its spectrum
 
 	idVec4 origin;	   // xyz globalLightOrigin
 	idVec4 project[4]; // the S, T and Q planes of the projection, the stage's texture matrix baked in; the falloff's S
 	idVec4 color;	   // r_lightScale times the stage's colour: RB_RenderInteractions' lightColor, in gamma
-	idVec4 boundsMin;  // globalLightBounds
+	idVec4 boundsMin;  // globalLightBounds; w the light's index in the world, its low 16 bits: the noise of its shadow rays
 	idVec4 boundsMax;
 	uint32 projection;
 	uint32 falloff;
@@ -260,9 +261,9 @@ static_assert( sizeof( gpuSceneSpace_t ) == 176 );
 // A draw surface of a view by the records: its viewDef_t::sceneSpaces entry, its material record + 1 and what the
 // G-buffer's id gets (R14); material 0 is a surface the tables do not hold, drawn with parms.
 struct gpuSceneDraw_t {
-	static constexpr uint32 MATERIAL_BITS = 20;	 // of the constant a draw sends; the row of the previous joints is above
-	static constexpr uint32 ID_RECORD_BITS = 24; // of the id: the geometry record + 1
-	static constexpr uint32 ID_FORWARD = 1u << 25;
+	static constexpr uint32 MATERIAL_BITS = 20;	   // of the constant a draw sends; the row of the previous joints is above
+	static constexpr uint32 ID_RECORD_BITS = 24;   // of the id: the geometry record + 1
+	static constexpr uint32 ID_FORWARD = 1u << 25; // lit by the interactions only: MAT_FORWARD, a spectrum, a depth hack, no interactions
 	uint32 space;
 	uint32 material;
 	uint32 id;

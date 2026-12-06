@@ -11281,6 +11281,293 @@ void RtGlossy( idTestGpu & gpu ) {
 }
 
 /*
+	idD3D12RtPasses::ScreenLights (R23) over RtGlossy's floor: the eye 64 above, a pixel a unit, the G-buffer the
+	normal +z, F0 0 and an albedo under the id of record 3, but id 0, ID_FORWARD and ID_NO_REFLECT in columns 0-11.
+	A point light at ( -4, 2, 16 ) and a two-sided caster over x 8..16, y -4..4 at z = 4.
+*/
+void ScreenLights( idTestGpu & gpu ) {
+	idTestRtScene scene( gpu );
+	if ( !scene.Ready() ) {
+		return;
+	}
+	idTestCopies & fixture = scene.rays.fixture;
+	constexpr int SIZE = idTestCopies::SIZE;
+	constexpr float PRE_EXPOSURE = 0.5f;
+	constexpr float EYE = 64.0f;
+	constexpr float DEPTH_A = 257.0f / 255.0f;
+	constexpr float DEPTH_B = -512.0f / 255.0f;
+	constexpr float FLOOR_DEPTH = 0.5f * ( DEPTH_A + DEPTH_B / EYE ) + 0.5f;
+	constexpr float RADIUS = 40.0f;
+	constexpr float CASTER_Z = 4.0f;
+	constexpr int FLOOR = 3;
+	constexpr int CASTER_RECORD = 5;
+	constexpr int BANDS = 12; // columns 0-3 id 0, 4-7 ID_FORWARD, 8-11 ID_NO_REFLECT
+	constexpr uint32 CASTER = gpuSceneGeometry_t::GEO_OPAQUE | gpuSceneGeometry_t::GEO_CASTS_SHADOW;
+	constexpr uint32 PLATE = CASTER | gpuSceneGeometry_t::GEO_TWO_SIDED;
+	const idVec3 lightOrigin( -4.0f, 2.0f, 16.0f );
+	const idVec3 lightColor( 0.5f, 0.25f, 0.75f );
+	const idVec3 tint( 1.0f, R_SRGBToLinear( 188.0f / 255.0f ), R_SRGBToLinear( 137.0f / 255.0f ) );
+	const idVec4 base( 0.1f, 0.2f, 0.3f, 0.5f );
+	const size_t numTexels = static_cast<size_t>( SIZE ) * SIZE;
+
+	std::array<idDrawVert, 4> verts;
+	const idVec3 corners[4] = { idVec3( 0.0f, 0.0f, 0.0f ), idVec3( 4.0f, 0.0f, 0.0f ), idVec3( 4.0f, 4.0f, 0.0f ), idVec3( 0.0f, 4.0f, 0.0f ) };
+	for ( size_t i = 0; i < verts.size(); i++ ) {
+		verts[i].Clear();
+		verts[i].xyz = corners[i];
+		verts[i].SetNormal( idVec3( 0.0f, 0.0f, 1.0f ) );
+	}
+	const bufferHandle_t vertexBuffer = gpu.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::STATIC, sizeof( verts ), verts.data() );
+	const bufferHandle_t indexBuffer = gpu.buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC,
+		static_cast<int>( idTestRayScene::INDEXES.size() * sizeof( triIndex_t ) ), idTestRayScene::INDEXES.data() );
+	const std::array<byte, 4> whiteTexel = { 255, 255, 255, 255 };
+	const textureHandle_t white = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test screen lights white" );
+	if ( white != textureHandle_t::NONE ) {
+		gpu.textures.Upload( white, 0, 0, 1, 1, whiteTexel.data(), 0 );
+	}
+	idD3D12RtPasses rtPasses( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.samplers, gpu.buffers, gpu.textures, gpu.barriers );
+	idD3D12LightClusters clusters( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool );
+	rtPasses.CreateDefaults();
+	const auto release = [&]() {
+		gpu.WaitIdle();
+		rtPasses.DestroyDefaults();
+		gpu.buffers.Destroy( vertexBuffer );
+		gpu.buffers.Destroy( indexBuffer );
+		gpu.textures.Destroy( white );
+	};
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && white != textureHandle_t::NONE, "the geometry and the texture" ) ) {
+		release();
+		return;
+	}
+
+	// a point light whose projection and falloff map its bounds onto [0, 1]
+	const auto lightOf = [&]( uint32 flags ) {
+		gpuSceneLightWrite_t light;
+		memset( &light, 0, sizeof( light ) );
+		const idVec3 & o = lightOrigin;
+		light.light.origin.Set( o.x, o.y, o.z, 1.0f );
+		light.light.project[0].Set( 0.5f / RADIUS, 0.0f, 0.0f, 0.5f - o.x * 0.5f / RADIUS );
+		light.light.project[1].Set( 0.0f, 0.5f / RADIUS, 0.0f, 0.5f - o.y * 0.5f / RADIUS );
+		light.light.project[2].Set( 0.0f, 0.0f, 0.0f, 1.0f );
+		light.light.project[3].Set( 0.0f, 0.0f, 0.5f / RADIUS, 0.5f - o.z * 0.5f / RADIUS );
+		light.light.color.Set( lightColor.x, lightColor.y, lightColor.z, 1.0f );
+		light.light.boundsMin.Set( o.x - RADIUS, o.y - RADIUS, o.z - RADIUS, 0.0f );
+		light.light.boundsMax.Set( o.x + RADIUS, o.y + RADIUS, o.z + RADIUS, 0.0f );
+		light.light.flags = flags;
+		light.textures[0] = white;
+		light.textures[1] = white;
+		return light;
+	};
+	uint32 sceneSequence = 0;
+	std::vector<gpuSceneLightWrite_t> lights;
+	const auto apply = [&]( bool caster ) {
+		rtTestFrame_t frame( ++sceneSequence, true );
+		const auto quad = [&]( int record, uint32 flags, uint64 blasKey, const idVec3 & origin, float size ) {
+			frame.Write( record, 0, 6, flags );
+			frame.writes.back().record.flags = flags;
+			frame.writes.back().material.colors[0] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+			gpuSceneInstance_t & instance = frame.Instance( static_cast<uint32>( record ), GpuScene_InstanceMask( GpuScene_Group( flags ), true, true ), blasKey, origin );
+			instance.transform[0][0] = instance.transform[1][1] = size * 0.25f;
+		};
+		quad( FLOOR, CASTER, 0x700, idVec3( -32.0f, -32.0f, 0.0f ), 64.0f );
+		if ( caster ) {
+			quad( CASTER_RECORD, PLATE, 0x720, idVec3( 8.0f, -4.0f, CASTER_Z ), 8.0f );
+		}
+		frame.frame.lights = lights.empty() ? nullptr : lights.data();
+		frame.frame.numLights = static_cast<int>( lights.size() );
+		gpuSceneStats_t stats;
+		fixture.Bind();
+		return Check( scene.gpuScene.Update( frame.Update( vertexBuffer, indexBuffer ) ) && scene.gpuScene.NumLights() == frame.frame.numLights
+				&& scene.rt.Build( scene.rays.graph, scene.gpuScene, nullptr, stats ) && stats.tlasInstances == static_cast<int>( frame.instances.size() ) && stats.waiting == 0,
+			va( "update %u and its build: %s", sceneSequence, RtStats( stats ).c_str() ) );
+	};
+
+	// RtGlossy's view: GL's model view and projection, the eye looking down -z
+	const auto viewOf = [&]( bool nearPlane ) {
+		rtView_t view;
+		const idRenderMatrix worldToClip( EYE / 32.0f, 0.0f, 0.0f, 0.0f,
+			0.0f, EYE / 32.0f, 0.0f, 0.0f,
+			0.0f, 0.0f, -DEPTH_A, DEPTH_A * EYE + DEPTH_B,
+			0.0f, 0.0f, -1.0f, EYE );
+		memset( view.worldToView, 0, sizeof( view.worldToView ) );
+		view.worldToView[0] = view.worldToView[5] = view.worldToView[10] = view.worldToView[15] = 1.0f;
+		view.worldToView[14] = -EYE;
+		memset( view.viewToClip, 0, sizeof( view.viewToClip ) );
+		view.viewToClip[0] = view.viewToClip[5] = EYE / 32.0f;
+		view.viewToClip[10] = -DEPTH_A;
+		view.viewToClip[11] = -1.0f;
+		view.viewToClip[14] = nearPlane ? DEPTH_B : 0.0f;
+		idRenderMatrix inverse;
+		Check( idRenderMatrix::Inverse( worldToClip, inverse ), "the view inverts" );
+		for ( int row = 0; row < 4; row++ ) {
+			for ( int column = 0; column < 4; column++ ) {
+				view.clipToWorld[row][column] = inverse[row][column];
+				view.worldToClip[row][column] = worldToClip[row][column];
+			}
+		}
+		view.origin[2] = EYE;
+		view.pixelSpread = 1.0f / EYE;
+		return view;
+	};
+
+	idD3D12SceneTarget & target = fixture.scene;
+	const auto prepare = [&]() {
+		fixture.Bind();
+		idD3D12SceneTarget::surface_t & depth = target.Depth();
+		idD3D12SceneTarget::surface_t & color = target.Color( true );
+		gpu.barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
+			idD3D12SceneTarget::surface_t & g = target.GBuffer( i );
+			gpu.barriers.Transition( *g.resource.Get(), g.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		}
+		gpu.barriers.Flush();
+		ID3D12GraphicsCommandList4 & list = gpu.List();
+		list.ClearDepthStencilView( target.Dsv(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, FLOOR_DEPTH, 0, 0, nullptr );
+		list.ClearRenderTargetView( target.Rtv( false, true ), base.ToFloatPtr(), 0, nullptr );
+		const auto rtvs = target.GBufferRtvs();
+		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const float albedo[4] = { tint.x, tint.y, tint.z, 1.0f };
+		list.ClearRenderTargetView( rtvs[0], zero, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[1], zero, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[2], zero, 0, nullptr );
+		list.ClearRenderTargetView( rtvs[3], albedo, 0, nullptr );
+		// a UINT target takes the float's integer: these are exact in a float
+		const float ids[4] = { 0.0f, static_cast<float>( GBUFFER_ID_FORWARD | ( FLOOR + 1 ) ), static_cast<float>( GBUFFER_ID_NO_REFLECT | ( FLOOR + 1 ) ),
+			static_cast<float>( FLOOR + 1 ) };
+		for ( int band = 0; band < 4; band++ ) {
+			const float value[4] = { ids[band], 0.0f, 0.0f, 0.0f };
+			const D3D12_RECT rect = { band * 4, 0, ( band == 3 ) ? SIZE : band * 4 + 4, SIZE };
+			list.ClearRenderTargetView( rtvs[idD3D12SceneTarget::GBUFFER_ID], value, 1, &rect );
+		}
+		target.ClearLights( gpu.barriers, list, { 0, 0, SIZE, SIZE } );
+	};
+	struct shot_t {
+		bool drawn = false;
+		std::vector<idVec4> scene, lights;
+	};
+	const auto run = [&]( const rtView_t & view, const renderRect_t & viewport ) {
+		shot_t shot;
+		prepare();
+		shot.drawn = rtPasses.ScreenLights( scene.rays.graph, target, scene.rt, scene.gpuScene, clusters, screenLightSettings_t(), view, viewport, PRE_EXPOSURE, nullptr );
+		shot.scene = ReadFloatSurface( gpu, target.Color( true ) );
+		shot.lights = ReadFloatSurface( gpu, target.Lights() );
+		fixture.constants.CloseChunk( gpu.WaitedFence() );
+		fixture.constants.Retire( gpu.WaitedFence() );
+		return shot;
+	};
+	const auto matches = []( const idVec4 & got, const idVec4 & want ) {
+		for ( int c = 0; c < 4; c++ ) {
+			if ( idMath::Fabs( got[c] - want[c] ) > 2e-3f * Max( 0.25f, idMath::Fabs( want[c] ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	};
+	// the shader's sum for F0 0: albedo x StageFactor x nDotL x the white images x preExposure
+	const auto litAt = [&]( int column, int row ) {
+		idVec3 toLight = lightOrigin - idVec3( column - 31.5f, row - 31.5f, 0.0f );
+		toLight.Normalize();
+		idVec3 lit;
+		for ( int c = 0; c < 3; c++ ) {
+			lit[c] = tint[c] * R_SRGBToLinear( lightColor[c] ) * toLight.z * PRE_EXPOSURE;
+		}
+		return lit;
+	};
+	// How deep a floor pixel lies in the caster's hard shadow, in floor units; negative outside.
+	const auto shadowDepth = [&]( int column, int row ) {
+		const float x = column - 31.5f;
+		const float y = row - 31.5f;
+		const float t = CASTER_Z / lightOrigin.z;
+		const float hx = x + ( lightOrigin.x - x ) * t;
+		const float hy = y + ( lightOrigin.y - y ) * t;
+		return Min( Min( hx - 8.0f, 16.0f - hx ), Min( hy + 4.0f, 4.0f - hy ) ) / ( 1.0f - t );
+	};
+	// lit: the light adds to the scene; shadowed: the caster takes it, into the light target.
+	const auto checkShot = [&]( const char * label, const shot_t & shot, bool lit, bool shadowed ) {
+		if ( !Check( shot.scene.size() == numTexels && shot.lights.size() == numTexels, va( "%s: read", label ) ) ) {
+			return;
+		}
+		int wrongScene = 0, wrongLights = 0, inShadow = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				const bool shaded = lit && column >= BANDS;
+				const idVec3 added = shaded ? litAt( column, row ) : vec3_zero;
+				const idVec4 want( base.x + added.x, base.y + added.y, base.z + added.z, base.w + ( shaded ? 1.0f : 0.0f ) );
+				if ( !matches( shot.scene[at], want ) && wrongScene++ == 0 ) {
+					first = va( "scene ( %d, %d ) holds %s, not %s", column, row, shot.scene[at].ToString( 4 ), want.ToString( 4 ) );
+				}
+				const float depth = shadowDepth( column, row );
+				if ( shaded && shadowed && idMath::Fabs( depth ) < 0.75f ) {
+					continue;
+				}
+				const bool taken = shaded && shadowed && depth > 0.0f;
+				inShadow += taken ? 1 : 0;
+				const idVec4 blocked = taken ? idVec4( added.x, added.y, added.z, 0.0f ) : vec4_zero;
+				if ( !matches( shot.lights[at], blocked ) && wrongLights++ == 0 && first.IsEmpty() ) {
+					first = va( "light target ( %d, %d ) holds %s, not %s", column, row, shot.lights[at].ToString( 4 ), blocked.ToString( 4 ) );
+				}
+			}
+		}
+		Check( wrongScene == 0 && wrongLights == 0, va( "%s: %d pixels of the scene and %d of the light target are wrong; %s", label, wrongScene, wrongLights, first.c_str() ) );
+		Check( shadowed == ( inShadow > 50 ), va( "%s: %d pixels in the caster's shadow", label, inShadow ) );
+	};
+
+	const rtView_t view = viewOf( true );
+	const renderRect_t viewport = { 0, 0, SIZE, SIZE };
+	const auto refused = [&]( const rtView_t & v, const renderRect_t & r ) {
+		return !rtPasses.ScreenLights( scene.rays.graph, target, scene.rt, scene.gpuScene, clusters, screenLightSettings_t(), v, r, PRE_EXPOSURE, nullptr );
+	};
+	lights = { lightOf( gpuSceneLight_t::LIGHT_SHADOWS ) };
+	target.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( target.Color( true ).resource != nullptr, "the HDR scene" ) || !apply( false ) ) {
+		release();
+		return;
+	}
+	Check( refused( view, viewport ), "nothing is drawn without the G-buffer" );
+	if ( !Check( target.EnsureGBuffer(), "the G-buffer" ) ) {
+		release();
+		return;
+	}
+	Check( refused( view, viewport ), "nor without the light target" );
+	if ( !Check( target.EnsureLights(), "the light target" ) ) {
+		release();
+		return;
+	}
+	const shot_t empty = run( view, { 0, 0, 0, SIZE } );
+	Check( !empty.drawn, "nor for an empty viewport" );
+	checkShot( "an empty viewport", empty, false, false );
+	const shot_t flat = run( viewOf( false ), viewport );
+	Check( !flat.drawn, "nor without clusters, of a projection without a near plane" );
+	checkShot( "no clusters", flat, false, false );
+	scene.rt.Invalidate();
+	Check( refused( view, viewport ), "nor when the last build cannot be traced" );
+
+	const auto drawn = [&]( const char * label, bool caster, bool lit, bool shadowed ) {
+		if ( apply( caster ) ) {
+			const shot_t shot = run( view, viewport );
+			Check( shot.drawn, va( "%s: drawn", label ) );
+			checkShot( label, shot, lit, shadowed );
+		}
+	};
+	drawn( "a light that casts shadows", false, true, false );
+	drawn( "a caster under it", true, true, true );
+	lights = { lightOf( 0 ) };
+	drawn( "a light without shadows", true, false, false );
+	lights = { lightOf( gpuSceneLight_t::LIGHT_SHADOWS | gpuSceneLight_t::LIGHT_AMBIENT ) };
+	drawn( "an ambient light", true, false, false );
+	lights.clear();
+	if ( apply( true ) ) {
+		checkShot( "no lights", run( view, viewport ), false, false );
+	}
+
+	release();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
 	interaction_rt through the draw recorder, in the bracket of the light target, over a GPU scene whose static
 	buffers are the ones drawn. Quads seen from below without perspective, a pixel a unit: x = column - 31.5,
 	y = row - 31.5. A light is below them, at z = -16. The floor's drawn side faces down, toward it; A, G and N's
@@ -15554,6 +15841,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RtGlossy", OnGpu<RtGlossy> },
 	{ "Warp_RtDraw", OnWarp<RtDraw> },
 	{ "Gpu_RtDraw", OnGpu<RtDraw> },
+	{ "Warp_ScreenLights", OnWarp<ScreenLights> },
 	{ "Warp_RtShadows", OnWarp<RtShadows> },
 	{ "Gpu_RtShadows", OnGpu<RtShadows> },
 	{ "Warp_RtHistory", OnWarp<RtHistory> },

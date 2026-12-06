@@ -10,7 +10,7 @@
 	  0    origin           xyz globalLightOrigin
 	  16   project[4]       world planes: S, T and Q of the projection (texture matrix baked in), the falloff's S
 	  80   color            r_lightScale times the stage's colour, gamma
-	  96   boundsMin, Max   xyz
+	  96   boundsMin, Max   xyz; boundsMin.w the low 16 bits of the light's index in the world
 	  128  projection, falloff, flags: views of 2D textures, gpuSceneLight_t::LIGHT_*
 	  140  emitterRadius    of the disk at origin that emits, 0 a point
 
@@ -35,6 +35,7 @@
 static const uint RT_LIGHT_BYTES = 144;
 static const uint RT_LIGHT_SHADOWS = 1u << 0;
 static const uint RT_LIGHT_AMBIENT = 1u << 1;
+static const uint RT_LIGHT_SPECTRUM = 1u << 2;
 
 struct RtLight {
 	float3	origin;

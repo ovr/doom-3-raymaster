@@ -842,6 +842,7 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 	}
 	parms->rayTracing.scene = parms->rayTracing.scene && !late;
 	parms->rayTracing.lightClusterDebug = parms->rayTracing.lightClusterDebug && parms->rayTracing.scene;
+	parms->rayTracing.screenLights = parms->rayTracing.screenLights && parms->rayTracing.scene;
 	// no stencil volumes once the back end has traced this world's main view and nothing asks for a full update:
 	// what it built then still stands (R17)
 	shadow.volumes = shadow.keepVolumes || !( shadow.enabled && gpuScene.TracedSince( tr.tracedScene ) );

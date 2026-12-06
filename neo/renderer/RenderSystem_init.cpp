@@ -245,6 +245,7 @@ postProcessSettings_t R_DefaultPostProcessSettings() {
 idCVar r_rayTracing( "r_rayTracing", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL, "1 = the main view traces what r_rtShadows, r_rtIndirect and r_rtReflections pick (where the GPU can and the view is HDR), 0 = no ray: stencil shadows, no indirect light, no reflections" );
 idCVar r_gbufferDebug( "r_gbufferDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows the main view's thin G-buffer: 1 = the world normal, 2 = F0, 3 = the roughness, 4 = the motion (hue = direction, 8 pixels = full), 5 = the albedo, 6 = the id (a hue per record of the GPU scene, grey without one, dim where it does not reflect, striped where lit by the forward path)", 0, 6 );
 idCVar r_gbufferGloss( "r_gbufferGloss", "1.2", CVAR_RENDERER | CVAR_FLOAT, "the G-buffer's gloss is the square root of the specular luminance times this; the roughness is 1 - gloss", 0.0f, 4.0f );
+idCVar r_screenLighting( "r_screenLighting", "0", CVAR_RENDERER | CVAR_BOOL, "the lights that trace their shadows light the surfaces of the GPU scene in one pass over the screen, from the G-buffer and the light clusters; 0 = an interaction draw per surface and light" );
 idCVar r_lightClusterDebug( "r_lightClusterDebug", "0", CVAR_RENDERER | CVAR_BOOL, "shows how many lights of the GPU scene each pixel's cluster holds: nearly black none, blue one, red 64 and more; lines along the tiles, every other depth slice darker" );
 idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows what a ray per pixel of the main view hits: 1 = the instances, 2 = the rays against the depth (grey agrees, red misses a drawn surface, blue hits in front of one, yellow a back face), 3 = the hit normal, 4 = the hit's diffuse colour, 5 = the reflections alone, 6 = what the traced shadows leave of the lights (blue where none reaches), 7 = the indirect light alone, as a white surface takes it", 0, 7 );
 idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_BOOL, "ray traced shadows of the main view's lights, soft by the size of each light, instead of stencil shadow volumes (needs r_useGPUSkinning 1)" );
@@ -349,6 +350,8 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 		|| postProcess.TemporalAa() );
 	settings.scene = available && renderBackend->Caps().rayTracing;
 	settings.lightClusterDebug = settings.scene && r_lightClusterDebug.GetBool();
+	settings.screenLights = settings.scene && shadow.enabled && r_screenLighting.GetBool();
+	settings.gbuffer = settings.gbuffer || settings.screenLights;
 	settings.trace = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
 	return settings;
 }

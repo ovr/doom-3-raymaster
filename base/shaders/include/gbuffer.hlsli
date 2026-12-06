@@ -25,7 +25,8 @@
 
 static const uint GBUFFER_ID_RECORD_BITS = 24;
 static const uint GBUFFER_ID_NO_REFLECT = 1u << 24;	// the scene is not reflected in it
-// its lights cannot be told from the G-buffer: several stage groups, or a vertex colour on them
+// lit by the interactions only: its lights cannot be told from the G-buffer (several stage groups, a vertex colour
+// on them), or the entity's are not the scene's (a spectrum, a depth hack, no dynamic interactions)
 static const uint GBUFFER_ID_FORWARD = 1u << 25;
 
 float3 GBufferReflectedF0( float3 f0, uint id ) {
