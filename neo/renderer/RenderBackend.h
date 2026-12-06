@@ -161,13 +161,14 @@ If you have questions concerning this license or the applicable additional terms
 		settings.fsrReactive.
 	R14	In the HDR scene's linear phase: BeginGBuffer clears the viewport's rectangle of the
 		thin G-buffer (all zero) and sends the draws until EndGBuffer into its four targets with the scene's
-		depth instead of the scene: GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
+		depth, and into the scene as a fifth, which alone obeys the colour masks and the blend of the state
+		(a draw that only fills the G-buffer masks it off): GB0 the octahedral world normal, GB1 F0 (sRGB) and roughness, GB2 the
 		motion in pixels of the scene since the previous frame (rows count up from the bottom, as GL's),
 		GB3 the albedo (sRGB) and in alpha what was drawn: 0 nothing, 1 a surface, 0.5 the weapon.
 		Under TAA or FSR every clip matrix of the HDR main view has the frame's jitter (RB_SetMVP): the depth
 		and the targets have it, GB2 has none (its previous matrix has the same jitter), so a still
 		surface under a still camera still has no motion to the bit.
-		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
+		Only the gbuffer programs draw there (R21's too), and nothing clears. The G-buffer has the scene's size and holds
 		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
 	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry and material records
 		(GpuScene.h) into the backend's persistent copy of the scene and takes its instances for the frame,
@@ -242,7 +243,15 @@ If you have questions concerning this license or the applicable additional terms
 		surface's Fresnel and settings.scale, is added to the scene (settings.alone: in the scene's place).
 		While the scene is refused a glossy pixel takes what NRD holds, a mirror and a pixel without a
 		history nothing; with settings.reference every pixel keeps its mean.
-	R21	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
+	R21	A program whose stages read the scene members of b3 (include/sceneDraw.hlsli) draws from the GPU
+		scene's tables: SetGpuSceneSpaces, after an applied UpdateGpuScene of the view, writes the view
+		entities its draws name (gpuSceneSpace_t, whole, every time), and a draw of such a program sends
+		drawCall_t::sceneRecord: the view entity, and the material record of that update with the row of the
+		previous joints. The stages take the matrices, the textures and their samplers from the records; the
+		draw's parms are the pass's only (reuseParms from the second on), its geometry and joints the
+		draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
+		not returned true since the last UpdateGpuScene it is skipped, so shared code sends none.
+	R28	SetOutputMode, between frames, with the device kept (R9). Outside SDR the output is a float
 		surface, sRGB-encoded as before with 1.0 at settings.uiWhiteNits and the same curve above it, so
 		everything drawn after the resolve blends as in SDR. HDR10 presents its nits, cut at
 		settings.peakNits, as ST 2084 over Rec.2020 and ignores the gamma ramp; HDR_EMULATED presents
@@ -261,6 +270,7 @@ If you have questions concerning this license or the applicable additional terms
 
 class idImageOpts;
 struct gpuSceneUpdate_t;
+struct gpuSceneSpace_t;
 struct gpuSceneStats_t;
 
 // r_debugMaxDraws and r_hashDrawStream for every backend. The cvars are read once a frame, so with
@@ -305,7 +315,7 @@ public:
 	virtual void			SetOption( renderOption_t option, bool enable ) = 0;
 	// Display gamma tables from R_SetColorMappings, applied in the present blit.
 	virtual void			SetGammaRamp( const unsigned short red[256], const unsigned short green[256], const unsigned short blue[256] ) = 0;
-	// R21. Returns the mode now set: SDR when HDR10 was asked for and the display or the device refused it.
+	// R28. Returns the mode now set: SDR when HDR10 was asked for and the display or the device refused it.
 	virtual outputMode_t	SetOutputMode( const outputSettings_t & settings ) = 0;
 	outputMode_t			OutputMode() const { return outputMode; }
 	// Asks the system at every call: not for every frame.
@@ -351,6 +361,8 @@ public:
 	virtual void			DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport ) {}
 	// R15, in a frame, with caps.rayTracing. Ends the pass of a pipeline backend.
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
+	// R21, after an applied UpdateGpuScene of the view. Ends the pass of a pipeline backend.
+	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
 	// R15, after the resolve: r_rtDebug's view over the viewport of the output.
 	virtual void			DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {}
 	// R20, R19, in the linear phase after the G-buffer and before the lights: the rays and their filters, which
@@ -395,6 +407,7 @@ public:
 	void					Scissor( int x, int y, int width, int height );
 	// Added to the LOD bias of every sampler with mips for the draws that follow (R13, TAAU); 0 after SetDefaultState.
 	void					TextureLodBias( float bias ) { latch.lodBias = bias; }
+	[[nodiscard]] float		GetTextureLodBias() const { return latch.lodBias; }
 	// Clears inside the latched scissor, obeying the latched write masks. A depth clear needs depth writes on.
 	void					Clear( bool color, bool depth, bool stencil, byte stencilValue, float r, float g, float b, float a );
 

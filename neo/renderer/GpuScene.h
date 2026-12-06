@@ -86,7 +86,7 @@ struct gpuSceneGeometry_t {
 	uint32 flags;		  // GEO_*
 	uint32 skinnedOffset; // GEO_SKINNED: the bytes of the instance's skinned vertices before this geometry's
 	uint32 material;	  // its gpuSceneMaterial_t
-	uint32 unused;
+	uint32 surface;		  // of the model the slot was built from
 };
 static_assert( sizeof( gpuSceneGeometry_t ) == 32 );
 
@@ -101,6 +101,8 @@ struct gpuSceneMaterial_t {
 	static constexpr uint32 MAT_BACK_SIDED = 1u << 4; // CT_BACK_SIDED: the face away from the eye is drawn
 	static constexpr uint32 MAT_TWO_SIDED = 1u << 5;
 	static constexpr uint32 MAT_POLYGON_OFFSET = 1u << 6; // drawn with polygonOffset
+	// perforated, and alphaTest with textures[ALPHA] is all the depth pass draws of it: one plain stage, no offset of its own
+	static constexpr uint32 MAT_ALPHA_TEST = 1u << 7;
 
 	uint32 flags; // MAT_*
 	float polygonOffset;
@@ -213,6 +215,27 @@ static_assert( sizeof( gpuSceneInstanceRecord_t ) == 144 );
 	record.depthHack = instance.depthHack;
 	return record;
 }
+
+// A view entity as the programs that draw from the tables read it (include/sceneDraw.hlsli): the matrices the other
+// programs of the view get as parms, to the bit, so a depth-equal pass lands on the depth these draws wrote.
+struct gpuSceneSpace_t {
+	static constexpr uint32 SPACE_WEAPON = 1u << 0; // drawn under the weapon's depth hack
+
+	idVec4 mvp[4];	   // with the view's jitter
+	idVec4 model[3];   // the rows of the model matrix
+	idVec4 prevMvp[3]; // x, y and w of the frame before, with this frame's jitter
+	uint32 flags;	   // SPACE_*
+	uint32 unused[3];
+};
+static_assert( sizeof( gpuSceneSpace_t ) == 176 );
+
+// A draw surface of a view by the records: its viewDef_t::sceneSpaces entry and its material record + 1; material 0
+// is a surface the tables do not hold, drawn with parms.
+struct gpuSceneDraw_t {
+	static constexpr uint32 MATERIAL_BITS = 20; // of the constant a draw sends; the row of the previous joints is above
+	uint32 space;
+	uint32 material;
+};
 
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
 struct gpuSceneFrame_t {
@@ -475,6 +498,9 @@ public:
 	// A view after R_AddModels: its update into frame memory and view.gpuScene. A view of the same frame that
 	// gathers the same (the second eye) gets the same update.
 	void Gather( idRenderWorldLocal & world, viewDef_t & view );
+	// The sorted draw surfaces of a view by the records (viewDef_t::sceneDraws, sceneSpaces): those of the opaque and
+	// plainly perforated surfaces the frame's last gather, the view's, holds. Any other view gets none.
+	void MapDraws( viewDef_t & view );
 	void FreeEntity( int index ); // FreeEntityDef
 	void Reset();				  // the next Gather sends a full update
 	[[nodiscard]] uint32 Id() const { return id; }
@@ -534,7 +560,9 @@ private:
 	idList<gpuSceneInstance_t> instances;
 	idList<gpuSceneInstance_t> untraced; // the gather's instances of mask 0, which go after the others
 	idList<gpuSceneLightWrite_t> lights;
-	idList<int> seen;		  // by slot: the gather it was last taken in
+	idList<int> seen;						 // by slot: the gather it was last taken in
+	idList<const viewEntity_t *> drawSpaces; // MapDraws': the view entities its draws name
+	idHashIndex drawSpaceHash;
 	idList<int> lightSeen;	  // by lightDef
 	idList<gather_t> gathers; // of gatherFrame
 	uint32 id;
@@ -542,10 +570,11 @@ private:
 	uint32 fullSequence = 0; // of the last full update
 	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
-	bool full = true;		// the next gather drops every slot
-	bool pbrMaps = true;	// r_pbrMaps the records were built with
-	bool traces = false;	// the last gather's view traced
-	bool frameFull = false; // a gather of gatherFrame did: its updates are full
+	bool full = true;		 // the next gather drops every slot
+	bool pbrMaps = true;	 // r_pbrMaps the records were built with
+	bool traces = false;	 // the last gather's view traced
+	uint32 samplerEpoch = 0; // R_GpuSceneSamplersChanged's count the records were written at
+	bool frameFull = false;	 // a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
 	uint32 frameGatherMicroseconds = 0; // of gatherFrame's gathers so far
 	int gatherCount = 0;
@@ -554,4 +583,10 @@ private:
 // The back end's half, on the main thread: textures and joints, then the backend; a failure asks for a full one.
 // True: the frame may trace the scene, and the casters of its last full update have their structures (or gave up
 // waiting for them, gpuSceneSettle_t). A frame that does not trace (gpuSceneFrame_t::trace) only fills the tables.
-[[nodiscard]] bool RB_UpdateGpuScene( gpuSceneFrame_t & frame );
+// The images got new samplers (r_lodBias, the filter cvars): the next gather of every scene is a full one.
+void R_GpuSceneSamplersChanged();
+// A parsed material lost its stages (a reload parses it again in place): the same.
+void R_GpuSceneMaterialFreed();
+
+// applied: the tables hold the frame, whether or not it may trace.
+[[nodiscard]] bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied );

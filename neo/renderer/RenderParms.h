@@ -143,6 +143,9 @@ enum renderParm_t {
 	// the output past UI white, in linear multiples of it: x the peak, y the scene's white, z 10000 nits; 1 in SDR
 	RENDERPARM_OUTPUT,
 
+	// a draw from the GPU scene's tables (R21): x the bias of every mip level, y 1 when height maps shift the textures
+	RENDERPARM_SCENEDRAW,
+
 	RENDERPARM_TOTAL,
 	RENDERPARM_USER = 128,
 };

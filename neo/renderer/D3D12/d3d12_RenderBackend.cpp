@@ -243,6 +243,11 @@ bool idRenderBackendD3D12::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuS
 	return context->UpdateGpuScene( update, stats );
 }
 
+bool idRenderBackendD3D12::SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) {
+	assert( IsOwnerThread() && inFrame );
+	return context->SetGpuSceneSpaces( std::span( spaces, static_cast<size_t>( numSpaces ) ) );
+}
+
 void idRenderBackendD3D12::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {
 	assert( IsOwnerThread() && inFrame );
 	context->DrawRayTracingDebug( mode, view, viewport );

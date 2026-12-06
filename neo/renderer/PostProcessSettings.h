@@ -50,7 +50,7 @@ enum class hdrTonemapper_t : uint8 {
 	COUNT
 };
 
-// The display a resolve's curve ends on. SDR: sRGB with white at 1. HDR (R21 of RenderBackend.h): the curve reaches
+// The display a resolve's curve ends on. SDR: sRGB with white at 1. HDR (R28 of RenderBackend.h): the curve reaches
 // peakNits, the scene's white is sceneWhiteNits, and 1.0 of the output is uiWhiteNits.
 struct hdrOutputDevice_t {
 	bool hdr = false;
