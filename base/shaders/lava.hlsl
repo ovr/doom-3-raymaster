@@ -94,12 +94,19 @@ float4 Plates( float2 uv, float large ) {
 
 // The grain averaged along the flow about a point: threads where it flows, the grain itself where it rests.
 float Threads( float2 at, float2 along ) {
-	float sum = 0.0;
+	float fine = 0.0;
+	float wide = 0.0;
 	for ( int tap = 0; tap < MELT_TAPS; tap++ ) {
-		sum += flowMap.Sample( flowSampler, at + along * ( ( tap + 0.5 ) / MELT_TAPS - 0.5 ) ).a;
+		const float2 spot = at + along * ( ( tap + 0.5 ) / MELT_TAPS - 0.5 );
+		fine += flowMap.Sample( flowSampler, spot ).a;
+		// every other reading also takes a grain 2.7 times as wide: threads of two widths, not one comb
+		if ( ( tap & 1 ) != 0 ) {
+			wide += flowMap.Sample( flowSampler, spot * 0.37 + 0.19 ).a;
+		}
 	}
+	const float sum = lerp( fine / MELT_TAPS, wide / ( MELT_TAPS / 2 ), 0.42 );
 	// the average of many readings is flat: back to the grain's contrast
-	return saturate( ( sum / MELT_TAPS - 0.5 ) * 2.4 + 0.5 );
+	return saturate( ( sum - 0.5 ) * 2.6 + 0.5 );
 }
 
 struct VSInput {
