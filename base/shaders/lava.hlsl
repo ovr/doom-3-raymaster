@@ -28,6 +28,7 @@
 */
 
 #include "include/common.hlsli"
+#include "include/rtDraw.hlsli"
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpVertexColorModulate;
@@ -39,6 +40,9 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpMVPmatrixW;
 	float4 rpTextureMatrixS;
 	float4 rpTextureMatrixT;
+	float4 rpModelMatrixX;
+	float4 rpModelMatrixY;
+	float4 rpModelMatrixZ;
 };
 
 cbuffer PixelParms : register( b1 ) {
@@ -69,6 +73,12 @@ static const float THIN_CRUST = -0.22;
 static const float PULSE = 0.16;
 static const float PLATE_DARK = 0.45;
 static const float SHORE = 0.55;
+// the bank: rock that stands in the lava or bounds it is found by BANK_RAYS short rays along the surface, BANK_LIFT
+// over it and BANK_REACH long (world units); next to it the crust is thin and the melt shows, as at a blend's shore
+static const int BANK_RAYS = 4;
+static const float BANK_REACH = 40.0;
+static const float BANK_LIFT = 3.0;
+static const float BANK_HEAT = 0.8;
 // regions many plates wide of thicker and thinner crust: the difference of two readings, none over a flat image
 static const float REGION_SCALE = 1.0 / 19.0;
 static const float REGION = 0.9;
@@ -125,6 +135,7 @@ struct VSOutput {
 	float4 texcoord : TEXCOORD0;	// xy through the stage's matrix, zw without its scroll: the fields stay with the surface
 	float4 color : COLOR0;
 	float shore : TEXCOORD1;		// 1 half way between the lava and the rock of a blend, 0 at both and without a blend
+	float3 worldPosition : TEXCOORD2;
 };
 
 VSOutput VSMain( VSInput input ) {
@@ -146,10 +157,33 @@ VSOutput VSMain( VSInput input ) {
 	output.color = saturate( vertexColor * rpColor );
 	const float weight = saturate( vertexColor.r );
 	output.shore = 4.0 * weight * ( 1.0 - weight );
+	output.worldPosition = float3( dot4( input.position, rpModelMatrixX ), dot4( input.position, rpModelMatrixY ), dot4( input.position, rpModelMatrixZ ) );
 	return output;
 }
 
+// 1 at rock that the surface meets, 0 from BANK_REACH on and where nothing may be traced
+float Bank( float3 position, float3 normal ) {
+	if ( !RtDrawValid() ) {
+		return 0.0;
+	}
+	const float3 across = normalize( cross( normal, ( abs( normal.z ) < 0.9 ) ? float3( 0.0, 0.0, 1.0 ) : float3( 1.0, 0.0, 0.0 ) ) );
+	const float3 along = cross( normal, across );
+	const float3 origin = position + normal * BANK_LIFT;
+	float nearest = BANK_REACH;
+	for ( int i = 0; i < BANK_RAYS; i++ ) {
+		const float angle = 6.2831853 * ( i + 0.25 ) / BANK_RAYS;
+		float t;
+		RtNearestOccluder( RtDrawHeap(), origin, across * cos( angle ) + along * sin( angle ), BANK_REACH, 1.0, rtSampler, RT_MASK_SHADOW, t );
+		nearest = min( nearest, t );
+	}
+	return 1.0 - nearest / BANK_REACH;
+}
+
 float4 PSMain( VSOutput input ) : SV_Target {
+	// the side of the surface that is seen: before any branch
+	float3 side = cross( ddx( input.worldPosition ), ddy( input.worldPosition ) );
+	const float area = length( side );
+	const float bank = ( area > 1e-16 ) ? Bank( input.worldPosition, side / area ) : 0.0;
 	const float2 uv = input.texcoord.xy;
 	const float2 still = input.texcoord.zw;
 	const float4 flow = flowMap.Sample( flowSampler, still * FLOW_SCALE );
@@ -174,7 +208,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx * 1.3 + 0.5 ).b;
 	const float pulse = sin( 6.2831853 * ( rpLavaDrift.z + start ) );
 	const float region = flowMap.Sample( flowSampler, still * REGION_SCALE + 0.63 ).b - flowMap.Sample( flowSampler, still.yx * REGION_SCALE * 1.37 + 0.11 ).b;
-	const float thin = saturate( one + two - 0.5 + PULSE * pulse + REGION * region + SHORE * input.shore );
+	const float thin = saturate( one + two - 0.5 + PULSE * pulse + REGION * region + SHORE * max( input.shore, bank * bank ) );
 
 	float4 color;
 	if ( rpLava.w > 0.5 ) {
@@ -198,6 +232,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 			// a melt has no plates: little is left of their cracks
 			heat = lerp( heat, max( melt, heat * MELT_CRACKS ), open );
 		}
+		// at the rock itself the melt wells up
+		heat = max( heat, BANK_HEAT * smoothstep( 0.55, 0.95, bank ) * ( 0.55 + 0.45 * texel.a ) );
 		// the ramp is an 8 bit colour: the boost is light, so in the gamma phase it goes through linear
 		const float3 ramp = rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb;
 		const float gain = 1.0 + rpLava.z * heat * heat * heat;

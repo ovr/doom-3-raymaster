@@ -45,7 +45,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "texture_color", .builtin = TEXTURE_VERTEXCOLOR, .skinned = TEXTURE_VERTEXCOLOR_SKINNED },
 	{ .name = "texture_color_texgen", .builtin = TEXTURE_TEXGEN_VERTEXCOLOR },
 	{ .name = "particle", .builtin = PARTICLE },
-	{ .name = "lava", .builtin = LAVA },
+	{ .name = "lava", .builtin = LAVA, .traces = true },
 	{ .name = "interaction", .builtin = INTERACTION, .skinned = INTERACTION_SKINNED },
 	{ .name = "interactionAmbient", .builtin = INTERACTION_AMBIENT, .skinned = INTERACTION_AMBIENT_SKINNED },
 	{ .name = "environment", .builtin = ENVIRONMENT, .skinned = ENVIRONMENT_SKINNED },

@@ -2277,7 +2277,11 @@ static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader,
 
 // The lava program for an add of a lavaFlow material. The clocks come from the view's time, wrapped here: a float
 // of the shader would lose the fraction after some hours. The cycle count wraps where the shader's jump is whole.
-static void RB_BindLava( const idMaterial * shader ) {
+static void RB_BindLava( const idMaterial * shader, const drawSurf_t * surf ) {
+	// its rays start from the surface: the bank
+	float modelMatrixTranspose[16];
+	R_MatrixTranspose( surf->space->modelMatrix, modelMatrixTranspose );
+	SetVertexParms( RENDERPARM_MODELMATRIX_X, modelMatrixTranspose, 4 );
 	const idVec2 & parms = shader->GetLavaFlowParms();
 	const double seconds = backEnd.viewDef->renderView.time[0] * 0.001;
 	const double cycle = seconds * parms.y * LAVA_CYCLES_PER_SECOND;
@@ -2602,7 +2606,7 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				renderProgManager.BindShader_Bink();
 			} else if ( shader->GetLavaFlow() != nullptr && r_lavaFlow.GetBool() && surf->jointCache == 0
 				&& ( stageGLState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) {
-				RB_BindLava( shader );
+				RB_BindLava( shader, surf );
 			} else if ( const particleStage_t particle = RB_ParticleStage( surf, shader, stageGLState ); particle.Any() ) {
 				RB_BindParticle( surf, shader, particle );
 			} else {
