@@ -51,6 +51,29 @@ particle rm_lava_rise {
 	}
 	{
 		count				1
+		material			textures/fire/mist
+		animationGrid		8 8
+		animationRate		4.000
+		time				9.000
+		cycles				0.000
+		bunching			1.000
+		distribution		rect 30.000 30.000 0.000
+		direction			cone "80.000"
+		orientation			view
+		speed				"3.000" to "1.000"
+		size				"44.000" to "96.000"
+		aspect				"1.000"
+		rotation			"2.000" to "6.000"
+		randomDistribution	1
+		fadeIn				0.400
+		fadeOut				0.600
+		color				0.420 0.100 0.020 1.000
+		fadeColor			0.420 0.100 0.020 0.000
+		offset				0.000 0.000 2.000
+		gravity				world 0.000
+	}
+	{
+		count				1
 		material			textures/fire/haze_lava
 		animationGrid		1 1
 		animationRate		0.000

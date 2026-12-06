@@ -271,6 +271,10 @@ def materials():
     # the fumes over lava: dark by their colour. Lit, Hell's strong lights would make a yellow murk of them
     lines += ['textures/fire/fumes', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
               '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']
+    # the mist that lies on lava and takes its glow: the smoke's cover added in the lava's colour, never darker than the scene
+    lines += ['textures/fire/mist', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
+              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend gl_src_alpha, gl_one', '		map textures/fire/smoke.tga',
+              '		vertexColor', '	}', '}', '']
     for name, emissive in RETAIL_EMISSIVE.items():
         lines += [f'patch material {name} {{', f'\thdrEmissive {emissive:g}', '}', '']
     return lines

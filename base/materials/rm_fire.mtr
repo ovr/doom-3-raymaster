@@ -410,6 +410,22 @@ textures/fire/fumes
 	}
 }
 
+textures/fire/mist
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	{
+		blend gl_src_alpha, gl_one
+		map textures/fire/smoke.tga
+		vertexColor
+	}
+}
+
 patch material textures/particles/pfirebig {
 	hdrEmissive 2
 }
