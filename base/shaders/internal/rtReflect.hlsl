@@ -52,6 +52,8 @@ cbuffer ReflectParms : register( b0 ) {
 	uint noiseIndex;
 	uint flags;					// bit 0: the checkerboard
 	uint phase;					// the checkerboard's: a row from the bottom traces x of its parity plus this one's
+	uint sceneMaterialsSrv;
+	uint3 unused;
 };
 
 // The widest cone a glossy ray reads its hit's textures with: a rough lobe averages them anyway.
@@ -103,6 +105,7 @@ float4 Reflect( uint2 texel, bool glossyHere ) {
 		RtHeap heap;
 		heap.tlas = tlasSrv;
 		heap.records = recordsSrv;
+		heap.materials = sceneMaterialsSrv;
 		heap.instances = instancesSrv;
 		heap.vertices = verticesSrv;
 		heap.indexes = indexesSrv;

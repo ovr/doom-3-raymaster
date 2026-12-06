@@ -118,10 +118,10 @@ RtShaded RtShadedOf( RtHeap heap, RtLighting lighting, RtGeometry g, RtHit hit, 
 #if RT_PBR
 	shaded.roughness = -1.0;
 	shaded.metal = 0.0;
-	if ( ( g.flags & RT_GEO_ROUGHNESS ) != 0 ) {
+	if ( ( g.materialFlags & RT_MAT_ROUGHNESS ) != 0 ) {
 		shaded.roughness = RtSampleMask( g, g.roughnessMap, shaded.s, shaded.footprint, lighting.linearSampler );
 	}
-	if ( ( g.flags & RT_GEO_METALNESS ) != 0 ) {
+	if ( ( g.materialFlags & RT_MAT_METALNESS ) != 0 ) {
 		shaded.metal = RtSampleMask( g, g.metalnessMap, shaded.s, shaded.footprint, lighting.linearSampler );
 	}
 #endif
@@ -164,7 +164,7 @@ float3 RtLit( RtLighting lighting, RtHit hit, RtShaded shaded, RtLight light, bo
 	// an ambient light draws with a black specular map (RB_DrawSingleInteraction)
 	const float3 specularModifier = ( ambient || !highlight ) ? float3( 0.0, 0.0, 0.0 ) : SRGBToLinear( 2.0 * light.color * shaded.g.colors[1].rgb );
 #if RT_PBR
-	if ( ( shaded.g.flags & ( RT_GEO_ROUGHNESS | RT_GEO_METALNESS ) ) != 0 ) {
+	if ( ( shaded.g.materialFlags & ( RT_MAT_ROUGHNESS | RT_MAT_METALNESS ) ) != 0 ) {
 		// interaction.hlsli's PBR: GGX for a roughness map, a metal's reflection in its own colour
 		float lobe = specular;
 		if ( shaded.roughness >= 0.0 ) {

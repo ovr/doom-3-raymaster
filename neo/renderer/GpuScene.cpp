@@ -36,7 +36,69 @@ bool idGpuScene::TracedSince( const rtTracedScene_t & traced ) const {
 	return traced.scene == id && traced.sequence >= fullSequence && !full && staticGeneration == vertexCache.StaticGeneration();
 }
 
+// FNV-1a over what makes two material records one.
+static int R_GpuSceneMaterialKey( const gpuSceneMaterialWrite_t & write ) {
+	uint32 key = 2166136261u;
+	const auto hash = [&key]( const void * data, size_t bytes ) {
+		for ( size_t i = 0; i < bytes; i++ ) {
+			key = ( key ^ static_cast<const byte *>( data )[i] ) * 16777619u;
+		}
+	};
+	hash( &write.record, sizeof( write.record ) );
+	hash( write.images, sizeof( write.images ) );
+	hash( &write.material, sizeof( write.material ) );
+	return static_cast<int>( key & 0x7fffffff );
+}
+
+int idGpuScene::AcquireMaterial( gpuSceneMaterialWrite_t & write ) {
+	const int key = R_GpuSceneMaterialKey( write );
+	for ( int i = materialHash.First( key ); i >= 0; i = materialHash.Next( i ) ) {
+		material_t & held = materials[i];
+		if ( held.refs > 0 && held.held.material == write.material && memcmp( held.held.images, write.images, sizeof( write.images ) ) == 0
+			&& memcmp( &held.held.record, &write.record, sizeof( write.record ) ) == 0 ) {
+			held.refs++;
+			return i;
+		}
+	}
+	int index = materials.Num();
+	if ( freeMaterials.Num() > 0 ) {
+		index = freeMaterials[freeMaterials.Num() - 1];
+		freeMaterials.SetNum( freeMaterials.Num() - 1 );
+	} else {
+		materials.Append( material_t() );
+	}
+	write.index = index;
+	material_t & held = materials[index];
+	held.held = write;
+	held.refs = 1;
+	held.hash = key;
+	materialHash.Add( key, index );
+	materialWrites.Append( write );
+	numMaterials++;
+	return index;
+}
+
+void idGpuScene::ReleaseMaterial( int index ) {
+	material_t & held = materials[index];
+	assert( held.refs > 0 );
+	if ( --held.refs == 0 ) {
+		materialHash.Remove( held.hash, index );
+		freeMaterials.Append( index );
+		numMaterials--;
+	}
+}
+
+void idGpuScene::ReleaseMaterials( int firstGeometry, int numGeometries ) {
+	for ( int i = firstGeometry; i < firstGeometry + numGeometries && i < owned.Num(); i++ ) {
+		if ( owned[i] >= 0 ) {
+			ReleaseMaterial( owned[i] );
+			owned[i] = -1;
+		}
+	}
+}
+
 void idGpuScene::FreeSlot( slot_t & slot ) {
+	ReleaseMaterials( slot.firstGeometry, slot.numGeometries );
 	geometries.Free( slot.firstGeometry, slot.numGeometries );
 	slot = slot_t();
 }
@@ -81,10 +143,16 @@ static bool R_GpuSceneStagesOff( const idMaterial & shader, const float * regs )
 	return true;
 }
 
-// The record of one surface: the stages RB_RenderInteractions reads, an unlit stage that adds or replaces as the
-// emissive and the alpha-tested one, with the depth pass's choice of the fast path.
-static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, gpuSceneWrite_t & write ) {
-	gpuSceneGeometry_t & record = write.record;
+// The record of one surface's material: the stages RB_RenderInteractions reads, an unlit stage that adds or replaces
+// as the emissive and the alpha-tested one, with the depth pass's choice of the fast path. solid: a perforated one
+// the depth pass draws whole.
+static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, gpuSceneMaterialWrite_t & write, bool & solid ) {
+	gpuSceneMaterial_t & record = write.record;
+	const cullType_t cull = shader.GetCullType();
+	record.flags = ( cull == CT_TWO_SIDED ? gpuSceneMaterial_t::MAT_TWO_SIDED : 0 ) | ( cull == CT_BACK_SIDED ? gpuSceneMaterial_t::MAT_BACK_SIDED : 0 )
+		| ( shader.TestMaterialFlag( MF_POLYGONOFFSET ) ? gpuSceneMaterial_t::MAT_POLYGON_OFFSET : 0 );
+	record.polygonOffset = shader.TestMaterialFlag( MF_POLYGONOFFSET ) ? shader.GetPolygonOffset() : 0.0f;
+	record.spectrum = shader.Spectrum();
 	const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	for ( int t = 0; t < GPU_SCENE_TEXTURES; t++ ) {
 		record.matrices[t][0].Set( 1.0f, 0.0f, 0.0f, 0.0f );
@@ -159,21 +227,26 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 			}
 		}
 	}
-	// its own masks, as the raster reads them (r_pbrMaps)
+	// its own maps, as the raster reads them (r_pbrMaps); r_parallax is asked at the draw
 	if ( r_pbrMaps.GetBool() ) {
-		if ( shader.GetExtraImage( MXM_ROUGHNESS ) != nullptr ) {
-			write.images[GPU_SCENE_ROUGHNESS] = shader.GetExtraImage( MXM_ROUGHNESS );
-			record.flags |= gpuSceneGeometry_t::GEO_ROUGHNESS;
+		const struct {
+			materialExtraMap_t map;
+			int image;
+			uint32 flag;
+		} maps[] = { { MXM_ROUGHNESS, GPU_SCENE_ROUGHNESS, gpuSceneMaterial_t::MAT_ROUGHNESS },
+			{ MXM_METALNESS, GPU_SCENE_METALNESS, gpuSceneMaterial_t::MAT_METALNESS },
+			{ MXM_OCCLUSION, GPU_SCENE_OCCLUSION, gpuSceneMaterial_t::MAT_OCCLUSION },
+			{ MXM_HEIGHT, GPU_SCENE_HEIGHT, gpuSceneMaterial_t::MAT_HEIGHT } };
+		for ( const auto & map : maps ) {
+			if ( shader.GetExtraImage( map.map ) != nullptr ) {
+				write.images[map.image] = shader.GetExtraImage( map.map );
+				record.flags |= map.flag;
+			}
 		}
-		if ( shader.GetExtraImage( MXM_METALNESS ) != nullptr ) {
-			write.images[GPU_SCENE_METALNESS] = shader.GetExtraImage( MXM_METALNESS );
-			record.flags |= gpuSceneGeometry_t::GEO_METALNESS;
-		}
+		record.parallaxScale = ( record.flags & gpuSceneMaterial_t::MAT_HEIGHT ) != 0 ? shader.GetParallaxScale() : 0.0f;
 	}
 	// without an enabled alpha-tested stage the depth pass draws the surface solid
-	if ( perforated && !found[static_cast<int>( gpuSceneTexture_t::ALPHA )] ) {
-		record.flags |= gpuSceneGeometry_t::GEO_OPAQUE;
-	}
+	solid = perforated && !found[static_cast<int>( gpuSceneTexture_t::ALPHA )];
 }
 
 void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, const idRenderModel & model, bool skinned ) {
@@ -184,6 +257,9 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 
 	// the records first: the registers decide which surfaces are drawn, so how many the slot holds this frame
 	building.SetNum( 0 );
+	for ( idBounds & bounds : slotBounds ) {
+		bounds.Clear();
+	}
 	float scratch[MAX_EXPRESSION_REGISTERS];
 	float generated[MAX_ENTITY_SHADER_PARMS];
 	const float * shaderParms = R_EntityShaderParms( def.parms, *tr.viewDef, generated );
@@ -208,7 +284,6 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 		const srfTriangles_t & tri = *surf.geometry;
 		gpuSceneWrite_t & write = building.Alloc();
 		memset( &write, 0, sizeof( write ) );
-		write.material = shader;
 
 		gpuSceneGeometry_t & record = write.record;
 		bufferHandle_t buffer;
@@ -227,7 +302,19 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 			| ( shader->SurfaceCastsShadow() ? gpuSceneGeometry_t::GEO_CASTS_SHADOW : 0 )
 			| ( shader->TestMaterialFlag( MF_NOSELFSHADOW ) ? gpuSceneGeometry_t::GEO_NO_SELF_SHADOW : 0 )
 			| ( hull ? gpuSceneGeometry_t::GEO_SHADOW_ONLY : 0 );
-		R_GpuSceneMaterial( *shader, regs, write );
+		gpuSceneMaterialWrite_t material;
+		memset( &material, 0, sizeof( material ) );
+		material.material = shader;
+		bool solid = false;
+		R_GpuSceneMaterial( *shader, regs, material, solid );
+		record.flags |= solid ? gpuSceneGeometry_t::GEO_OPAQUE : 0;
+		record.material = static_cast<uint32>( AcquireMaterial( material ) );
+		slotBounds[GpuScene_Group( record.flags )].AddBounds( tri.bounds );
+	}
+	// the new records count their materials before the old ones let go: one that stays is not written again
+	ReleaseMaterials( slot.firstGeometry, slot.numGeometries );
+	for ( int group = 0; group < GPU_SCENE_GROUPS; group++ ) {
+		slot.bounds[group] = slotBounds[group];
 	}
 	// an instance culls and casts as a whole: each group of the records is one
 	const std::span<gpuSceneWrite_t> records( building.Ptr(), static_cast<size_t>( building.Num() ) );
@@ -242,8 +329,12 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 		slot.firstGeometry = ( building.Num() > 0 ) ? geometries.Allocate( building.Num() ) : 0;
 		slot.numGeometries = building.Num();
 	}
+	while ( owned.Num() < geometries.Capacity() ) {
+		owned.Append( -1 );
+	}
 	for ( int k = 0; k < building.Num(); k++ ) {
 		building[k].index = slot.firstGeometry + k;
+		owned[building[k].index] = static_cast<int>( building[k].record.material );
 		Emit( building[k] );
 	}
 }
@@ -257,13 +348,10 @@ void idGpuScene::Emit( const gpuSceneWrite_t & write ) {
 		}
 	}
 	sent_t & held = sent[write.index];
-	if ( held.valid && held.material == write.material && memcmp( held.images, write.images, sizeof( held.images ) ) == 0
-		&& memcmp( &held.record, &write.record, sizeof( held.record ) ) == 0 ) {
+	if ( held.valid && memcmp( &held.record, &write.record, sizeof( held.record ) ) == 0 ) {
 		return;
 	}
 	held.valid = true;
-	held.material = write.material;
-	memcpy( held.images, write.images, sizeof( held.images ) );
 	memcpy( &held.record, &write.record, sizeof( held.record ) );
 	writes.Append( write );
 }
@@ -382,6 +470,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		gatherFrame = tr.frameCount;
 		gathers.SetNum( 0 );
 		writes.SetNum( 0 );
+		materialWrites.SetNum( 0 );
 		frameBase = sequence;
 		frameFull = false;
 		frameGatherMicroseconds = 0;
@@ -397,6 +486,11 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	if ( gpuSceneLost.compare_exchange_strong( lost, 0 ) || staticGeneration != vertexCache.StaticGeneration() ) {
 		full = true;
 	}
+	// the first update that traces is a full one: its frame builds the structures of every caster
+	if ( view.rayTracing.trace && !traces ) {
+		full = true;
+	}
+	traces = view.rayTracing.trace;
 	// a record keeps the masks it was built with
 	if ( pbrMaps != r_pbrMaps.GetBool() ) {
 		pbrMaps = r_pbrMaps.GetBool();
@@ -409,12 +503,19 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		geometries.Clear();
 		sent.Clear();
 		writes.SetNum( 0 );
+		materials.Clear();
+		materialHash.Clear();
+		freeMaterials.Clear();
+		owned.Clear();
+		materialWrites.SetNum( 0 );
+		numMaterials = 0;
 		frameFull = true;
 		full = false;
 	}
 	// another view of the frame (a portal sky's before the player's) keeps the frame's writes and adds its own
 	gatherCount++;
 	instances.SetNum( 0 );
+	untraced.SetNum( 0 );
 	const int numDefs = world.entityDefs.Num();
 	while ( slots.Num() < numDefs ) {
 		slots.Append( slot_t() );
@@ -436,18 +537,19 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			}
 			seen[index] = gatherCount;
 
-			// as the view would draw it: not the weapon, nothing only another view sees, no xray
+			// as the view would draw it: nothing only another view sees, no xray
 			const renderEntity_t & parms = def.parms;
 			const int viewID = view.renderView.viewID;
-			if ( parms.hModel == nullptr || parms.weaponDepthHack || parms.xrayIndex == 2
-				|| ( parms.allowSurfaceInViewID != 0 && parms.allowSurfaceInViewID != viewID ) ) {
+			if ( parms.hModel == nullptr || parms.xrayIndex == 2 || ( parms.allowSurfaceInViewID != 0 && parms.allowSurfaceInViewID != viewID ) ) {
 				continue;
 			}
+			// the weapon is drawn into a depth range of its own: no ray may meet it
+			const bool weapon = parms.weaponDepthHack;
 			// the view's suppressions as the stencil shadows take them: what it does not draw of itself (the player's
 			// body) still casts, and what it suppresses the shadow of casts nothing, drawn or not
 			const bool visible = ( parms.suppressSurfaceInViewID == 0 || parms.suppressSurfaceInViewID != viewID );
 			const bool casts = !parms.noShadow && ( parms.suppressShadowInViewID == 0 || parms.suppressShadowInViewID != viewID );
-			if ( !visible && !casts ) {
+			if ( !visible && ( !casts || weapon ) ) {
 				continue;
 			}
 			const idRenderModel * model = nullptr;
@@ -476,17 +578,32 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			// an instance per group of the slot's records
 			const int * counts = slot.groups.count;
 			for ( int group = 0, first = slot.firstGeometry; group < GPU_SCENE_GROUPS; first += counts[group], group++ ) {
-				const uint32 mask = GpuScene_InstanceMask( group, casts, visible );
-				if ( counts[group] == 0 || mask == 0 ) {
+				const uint32 mask = weapon ? 0 : GpuScene_InstanceMask( group, casts, visible );
+				const bool drawn = visible && ( group & 4 ) == 0;
+				if ( counts[group] == 0 || ( mask == 0 && !( weapon && drawn ) ) ) {
 					continue;
 				}
-				gpuSceneInstance_t & instance = instances.Alloc();
+				gpuSceneInstance_t & instance = ( mask != 0 ) ? instances.Alloc() : untraced.Alloc();
 				memset( &instance, 0, sizeof( instance ) );
+				// the matrix the raster's motion has: of the frame before only when the view drew the entity then
+				const float * previous = ( def.motionFrame == tr.frameCount ) ? def.motionPrevMatrix : def.modelMatrix;
 				for ( int r = 0; r < 3; r++ ) {
 					for ( int c = 0; c < 4; c++ ) {
 						instance.transform[r][c] = def.modelMatrix[c * 4 + r];
+						instance.previous[r][c] = previous[c * 4 + r];
 					}
 				}
+				const idBounds & bounds = skinned ? def.localReferenceBounds : slot.bounds[group];
+				for ( int a = 0; a < 3; a++ ) {
+					instance.boundsMin[a] = bounds[0][a];
+					instance.boundsMax[a] = bounds[1][a];
+				}
+				instance.flags = ( drawn ? gpuSceneInstance_t::INST_DRAWN : 0 ) | ( skinned ? gpuSceneInstance_t::INST_SKINNED : 0 )
+					| ( ( group & 2 ) != 0 ? gpuSceneInstance_t::INST_TWO_SIDED : 0 ) | ( ( group & 1 ) != 0 ? gpuSceneInstance_t::INST_LOCAL : 0 )
+					| ( weapon ? gpuSceneInstance_t::INST_WEAPON : 0 ) | ( parms.modelDepthHack != 0.0f ? gpuSceneInstance_t::INST_DEPTH_HACK : 0 )
+					| ( parms.noSelfShadow ? gpuSceneInstance_t::INST_NO_SELF_SHADOW : 0 ) | ( casts ? 0 : gpuSceneInstance_t::INST_NO_SHADOW )
+					| ( parms.noDynamicInteractions ? gpuSceneInstance_t::INST_NO_DYNAMIC_INTERACTIONS : 0 );
+				instance.depthHack = parms.modelDepthHack;
 				instance.firstGeometry = static_cast<uint32>( first );
 				instance.numGeometries = static_cast<uint32>( counts[group] );
 				instance.mask = mask;
@@ -500,6 +617,10 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		}
 	}
 
+	for ( int i = 0; i < untraced.Num(); i++ ) {
+		instances.Append( untraced[i] );
+	}
+
 	GatherLights( world, view );
 
 	// in index order; of a record two gathers of the frame wrote, the later write stands
@@ -511,17 +632,33 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		}
 	}
 	writes.SetNum( kept );
+	std::stable_sort( materialWrites.Ptr(), materialWrites.Ptr() + materialWrites.Num(),
+		[]( const gpuSceneMaterialWrite_t & a, const gpuSceneMaterialWrite_t & b ) { return a.index < b.index; } );
+	kept = 0;
+	for ( int i = 0; i < materialWrites.Num(); i++ ) {
+		if ( i + 1 == materialWrites.Num() || materialWrites[i + 1].index != materialWrites[i].index ) {
+			materialWrites[kept++] = materialWrites[i];
+		}
+	}
+	materialWrites.SetNum( kept );
 	gpuSceneFrame_t * out = static_cast<gpuSceneFrame_t *>( R_ClearedFrameAlloc( sizeof( *out ), FRAME_ALLOC_GPU_SCENE ) );
 	out->sceneId = id;
 	out->sequence = ++sequence;
 	out->base = frameBase;
 	out->full = frameFull;
+	out->trace = view.rayTracing.trace;
 	fullSequence = frameFull ? sequence : fullSequence;
 	out->staticGeneration = staticGeneration;
 	out->geometryCapacity = geometries.Capacity();
 	out->numWrites = writes.Num();
 	out->writes = static_cast<gpuSceneWrite_t *>( R_FrameAlloc( Max( 1, writes.Num() ) * sizeof( gpuSceneWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
 	memcpy( out->writes, writes.Ptr(), writes.Num() * sizeof( gpuSceneWrite_t ) );
+	out->materialCapacity = materials.Num();
+	out->numMaterialWrites = materialWrites.Num();
+	out->materialWrites = static_cast<gpuSceneMaterialWrite_t *>(
+		R_FrameAlloc( Max( 1, materialWrites.Num() ) * sizeof( gpuSceneMaterialWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
+	memcpy( out->materialWrites, materialWrites.Ptr(), materialWrites.Num() * sizeof( gpuSceneMaterialWrite_t ) );
+	out->numMaterials = numMaterials;
 	out->numInstances = instances.Num();
 	out->instances = static_cast<gpuSceneInstance_t *>( R_FrameAlloc( Max( 1, instances.Num() ) * sizeof( gpuSceneInstance_t ), FRAME_ALLOC_GPU_SCENE ) );
 	memcpy( out->instances, instances.Ptr(), instances.Num() * sizeof( gpuSceneInstance_t ) );
@@ -558,8 +695,8 @@ static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 
 bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	const uint64 updateStart = Sys_Microseconds();
-	for ( int i = 0; i < frame.numWrites; i++ ) {
-		gpuSceneWrite_t & write = frame.writes[i];
+	for ( int i = 0; i < frame.numMaterialWrites; i++ ) {
+		gpuSceneMaterialWrite_t & write = frame.materialWrites[i];
 		const_cast<idMaterial *>( write.material )->EnsureNotPurged();
 		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
 			write.textures[t] = RB_GpuSceneTexture( write.images[t] );
@@ -596,10 +733,11 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame ) {
 	static int lastPrint = 0;
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
-		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
+		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
 						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
 			frame.sceneId, frame.sequence,
-			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numLights, refused,
+			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
+			frame.numMaterialWrites, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
 			stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
 		refused = 0;

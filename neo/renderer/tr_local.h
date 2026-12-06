@@ -463,7 +463,7 @@ struct viewDef_t {
 	idScreenRect		outputViewport;
 	postProcessSettings_t	postProcess;		// R_DefaultPostProcessSettings; the back end reads the main view's
 	rayTracingSettings_t	rayTracing;			// R_DefaultRayTracingSettings; the same
-	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame
+	gpuSceneFrame_t *	gpuScene;				// rayTracing.scene, the main view: the GPU scene's update of the frame, traced or not
 
 	idScreenRect		scissor;
 	// for scissor clipping, local inside renderView viewport

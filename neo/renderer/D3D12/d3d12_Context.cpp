@@ -144,7 +144,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									resourcePool( device, graveyard, srvPool, rtvPool ),
 																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
-																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures ),
+																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
@@ -543,15 +543,16 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 }
 
 // A failed build leaves nothing to trace this frame; a full update would not help it, so the update stands.
+// An update that does not trace builds nothing; the BLAS cache stays for the frame that traces again.
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
 	recorder.EndPass();
 	const bool applied = gpuScene.Update( update );
-	if ( applied ) {
+	if ( applied && gpuScene.Traces() ) {
 		static_cast<void>( rayTracing.Build( graph, gpuScene, ( groups.Depth() > 0 ) ? &groups : nullptr, stats ) );
 	} else {
 		rayTracing.Invalidate();
 		stats = {};
-		stats.refusal = gpuScene.Refusal();
+		stats.refusal = applied ? gpuSceneRefusal_t::NONE : gpuScene.Refusal();
 	}
 	recorder.Invalidate();
 	return applied;

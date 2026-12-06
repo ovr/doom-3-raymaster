@@ -137,7 +137,8 @@ struct d3d12TraceResources_t {
 	static constexpr uint32 NOISE = 6;	  // renderer/BlueNoise.h as a texture
 	static constexpr uint32 SAMPLER = 7;  // linear, repeating
 	static constexpr uint32 FLAGS = 8;
-	static constexpr uint32 COUNT = 9;
+	static constexpr uint32 MATERIALS = 9;
+	static constexpr uint32 COUNT = 10;
 	static constexpr uint32 VALID = 1u << 0; // of FLAGS: the indices name what the last applied update built
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12TraceResources_t & ) const = default;

@@ -169,12 +169,14 @@ If you have questions concerning this license or the applicable additional terms
 		surface under a still camera still has no motion to the bit.
 		Only the gbuffer programs draw there, and nothing clears. The G-buffer has the scene's size and holds
 		until the next BeginGBuffer; DrawGBufferDebug shows one target in the output.
-	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry records (GpuScene.h) into
-		the backend's persistent copy of the scene and takes its instances for the frame. It applies a full update,
+	R15	With caps.rayTracing, in a frame: UpdateGpuScene writes the frame's geometry and material records
+		(GpuScene.h) into the backend's persistent copy of the scene and takes its instances for the frame,
+		into a table of their own too. It applies a full update,
 		or one whose writes follow the update it applied last (same scene, base that sequence), and the same one
 		again as a no-op; otherwise, after a texture a held record views was destroyed, or on a lost device it
 		returns false, keeps nothing the passes may trace this frame, and shared code sends a full update next.
-		An applied update builds the acceleration structures of its instances and fills stats: a full update
+		An applied update whose frame traces builds the acceleration structures of its instances with a mask
+		and fills stats (one that does not trace builds none, and nothing may be traced): a full update
 		those of all of them, so that its frame traces every caster; a delta may leave out an instance whose
 		BLAS waits for a later frame; the no-op builds nothing. A triangle's front face is the side
 		Doom 3 draws (clockwise in GL's window); the geometries of an instance are all two-sided (no ray culls
