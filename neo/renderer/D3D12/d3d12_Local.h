@@ -60,6 +60,13 @@ struct d3d12MemFree_t {
 };
 using idD3D12CpuBlock = std::unique_ptr<byte[], d3d12MemFree_t>;
 
+// Zeroed pages, the mirror of a buffer that may grow: committed whole (they count against the commit
+// limit), physical memory only once written.
+struct d3d12VirtualFree_t {
+	void operator()( byte * p ) const { VirtualFree( p, 0, MEM_RELEASE ); }
+};
+using idD3D12PageBlock = std::unique_ptr<byte[], d3d12VirtualFree_t>;
+
 // The root parameter indices of the one root signature.
 enum class d3d12RootSlot_t : UINT {
 	VERTEX_PARMS,

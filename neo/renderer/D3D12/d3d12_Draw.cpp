@@ -460,7 +460,7 @@ void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const
 		bound.defaultAttribs = true;
 	}
 	if ( bound.indexBuffer != dc.indexBuffer ) {
-		const D3D12_INDEX_BUFFER_VIEW view = { used.index->gpu, static_cast<UINT>( used.index->size ), DXGI_FORMAT_R16_UINT };
+		const D3D12_INDEX_BUFFER_VIEW view = { used.index->gpu, static_cast<UINT>( used.index->size ), DXGI_FORMAT_R32_UINT };
 		list.IASetIndexBuffer( &view );
 		bound.indexBuffer = dc.indexBuffer;
 	}

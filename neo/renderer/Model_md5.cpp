@@ -41,8 +41,11 @@ static const __m128 vector_float_negInfinity		= { -idMath::INFINITY, -idMath::IN
 
 static const char *MD5_SnapshotName = "_MD5_Snapshot_";
 
-static const byte MD5B_VERSION = 106;
+// 107: 32-bit indexes. The game ships 106 only, with 16-bit ones, and those are read too.
+static const byte MD5B_VERSION = 107;
+static const byte MD5B_VERSION_NARROW = 106;
 static const unsigned int MD5B_MAGIC = ( '5' << 24 ) | ( 'D' << 16 ) | ( 'M' << 8 ) | MD5B_VERSION;
+static const unsigned int MD5B_MAGIC_NARROW = ( '5' << 24 ) | ( 'D' << 16 ) | ( 'M' << 8 ) | MD5B_VERSION_NARROW;
 
 idCVar r_useGPUSkinning( "r_useGPUSkinning", "1", CVAR_INTEGER, "animate normals and tangents instead of deriving" );
 
@@ -645,9 +648,10 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 
 	unsigned int magic = 0;
 	file->ReadBig( magic );
-	if ( magic != MD5B_MAGIC ) {
+	if ( magic != MD5B_MAGIC && magic != MD5B_MAGIC_NARROW ) {
 		return false;
 	}
+	const bool narrow = ( magic == MD5B_MAGIC_NARROW );
 
 	int tempNum;
 	file->ReadBig( tempNum );
@@ -724,8 +728,8 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			R_AllocStaticTriSurfSilIndexes( &tri, deform.numIndexes );
 			deform.indexes = tri.indexes;
 			deform.silIndexes = tri.silIndexes;
-			file->ReadBigArray( deform.indexes, deform.numIndexes );
-			file->ReadBigArray( deform.silIndexes, deform.numIndexes );
+			R_ReadModelIndexes( file, deform.indexes, deform.numIndexes, narrow );
+			R_ReadModelIndexes( file, deform.silIndexes, deform.numIndexes, narrow );
 		}
 		
 		if ( deform.numMirroredVerts > 0 ) {
@@ -744,12 +748,7 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			R_AllocStaticTriSurfSilEdges( &tri, deform.numSilEdges );
 			deform.silEdges = tri.silEdges;
 			assert( deform.silEdges != NULL );
-			for ( int j = 0; j < deform.numSilEdges; j++ ) {
-				file->ReadBig( deform.silEdges[j].p1 );
-				file->ReadBig( deform.silEdges[j].p2 );
-				file->ReadBig( deform.silEdges[j].v1 );
-				file->ReadBig( deform.silEdges[j].v2 );
-			}
+			R_ReadModelIndexes( file, &deform.silEdges[0].p1, deform.numSilEdges * 4, narrow );
 		}
 
 		idShadowVertSkinned * shadowVerts = (idShadowVertSkinned *) Mem_Alloc( ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), 16 ), TAG_MODEL );

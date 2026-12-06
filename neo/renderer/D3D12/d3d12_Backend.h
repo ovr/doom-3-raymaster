@@ -95,7 +95,8 @@ public:
 		const renderRect_t & viewport ) override;
 	void EndLevelLoad() override; // r_d3d12CheckImages 1: d3d12_checkImages
 
-	bufferHandle_t CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data ) override;
+	bufferHandle_t CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) override;
+	bufferHandle_t ResizeBuffer( bufferHandle_t buffer, int newSize ) override;
 	void DestroyBuffer( bufferHandle_t buffer ) override;
 	void * MapBuffer( bufferHandle_t buffer ) override;
 	void UnmapBuffer( bufferHandle_t buffer, int dirtyOffset, int dirtyBytes ) override;

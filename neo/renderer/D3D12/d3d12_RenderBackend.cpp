@@ -272,8 +272,20 @@ void idRenderBackendD3D12::API_DestroyTexture( textureHandle_t texture ) {
 	}
 }
 
-bufferHandle_t idRenderBackendD3D12::CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data ) {
-	return context ? context->buffers.Create( type, usage, size, data ) : bufferHandle_t::NONE;
+bufferHandle_t idRenderBackendD3D12::CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) {
+	return context ? context->buffers.Create( type, usage, size, data, capacity ) : bufferHandle_t::NONE;
+}
+
+// The old handle dies here, so the recorder forgets it as for DestroyBuffer.
+bufferHandle_t idRenderBackendD3D12::ResizeBuffer( bufferHandle_t buffer, int newSize ) {
+	if ( !context ) {
+		return bufferHandle_t::NONE;
+	}
+	const bufferHandle_t grown = context->buffers.Resize( buffer, newSize );
+	if ( grown != bufferHandle_t::NONE ) {
+		context->recorder.ForgetBuffer( buffer );
+	}
+	return grown;
 }
 
 // After Shutdown there is nothing to destroy: every older handle is invalid (contract).

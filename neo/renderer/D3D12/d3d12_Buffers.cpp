@@ -87,7 +87,7 @@ void idD3D12BufferStore::CreateDefaults() {
 }
 
 // NONE on a lost device or a full table, which the vertex cache reports. Committed resources start zeroed.
-bufferHandle_t idD3D12BufferStore::Create( bufferType_t type, bufferUsage_t usage, int size, const void * data ) {
+bufferHandle_t idD3D12BufferStore::Create( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) {
 	assert( size > 0 );
 	d3d12Buffer_t buffer;
 	buffer.type = type;
@@ -101,8 +101,17 @@ bufferHandle_t idD3D12BufferStore::Create( bufferType_t type, bufferUsage_t usag
 		return bufferHandle_t::NONE;
 	}
 	buffer.gpu = buffer.resource->GetGPUVirtualAddress();
-	if ( staged ) {
+	if ( staged && capacity > size ) {
+		buffer.capacity = capacity;
+		buffer.pages.reset( static_cast<byte *>( VirtualAlloc( nullptr, static_cast<size_t>( capacity ), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE ) ) );
+		if ( !buffer.pages ) {
+			return bufferHandle_t::NONE;
+		}
+		buffer.cpu = buffer.pages.get();
+		buffer.state.decays = true;
+	} else if ( staged ) {
 		const memTag_t tag = ( usage == bufferUsage_t::STATIC ) ? TAG_RENDER_STATIC : TAG_RENDER;
+		buffer.capacity = size;
 		buffer.mirror.reset( static_cast<byte *>( Mem_ClearedAlloc( static_cast<size_t>( size ), tag ) ) );
 		buffer.cpu = buffer.mirror.get();
 		buffer.state.decays = true;
@@ -142,8 +151,41 @@ void idD3D12BufferStore::Destroy( bufferHandle_t handle ) {
 	}
 	d3d12Buffer_t dead = table.Remove( handle );
 	bytes[static_cast<size_t>( dead.usage )] -= dead.bytes;
-	mirrorBytes -= dead.mirror ? static_cast<uint64>( dead.size ) : 0;
+	mirrorBytes -= ( dead.mirror || dead.pages ) ? static_cast<uint64>( dead.size ) : 0;
 	graveyard.Bury( std::move( dead.resource ) );
+}
+
+// The pages move to the new record, so what was written past the old end is kept. The new resource holds
+// nothing yet. Draws of the open list may still read the old one: it dies after their fence.
+bufferHandle_t idD3D12BufferStore::Resize( bufferHandle_t handle, int newSize ) {
+	const d3d12Buffer_t * old = table.Find( handle );
+	if ( old == nullptr || !old->pages || newSize <= old->size || newSize > old->capacity ) {
+		return bufferHandle_t::NONE;
+	}
+	d3d12Buffer_t grown;
+	grown.type = old->type;
+	grown.usage = old->usage;
+	grown.placement = d3d12BufferPlacement_t::STAGED;
+	grown.size = newSize;
+	grown.capacity = old->capacity;
+	grown.bytes = static_cast<uint64>( newSize ) + ( ( old->type == bufferType_t::JOINT ) ? JOINT_TAIL : 0 );
+	grown.resource = D3D12_CreateBuffer( device, HeapType( grown.placement ), grown.bytes, InitialState( grown.placement ),
+		BufferName( grown.type, grown.usage ) );
+	if ( !grown.resource ) {
+		return bufferHandle_t::NONE;
+	}
+	grown.gpu = grown.resource->GetGPUVirtualAddress();
+	grown.state.decays = true;
+	if ( old->state.pending >= 0 ) {
+		barriers.Flush();
+	}
+	d3d12Buffer_t dead = table.Remove( handle );
+	grown.pages = std::move( dead.pages );
+	grown.cpu = grown.pages.get();
+	bytes[static_cast<size_t>( grown.usage )] += grown.bytes - dead.bytes;
+	mirrorBytes += static_cast<uint64>( newSize - dead.size );
+	graveyard.Bury( std::move( dead.resource ) );
+	return table.Add( std::move( grown ) ); // the slot of the old record is free
 }
 
 void * idD3D12BufferStore::Map( bufferHandle_t handle ) const {

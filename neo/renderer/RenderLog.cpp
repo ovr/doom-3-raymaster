@@ -449,13 +449,7 @@ void idRenderPassTimer::CloseTimedBlock() {
 	renderBackend->WriteTimestamp( currentFrame, index * 2 + 1 );
 }
 
-/*
-========================
-idRenderPassTimer::CountDraw
-
-A draw of the timed block that is open, for the draws and indexes columns of the table.
-========================
-*/
+// A draw of the timed block that is open, for the draws and indexes columns of the table.
 void idRenderPassTimer::CountDraw( const int numIndexes ) {
 	if ( ( frameFlags & TIMING ) == 0 || !IsBackendThread() ) {
 		return;

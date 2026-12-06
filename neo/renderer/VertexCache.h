@@ -28,7 +28,8 @@ If you have questions concerning this license or the applicable additional terms
 #ifndef __VERTEXCACHE2_H__
 #define __VERTEXCACHE2_H__
 
-const int VERTCACHE_INDEX_MEMORY_PER_FRAME = 31 * 1024 * 1024;
+// twice the vertex memory: an index is 4 bytes, and the frame held 31 MB of 2-byte ones
+const int VERTCACHE_INDEX_MEMORY_PER_FRAME = 62 * 1024 * 1024;
 const int VERTCACHE_VERTEX_MEMORY_PER_FRAME = 31 * 1024 * 1024;
 // The editor draws every skinned model of a map at once: the 256 KB of the game ran out
 // at about 70 of them, and that error ends the process.
@@ -38,18 +39,19 @@ const int VERTCACHE_JOINT_MEMORY_PER_FRAME = 8 * 1024 * 1024;
 // waits only for the frame before the one it shows (r_d3d12FramesInFlight 2)
 const int VERTCACHE_NUM_FRAMES = 3;
 
-// there are a lot more static indexes than vertexes, because interactions are just new
-// index lists that reference existing vertexes
-const int STATIC_INDEX_MEMORY = 31 * 1024 * 1024;
-const int STATIC_VERTEX_MEMORY = 31 * 1024 * 1024;	// make sure it fits in VERTCACHE_OFFSET_MASK!
+// The static buffers start with r_staticBufferMB. One written past its end doubles at the next BeginBackEnd,
+// up to its capacity, which has to fit in VERTCACHE_OFFSET_MASK; the offsets handed out stay as they are.
+const int STATIC_INDEX_CAPACITY = 256 * 1024 * 1024;
+const int STATIC_VERTEX_CAPACITY = 256 * 1024 * 1024;
 
 // vertCacheHandle_t packs size, offset, and frame number into 64 bits
 typedef uint64 vertCacheHandle_t;
 const int VERTCACHE_STATIC = 1;					// in the static set, not the per-frame set
 const int VERTCACHE_SIZE_SHIFT = 1;
-const int VERTCACHE_SIZE_MASK = 0x7fffff;		// 8 megs 
-const int VERTCACHE_OFFSET_SHIFT = 24;
-const int VERTCACHE_OFFSET_MASK = 0x1ffffff;	// 32 megs 
+const int VERTCACHE_SIZE_MASK = 0xfffff;		// in units of VERTCACHE_SIZE_UNIT: 16 megs
+const int VERTCACHE_SIZE_UNIT = 16;				// every allocation is a multiple of it
+const int VERTCACHE_OFFSET_SHIFT = 21;
+const int VERTCACHE_OFFSET_MASK = 0xfffffff;	// bytes: 256 megs
 const int VERTCACHE_FRAME_SHIFT = 49;
 const int VERTCACHE_FRAME_MASK = 0x7fff;		// 15 bits = 32k frames to wrap around
 
@@ -100,14 +102,14 @@ public:
 
 	// this data is valid until the next map load
 	vertCacheHandle_t	AllocStaticVertex( const void * data, int bytes ) {
-		if ( staticData.vertexMemUsed.GetValue() + bytes > STATIC_VERTEX_MEMORY ) {
-			idLib::FatalError( "AllocStaticVertex failed, increase STATIC_VERTEX_MEMORY" );
+		if ( staticData.vertexMemUsed.GetValue() + bytes > STATIC_VERTEX_CAPACITY ) {
+			idLib::FatalError( "AllocStaticVertex failed, increase STATIC_VERTEX_CAPACITY" );
 		}
 		return ActuallyAlloc( staticData, data, bytes, CACHE_VERTEX );
 	}
 	vertCacheHandle_t	AllocStaticIndex( const void * data, int bytes ) {
-		if ( staticData.indexMemUsed.GetValue() + bytes > STATIC_INDEX_MEMORY ) {
-			idLib::FatalError( "AllocStaticIndex failed, increase STATIC_INDEX_MEMORY" );
+		if ( staticData.indexMemUsed.GetValue() + bytes > STATIC_INDEX_CAPACITY ) {
+			idLib::FatalError( "AllocStaticIndex failed, increase STATIC_INDEX_CAPACITY" );
 		}
 		return ActuallyAlloc( staticData, data, bytes, CACHE_INDEX );
 	}
@@ -175,7 +177,7 @@ public:
 	}
 	bool			ResolveJoint( vertCacheHandle_t handle, bufferHandle_t & buffer, int & offset, int & numJoints ) const {
 		offset = (int)( handle >> VERTCACHE_OFFSET_SHIFT ) & VERTCACHE_OFFSET_MASK;
-		numJoints = ( (int)( handle >> VERTCACHE_SIZE_SHIFT ) & VERTCACHE_SIZE_MASK ) / static_cast<int>( sizeof( idJointMat ) );
+		numJoints = ( (int)( handle >> VERTCACHE_SIZE_SHIFT ) & VERTCACHE_SIZE_MASK ) * VERTCACHE_SIZE_UNIT / static_cast<int>( sizeof( idJointMat ) );
 		if ( CacheIsStatic( handle ) ) {
 			buffer = staticData.jointBuffer.GetHandle();
 			return true;
@@ -206,6 +208,9 @@ public:
 	int				mostUsedVertex;
 	int				mostUsedIndex;
 	int				mostUsedJoint;
+
+	// BeginBackEnd: the static buffers written past their end grow to hold it
+	void			GrowStaticData();
 
 	// Try to make room for <bytes> bytes
 	vertCacheHandle_t	ActuallyAlloc( geoBufferSet_t & vcs, const void * data, int bytes, cacheType_t type );
