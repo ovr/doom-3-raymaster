@@ -11,7 +11,7 @@ than white in the HDR scene.
 The particles are built from four stages, each scaled by one size S, a flame's half-width in units:
   flame    a few upright quads that stay in place and play the looping tongue at different phases
   embers   sparks that rise and wander
-  smoke    puffs above the flame
+  smoke    puffs above the flame, their foot lit warm by it (mist, added)
   haze     a heat haze quad over the flame (heatHazeSoft: it fades with the particle and does not leak past
            what stands in front); shock is an explosion's ring of the same
 Fires: fire_candle .. fire_wall. A monster's fireball is a ball (the model of its projectile), a trail
@@ -138,6 +138,12 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
                         distribution='sphere 10.000 10.000 0.000', rotation=(6.0, 14.0), fade_in=0.4, fade_out=0.5,
                         color=(0.5, 0.5, 0.5, 1.0), offset=(0.0, 0.0, 2.0))
     if smoke:
+        # the foot of the column takes the fire's glow from below and loses it as it rises
+        warm = (0.42, 0.13, 0.05, 0.55) if flame == 'flame_hell' else (0.42, 0.2, 0.06, 0.55)
+        stages += stage('textures/fire/mist', 4, 1.8, (s * 0.7, s * 1.5), grid=(8, 8), rate=10.0,
+                        distribution=f'cylinder {num(s * 0.25)} {num(s * 0.25)} {num(s * 0.2)} 0.000', speed=(s * 0.12, 0.0),
+                        rotation=(4.0, 10.0), fade_in=0.2, fade_out=0.8, color=warm, fade_color=(0.0, 0.0, 0.0, 0.0),
+                        offset=(0.0, 0.0, s * 1.7), gravity=-s * 0.45)
         stages += stage('textures/fire/smoke', 8, 3.6, (s * 0.6, s * 1.9), grid=(8, 8), rate=10.0,
                         distribution=f'cylinder {num(s * 0.25)} {num(s * 0.25)} {num(s * 0.2)} 0.000', speed=(s * 0.12, 0.0),
                         rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
