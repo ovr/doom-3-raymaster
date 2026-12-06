@@ -272,8 +272,10 @@ def splash():
     dome_heat = np.clip(0.22 + 0.22 * skin + 0.40 * grow ** 2 * np.clip(h / b, 0, 1), 0, 1) * dome_alpha
     after = np.maximum(life - burst_at, 0)
     heat, alpha = dome_heat, dome_alpha
-    for i in range(22):
-        k = (hash3(np.full(6, i, np.uint32), np.arange(6, dtype=np.uint32), np.full(6, 3, np.uint32), 283) / 4294967296).tolist()
+    # real spatter is torn: ragged shreds and threads, not round drops (Kilauea's bubble bursts)
+    tear = 0.5 + 0.5 * fbm(u * 14, w * 14, life * 2, 2, seed=293)
+    for i in range(40):
+        k = (hash3(np.full(7, i, np.uint32), np.arange(7, dtype=np.uint32), np.full(7, 3, np.uint32), 283) / 4294967296).tolist()
         # the first few go up as a gout, the rest spray out
         vx = (k[0] - 0.5) * (0.5 if i < 5 else 2.2)
         vy = (4.2 + 1.0 * k[1]) if i < 5 else (2.5 + 1.9 * k[1])
@@ -282,21 +284,29 @@ def splash():
         y = base + 0.16 + vy * tau - 0.5 * gravity * tau * tau
         speed_y = vy - gravity * tau
         speed = np.sqrt(vx * vx + speed_y * speed_y) + 1e-4
-        r = (0.022 + 0.030 * k[3]) * (1 - 0.4 * np.clip(tau, 0, 1))
-        length = r + speed * 0.022
+        r = (0.010 + 0.026 * k[3] ** 2) * (1 - 0.4 * np.clip(tau, 0, 1))
+        # a shred stretches along its flight, some into long threads
+        length = r * (1.5 + 2.5 * k[5]) + speed * (0.015 + 0.03 * k[6])
         dx, dy = u - x, w - y
         along = (dx * vx + dy * speed_y) / speed
         across = (dx * speed_y - dy * vx) / speed
         field = np.exp(-(along / length) ** 2 - (across / r) ** 2) * ((after > k[2] * 0.05) & (y > base - 0.02))
+        field = field * (0.55 + 0.9 * tear)
         # a drop cools as it flies
-        heat = np.maximum(heat, field * (1.0 - 0.40 * np.clip(tau / 0.7, 0, 1)))
-        alpha = np.maximum(alpha, smoothstep(0.12, 0.55, field))
-    # where the bubble was, melt spreads over the surface and sinks; a flash as it bursts
+        heat = np.maximum(heat, np.clip(field, 0, 1) * (1.0 - 0.40 * np.clip(tau / 0.7, 0, 1)))
+        alpha = np.maximum(alpha, smoothstep(0.25, 0.7, field))
     t = np.clip(after / (1 - burst_at), 0, 1)
+    # the burst: a crown of thin white-hot jets fanning up from the torn skin, gone in a tenth of a second
+    ang = np.arctan2(u, np.maximum(h - 0.02, 1e-3))
+    spikes = (0.5 + 0.5 * np.cos(ang * 23 + 1.3 * noise(ang * 3, 0.5, 0.5, seed=307) * 3)) ** 12
+    reach = 0.12 + 0.9 * smoothstep(0.0, 0.08, after)
+    crown = spikes * smoothstep(reach, 0.0, np.sqrt(u * u + h * h)) * (np.abs(ang) < 1.25) * (h > 0) * np.exp(-after * 18) * (after > 0)
+    # where the bubble was, the torn-open melt is the hottest and spreads over the surface as it cools
     collar = np.exp(-(h / 0.035) ** 2) * smoothstep(0.36 + 0.45 * t, 0.2 + 0.3 * t, np.abs(u)) * (after > 0) * (1 - t) ** 1.5
+    wound = np.exp(-(h / 0.05) ** 2 - (u / 0.22) ** 2) * (after > 0) * np.exp(-after * 6)
     flash = np.exp(-after * 30) * (after > 0) * np.exp(-(u * u + (h - 0.2) ** 2) / 0.05)
-    heat = np.maximum(heat, np.maximum(collar * 0.75, flash))
-    alpha = np.maximum(alpha, np.maximum(collar, flash ** 0.7))
+    heat = np.maximum(heat, np.maximum(np.maximum(collar * 0.75, wound), np.maximum(flash, crown)))
+    alpha = np.maximum(alpha, np.maximum(np.maximum(collar, wound), np.maximum(flash ** 0.7, smoothstep(0.1, 0.5, crown))))
     return pack(heat, alpha, CELL)
 
 
