@@ -79,6 +79,8 @@ static const int BANK_RAYS = 4;
 static const float BANK_REACH = 40.0;
 static const float BANK_LIFT = 3.0;
 static const float BANK_HEAT = 0.8;
+// from this bank on the flow has nothing left that runs into the rock
+static const float BANK_TURN = 0.5;
 // regions many plates wide of thicker and thinner crust: the difference of two readings, none over a flat image
 static const float REGION_SCALE = 1.0 / 19.0;
 static const float REGION = 0.9;
@@ -161,8 +163,10 @@ VSOutput VSMain( VSInput input ) {
 	return output;
 }
 
-// 1 at rock that the surface meets, 0 from BANK_REACH on and where nothing may be traced
-float Bank( float3 position, float3 normal ) {
+// 1 at rock that the surface meets, 0 from BANK_REACH on and where nothing may be traced. toward: where the rock
+// stands, in the world, the nearer the longer
+float Bank( float3 position, float3 normal, out float3 toward ) {
+	toward = float3( 0.0, 0.0, 0.0 );
 	if ( !RtDrawValid() ) {
 		return 0.0;
 	}
@@ -173,8 +177,10 @@ float Bank( float3 position, float3 normal ) {
 	for ( int i = 0; i < BANK_RAYS; i++ ) {
 		const float angle = 6.2831853 * ( i + 0.25 ) / BANK_RAYS;
 		float t;
-		RtNearestOccluder( RtDrawHeap(), origin, across * cos( angle ) + along * sin( angle ), BANK_REACH, 1.0, rtSampler, RT_MASK_SHADOW, t );
+		const float3 direction = across * cos( angle ) + along * sin( angle );
+		RtNearestOccluder( RtDrawHeap(), origin, direction, BANK_REACH, 1.0, rtSampler, RT_MASK_SHADOW, t );
 		nearest = min( nearest, t );
+		toward += direction * ( 1.0 - t / BANK_REACH );
 	}
 	return 1.0 - nearest / BANK_REACH;
 }
@@ -183,11 +189,33 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	// the side of the surface that is seen: before any branch
 	float3 side = cross( ddx( input.worldPosition ), ddy( input.worldPosition ) );
 	const float area = length( side );
-	const float bank = ( area > 1e-16 ) ? Bank( input.worldPosition, side / area ) : 0.0;
+	const float3 alongX = ddx( input.worldPosition );
+	const float3 alongY = ddy( input.worldPosition );
+	const float2 stillX = ddx( input.texcoord.zw );
+	const float2 stillY = ddy( input.texcoord.zw );
+	float3 toward;
+	const float bank = ( area > 1e-16 ) ? Bank( input.worldPosition, side / area, toward ) : 0.0;
 	const float2 uv = input.texcoord.xy;
 	const float2 still = input.texcoord.zw;
 	const float4 flow = flowMap.Sample( flowSampler, still * FLOW_SCALE );
-	const float2 reach = ( flow.rg - 0.5 ) * 2.0 * rpLava.y;
+	float2 run = ( flow.rg - 0.5 ) * 2.0;
+	// the flow does not run into the rock: what of it points there is taken away, so it turns along the bank.
+	// The rock's direction goes from the world to the texture by the pixel's own steps in both
+	const float xx = dot( alongX, alongX );
+	const float xy = dot( alongX, alongY );
+	const float yy = dot( alongY, alongY );
+	const float det = xx * yy - xy * xy;
+	if ( bank > 0.0 && det > 1e-20 ) {
+		const float2 seen = float2( dot( toward, alongX ), dot( toward, alongY ) );
+		const float2 steps = float2( yy * seen.x - xy * seen.y, xx * seen.y - xy * seen.x ) / det;
+		const float2 rock = steps.x * stillX + steps.y * stillY;
+		const float size = length( rock );
+		if ( size > 1e-12 ) {
+			const float2 against = rock / size;
+			run -= against * max( dot( run, against ), 0.0 ) * smoothstep( 0.0, BANK_TURN, bank );
+		}
+	}
+	const float2 reach = run * rpLava.y;
 
 	// two readings half a cycle apart, each at rest in the middle of its phase and gone at its ends
 	const float start = flowMap.Sample( flowSampler, still * NOISE_SCALE ).a;
@@ -218,7 +246,6 @@ float4 PSMain( VSOutput input ) : SV_Target {
 		float heat = warm * smoothstep( 0.0, PLATE_DARK, warm );
 		const float open = smoothstep( MELT_OPEN.x, MELT_OPEN.y, thin );
 		if ( open > 0.0 ) {
-			const float2 run = ( flow.rg - 0.5 ) * 2.0;
 			const float2 grain = still * MELT_SCALE;
 			const float2 carried = run * rpLava.y * MELT_SCALE;
 			// a slow flow draws threads as well, only the still points keep the grain
