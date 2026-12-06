@@ -551,20 +551,31 @@ void idProjectile::AddParticlesAndLight() {
 		}
 	}
 
-	// the ball the rays see, as long as it flies
-	const float proxySize = spawnArgs.GetFloat( "proxy_size" );
-	if ( proxySize > 0.0f && state == LAUNCHED ) {
+	// the ball the rays see as long as it flies, and its burst while the explosion's light fades
+	float proxySize = 0.0f;
+	float proxyHeat = 1.0f;
+	idVec3 proxyOrigin = GetPhysics()->GetOrigin();
+	if ( state == LAUNCHED ) {
+		proxySize = spawnArgs.GetFloat( "proxy_size" );
+	} else if ( state == EXPLODED && gameLocal.time < lightEndTime ) {
+		const float frac = ( float )( gameLocal.time - lightStartTime ) / ( float )( lightEndTime - lightStartTime );
+		proxySize = spawnArgs.GetFloat( "explode_proxy_size" ) * ( 0.6f + 0.4f * frac );
+		proxyHeat = 1.0f - frac;
+		// back along the flight, as the explosion's particles stand: centred on the wall, half would be inside
+		proxyOrigin -= GetPhysics()->GetAxis()[0] * ( proxySize * 0.3f );
+	}
+	if ( proxySize > 0.0f ) {
 		renderEntity_t proxy;
 		memset( &proxy, 0, sizeof( proxy ) );
 		proxy.hModel = renderModelManager->FindModel( "_FIREBALLPROXY" );
-		proxy.origin = GetPhysics()->GetOrigin();
+		proxy.origin = proxyOrigin;
 		proxy.axis[0].Set( proxySize, 0.0f, 0.0f );
 		proxy.axis[1].Set( 0.0f, proxySize, 0.0f );
 		proxy.axis[2].Set( 0.0f, 0.0f, proxySize );
 		proxy.bounds = proxy.hModel->Bounds( &proxy );
 		proxy.rayOnly = true;
 		proxy.noShadow = true;
-		const idVec3 proxyColor = spawnArgs.GetVector( "proxy_color", "1 0.5 0.15" );
+		const idVec3 proxyColor = spawnArgs.GetVector( "proxy_color", "1 0.5 0.15" ) * proxyHeat;
 		proxy.shaderParms[SHADERPARM_RED] = proxyColor.x;
 		proxy.shaderParms[SHADERPARM_GREEN] = proxyColor.y;
 		proxy.shaderParms[SHADERPARM_BLUE] = proxyColor.z;

@@ -248,7 +248,11 @@ BALL_PROXIES = {
     'projectile_impfireball': (32, '1 0.5 0.12'),
     'projectile_fireball_hellknight': (38, '0.15 0.6 1'),
     'projectile_mancubus_rocket': (38, '1 0.4 0.08'),
+    'projectile_cacodemon_fireball': (34, '1 0.4 0.1'),
+    'projectile_maledict_fireball': (44, '1 0.45 0.1'),
 }
+# the burst the rays see while the explosion's light fades: its size at the end
+BURST_PROXIES = {'projectile_impfireball': 90, 'projectile_fireball_hellknight': 110, 'projectile_mancubus_rocket': 100}
 
 
 # the retail explosion lights stay a full second at several times white: the room goes orange and the fire in it
@@ -325,7 +329,13 @@ def defs():
         if name in BALL_PROXIES:
             size, color = BALL_PROXIES[name]
             lines += [f'\t"proxy_size"\t\t\t"{size:g}"', f'\t"proxy_color"\t\t"{color}"']
+        if name in BURST_PROXIES:
+            lines.append(f'\t"explode_proxy_size"\t"{BURST_PROXIES[name]:g}"')
         lines += ['}', '']
+    # balls that keep their retail particles: only the rays' stand-in
+    for name, (size, color) in BALL_PROXIES.items():
+        if name not in PROJECTILES:
+            lines += [f'patch entityDef {name} {{', f'\t"proxy_size"\t\t\t"{size:g}"', f'\t"proxy_color"\t\t"{color}"', '}', '']
     return lines
 
 

@@ -11,6 +11,7 @@ patch entityDef projectile_impfireball {
 	"explode_light_fadetime"	"0.4"
 	"proxy_size"			"32"
 	"proxy_color"		"1 0.5 0.12"
+	"explode_proxy_size"	"90"
 }
 
 patch entityDef projectile_fireball_hellknight {
@@ -21,6 +22,7 @@ patch entityDef projectile_fireball_hellknight {
 	"explode_light_fadetime"	"0.4"
 	"proxy_size"			"38"
 	"proxy_color"		"0.15 0.6 1"
+	"explode_proxy_size"	"110"
 }
 
 patch entityDef projectile_mancubus_rocket {
@@ -28,4 +30,15 @@ patch entityDef projectile_mancubus_rocket {
 	"model_detonate"	"fire_explosion_mancubus.prt"
 	"proxy_size"			"38"
 	"proxy_color"		"1 0.4 0.08"
+	"explode_proxy_size"	"100"
+}
+
+patch entityDef projectile_cacodemon_fireball {
+	"proxy_size"			"34"
+	"proxy_color"		"1 0.4 0.1"
+}
+
+patch entityDef projectile_maledict_fireball {
+	"proxy_size"			"44"
+	"proxy_color"		"1 0.45 0.1"
 }
