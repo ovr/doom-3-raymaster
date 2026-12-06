@@ -15,6 +15,8 @@
 	               their cracks and close again, instead of dimming as a whole
 	  the plates   in patches (both ends of the image's A at another scale) the texture is read turned and larger, so a
 	               lake does not repeat one size of plate
+	  the regions  over a lake the crust is thicker and thinner in regions many plates wide: a field of dark
+	               plates here, open cracks there, not one net of cracks to the horizon
 	  the shore    where a material blends the lava into rock by the vertex colour, the crust is thin half way:
 	               the lava glows along the rock it meets
 	  the colour   a material's emissiveRamp at the heat, the hottest 1 + boost times brighter (rpLava.z);
@@ -64,6 +66,9 @@ static const float THICK_CRUST = 0.34;
 static const float THIN_CRUST = -0.22;
 static const float PULSE = 0.16;
 static const float SHORE = 0.55;
+// regions many plates wide of thicker and thinner crust: the difference of two readings, none over a flat image
+static const float REGION_SCALE = 1.0 / 19.0;
+static const float REGION = 0.9;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
@@ -136,7 +141,8 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float one = flowMap.Sample( flowSampler, still * CRUST_SCALE + rpLavaDrift.xy ).b;
 	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx * 1.3 + 0.5 ).b;
 	const float pulse = sin( 6.2831853 * ( rpLavaDrift.z + start ) );
-	const float thin = saturate( one + two - 0.5 + PULSE * pulse + SHORE * input.shore );
+	const float region = flowMap.Sample( flowSampler, still * REGION_SCALE + 0.63 ).b - flowMap.Sample( flowSampler, still.yx * REGION_SCALE * 1.37 + 0.11 ).b;
+	const float thin = saturate( one + two - 0.5 + PULSE * pulse + REGION * region + SHORE * input.shore );
 
 	float4 color;
 	if ( rpLava.w > 0.5 ) {
