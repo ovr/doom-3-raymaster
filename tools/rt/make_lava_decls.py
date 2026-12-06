@@ -121,6 +121,8 @@ REPLACED = {
 
 # floors with lava in their cracks keep their stages: the glow only gets the HDR brightness
 CRACKED = ('textures/hell/cracked2lava',)
+# their glow texture is dim: at the lava's own 2 the cracks hardly change
+CRACKED_EMISSIVE = 6.0
 
 
 def materials():
@@ -130,7 +132,7 @@ def materials():
     for name, body in REPLACED.items():
         lines += [f'patch material {name} {{', '\treplace'] + body + ['}', '']
     for name in CRACKED:
-        lines += [f'patch material {name} {{', f'\thdrEmissive {EMISSIVE:g}', '}', '']
+        lines += [f'patch material {name} {{', f'\thdrEmissive {CRACKED_EMISSIVE:g}', '}', '']
     return lines
 
 

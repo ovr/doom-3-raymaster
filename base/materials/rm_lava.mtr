@@ -896,5 +896,5 @@ patch material textures/hell/lavalanrockblend {
 }
 
 patch material textures/hell/cracked2lava {
-	hdrEmissive 2
+	hdrEmissive 6
 }
