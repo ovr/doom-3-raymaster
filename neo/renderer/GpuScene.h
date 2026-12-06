@@ -156,6 +156,7 @@ struct gpuSceneFrame_t {
 	int numGeometries;			   // records in live slots, for r_rtStats
 	gpuSceneLightWrite_t * lights; // all of the frame's
 	int numLights;
+	uint32 gatherMicroseconds; // what the frame's gathers up to this one took on the front end's thread, for r_rtStats
 };
 
 // What UpdateGpuScene gets: the frame with its static buffers.
@@ -451,6 +452,7 @@ private:
 	bool pbrMaps = true;	// r_pbrMaps the records were built with
 	bool frameFull = false; // a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
+	uint32 frameGatherMicroseconds = 0; // of gatherFrame's gathers so far
 	int gatherCount = 0;
 };
 

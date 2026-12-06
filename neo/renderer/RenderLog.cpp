@@ -130,6 +130,7 @@ public:
 	void	EndMainBlock();
 	void	BeginNamedEvent( const char * name );
 	void	EndNamedEvent();
+	void	CountDraw( int numIndexes );
 	void	FinishRendering( uint64 gpuTotalMicroseconds );
 	int		GetPassTimings( std::span<renderPassTiming_t> passes ) const;
 	void	Shutdown();
@@ -150,6 +151,9 @@ private:
 		int						depth;			// 0 = the whole frame, 1 = a top level pass
 		uint64					cpuStart;		// Sys_Microseconds() when it was opened
 		uint64					cpuMicroSec;
+		int						parent;			// the timed block around it, -1 for the frame
+		int						draws;			// DrawIndexed calls in it, not those of the blocks inside
+		int64					indexes;
 	};
 
 	// the timestamps of blocks[i] are slots 2 * i and 2 * i + 1 of the backend's set of this frame
@@ -165,10 +169,12 @@ private:
 		double	gpuMax = 0.0;
 		double	cpuSum = 0.0;
 		double	cpuMax = 0.0;
+		int64	draws = 0;
+		int64	indexes = 0;
 		int		count = 0;				// instances of the pass
 		int		depth = MAX_DEPTH;		// the least nesting it was seen at
 
-		void	Add( double gpuMs, double cpuMs, int instances, int atDepth );
+		void	Add( double gpuMs, double cpuMs, int instances, int atDepth, int64 numDraws, int64 numIndexes );
 	};
 
 	bool	IsBackendThread() const { return Sys_GetCurrentThreadID() == backendThread; }
@@ -221,7 +227,9 @@ static idRenderPassTimer renderPassTimer;
 idRenderPassTimer::passStats_t::Add
 ========================
 */
-void idRenderPassTimer::passStats_t::Add( const double gpuMs, const double cpuMs, const int instances, const int atDepth ) {
+void idRenderPassTimer::passStats_t::Add( const double gpuMs, const double cpuMs, const int instances, const int atDepth, const int64 numDraws, const int64 numIndexes ) {
+	draws += numDraws;
+	indexes += numIndexes;
 	gpuSum += gpuMs;
 	gpuMax = Max( gpuMax, gpuMs );
 	cpuSum += cpuMs;
@@ -406,7 +414,11 @@ void idRenderPassTimer::OpenTimedBlock( const renderLogMainBlock_t pass ) {
 		index = static_cast<int>( frame.blocks.size() );
 		renderBackend->WriteTimestamp( currentFrame, index * 2 );
 		timestampsWritten = true;
-		frame.blocks.push_back( { pass, blockDepth, Sys_Microseconds(), 0 } );
+		int parent = -1;
+		for ( int outer = Min( blockDepth, MAX_DEPTH ) - 1; outer >= 0 && parent < 0; outer-- ) {
+			parent = openBlocks[outer];
+		}
+		frame.blocks.push_back( { pass, blockDepth, Sys_Microseconds(), 0, parent, 0, 0 } );
 	} else {
 		frame.numUntimed++;
 	}
@@ -435,6 +447,27 @@ void idRenderPassTimer::CloseTimedBlock() {
 	block_t & block = frame.blocks[index];
 	block.cpuMicroSec = Sys_Microseconds() - block.cpuStart;
 	renderBackend->WriteTimestamp( currentFrame, index * 2 + 1 );
+}
+
+/*
+========================
+idRenderPassTimer::CountDraw
+
+A draw of the timed block that is open, for the draws and indexes columns of the table.
+========================
+*/
+void idRenderPassTimer::CountDraw( const int numIndexes ) {
+	if ( ( frameFlags & TIMING ) == 0 || !IsBackendThread() ) {
+		return;
+	}
+	for ( int depth = Min( blockDepth, MAX_DEPTH ) - 1; depth >= 0; depth-- ) {
+		if ( openBlocks[depth] >= 0 ) {
+			block_t & block = frames[currentFrame].blocks[openBlocks[depth]];
+			block.draws++;
+			block.indexes += numIndexes;
+			return;
+		}
+	}
 }
 
 /*
@@ -504,6 +537,8 @@ void idRenderPassTimer::ReadFrame( const int set ) {
 	std::array<double, MRB_MAX> gpuMs = {};
 	std::array<double, MRB_MAX> cpuMs = {};
 	std::array<int, MRB_MAX> count = {};
+	std::array<int64, MRB_MAX> draws = {};
+	std::array<int64, MRB_MAX> indexes = {};
 	std::array<int, MRB_MAX> depth;
 	depth.fill( MAX_DEPTH );
 	double topLevelGpuMs = 0.0;
@@ -519,6 +554,17 @@ void idRenderPassTimer::ReadFrame( const int set ) {
 		gpuMs[block.pass] += blockGpuMs;
 		cpuMs[block.pass] += blockCpuMs;
 		count[block.pass]++;
+		// a pass's row holds the draws of the passes inside it, once each: a pass may be open inside itself
+		uint64 counted = 0;
+		static_assert( MRB_MAX <= 64 );
+		for ( int at = static_cast<int>( i ); at >= 0 && block.draws > 0; at = frame.blocks[at].parent ) {
+			const renderLogMainBlock_t pass = frame.blocks[at].pass;
+			if ( ( counted & ( 1ull << pass ) ) == 0 ) {
+				counted |= 1ull << pass;
+				draws[pass] += block.draws;
+				indexes[pass] += block.indexes;
+			}
+		}
 		depth[block.pass] = Min( depth[block.pass], block.depth );
 		if ( block.depth == 1 ) {
 			topLevelGpuMs += blockGpuMs;
@@ -528,10 +574,11 @@ void idRenderPassTimer::ReadFrame( const int set ) {
 
 	for ( int pass = 0; pass < MRB_MAX; pass++ ) {
 		if ( count[pass] > 0 ) {
-			periodPasses[pass].Add( gpuMs[pass], cpuMs[pass], count[pass], depth[pass] );
+			periodPasses[pass].Add( gpuMs[pass], cpuMs[pass], count[pass], depth[pass], draws[pass], indexes[pass] );
 		}
 	}
-	periodOther.Add( Max( 0.0, gpuMs[MRB_TOTAL] - topLevelGpuMs ), Max( 0.0, cpuMs[MRB_TOTAL] - topLevelCpuMs ), 1, 1 );
+	periodOther.Add( Max( 0.0, gpuMs[MRB_TOTAL] - topLevelGpuMs ), Max( 0.0, cpuMs[MRB_TOTAL] - topLevelCpuMs ), 1, 1,
+		frame.blocks.empty() ? 0 : frame.blocks[0].draws, frame.blocks.empty() ? 0 : frame.blocks[0].indexes );
 	periodUntimedBlocks += frame.numUntimed;
 	periodFrames++;
 }
@@ -617,12 +664,12 @@ void idRenderPassTimer::PrintPeriod( const int periodMsec ) const {
 
 	const double frameScale = 1.0 / periodFrames;
 	const auto printRow = [frameScale]( const char * name, const char * count, const passStats_t & stats ) {
-		common->Printf( "%-28s %6s %8.3f %8.3f %8.3f %8.3f\n", name, count,
-			stats.gpuSum * frameScale, stats.gpuMax, stats.cpuSum * frameScale, stats.cpuMax );
+		common->Printf( "%-28s %6s %8.3f %8.3f %8.3f %8.3f %8.1f %10.0f\n", name, count,
+			stats.gpuSum * frameScale, stats.gpuMax, stats.cpuSum * frameScale, stats.cpuMax, stats.draws * frameScale, stats.indexes * frameScale );
 	};
 
 	common->Printf( "----- r_pix: ms per frame, average and max of %d frames in %.2f s -----\n", periodFrames, periodMsec * 0.001f );
-	common->Printf( "%-28s %6s %8s %8s %8s %8s\n", "pass", "count", "GPU avg", "GPU max", "CPU avg", "CPU max" );
+	common->Printf( "%-28s %6s %8s %8s %8s %8s %8s %10s\n", "pass", "count", "GPU avg", "GPU max", "CPU avg", "CPU max", "draws", "indexes" );
 	for ( int pass = 0; pass < MRB_MAX; pass++ ) {
 		const passStats_t & stats = periodPasses[pass];
 		if ( pass == MRB_TOTAL || stats.count == 0 ) {
@@ -741,6 +788,10 @@ void PC_BeginNamedEvent( const char * name ) {
 
 void PC_EndNamedEvent() {
 	renderPassTimer.EndNamedEvent();
+}
+
+void PC_CountDraw( const int numIndexes ) {
+	renderPassTimer.CountDraw( numIndexes );
 }
 
 void PC_FinishRendering( const uint64 gpuTotalMicroseconds ) {
