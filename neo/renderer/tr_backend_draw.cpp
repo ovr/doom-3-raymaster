@@ -3250,7 +3250,7 @@ static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 	const idScreenRect & o = viewDef.outputViewport;
 	const renderRect_t viewport = { v.x1, v.y1, v.GetWidth(), v.GetHeight() };
 	const rayTracingSettings_t & rayTracing = viewDef.rayTracing;
-	const bool debug = rayTracing.gbufferDebug != gbufferDebug_t::NONE || rayTracing.rtDebug != rtDebug_t::NONE || rayTracing.reflection.validation
+	const bool debug = rayTracing.gbufferDebug != gbufferDebug_t::NONE || rayTracing.lightClusterDebug || rayTracing.rtDebug != rtDebug_t::NONE || rayTracing.reflection.validation
 		|| rayTracing.indirect.validation || RB_DebugToolsDraw();
 	const bool larger = o.GetWidth() >= viewport.width && o.GetHeight() >= viewport.height
 		&& ( o.GetWidth() > viewport.width || o.GetHeight() > viewport.height );
@@ -3463,6 +3463,21 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 		backEnd.hdrGamma = false;
 		if ( backEnd.gbufferView ) {
 			renderBackend->DrawGBufferDebug( backEnd.viewDef->rayTracing.gbufferDebug, viewport );
+		}
+		// nothing reads the clusters but their view yet, so they are built for it alone
+		if ( backEnd.viewDef->rayTracing.lightClusterDebug && backEnd.sceneApplied ) {
+			const rtView_t clusterView = RB_RayTracingView( *backEnd.viewDef );
+			static bool warned = false;
+			if ( !warned && backEnd.viewDef->gpuScene->numLights > lightClusterGrid_t::MAX_LIGHTS ) {
+				warned = true;
+				common->Warning( "light clusters: %d lights, those past %d are in no cluster", backEnd.viewDef->gpuScene->numLights, lightClusterGrid_t::MAX_LIGHTS );
+			}
+			renderLog.OpenMainBlock( MRB_LIGHT_CLUSTERS );
+			const bool clusters = renderBackend->BuildLightClusters( clusterView, viewport );
+			renderLog.CloseMainBlock();
+			if ( clusters ) {
+				renderBackend->DrawLightClusterDebug( clusterView, viewport );
+			}
 		}
 		const rtDebug_t rtDebug = backEnd.viewDef->rayTracing.rtDebug;
 		// drawn before the resolve

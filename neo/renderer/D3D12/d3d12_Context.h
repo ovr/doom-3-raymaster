@@ -47,6 +47,7 @@
 	      ├── idD3D12RenderGraph              the post-process passes: culling, transient resources, barriers
 	      ├── idD3D12HdrPipeline              R13: the HDR scene's resolve on the graph, the combine LUT, the tonemap
 	      ├── idD3D12GpuScene                 R15: the geometry records in a DEFAULT buffer, kept by the updates
+	      ├── idD3D12LightClusters            R22: the lights of its table by cluster of a view (r_lightClusterDebug)
 	      ├── idD3D12RayTracing               R15: the BLAS cache, the skinned BLAS and the TLAS, built on the graph
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
@@ -80,6 +81,7 @@
 #include "d3d12_Fsr.h"
 #include "d3d12_GpuScene.h"
 #include "d3d12_Hdr.h"
+#include "d3d12_LightClusters.h"
 #include "d3d12_Nrd.h"
 #include "d3d12_Programs.h"
 #include "d3d12_RayTracing.h"
@@ -147,6 +149,9 @@ public:
 	// R15, in a frame: ends the pass; an applied update builds the acceleration structures.
 	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
 	[[nodiscard]] bool SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces );
+	// R22: ends the pass.
+	[[nodiscard]] bool BuildLightClusters( const rtView_t & view, const renderRect_t & viewport );
+	void DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport );
 	// After the resolve: r_rtDebug's rays over viewport of the output, nothing while the last update was refused.
 	void DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase, after the G-buffer: the rays and filters that the Draw of viewport adds.
@@ -199,6 +204,7 @@ public:
 	idD3D12RenderGraph graph;
 	idD3D12HdrPipeline hdr;
 	idD3D12GpuScene gpuScene;
+	idD3D12LightClusters lightClusters;
 	idD3D12RayTracing rayTracing;
 	idD3D12RtPasses rtPasses;
 	idD3D12RtHistory rtHistory;

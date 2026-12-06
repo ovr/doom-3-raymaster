@@ -254,6 +254,10 @@ If you have questions concerning this license or the applicable additional terms
 		draw's parms are the pass's only (reuseParms from the second on), its geometry and joints the
 		draw's as ever. Such a draw between BeginGBuffer and EndGBuffer only; while SetGpuSceneSpaces has
 		not returned true since the last UpdateGpuScene it is skipped, so shared code sends none.
+	R22	BuildLightClusters, after an applied UpdateGpuScene of the view, sorts the lights of the scene's
+		table into the clusters of viewport (lightClusterGrid_t): a light is in every cluster its bounds
+		meet, and may be in one they do not. The clusters stand until the next BuildLightClusters or
+		UpdateGpuScene; DrawLightClusterDebug shows their counts in the output.
 
 ===============================================================================
 */
@@ -355,6 +359,10 @@ public:
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
 	// R21, after an applied UpdateGpuScene of the view. Ends the pass of a pipeline backend.
 	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
+	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
+	[[nodiscard]] virtual bool	BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) { return false; }
+	// After the resolve and a BuildLightClusters of the view that returned true: r_lightClusterDebug.
+	virtual void			DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {}
 	// R15, after the resolve: r_rtDebug's view over the viewport of the output.
 	virtual void			DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {}
 	// R20, R19, in the linear phase after the G-buffer and before the lights: the rays and their filters, which

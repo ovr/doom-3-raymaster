@@ -11,6 +11,7 @@
 #include "../renderer/D3D12/d3d12_Copies.h"
 #include "../renderer/D3D12/d3d12_Draw.h"
 #include "../renderer/D3D12/d3d12_GpuScene.h"
+#include "../renderer/D3D12/d3d12_LightClusters.h"
 #include "../renderer/D3D12/d3d12_RayTracing.h"
 #include "../renderer/D3D12/d3d12_Hdr.h"
 #include "../renderer/D3D12/d3d12_Dxc.h"
@@ -7911,6 +7912,617 @@ void LightTarget( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// ---- the light clusters (R22) -----------------------------------------------------------------------------------
+
+// Tiles round up, a word per 32 lights and never none, the lights past MAX_LIGHTS in no cluster; the shaders'
+// constants are the grid's and the light record's.
+void Test_LightClustersGrid() {
+	using grid_t = lightClusterGrid_t;
+	const grid_t none;
+	Check( none.Clusters() == 0 && none.Bytes() == 0 && none.numLights == 0 && none.words == 0, "a grid of nothing has no clusters" );
+	const grid_t hd = R_LightClusterGrid( 1280, 720, 248, 3.0f );
+	Check( hd.tilesX == 20 && hd.tilesY == 12 && hd.words == 8 && hd.numLights == 248 && hd.nearDepth == 3.0f,
+		va( "1280 x 720 with 248 lights: %d x %d tiles, %d words, %d lights", hd.tilesX, hd.tilesY, hd.words, hd.numLights ) );
+	Check( hd.Clusters() == 20 * 12 * grid_t::SLICES && hd.Bytes() == 20ull * 12 * grid_t::SLICES * 8 * 4,
+		va( "%d clusters of 8 words, %llu bytes", hd.Clusters(), hd.Bytes() ) );
+	const grid_t largest = R_LightClusterGrid( 3840, 2160, 100000, 3.0f );
+	Check( largest.Clusters() == 60 * 34 * 24 && largest.Bytes() == 25067520ull, va( "4K with every light: %d clusters, %llu bytes", largest.Clusters(), largest.Bytes() ) );
+
+	// width, height, tiles
+	constexpr int SIZES[][4] = { { 1, 1, 1, 1 }, { 64, 64, 1, 1 }, { 65, 64, 2, 1 }, { 64, 65, 1, 2 }, { 127, 129, 2, 3 }, { 3840, 2160, 60, 34 } };
+	for ( const auto & size : SIZES ) {
+		const grid_t grid = R_LightClusterGrid( size[0], size[1], 1, 3.0f );
+		Check( grid.tilesX == size[2] && grid.tilesY == size[3] && grid.Clusters() == size[2] * size[3] * grid_t::SLICES,
+			va( "%d x %d: %d x %d tiles, not %d x %d", size[0], size[1], grid.tilesX, grid.tilesY, size[2], size[3] ) );
+	}
+	// lights, those in the clusters, words
+	constexpr int LIGHTS[][3] = { { 0, 0, 1 }, { 1, 1, 1 }, { 32, 32, 1 }, { 33, 33, 2 }, { 64, 64, 2 }, { 65, 65, 3 }, { 4095, 4095, 128 }, { 4096, 4096, 128 }, { 4097, 4096, 128 }, { 100000, 4096, 128 } };
+	for ( const auto & lights : LIGHTS ) {
+		const grid_t grid = R_LightClusterGrid( 64, 64, lights[0], 3.0f );
+		Check( grid.numLights == lights[1] && grid.words == lights[2] && grid.Bytes() == static_cast<uint64>( grid_t::SLICES ) * lights[2] * 4,
+			va( "%d lights: %d in %d words, not %d in %d", lights[0], grid.numLights, grid.words, lights[1], lights[2] ) );
+	}
+
+	const std::optional<idStr> include = ReadDiskText( RepoPath( "base/shaders/include/lightClusters.hlsli" ) );
+	const std::optional<idStr> compute = ReadDiskText( RepoPath( "base/shaders/internal/lightClusters.hlsl" ) );
+	const auto valueOf = []( const std::optional<idStr> & text, const char * name ) {
+		const idStr key = va( "%s = ", name );
+		const int at = text ? text->Find( key.c_str() ) : -1;
+		return ( at >= 0 ) ? atof( text->c_str() + at + key.Length() ) : -1.0;
+	};
+	Check( valueOf( include, "LIGHT_CLUSTER_TILE" ) == grid_t::TILE && valueOf( include, "LIGHT_CLUSTER_SLICES" ) == grid_t::SLICES
+			&& valueOf( include, "LIGHT_CLUSTER_FAR" ) == grid_t::FAR_DEPTH,
+		"lightClusters.hlsli has the grid's tile, slices and far depth" );
+	Check( valueOf( compute, "LIGHT_BYTES" ) == sizeof( gpuSceneLight_t ) && valueOf( compute, "LIGHT_BOUNDS" ) == offsetof( gpuSceneLight_t, boundsMin )
+			&& offsetof( gpuSceneLight_t, boundsMax ) == offsetof( gpuSceneLight_t, boundsMin ) + 16,
+		"lightClusters.hlsl reads the bounds where a light record has them" );
+}
+
+// A view of the cluster tests: the eye turned 20 degrees about z, GL's model view and a projection with a jitter.
+struct clusterTestView_t {
+	rtView_t view;
+	idVec3 eye;
+	idVec3 forward;
+	idVec3 left;
+	idVec3 up;
+
+	clusterTestView_t( float nearDepth, float scaleX, float scaleY ) {
+		const float yaw = DEG2RAD( 20.0f );
+		eye.Set( 10.0f, 20.0f, 30.0f );
+		forward.Set( std::cos( yaw ), std::sin( yaw ), 0.0f );
+		left.Set( -std::sin( yaw ), std::cos( yaw ), 0.0f );
+		up.Set( 0.0f, 0.0f, 1.0f );
+		// view x is to the right, y up, z toward the viewer
+		float * m = view.worldToView;
+		for ( int column = 0; column < 3; column++ ) {
+			m[column * 4 + 0] = -left[column];
+			m[column * 4 + 1] = up[column];
+			m[column * 4 + 2] = -forward[column];
+		}
+		m[12] = left * eye;
+		m[13] = -( up * eye );
+		m[14] = forward * eye;
+		m[15] = 1.0f;
+		float * p = view.viewToClip;
+		p[0] = scaleX;
+		p[5] = scaleY;
+		p[8] = 0.01f;
+		p[9] = -0.02f;
+		p[10] = -0.999f;
+		p[11] = -1.0f;
+		p[14] = -2.0f * nearDepth;
+	}
+	[[nodiscard]] idVec3 Point( float ahead, float toLeft, float above ) const { return eye + forward * ahead + left * toLeft + up * above; }
+	// The point a pixel of a viewport sees at a view depth, by the projection's inverse.
+	[[nodiscard]] idVec3 Unproject( float x, float y, int width, int height, float depth ) const {
+		const float * p = view.viewToClip;
+		const float ndcX = x / static_cast<float>( width ) * 2.0f - 1.0f;
+		const float ndcY = y / static_cast<float>( height ) * 2.0f - 1.0f;
+		return Point( depth, -depth * ( ndcX + p[8] ) / p[0], depth * ( ndcY + p[9] ) / p[5] );
+	}
+	struct pixel_t {
+		double x, y, depth;
+	};
+	// The pixel of a viewport a world point falls on and its view depth, by the two matrices as GL multiplies them.
+	[[nodiscard]] pixel_t Project( const idVec4 & world, int width, int height ) const {
+		const float * m = view.worldToView;
+		const float * p = view.viewToClip;
+		double v[3];
+		for ( int row = 0; row < 3; row++ ) {
+			v[row] = static_cast<double>( m[row] ) * world.x + static_cast<double>( m[4 + row] ) * world.y + static_cast<double>( m[8 + row] ) * world.z + m[12 + row];
+		}
+		const double depth = -v[2];
+		const double ndcX = ( p[0] * v[0] + p[8] * v[2] ) / depth;
+		const double ndcY = ( p[5] * v[1] + p[9] * v[2] ) / depth;
+		return { ( ndcX * 0.5 + 0.5 ) * width, ( ndcY * 0.5 + 0.5 ) * height, depth };
+	}
+};
+
+struct clusterTestBox_t {
+	double min[3];
+	double max[3];
+	double minSize[3]; // of the products a face's corner is the sum of: what a float's rounding is relative to
+	double maxSize[3];
+};
+
+// The world box of a cluster as internal/lightClusters.hlsl makes it, in doubles. widened: a pixel a side and a
+// thousandth of depth more, as there; else the cluster's own eight corners.
+[[nodiscard]] clusterTestBox_t ClusterTestBox( const rtView_t & view, const lightClusterGrid_t & grid, int width, int height, int cluster, bool widened ) {
+	constexpr double LAST_SLICE_END = 1048576.0;
+	const float * m = view.worldToView;
+	const float * p = view.viewToClip;
+	const int perSlice = grid.tilesX * grid.tilesY;
+	const int slice = cluster / perSlice;
+	const int tile[2] = { ( cluster % perSlice ) % grid.tilesX, ( cluster % perSlice ) / grid.tilesX };
+	const double viewSize[2] = { static_cast<double>( width ), static_cast<double>( height ) };
+	const double pixel = widened ? 1.0 : 0.0;
+	const double deeper = widened ? 1.001 : 1.0;
+	const auto begins = [&grid]( int s ) {
+		return grid.nearDepth * std::pow( static_cast<double>( lightClusterGrid_t::FAR_DEPTH ) / grid.nearDepth, static_cast<double>( s ) / lightClusterGrid_t::SLICES );
+	};
+	const double depths[2] = { ( slice == 0 ) ? 0.0 : begins( slice ) / deeper,
+		( slice == lightClusterGrid_t::SLICES - 1 ) ? LAST_SLICE_END : begins( slice + 1 ) * deeper };
+	double ndc[2][2]; // of the tile's first and last edge, x and y
+	for ( int axis = 0; axis < 2; axis++ ) {
+		ndc[0][axis] = ( tile[axis] * lightClusterGrid_t::TILE - pixel ) / viewSize[axis] * 2.0 - 1.0;
+		ndc[1][axis] = ( ( tile[axis] + 1 ) * lightClusterGrid_t::TILE + pixel ) / viewSize[axis] * 2.0 - 1.0;
+	}
+	clusterTestBox_t box = { { 1e30, 1e30, 1e30 }, { -1e30, -1e30, -1e30 }, {}, {} };
+	for ( int corner = 0; corner < 8; corner++ ) {
+		const double depth = depths[( corner >> 2 ) & 1];
+		const double inView[3] = { depth * ( ndc[corner & 1][0] + p[8] ) / p[0], depth * ( ndc[( corner >> 1 ) & 1][1] + p[9] ) / p[5], -depth };
+		for ( int row = 0; row < 3; row++ ) {
+			// the inverse of a rotation and a translation
+			double world = 0.0;
+			double size = 0.0;
+			for ( int column = 0; column < 3; column++ ) {
+				world += static_cast<double>( m[row * 4 + column] ) * ( inView[column] - m[12 + column] );
+				size += std::fabs( m[row * 4 + column] ) * ( std::fabs( inView[column] ) + std::fabs( m[12 + column] ) );
+			}
+			if ( world < box.min[row] ) {
+				box.min[row] = world;
+				box.minSize[row] = size;
+			}
+			if ( world > box.max[row] ) {
+				box.max[row] = world;
+				box.maxSize[row] = size;
+			}
+		}
+	}
+	return box;
+}
+
+// How far a light's bounds reach into a box: the least of the six differences, each over the size of its two
+// numbers. Below 0 they do not meet.
+[[nodiscard]] double ClusterTestMeets( const clusterTestBox_t & box, const gpuSceneLight_t & light ) {
+	double least = 1e30;
+	for ( int axis = 0; axis < 3; axis++ ) {
+		const double low = light.boundsMin[axis];
+		const double high = light.boundsMax[axis];
+		least = Min( least, ( box.max[axis] - low ) / ( 1.0 + box.maxSize[axis] + std::fabs( low ) ) );
+		least = Min( least, ( high - box.min[axis] ) / ( 1.0 + box.minSize[axis] + std::fabs( high ) ) );
+	}
+	return least;
+}
+
+// include/lightClusters.hlsli's LightClusterSlice before it is cut to a whole slice.
+[[nodiscard]] double ClusterTestSlice( double viewDepth, double nearDepth ) {
+	const double slice = std::log2( Max( viewDepth, nearDepth ) / nearDepth ) * lightClusterGrid_t::SLICES / std::log2( lightClusterGrid_t::FAR_DEPTH / nearDepth );
+	return std::clamp( slice, 0.0, lightClusterGrid_t::SLICES - 0.5 );
+}
+
+[[nodiscard]] gpuSceneLightWrite_t ClusterTestLight( const idVec3 & origin, float radius ) {
+	gpuSceneLightWrite_t light;
+	memset( &light, 0, sizeof( light ) );
+	light.light.origin.Set( origin.x, origin.y, origin.z, 1.0f );
+	light.light.boundsMin.Set( origin.x - radius, origin.y - radius, origin.z - radius, 0.0f );
+	light.light.boundsMax.Set( origin.x + radius, origin.y + radius, origin.z + radius, 0.0f );
+	light.textures[0] = textureHandle_t::NONE;
+	light.textures[1] = textureHandle_t::NONE;
+	return light;
+}
+
+// The clusters over a test GPU: the internal passes, a graph and a GPU scene whose every update is a full one of
+// lights alone.
+class idTestLightClusters {
+public:
+	explicit idTestLightClusters( idTestGpu & owner ) : gpu( owner ),
+														fixture( owner ),
+														computeRoot( owner.device, owner.library ),
+														pool( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool ),
+														graph( owner.device, owner, owner.barriers, pool, owner.srvPool, owner.rtvPool, fixture.constants, computeRoot ),
+														gpuScene( owner.device, owner, owner.graveyard, owner.srvPool, owner.barriers, owner.uploader, owner.textures, owner.samplers ),
+														clusters( owner.device, computeRoot, fixture.passes, owner.graveyard, owner.srvPool ) {
+	}
+	~idTestLightClusters() {
+		if ( !gpu.device.IsLost() ) {
+			gpu.WaitIdle();
+		}
+	}
+	idTestLightClusters( const idTestLightClusters & ) = delete;
+	idTestLightClusters & operator=( const idTestLightClusters & ) = delete;
+	[[nodiscard]] bool Ready() const { return fixture.Ready(); }
+	[[nodiscard]] bool SetLights( std::span<gpuSceneLightWrite_t> lights ) {
+		gpuSceneTestFrame_t frame( 22, ++sequence, true, 4 );
+		frame.frame.lights = lights.empty() ? nullptr : lights.data();
+		frame.frame.numLights = static_cast<int>( lights.size() );
+		fixture.Bind();
+		return gpuScene.Update( frame.Update() ) && gpuScene.NumLights() == frame.frame.numLights;
+	}
+	[[nodiscard]] bool Build( const rtView_t & view, const renderRect_t & viewport ) {
+		fixture.Bind();
+		return clusters.Build( graph, gpuScene, view, viewport, nullptr );
+	}
+	// The words of the last Build's clusters; none when there are no lights or they cannot be read.
+	[[nodiscard]] std::vector<uint32> Words() {
+		const lightClusterGrid_t & grid = clusters.Grid();
+		if ( clusters.Buffer() == nullptr || grid.numLights == 0 || grid.Clusters() == 0 ) {
+			return {};
+		}
+		const std::vector<byte> bytes = gpu.Read( *clusters.Buffer(), &clusters.BufferState(), 0, grid.Bytes() );
+		std::vector<uint32> words( bytes.size() / 4 );
+		memcpy( words.data(), bytes.data(), words.size() * 4 );
+		return words;
+	}
+
+	idTestGpu & gpu;
+	idTestCopies fixture;
+	idD3D12ComputeRootSignature computeRoot;
+	idD3D12ResourcePool pool;
+	idD3D12RenderGraph graph;
+	idD3D12GpuScene gpuScene;
+	idD3D12LightClusters clusters;
+	uint32 sequence = 0;
+};
+
+/*
+	internal/lightClusters.hlsl against ClusterTestBox, a view of 90 degrees across turned off the world's axes. 40
+	lights, so two words: 34 anywhere from before the near plane to beyond FAR_DEPTH, a part of them off the screen, and
+
+	  0   20 units wide, 100 ahead          in the cluster of its centre, in none of the first or the last slice
+	  1   200 behind the eye                in no cluster: every corner of every box is ahead of the eye
+	  2   5000 to the right                 in none
+	  3   20000 ahead, beyond FAR_DEPTH     in the last slice alone
+	  34  a unit around the eye             in the first slice alone, in all of it: the eye is a corner of each box
+	  37  1e7 around the eye                in every cluster
+
+	A GPU's pow and products differ from a double's in the last bits, so no bound of a light may lie within EDGE of a
+	box's face (relative to the sizes of the two): the lights are placed so, and then every bit is the reference's.
+*/
+void LightClusters( idTestGpu & gpu ) {
+	using grid_t = lightClusterGrid_t;
+	constexpr float NEAR_DEPTH = 3.0f;
+	constexpr double EDGE = 3e-5;
+	constexpr int FRONT = 0;
+	constexpr int BEHIND = 1;
+	constexpr int SIDE = 2;
+	constexpr int BEYOND = 3;
+	constexpr int AT_EYE = 34;
+	constexpr int EVERYWHERE = 37;
+	constexpr int LIGHTS = 40;
+	idTestLightClusters test( gpu );
+	if ( !test.Ready() ) {
+		return;
+	}
+	idD3D12LightClusters & clusters = test.clusters;
+	const clusterTestView_t view( NEAR_DEPTH, 1.0f, 1.6f );
+	const renderRect_t viewport = { 0, 0, 320, 200 };
+
+	Check( !test.Build( view.view, viewport ) && clusters.Grid().Clusters() == 0, "no clusters of a scene that holds no update" );
+	Check( test.SetLights( {} ), "an update without lights" );
+	Check( test.Build( view.view, viewport ) && clusters.Grid().numLights == 0 && clusters.Grid().tilesX == 5 && clusters.Grid().tilesY == 4
+			&& clusters.Grid().words == 1 && clusters.Grid().nearDepth == NEAR_DEPTH && clusters.Buffer() == nullptr,
+		va( "a scene without lights: a grid of %d x %d tiles for %d lights and no buffer", clusters.Grid().tilesX, clusters.Grid().tilesY, clusters.Grid().numLights ) );
+	Check( !test.Build( view.view, { 0, 0, 0, 200 } ) && clusters.Grid().Clusters() == 0, "no clusters of no viewport, and the grid is empty" );
+	rtView_t flat = view.view;
+	flat.viewToClip[14] = 0.0f;
+	Check( !test.Build( flat, viewport ) && clusters.Grid().Clusters() == 0, "nor of a projection without a near plane" );
+
+	std::vector<gpuSceneLightWrite_t> lights( LIGHTS );
+	idTestRandom random( 24 );
+	const auto unit = [&random]() { return static_cast<float>( random.Next() ) / 2147483648.0f; };
+	for ( int i = 0; i < LIGHTS; i++ ) {
+		const float ahead = 2.0f * std::pow( 6000.0f, unit() );
+		const float toLeft = ahead * ( unit() * 2.6f - 1.3f );
+		const float above = ahead * ( unit() * 1.6f - 0.8f );
+		lights[static_cast<size_t>( i )] = ClusterTestLight( view.Point( ahead, toLeft, above ), 1.0f + ahead * 0.25f * unit() );
+	}
+	lights[FRONT] = ClusterTestLight( view.Point( 100.0f, 0.0f, 0.0f ), 20.0f );
+	lights[BEHIND] = ClusterTestLight( view.Point( -200.0f, 0.0f, 0.0f ), 50.0f );
+	lights[SIDE] = ClusterTestLight( view.Point( 100.0f, -5000.0f, 0.0f ), 50.0f );
+	lights[BEYOND] = ClusterTestLight( view.Point( 20000.0f, 0.0f, 0.0f ), 100.0f );
+	lights[AT_EYE] = ClusterTestLight( view.eye, 1.0f );
+	lights[EVERYWHERE] = ClusterTestLight( view.eye, 1e7f );
+	if ( !Check( test.SetLights( lights ), "an update of 40 lights" ) ) {
+		return;
+	}
+
+	// Builds for a viewport and holds every bit against its cluster's box; the words, none when they cannot be read.
+	const auto built = [&]( int width, int height ) -> std::vector<uint32> {
+		const grid_t want = R_LightClusterGrid( width, height, LIGHTS, NEAR_DEPTH );
+		const bool ok = test.Build( view.view, { 0, 0, width, height } );
+		const grid_t grid = clusters.Grid();
+		if ( !Check( ok && grid.tilesX == want.tilesX && grid.tilesY == want.tilesY && grid.words == 2 && grid.numLights == LIGHTS && grid.nearDepth == NEAR_DEPTH,
+				 va( "%d x %d: a grid of %d x %d tiles, %d words, %d lights", width, height, grid.tilesX, grid.tilesY, grid.words, grid.numLights ) ) ) {
+			return {};
+		}
+		const std::vector<uint32> words = test.Words();
+		if ( !Check( words.size() * 4 == grid.Bytes(), va( "%d x %d: %zu words are read", width, height, words.size() ) ) ) {
+			return {};
+		}
+		int missed = 0;
+		int close = 0;
+		int wrong = 0;
+		int spare = 0;
+		int set = 0;
+		idStr first;
+		for ( int cluster = 0; cluster < grid.Clusters(); cluster++ ) {
+			const clusterTestBox_t own = ClusterTestBox( view.view, grid, width, height, cluster, false );
+			const clusterTestBox_t widened = ClusterTestBox( view.view, grid, width, height, cluster, true );
+			for ( int light = 0; light < grid.words * 32; light++ ) {
+				const bool got = ( ( words[static_cast<size_t>( cluster * grid.words + light / 32 )] >> ( light & 31 ) ) & 1 ) != 0;
+				if ( light >= LIGHTS ) {
+					spare += got ? 1 : 0;
+					continue;
+				}
+				const gpuSceneLight_t & record = lights[static_cast<size_t>( light )].light;
+				const double meets = ClusterTestMeets( widened, record );
+				set += got ? 1 : 0;
+				missed += ( ClusterTestMeets( own, record ) >= 0.0 && !got ) ? 1 : 0;
+				if ( std::fabs( meets ) < EDGE ) {
+					close++;
+				} else if ( got != ( meets >= 0.0 ) && wrong++ == 0 ) {
+					first = va( "light %d %s cluster %d (slice %d), its bounds %g of their size %s the box", light, got ? "is in" : "is not in", cluster,
+						cluster / ( grid.tilesX * grid.tilesY ), std::fabs( meets ), ( meets >= 0.0 ) ? "inside" : "outside" );
+				}
+			}
+		}
+		printf( "  %d x %d: %d clusters, %d bits\n", width, height, grid.Clusters(), set );
+		Check( missed == 0, va( "%d x %d: %d lights are not in a cluster whose own corners' box their bounds meet", width, height, missed ) );
+		Check( close == 0, va( "%d x %d: %d bounds lie within %g of a box's face: the test's lights are to avoid that", width, height, close, EDGE ) );
+		Check( wrong == 0, va( "%d x %d: %d bits are not the widened box's, the first: %s", width, height, wrong, first.c_str() ) );
+		Check( spare == 0, va( "%d x %d: %d bits of lights the table does not hold", width, height, spare ) );
+		return words;
+	};
+
+	const std::vector<uint32> words = built( viewport.width, viewport.height );
+	if ( words.empty() ) {
+		return;
+	}
+	const grid_t grid = clusters.Grid();
+	const int perSlice = grid.tilesX * grid.tilesY;
+	const auto holds = [&]( int cluster, int light ) { return ( ( words[static_cast<size_t>( cluster * grid.words + light / 32 )] >> ( light & 31 ) ) & 1 ) != 0; };
+	struct held_t {
+		int count = 0;
+		int firstSlice = grid_t::SLICES;
+		int lastSlice = -1;
+	};
+	const auto heldBy = [&]( int light ) {
+		held_t held;
+		for ( int cluster = 0; cluster < grid.Clusters(); cluster++ ) {
+			if ( holds( cluster, light ) ) {
+				held.count++;
+				held.firstSlice = Min( held.firstSlice, cluster / perSlice );
+				held.lastSlice = Max( held.lastSlice, cluster / perSlice );
+			}
+		}
+		return held;
+	};
+	const held_t everywhere = heldBy( EVERYWHERE );
+	Check( everywhere.count == grid.Clusters(), va( "a light around everything is in every cluster (%d of %d)", everywhere.count, grid.Clusters() ) );
+	const held_t behind = heldBy( BEHIND );
+	Check( behind.count == 0, va( "a light behind the eye is in no cluster (%d, slices %d .. %d)", behind.count, behind.firstSlice, behind.lastSlice ) );
+	const held_t side = heldBy( SIDE );
+	Check( side.count == 0, va( "a light far to the right is in no cluster (%d, slices %d .. %d)", side.count, side.firstSlice, side.lastSlice ) );
+	const held_t beyond = heldBy( BEYOND );
+	Check( beyond.count > 0 && beyond.firstSlice == grid_t::SLICES - 1, va( "a light beyond FAR_DEPTH is in the last slice alone (%d, from slice %d)", beyond.count, beyond.firstSlice ) );
+	const held_t atEye = heldBy( AT_EYE );
+	Check( atEye.count == perSlice && atEye.lastSlice == 0, va( "a light around the eye is in all of the first slice and no other (%d of %d, to slice %d)", atEye.count, perSlice, atEye.lastSlice ) );
+	const held_t front = heldBy( FRONT );
+	Check( front.count > 0 && front.firstSlice > 0 && front.lastSlice < grid_t::SLICES - 1,
+		va( "a light ahead is in neither the first nor the last slice (%d, slices %d .. %d)", front.count, front.firstSlice, front.lastSlice ) );
+
+	// apart from the boxes: a light is in the cluster a reader finds for its centre
+	int onScreen = 0;
+	int absent = 0;
+	for ( int light = 0; light < LIGHTS; light++ ) {
+		const clusterTestView_t::pixel_t at = view.Project( lights[static_cast<size_t>( light )].light.origin, viewport.width, viewport.height );
+		if ( at.depth < 0.5 || at.x < 0.0 || at.y < 0.0 || at.x >= viewport.width || at.y >= viewport.height ) {
+			continue;
+		}
+		const int slice = static_cast<int>( ClusterTestSlice( at.depth, NEAR_DEPTH ) );
+		const int cluster = ( slice * grid.tilesY + static_cast<int>( at.y ) / grid_t::TILE ) * grid.tilesX + static_cast<int>( at.x ) / grid_t::TILE;
+		onScreen++;
+		if ( !holds( cluster, light ) && absent++ == 0 ) {
+			Check( false, va( "light %d at pixel ( %g, %g ), depth %g is not in cluster %d of slice %d", light, at.x, at.y, at.depth, cluster, slice ) );
+		}
+	}
+	Check( onScreen >= 10 && absent == 0,
+		va( "%d lights whose centre the view sees, %d not in their centre's cluster", onScreen, absent ) );
+
+	// another viewport is another grid in the same buffer, until it has to grow
+	ID3D12Resource * const buffer = clusters.Buffer();
+	Check( !built( 130, 70 ).empty() && clusters.Grid().tilesX == 3 && clusters.Grid().tilesY == 2 && clusters.Buffer() == buffer,
+		va( "a smaller viewport: %d x %d tiles in the buffer there was", clusters.Grid().tilesX, clusters.Grid().tilesY ) );
+	Check( !built( 640, 400 ).empty() && clusters.Grid().tilesX == 10 && clusters.Grid().tilesY == 7 && clusters.Buffer() != nullptr,
+		va( "a larger one: %d x %d tiles", clusters.Grid().tilesX, clusters.Grid().tilesY ) );
+
+	// more lights than MAX_LIGHTS: every third around everything, the others behind the eye
+	std::vector<gpuSceneLightWrite_t> many( static_cast<size_t>( grid_t::MAX_LIGHTS + 4 ) );
+	for ( size_t i = 0; i < many.size(); i++ ) {
+		many[i] = ( i % 3 == 0 ) ? lights[EVERYWHERE] : lights[BEHIND];
+	}
+	if ( Check( test.SetLights( many ) && test.Build( view.view, { 0, 0, 64, 64 } ), "an update of more lights than MAX_LIGHTS and its clusters" ) ) {
+		const grid_t capped = clusters.Grid();
+		const std::vector<uint32> all = test.Words();
+		int wrong = 0;
+		for ( size_t i = 0; i < all.size() * 32; i++ ) {
+			wrong += ( ( ( all[i / 32] >> ( i & 31 ) ) & 1 ) != 0 ) == ( ( i % static_cast<size_t>( grid_t::MAX_LIGHTS ) ) % 3 == 0 ) ? 0 : 1;
+		}
+		Check( capped.numLights == grid_t::MAX_LIGHTS && capped.words == grid_t::MAX_LIGHTS / 32 && capped.Clusters() == grid_t::SLICES && all.size() * 4 == capped.Bytes() && wrong == 0,
+			va( "%d lights in %d words a cluster, %zu words read, %d bits wrong", capped.numLights, capped.words, all.size(), wrong ) );
+	}
+
+	Check( test.SetLights( {} ) && test.Build( view.view, viewport ) && clusters.Grid().numLights == 0 && clusters.Grid().tilesX == 5 && clusters.Grid().words == 1,
+		"the lights gone: a grid for none" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	internal/lightClusterDebug.hlsl over a viewport of 128 x 128 at ( 64, 64 ) of a scene of 192 x 192, two tiles each
+	way. The depth, by memory row (GL's, as the scene is drawn):
+
+	  rows 64 .. 159, columns 64 .. 127    the middle of slice 10, with a light at the middle of tile ( 0, 0 )
+	  rows 64 .. 159, columns 128 .. 191   the middle of slice 13, with three lights at the middle of tile ( 1, 1 )
+	  rows 160 .. 191                      the far plane: the last slice, which holds no light
+
+	Every pixel is held against the count the clusters' words give its tile and slice.
+*/
+void LightClusterDebug( idTestGpu & gpu ) {
+	using grid_t = lightClusterGrid_t;
+	constexpr float NEAR_DEPTH = 3.0f;
+	constexpr int SIZE = 192;
+	constexpr int FIRST = 64;
+	constexpr int SPLIT_ROW = 160;
+	constexpr int SLICE_A = 10;
+	constexpr int SLICE_B = 13;
+	constexpr uint32 CLEARED = 0xFFFF00FFu;
+	constexpr double MAX24 = 16777215.0;
+	idTestLightClusters test( gpu );
+	if ( !test.Ready() ) {
+		return;
+	}
+	idD3D12LightClusters & clusters = test.clusters;
+	idD3D12SceneTarget & scene = test.fixture.scene;
+	scene.Create( SIZE, SIZE );
+	if ( !Check( scene.Color().resource && scene.Depth().resource && scene.Width() == SIZE, "the scene of the debug view" ) ) {
+		return;
+	}
+	const clusterTestView_t view( NEAR_DEPTH, 1.0f, 1.0f );
+	const float * projection = view.view.viewToClip;
+	const renderRect_t viewport = { FIRST, FIRST, SIZE - FIRST, SIZE - FIRST };
+	const auto middleOf = []( int slice ) { return NEAR_DEPTH * std::pow( grid_t::FAR_DEPTH / NEAR_DEPTH, ( static_cast<float>( slice ) + 0.5f ) / grid_t::SLICES ); };
+	// the depth buffer's value of a view depth, as 24 bits hold it
+	const auto stored = [&]( float viewDepth ) {
+		const double depth = ( projection[14] / viewDepth + 1.0 - projection[10] ) * 0.5;
+		return static_cast<float>( std::round( depth * MAX24 ) / MAX24 );
+	};
+	const float depthA = stored( middleOf( SLICE_A ) );
+	const float depthB = stored( middleOf( SLICE_B ) );
+	const auto depthAt = [&]( int column, int row ) { return ( row >= SPLIT_ROW ) ? 1.0f : ( ( column < FIRST + grid_t::TILE ) ? depthA : depthB ); };
+	// include/lightClusters.hlsli's LightClusterViewDepth
+	const auto viewDepthOf = [&]( float depth ) {
+		const float denominator = depth * 2.0f - 1.0f + projection[10];
+		return ( denominator < -1e-7f ) ? projection[14] / denominator : 2.0f * grid_t::FAR_DEPTH;
+	};
+	const double sliceA = ClusterTestSlice( viewDepthOf( depthA ), NEAR_DEPTH );
+	const double sliceB = ClusterTestSlice( viewDepthOf( depthB ), NEAR_DEPTH );
+	if ( !Check( std::fabs( sliceA - ( SLICE_A + 0.5 ) ) < 0.1 && std::fabs( sliceB - ( SLICE_B + 0.5 ) ) < 0.1 && ClusterTestSlice( viewDepthOf( 1.0f ), NEAR_DEPTH ) >= grid_t::SLICES - 1,
+			 va( "the depths are the middles of slices %d and %d and the far plane: %g, %g", SLICE_A, SLICE_B, sliceA, sliceB ) ) ) {
+		return;
+	}
+
+	std::vector<gpuSceneLightWrite_t> lights;
+	lights.push_back( ClusterTestLight( view.Unproject( 32.0f, 32.0f, viewport.width, viewport.height, middleOf( SLICE_A ) ), 4.0f ) );
+	for ( int i = 0; i < 3; i++ ) {
+		lights.push_back( ClusterTestLight( view.Unproject( 96.0f, 96.0f, viewport.width, viewport.height, middleOf( SLICE_B ) ), 6.0f + static_cast<float>( i ) ) );
+	}
+
+	const auto clear = [&]() {
+		test.fixture.Bind();
+		idD3D12SceneTarget::surface_t & color = scene.Color();
+		idD3D12SceneTarget::surface_t & depth = scene.Depth();
+		gpu.barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		gpu.barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
+		gpu.barriers.Flush();
+		ID3D12GraphicsCommandList4 & list = gpu.List();
+		const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+		list.ClearRenderTargetView( scene.Rtv( false ), magenta, 0, nullptr );
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr );
+		const D3D12_RECT left = { FIRST, FIRST, FIRST + grid_t::TILE, SPLIT_ROW };
+		const D3D12_RECT right = { FIRST + grid_t::TILE, FIRST, SIZE, SPLIT_ROW };
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, depthA, 0, 1, &left );
+		list.ClearDepthStencilView( scene.Dsv(), D3D12_CLEAR_FLAG_DEPTH, depthB, 0, 1, &right );
+	};
+	const auto read = [&]() {
+		idD3D12SceneTarget::surface_t & color = scene.Color();
+		return ReadTexels<uint32>( gpu, *color.resource.Get(), color.state );
+	};
+	const auto hue = []( double h, int channel ) {
+		const double shifted = h + ( ( channel == 0 ) ? 0.0 : ( ( channel == 1 ) ? 2.0 / 3.0 : 1.0 / 3.0 ) );
+		return idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( std::fabs( ( shifted - std::floor( shifted ) ) * 6.0 - 3.0 ) - 1.0 ) );
+	};
+	// The view over what clear left, against the words; the pixels of the viewport whose cluster holds no light.
+	const auto drawn = [&]( const char * what ) {
+		clear();
+		const bool ok = test.Build( view.view, viewport );
+		const grid_t grid = clusters.Grid();
+		if ( !Check( ok && grid.tilesX == 2 && grid.tilesY == 2 && grid.numLights == static_cast<int>( test.gpuScene.NumLights() ), va( "%s: the clusters of the viewport", what ) ) ) {
+			return -1;
+		}
+		clusters.Debug( test.graph, scene, view.view, viewport, nullptr );
+		const std::vector<uint32> texels = read();
+		const std::vector<uint32> words = test.Words();
+		if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE && words.size() * 4 == ( ( grid.numLights > 0 ) ? grid.Bytes() : 0 ), va( "%s: the scene and the words are read", what ) ) ) {
+			return -1;
+		}
+		int outside = 0;
+		int wrong = 0;
+		int dark = 0;
+		int darkWrong = 0;
+		int dim = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const uint32 texel = texels[static_cast<size_t>( row * SIZE + column )];
+				if ( row < FIRST || column < FIRST ) {
+					outside += ( texel != CLEARED ) ? 1 : 0;
+					continue;
+				}
+				const int pixel[2] = { column - FIRST, row - FIRST };
+				const int slice = static_cast<int>( ClusterTestSlice( viewDepthOf( depthAt( column, row ) ), NEAR_DEPTH ) );
+				const size_t cluster = static_cast<size_t>( ( slice * grid.tilesY + pixel[1] / grid_t::TILE ) * grid.tilesX + pixel[0] / grid_t::TILE );
+				int count = 0;
+				for ( int word = 0; word < grid.words && !words.empty(); word++ ) {
+					count += std::popcount( words[cluster * grid.words + word] );
+				}
+				const double scale = ( ( ( slice & 1 ) != 0 ) ? 0.8 : 1.0 ) * ( ( pixel[0] % grid_t::TILE == 0 || pixel[1] % grid_t::TILE == 0 ) ? 0.6 : 1.0 );
+				bool matches = ( texel >> 24 ) == 255;
+				int sum = 0;
+				for ( int channel = 0; channel < 3; channel++ ) {
+					const double none = ( channel == 2 ) ? 0.04 : 0.02;
+					const double want = scale * ( ( count > 0 ) ? hue( ( 1.0 - Min( std::log2( static_cast<double>( count ) ) / 6.0, 1.0 ) ) * ( 2.0 / 3.0 ), channel ) : none );
+					const int got = static_cast<int>( ( texel >> ( channel * 8 ) ) & 255 );
+					matches &= std::fabs( got - want * 255.0 ) <= 1.5;
+					sum += got;
+				}
+				if ( !matches && wrong++ == 0 ) {
+					first = va( "( %d, %d ) of slice %d with %d lights is %08x", column, row, slice, count, texel );
+				}
+				dark += ( count == 0 ) ? 1 : 0;
+				darkWrong += ( count == 0 && ( sum > 21 || texel == CLEARED ) ) ? 1 : 0;
+				dim += ( count > 0 && sum < 100 ) ? 1 : 0;
+			}
+		}
+		Check( outside == 0, va( "%s: %d pixels outside the viewport are not what they were", what, outside ) );
+		Check( wrong == 0, va( "%s: %d pixels are not their cluster's colour, the first %s", what, wrong, first.c_str() ) );
+		Check( darkWrong == 0 && dim == 0, va( "%s: %d pixels of no light are not nearly black, %d of some are", what, darkWrong, dim ) );
+		return dark;
+	};
+
+	// before any Build there is no grid to show
+	clear();
+	clusters.Debug( test.graph, scene, view.view, viewport, nullptr );
+	int touched = 0;
+	for ( const uint32 texel : read() ) {
+		touched += ( texel != CLEARED ) ? 1 : 0;
+	}
+	Check( touched == 0, va( "without clusters the view draws nothing (%d pixels)", touched ) );
+
+	const int inViewport = viewport.width * viewport.height;
+	if ( Check( test.SetLights( lights ), "an update of four lights" ) ) {
+		const int dark = drawn( "four lights" );
+		Check( dark >= viewport.width * ( SIZE - SPLIT_ROW ) && dark < inViewport - 2 * 32 * 32,
+			va( "the far plane's pixels hold no light, those about the lights do: %d of %d hold none", dark, inViewport ) );
+		// off the tiles' lines: one light in an even slice is blue, three in an odd one a darker cyan, none nearly black
+		const std::vector<uint32> texels = read();
+		const auto at = [&]( int column, int row ) { return texels.empty() ? 0u : texels[static_cast<size_t>( row * SIZE + column )]; };
+		const uint32 one = at( FIRST + 32, FIRST + 32 );
+		const uint32 three = at( FIRST + 96, FIRST + 80 );
+		const uint32 none = at( FIRST + 32, SPLIT_ROW + 16 );
+		Check( one == 0xFFFF0000u, va( "a pixel under one light is blue: %08x", one ) );
+		Check( ( three & 0xFFFF ) == 0xCC00u && ( three >> 16 ) >= 0xFFBFu && ( three >> 16 ) <= 0xFFC2u, va( "a pixel under three is cyan, a slice darker: %08x", three ) );
+		Check( none == 0xFF080404u, va( "a pixel of the last slice is nearly black: %08x", none ) );
+	}
+	if ( Check( test.SetLights( {} ), "an update without lights" ) ) {
+		const int dark = drawn( "no lights" );
+		Check( dark == inViewport, va( "every pixel of the viewport holds no light: %d of %d", dark, inViewport ) );
+	}
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 // ---- WARP: the acceleration structures of the GPU scene ---------------------------------------------------------
 
 // A frame over idTestRtScene's static buffers: the quad of idTestRayScene (vertices 0-3), a skinned quad (4-7), a
@@ -14636,6 +15248,9 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
+	{ "LightClusters_Grid", Test_LightClustersGrid },
+	{ "Warp_LightClusters", OnWarp<LightClusters> },
+	{ "Warp_LightClusterDebug", OnWarp<LightClusterDebug> },
 	{ "Warp_RtTlas", OnWarp<RtTlas> },
 	{ "Gpu_RtTlas", OnGpu<RtTlas> },
 	{ "Warp_RtBlasArena", OnWarp<RtBlasArena> },

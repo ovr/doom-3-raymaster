@@ -235,6 +235,7 @@ struct rayTracingSettings_t {
 	bool scene = false;	  // the main view gathers the GPU scene: caps.rayTracing, HDR
 	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
+	bool lightClusterDebug = false;		 // with scene: R22's counts over the frame
 	rtDebug_t rtDebug = rtDebug_t::NONE; // with scene
 	rtReflectionSettings_t reflection;
 	rtIndirectSettings_t indirect;
