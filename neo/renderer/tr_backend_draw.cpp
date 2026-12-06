@@ -1365,7 +1365,7 @@ struct tracedLight_t {
 };
 
 static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t * vLight, int depthFunc, bool performStencilTest, bool useLightDepthBounds,
-	const tracedLight_t * traced = nullptr ) {
+	const tracedLight_t * traced = nullptr, bool skipScreenLit = false ) {
 	if ( surfList == NULL ) {
 		return;
 	}
@@ -1429,6 +1429,9 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 			backEnd.pc.shadowMicroSec += end - start;
 		}
 
+		if ( skipScreenLit && walk->viewSurf != NULL && walk->viewSurf->screenLit ) {
+			continue;
+		}
 		const idMaterial * surfaceShader = walk->material;
 		if ( surfaceShader->GetFastPathBumpImage() ) {
 			allSurfaces.Append( walk );
@@ -1988,6 +1991,32 @@ static bool RB_LightTracesShadows( const viewLight_t & vLight ) {
 		&& ( vLight.localInteractions != nullptr || vLight.globalInteractions != nullptr );
 }
 
+// R23, inside the bracket of the traced lights: one pass lights the surfaces the G-buffer drew from the tables, but
+// those it cannot tell (gpuSceneDraw_t::ID_FORWARD) and the weapon, whose depth is not its place. True: it did,
+// and the view's draw surfaces say which interactions are left to draw.
+static bool RB_DrawScreenLights( const tracedLight_t & traced, int sequence, const renderRect_t & viewport ) {
+	const viewDef_t & viewDef = *backEnd.viewDef;
+	if ( !viewDef.rayTracing.screenLights ) {
+		return false;
+	}
+	bool screen = false;
+	// past the clusters' lights some would light nothing: the interactions draw them all
+	const bool fits = viewDef.gpuScene != nullptr && viewDef.gpuScene->numLights <= lightClusterGrid_t::MAX_LIGHTS
+		&& r_singleLight.GetInteger() < 0; // the table does not know the one light
+	if ( backEnd.gbufferWritten && backEnd.sceneDraws != nullptr && fits ) {
+		const screenLightSettings_t settings = { traced.penumbra, traced.least, static_cast<uint32>( sequence ) };
+		renderLog.OpenMainBlock( MRB_SCREEN_LIGHTS );
+		screen = renderBackend->DrawScreenLights( settings, RB_RayTracingView( viewDef ), viewport );
+		renderLog.CloseMainBlock();
+	}
+	for ( int i = 0; i < viewDef.numDrawSurfs; i++ ) {
+		drawSurf_t & surf = *viewDef.drawSurfs[i];
+		surf.screenLit = screen && backEnd.sceneDraws[i].material != 0 && ( backEnd.sceneDraws[i].id & gpuSceneDraw_t::ID_FORWARD ) == 0
+			&& surf.material->Coverage() != MC_TRANSLUCENT && !surf.space->weaponDepthHack;
+	}
+	return screen;
+}
+
 // The traced lights' opaque interactions in one bracket (R16): the scene takes each light whole, the light target
 // what a caster of the GPU scene takes of it (R17), and the resolve takes the second sum out of the first.
 // False: nothing was drawn, the lights draw with their stencil shadows.
@@ -2015,6 +2044,7 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 	traced.penumbra = shadow.Penumbrae() ? rtShadowSettings_t::PENUMBRA_SCALE : 0.0f;
 	traced.least = shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
 	const int sequence = shadow.history ? static_cast<int>( backEnd.viewSequence & 0xFFFFu ) : 0;
+	const bool screen = RB_DrawScreenLights( traced, sequence, viewport );
 	for ( const viewLight_t * vLight = backEnd.viewDef->viewLights; vLight != nullptr; vLight = vLight->next ) {
 		if ( !RB_LightTracesShadows( *vLight ) ) {
 			continue;
@@ -2028,9 +2058,9 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 		traced.noise = sequence + 97 * ( vLight->lightIndex & 0xFFFF );
 		// a local surface (MF_NOSELFSHADOW) takes the shadows of the others only, as the stencil order gives it
 		traced.mask = gpuSceneInstance_t::MASK_SHADOW_GLOBAL;
-		RB_RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced );
+		RB_RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced, screen );
 		traced.mask = gpuSceneInstance_t::MASK_SHADOW;
-		RB_RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced );
+		RB_RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced, screen );
 		renderLog.CloseBlock();
 	}
 	renderLog.CloseBlock();

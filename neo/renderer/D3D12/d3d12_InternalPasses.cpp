@@ -83,6 +83,8 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "gbufferDebug", shaderStageType_t::FRAGMENT, "internal_gbufferDebug", nullptr },
 	{ "lightClusters", shaderStageType_t::COMPUTE, "internal_lightClusters", nullptr },
 	{ "lightClusterDebug", shaderStageType_t::FRAGMENT, "internal_lightClusterDebug", nullptr },
+	{ "screenLight", shaderStageType_t::COMPUTE, "internal_screenLight", "RT_PBR=1" },
+	{ "screenLightAdd", shaderStageType_t::FRAGMENT, "internal_screenLightAdd", nullptr },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
 	{ "rtReflect", shaderStageType_t::COMPUTE, "internal_rtReflect", nullptr },
