@@ -58,8 +58,14 @@ void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
 			idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
 			barriers.Transition( *target.resource.Get(), target.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		}
+		idD3D12SceneTarget::surface_t & color = scene.Color( true );
+		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		barriers.Flush();
-		const auto rtvs = scene.GBufferRtvs();
+		// R14: the scene last, for the black of the surfaces drawn from the tables (R21)
+		std::array<D3D12_CPU_DESCRIPTOR_HANDLE, idD3D12SceneTarget::GBUFFER_TARGETS + 1> rtvs;
+		const auto gbufferRtvs = scene.GBufferRtvs();
+		std::ranges::copy( gbufferRtvs, rtvs.begin() );
+		rtvs[idD3D12SceneTarget::GBUFFER_TARGETS] = scene.Rtv( false, true );
 		list.OMSetRenderTargets( static_cast<UINT>( rtvs.size() ), rtvs.data(), FALSE, &dsv );
 	} else if ( lights ) {
 		for ( idD3D12SceneTarget::surface_t * target : { &scene.Color( true ), &scene.Lights() } ) {
@@ -173,6 +179,12 @@ void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t
 		stats.skipped++;
 		return;
 	}
+	// R21: without the tables there is nothing to read the records from
+	if ( program->sceneRecords && ( !sceneTables || !sceneUse || !gbuffer ) ) {
+		assert( false );
+		stats.skipped++;
+		return;
+	}
 	if ( drawsInList >= ChunkLimit() ) {
 		submitter.SubmitChunk();
 		firstChunk = false;
@@ -188,6 +200,7 @@ void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t
 	Record( submitter.List(), *prepared, reserved, latch, dc, *program );
 	drawsInList++;
 	stats.draws++;
+	stats.sceneDraws += program->sceneRecords ? 1 : 0;
 }
 
 int idD3D12DrawRecorder::ChunkLimit() const {
@@ -320,7 +333,7 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 	BindDynamicState( list, latch, dc.topology, prepared.stencilRef );
 	BindParms( list, reserved, latch, dc, program );
 	BindJoints( list, used.joints );
-	BindResources( list, prepared, program );
+	BindResources( list, prepared, dc, program );
 	BindTrace( list, used.trace );
 	BindGeometry( list, prepared, dc, used );
 	list.DrawIndexedInstanced( static_cast<UINT>( dc.numIndexes ), 1, static_cast<UINT>( dc.indexOffset / static_cast<int>( sizeof( triIndex_t ) ) ),
@@ -413,6 +426,9 @@ idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepare
 			textures.MakeReadable( texture );
 		}
 	}
+	if ( program.sceneRecords ) {
+		sceneUse( dc.sceneRecord[1] & ( ( 1u << gpuSceneDraw_t::MATERIAL_BITS ) - 1 ) );
+	}
 	// after the draw's own buffers: the rays read the static ones too, in the same state
 	if ( program.traces ) {
 		used.trace = traceSource ? traceSource() : d3d12TraceResources_t();
@@ -429,12 +445,20 @@ void idD3D12DrawRecorder::BindJoints( ID3D12GraphicsCommandList4 & list, std::op
 	}
 }
 
-// A program that neither samples nor reads the colour constants does not read b3, so it keeps what the last one set.
-void idD3D12DrawRecorder::BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const d3d12Program_t & program ) {
-	if ( ( program.info.samplerMask != 0 || program.colorConstants ) && bound.resources != prepared.resources ) {
-		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT,
-			prepared.resources.indices.data(), 0 );
-		bound.resources = prepared.resources;
+// A program that neither samples nor reads the colour or the scene constants does not read b3, so it keeps what
+// the last one set.
+void idD3D12DrawRecorder::BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc,
+	const d3d12Program_t & program ) {
+	if ( program.info.samplerMask == 0 && !program.colorConstants && !program.sceneRecords ) {
+		return;
+	}
+	d3d12DrawResources_t resources = prepared.resources;
+	if ( program.sceneRecords ) {
+		resources.SetScene( sceneTables->spaces, sceneTables->materials, dc.sceneRecord );
+	}
+	if ( bound.resources != resources ) {
+		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, resources.indices.data(), 0 );
+		bound.resources = resources;
 		stats.resourceBinds++;
 	}
 }

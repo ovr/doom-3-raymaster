@@ -95,6 +95,10 @@ public:
 	void	BindShader_GBufferSkinned() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_SKINNED ); }
 	void	BindShader_GBufferPbr() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_PBR ); }
 	void	BindShader_GBufferPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_PBR_SKINNED ); }
+	void	BindShader_GBufferScene() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_SCENE ); }
+	void	BindShader_GBufferSceneSkinned() { BindShader_Builtin( renderProgBuiltin_t::GBUFFER_SCENE_SKINNED ); }
+	// both programs of the draws from the GPU scene's tables compiled
+	[[nodiscard]] bool GBufferSceneLoaded() const;
 	void	BindShader_InteractionPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR ); }
 	void	BindShader_InteractionPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR_SKINNED ); }
 	void	BindShader_InteractionRtPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR ); }

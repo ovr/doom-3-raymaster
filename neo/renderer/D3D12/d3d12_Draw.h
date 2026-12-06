@@ -26,7 +26,8 @@
 
 struct d3d12DrawStats_t {
 	int draws = 0;
-	int skipped = 0; // program NONE or dead, a dead buffer, a lost device, no scissor left
+	int skipped = 0;	// program NONE or dead, a dead buffer, a lost device, no scissor left, no tables to draw from
+	int sceneDraws = 0; // draws from the GPU scene's tables (R21)
 	int psoBinds = 0;
 	int resourceBinds = 0;	 // b3 root constants set
 	int unboundSlots = 0;	 // draws with a sampled slot without a texture of its kind (R11)
@@ -111,6 +112,15 @@ public:
 	// rays read in the open list. Without a source, or while it returns nothing valid, such a draw traces nothing.
 	using traceSource_t = std::function<d3d12TraceResources_t()>;
 	void SetTraceSource( traceSource_t source ) { traceSource = std::move( source ); }
+	// The views of the tables a program that draws from the GPU scene reads (R21), none while they may not be read:
+	// such a draw is then skipped. The use queues the transitions of the tables and of a material's textures.
+	struct sceneTables_t {
+		uint32 spaces = 0;
+		uint32 materials = 0;
+	};
+	using sceneUse_t = std::function<void( uint32 material )>;
+	void SetSceneTables( std::optional<sceneTables_t> tables ) { sceneTables = tables; }
+	void SetSceneUse( sceneUse_t use ) { sceneUse = std::move( use ); }
 	void EndPass() { bound.passOpen = false; } // R10: before a copy, a readback, the blit and in EndFrame
 	void Invalidate() { bound = {}; }		   // after an internal pass
 	void NewList() {
@@ -161,7 +171,7 @@ private:
 	// CBV's buffer when SetGraphicsRootConstantBufferView is recorded, so a barrier after it mismatches (#527).
 	[[nodiscard]] used_t Use( const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program );
 	void BindJoints( ID3D12GraphicsCommandList4 & list, std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints );
-	void BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const d3d12Program_t & program );
+	void BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program );
 	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace );
 	void BindGeometry( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const used_t & used );
 	[[nodiscard]] int ChunkLimit() const; // the draws the open list takes before it is submitted
@@ -178,6 +188,8 @@ private:
 	idD3D12UploadRing & constants;
 	idD3D12SamplerHeap & samplers;
 	traceSource_t traceSource;
+	std::optional<sceneTables_t> sceneTables;
+	sceneUse_t sceneUse;
 	d3d12BoundState_t bound;
 	d3d12DrawStats_t stats;
 	int drawsInList = 0;

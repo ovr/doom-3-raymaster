@@ -110,6 +110,28 @@ bool idD3D12GpuScene::WriteInstances( std::span<const gpuSceneInstance_t> writte
 	return true;
 }
 
+bool idD3D12GpuScene::WriteSpaces( std::span<const gpuSceneSpace_t> spaces ) {
+	if ( spaces.empty() || !Reserve( spaceTable, static_cast<int>( spaces.size() ), sizeof( gpuSceneSpace_t ), L"gpu scene spaces", false ) ) {
+		return false;
+	}
+	uploader.BufferRange( *spaceTable.buffer.Get(), spaceTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, 0,
+		std::span( reinterpret_cast<const byte *>( spaces.data() ), spaces.size_bytes() ) );
+	return true;
+}
+
+// A texture leaves COPY_DEST only when bound, as for a draw that samples it through a slot.
+void idD3D12GpuScene::UseDraw( uint32 material ) {
+	barriers.Transition( *spaceTable.buffer.Get(), spaceTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	barriers.Transition( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	if ( material < recordTextures.size() ) {
+		for ( const textureHandle_t handle : recordTextures[material] ) {
+			if ( handle != textureHandle_t::NONE ) {
+				textures.MakeReadable( handle );
+			}
+		}
+	}
+}
+
 uint32 idD3D12GpuScene::View( textureHandle_t handle, textureHandle_t & sampled ) {
 	const d3d12Texture_t * texture = textures.Find( handle );
 	if ( texture == nullptr || texture->role != textureRole_t::SAMPLED ) {

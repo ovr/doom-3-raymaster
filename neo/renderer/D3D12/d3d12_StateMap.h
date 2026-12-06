@@ -31,8 +31,11 @@ struct d3d12TargetId_t {
 	[[nodiscard]] constexpr bool Float() const { return Hdr() || value == OUTPUT_FLOAT; } // no blend clamps at 0 and 1
 	[[nodiscard]] constexpr bool IsGBuffer() const { return value == GBUFFER; }
 	[[nodiscard]] constexpr bool IsLights() const { return value == LIGHTS; }
-	[[nodiscard]] constexpr UINT NumTargets() const { return IsGBuffer() ? static_cast<UINT>( GBUFFER_FORMATS.size() ) : ( IsLights() ? 2 : 1 ); }
-	[[nodiscard]] constexpr DXGI_FORMAT Format( UINT target ) const { return IsGBuffer() ? GBUFFER_FORMATS[target] : ColorView(); }
+	// the G-buffer's pass has the HDR scene as its last target
+	[[nodiscard]] constexpr UINT NumTargets() const { return IsGBuffer() ? static_cast<UINT>( GBUFFER_FORMATS.size() ) + 1 : ( IsLights() ? 2 : 1 ); }
+	[[nodiscard]] constexpr DXGI_FORMAT Format( UINT target ) const {
+		return IsGBuffer() ? ( target < GBUFFER_FORMATS.size() ? GBUFFER_FORMATS[target] : HDR_FORMAT ) : ColorView();
+	}
 	[[nodiscard]] constexpr DXGI_FORMAT ColorView() const {
 		return IsGBuffer() ? GBUFFER_FORMATS[0] : ( Float() ? HDR_FORMAT : ( Srgb() ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM ) );
 	}
@@ -124,7 +127,7 @@ struct d3d12PipelineDesc_t {
 	D3D12_RASTERIZER_DESC raster;
 	D3D12_DEPTH_STENCIL_DESC1 depthStencil;
 	D3D12_PRIMITIVE_TOPOLOGY_TYPE topology;
-	std::array<DXGI_FORMAT, d3d12TargetId_t::GBUFFER_FORMATS.size()> colorFormats; // the first numTargets, d3d12TargetId_t::Format
+	std::array<DXGI_FORMAT, d3d12TargetId_t::GBUFFER_FORMATS.size() + 1> colorFormats; // the first numTargets, d3d12TargetId_t::Format
 	uint32 numTargets;
 	std::array<D3D12_INPUT_ELEMENT_DESC, 12> inputs; // slot 0: what the layout has; slot 1: what it lacks
 	uint32 numInputs;

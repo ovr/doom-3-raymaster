@@ -328,6 +328,7 @@ static void R_CheckCvars() {
 				globalImages->images[i]->UpdateSampler();
 			}
 		}
+		R_GpuSceneSamplersChanged();
 	}
 
 	extern idCVar r_useSRGB;

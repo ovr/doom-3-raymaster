@@ -113,7 +113,7 @@ public:
 	void Resize( int width, int height );										   // between frames; 0 x 0 (minimized) is ignored
 	void SetSrgb( bool enable );												   // SRGB_OUTPUT: the scene's sRGB view for draws and clears
 	void SetGamma( const d3d12GammaRamp_t & ramp );								   // the present blit's LUT; captures stay before it
-	[[nodiscard]] outputMode_t SetOutputMode( const outputSettings_t & settings ); // R21, between frames
+	[[nodiscard]] outputMode_t SetOutputMode( const outputSettings_t & settings ); // R28, between frames
 	[[nodiscard]] outputDisplay_t OutputDisplay() const;
 	// The library's CreateProgram, then the PSOs of the program's journal keys.
 	[[nodiscard]] programHandle_t CreateProgram( shaderHandle_t vertex, shaderHandle_t fragment, const char * name, programInfo_t & info );
@@ -148,6 +148,7 @@ public:
 	void DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport );
 	// R15, in a frame: ends the pass; an applied update builds the acceleration structures.
 	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats );
+	[[nodiscard]] bool SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces );
 	// After the resolve: r_rtDebug's rays over viewport of the output, nothing while the last update was refused.
 	void DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport );
 	// In the HDR scene's linear phase, after the G-buffer: the rays and filters that the Draw of viewport adds.
@@ -226,7 +227,7 @@ private:
 	d3d12FrameStats_t lastFrame;
 	uint64 shownFence = 0; // the last Present's frame: the next Present waits for it
 	HWND outputWindow = nullptr;
-	outputSettings_t shown; // R21: the last SetOutputMode, with the mode the swap chain took
+	outputSettings_t shown; // R28: the last SetOutputMode, with the mode the swap chain took
 	bool hdrScene = false;	// between BeginHdrScene and its resolve or end
 	float preExposure = 1.0f;
 	renderRect_t gammaViewport = {}; // of the last SetHdrSceneGamma

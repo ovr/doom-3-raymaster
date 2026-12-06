@@ -80,9 +80,11 @@ std::expected<d3d12Program_t, idStr> D3D12_LinkProgram( const d3d12ShaderStage_t
 		program.info.samplerMask = fragment->reflection.samplerMask;
 		program.info.cubeMask = fragment->reflection.cubeMask;
 		program.colorConstants = fragment->reflection.colorConstants;
+		program.sceneRecords = fragment->reflection.sceneRecords;
 		program.traces = fragment->reflection.traces;
 	}
 	program.colorConstants = program.colorConstants || vertex.reflection.colorConstants;
+	program.sceneRecords = program.sceneRecords || vertex.reflection.sceneRecords;
 	program.info.attribMask = vertex.reflection.attribMask;
 	program.info.usesJoints = vertex.reflection.usesJoints;
 	program.journalName = vertex.name + "|" + ( ( fragment != nullptr ) ? fragment->name.c_str() : "-" );

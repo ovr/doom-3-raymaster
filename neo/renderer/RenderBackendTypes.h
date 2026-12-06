@@ -69,7 +69,7 @@ enum class presentMode_t : uint8 { IMMEDIATE, ADAPTIVE, VSYNC, NONE };
 enum class presentResult_t : uint8 { OK, DEVICE_LOST };
 enum class renderOption_t : uint8 { SRGB_OUTPUT };	// a setting between frames
 
-// R21, what the window shows. HDR10: ST 2084 over Rec.2020 for a display whose HDR is on. HDR_EMULATED: the
+// R28, what the window shows. HDR10: ST 2084 over Rec.2020 for a display whose HDR is on. HDR_EMULATED: the
 // same frame in an ordinary window, cut at UI white, for tests and captures.
 enum class outputMode_t : uint8 { SDR, HDR_EMULATED, HDR10 };
 
@@ -185,7 +185,7 @@ struct renderCaps_t {
 	bool			timestamps;				// WriteTimestamp works
 	bool			debugGroups;
 	bool			hdrScene;				// BeginHdrScene .. ResolveHdrScene draw into a linear float scene
-	bool			hdrOutput;				// R21: SetOutputMode takes HDR10
+	bool			hdrOutput;				// R28: SetOutputMode takes HDR10
 	bool			rayTracing;				// inline ray queries against the GPU scene (DXR 1.1)
 	bool			nrd;					// with rayTracing: the ray traced passes may denoise with NVIDIA NRD
 	bool			fsr;					// with hdrScene: AMD FSR may resolve the main view instead of TAA
@@ -223,6 +223,9 @@ struct drawCall_t {
 	vertexLayoutType_t	layout;
 	primitive_t			topology;
 	bool				reuseParms;		// same program and same parm values as the previous DrawIndexed
+	// R21, of a program that draws from the GPU scene's tables: [0] the view entity (gpuSceneSpace_t), [1] the material
+	// record in the low gpuSceneDraw_t::MATERIAL_BITS and above them the row of the previous frame's joints
+	uint32				sceneRecord[2];
 	const idVec4 *		parms;			// MAX_RENDER_PARMS vectors, read during the call only
 };
 

@@ -153,6 +153,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
+	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
 	rtPasses.SetNrd( &nrd );
@@ -609,6 +610,7 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 // An update that does not trace builds nothing; the BLAS cache stays for the frame that traces again.
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
 	recorder.EndPass();
+	recorder.SetSceneTables( std::nullopt );
 	const bool applied = gpuScene.Update( update );
 	if ( applied && gpuScene.Traces() ) {
 		static_cast<void>( rayTracing.Build( graph, gpuScene, ( groups.Depth() > 0 ) ? &groups : nullptr, stats ) );
@@ -619,6 +621,21 @@ bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneSt
 	}
 	recorder.Invalidate();
 	return applied;
+}
+
+// R21. The tables stand until the next update of the scene.
+bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces ) {
+	recorder.SetSceneTables( std::nullopt );
+	if ( device.IsLost() || !gpuScene.Valid() || gpuScene.MaterialTable().buffer == nullptr ) {
+		return false;
+	}
+	recorder.EndPass();
+	const bool written = gpuScene.WriteSpaces( spaces );
+	recorder.Invalidate();
+	if ( written ) {
+		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
+	}
+	return written;
 }
 
 void idD3D12Context::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {
