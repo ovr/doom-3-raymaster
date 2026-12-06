@@ -371,7 +371,9 @@ void idRenderWorldLocal::UpdateFireProxy( idRenderEntityLocal * def ) {
 	proxy.bounds = proxy.hModel->Bounds( &proxy );
 	proxy.rayOnly = true;
 	proxy.noShadow = true;
-	proxy.shaderParms[SHADERPARM_RED] = proxy.shaderParms[SHADERPARM_GREEN] = proxy.shaderParms[SHADERPARM_BLUE] = 1.0f;
+	proxy.shaderParms[SHADERPARM_RED] = particle->proxyColor.x;
+	proxy.shaderParms[SHADERPARM_GREEN] = particle->proxyColor.y;
+	proxy.shaderParms[SHADERPARM_BLUE] = particle->proxyColor.z;
 	proxy.shaderParms[SHADERPARM_ALPHA] = 1.0f;
 	if ( def->fireProxy == -1 ) {
 		// the list of defs may move under the add: def itself does not

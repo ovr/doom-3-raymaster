@@ -227,9 +227,11 @@ public:
 	float					lightRadius;
 	idVec3					lightColor;
 	float					lightHeight;
-	// "proxy <width> <height>": the flame the rays see in place of the particles (reflections); width 0 = none
+	// "proxy <width> <height> [<r> <g> <b>]": the flame the rays see in place of the particles (reflections), and
+	// what its yellow is tinted by (a red fire); width 0 = none
 	float					proxyWidth;
 	float					proxyHeight;
+	idVec3					proxyColor;
 
 private:
 	bool					RebuildTextSource();

@@ -143,7 +143,7 @@ def fire_stages(s, flame='flame', smoke=True, haze=True, count=6, spread=0.3, gl
                         rotation=(4.0, 10.0), fade_in=0.4, fade_out=0.7, color=(0.21, 0.2, 0.19, 0.3), fade_color=(0.21, 0.2, 0.19, 0.0),
                         offset=(0.0, 0.0, s * 1.9), gravity=-s * 0.45)
     # what the rays see in place of the particles (reflections): a still flame as wide and high as the fire
-    stages.append(f'\tproxy\t\t\t\t{num(s * 1.6)} {num(s * 2.6)}')
+    stages.append(f'\tproxy\t\t\t\t{num(s * 1.6)} {num(s * 2.6)}' + (' 1.000 0.400 0.200' if flame == 'flame_hell' else ''))
     if light:
         # what an emitter of the fire lights (idFuncEmitter): its reach, colour and height by the fire's size
         k = min(0.55, 0.25 + s / 160.0)
@@ -289,7 +289,7 @@ def materials():
     # the fire's stand-in for the rays: opaque with holes for the scene, black to the lights, all its colour emitted
     lines += ['textures/fire/proxy', '{', '	qer_editorimage textures/fire/proxy.tga', '	noSelfShadow', '	noShadows', '	nonsolid', '	noimpact',
               '	twoSided', '	hdrEmissive 6', '	{', '		blend diffusemap', '		map textures/fire/proxy.tga', '		alphaTest 0.5', '		rgb 0', '	}',
-              '	{', '		blend add', '		map textures/fire/proxy.tga', '	}', '}', '']
+              '	{', '		blend add', '		map textures/fire/proxy.tga', '		red parm0', '		green parm1', '		blue parm2', '	}', '}', '']
     lines += ['textures/fire/proxy_ball', '{', '\tqer_editorimage textures/fire/proxy_ball.tga', '\tnoSelfShadow', '\tnoShadows', '\tnonsolid', '\tnoimpact',
               '\ttwoSided', '\thdrEmissive 8', '\t{', '\t\tblend diffusemap', '\t\tmap textures/fire/proxy_ball.tga', '\t\talphaTest 0.3', '\t\trgb 0', '\t}',
               '\t{', '\t\tblend add', '\t\tmap textures/fire/proxy_ball.tga', '\t\tred parm0', '\t\tgreen parm1', '\t\tblue parm2', '\t}', '}', '']
@@ -313,6 +313,8 @@ def particles():
         stages = fire_stages(size, flame=flame, count=5, spread=0.7, smoke=False, haze=False, light=False)
         lines += [f'patch particle {name} {{'] + stages + ['}', '']
     lines += ['patch particle archvile_flamewall {', '\treplace'] + PARTICLES['fire_flamewall'] + ['}', '']
+    # a burning barrel keeps its retail particles: only the rays' stand-in
+    lines += ['patch particle barrelfire {', '\tproxy\t\t\t\t28.000 52.000', '}', '']
     return lines
 
 

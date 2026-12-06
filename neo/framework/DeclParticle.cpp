@@ -33,8 +33,9 @@ idCVar binaryLoadParticles( "binaryLoadParticles", "1", 0, "enable binary load/w
 extern idCVar com_enhancedEffects;
 idCVar r_particleFlipbook( "r_particleFlipbook", "1", CVAR_RENDERER | CVAR_BOOL, "an animated particle is one quad whose two frames the particle program blends; 0: two cross faded quads, as before" );
 
-// 102 adds animationGridRows, 103 the light, 104 the proxy, 105 a stage's shore; the retail files are 101 and still load
-static const byte BPRT_VERSION = 105;
+// 102 adds animationGridRows, 103 the light, 104 the proxy, 105 a stage's shore, 106 the proxy's colour; the retail
+// files are 101 and still load
+static const byte BPRT_VERSION = 106;
 static const unsigned int BPRT_MAGIC_BASE = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 );
 static const unsigned int BPRT_MAGIC = BPRT_MAGIC_BASE | BPRT_VERSION;
 
@@ -477,6 +478,7 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	lightHeight = 0.0f;
 	proxyWidth = 0.0f;
 	proxyHeight = 0.0f;
+	proxyColor.Set( 1.0f, 1.0f, 1.0f );
 
 	while (1) {
 		if ( !src.ReadToken( &token ) ) {
@@ -520,6 +522,12 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 		if ( !token.Icmp( "proxy" ) ) {
 			proxyWidth = Max( 0.0f, src.ParseFloat() );
 			proxyHeight = Max( 0.0f, src.ParseFloat() );
+			idToken red;
+			if ( src.ReadTokenOnLine( &red ) ) {
+				proxyColor.x = red.GetFloatValue();
+				proxyColor.y = src.ParseFloat();
+				proxyColor.z = src.ParseFloat();
+			}
 			continue;
 		}
 
@@ -669,9 +677,13 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 	}
 	proxyWidth = 0.0f;
 	proxyHeight = 0.0f;
+	proxyColor.Set( 1.0f, 1.0f, 1.0f );
 	if ( version >= 104 ) {
 		file->ReadFloat( proxyWidth );
 		file->ReadFloat( proxyHeight );
+	}
+	if ( version >= 106 ) {
+		file->ReadVec3( proxyColor );
 	}
 
 	return true;
@@ -760,6 +772,7 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteFloat( lightHeight );
 	file->WriteFloat( proxyWidth );
 	file->WriteFloat( proxyHeight );
+	file->WriteVec3( proxyColor );
 }
 
 /*
@@ -924,7 +937,7 @@ bool idDeclParticle::RebuildTextSource() {
 		f.WriteFloatString( "\tlight\t%f %f %f %f %f\n", lightRadius, lightColor.x, lightColor.y, lightColor.z, lightHeight );
 	}
 	if ( proxyWidth > 0.0f ) {
-		f.WriteFloatString( "\tproxy\t%f %f\n", proxyWidth, proxyHeight );
+		f.WriteFloatString( "\tproxy\t%f %f %f %f %f\n", proxyWidth, proxyHeight, proxyColor.x, proxyColor.y, proxyColor.z );
 	}
 
 	for ( int i = 0; i < stages.Num(); i++ ) {

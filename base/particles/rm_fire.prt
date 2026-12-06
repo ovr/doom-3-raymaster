@@ -1766,7 +1766,7 @@ particle fire_flamewall {
 		offset				0.000 0.000 27.600
 		gravity				world -16.100
 	}
-	proxy				73.600 119.600
+	proxy				73.600 119.600 1.000 0.400 0.200
 }
 
 patch particle hh_fire1 {
@@ -1838,7 +1838,7 @@ patch particle hh_fire1 {
 		offset				0.000 0.000 33.600
 		gravity				world -19.600
 	}
-	proxy				89.600 145.600
+	proxy				89.600 145.600 1.000 0.400 0.200
 }
 
 patch particle hh_fire1small {
@@ -1910,7 +1910,7 @@ patch particle hh_fire1small {
 		offset				0.000 0.000 18.000
 		gravity				world -10.500
 	}
-	proxy				48.000 78.000
+	proxy				48.000 78.000 1.000 0.400 0.200
 }
 
 patch particle hh_fire1huge {
@@ -1982,7 +1982,7 @@ patch particle hh_fire1huge {
 		offset				0.000 0.000 84.000
 		gravity				world -49.000
 	}
-	proxy				224.000 364.000
+	proxy				224.000 364.000 1.000 0.400 0.200
 }
 
 patch particle kpillar_fire1 {
@@ -2054,7 +2054,7 @@ patch particle kpillar_fire1 {
 		offset				0.000 0.000 9.000
 		gravity				world -5.250
 	}
-	proxy				24.000 39.000
+	proxy				24.000 39.000 1.000 0.400 0.200
 }
 
 patch particle mancroom_fire1 {
@@ -2126,7 +2126,7 @@ patch particle mancroom_fire1 {
 		offset				0.000 0.000 20.400
 		gravity				world -11.900
 	}
-	proxy				54.400 88.400
+	proxy				54.400 88.400 1.000 0.400 0.200
 }
 
 patch particle pfire {
@@ -2484,5 +2484,9 @@ patch particle archvile_flamewall {
 		offset				0.000 0.000 27.600
 		gravity				world -16.100
 	}
-	proxy				73.600 119.600
+	proxy				73.600 119.600 1.000 0.400 0.200
+}
+
+patch particle barrelfire {
+	proxy				28.000 52.000
 }

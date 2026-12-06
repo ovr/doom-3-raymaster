@@ -410,6 +410,9 @@ textures/fire/proxy
 	{
 		blend add
 		map textures/fire/proxy.tga
+		red parm0
+		green parm1
+		blue parm2
 	}
 }
 
