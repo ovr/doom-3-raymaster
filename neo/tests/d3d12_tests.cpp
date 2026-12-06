@@ -4573,8 +4573,8 @@ void SoftParticle( idTestGpu & gpu ) {
 	}
 	const programHandle_t program = fixture.Program( "particle" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
-	if ( !Check( linked != nullptr && linked->info.samplerMask == 7 && linked->info.cubeMask == 0 && !linked->info.usesJoints,
-			 "particle reads 2D slots 0, 1 and 2, no joints" ) ) {
+	if ( !Check( linked != nullptr && linked->info.samplerMask == 15 && linked->info.cubeMask == 0 && !linked->info.usesJoints,
+			 "particle reads 2D slots 0 to 3, no joints" ) ) {
 		return;
 	}
 	const auto viewDepth = [&]( double windowZ ) {
@@ -4847,7 +4847,7 @@ struct particleCase_t {
 // The lava program takes the same quads: its flow image is `second`, in slot 1.
 static std::vector<uint32> ParticleColumns( idTestGpu & gpu, idTestRecorder & fixture, const particleCase_t * cases, int numCases, textureHandle_t texture,
 	textureHandle_t ramp, const idVec4 & particle, const idVec4 & grid, const char * program = "particle", textureHandle_t second = textureHandle_t::NONE,
-	const idVec4 & lava = vec4_zero ) {
+	const idVec4 & lava = vec4_zero, textureHandle_t motion = textureHandle_t::NONE ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	std::vector<idDrawVert> verts( static_cast<size_t>( numCases ) * 4 );
 	std::vector<triIndex_t> indexes( static_cast<size_t>( numCases ) * 6 );
@@ -4895,6 +4895,7 @@ static std::vector<uint32> ParticleColumns( idTestGpu & gpu, idTestRecorder & fi
 	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = texture;
 	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = ( second != textureHandle_t::NONE ) ? second : texture;
 	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = ramp;
+	latch.textures[3][static_cast<size_t>( textureKind_t::TEX_2D )] = ( motion != textureHandle_t::NONE ) ? motion : texture;
 	pipelineKey_t key = {};
 	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
 	key.layout = LAYOUT_DRAW_VERT;
@@ -4962,6 +4963,35 @@ void ParticleFlipbook( idTestGpu & gpu ) {
 		}
 		Check( matches, va( "frame %d to %d at %d/255%s: 0x%08x", f.from, f.to, f.blend, f.marked ? "" : " (not a flipbook)", got[n] ) );
 	}
+	// a flipbookMotion of a whole cell to the right: at a quarter of the way frame A is read a quarter of a cell
+	// back (itself) and B three quarters ahead (the cell after it); at three quarters A is the cell before it
+	constexpr byte RIGHT[4] = { 255, 128, 0, 255 };
+	const textureHandle_t motion = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test flipbook motion" );
+	if ( !Check( motion != textureHandle_t::NONE, "the motion" ) ) {
+		return;
+	}
+	gpu.textures.Upload( motion, 0, 0, 1, 1, RIGHT, 0 );
+	struct moved_t {
+		int from, to, blend, readA, readB;
+	};
+	const moved_t moves[] = { { 0, 1, 64, 0, 2 }, { 1, 2, 191, 0, 2 }, { 5, 6, 64, 5, 7 } };
+	constexpr int MOVES = static_cast<int>( std::size( moves ) );
+	particleCase_t moved[MOVES];
+	for ( int n = 0; n < MOVES; n++ ) {
+		const moved_t & m = moves[n];
+		moved[n] = { { 255, 255, 255, 255 }, { static_cast<byte>( 128 + m.to % COLUMNS - m.from % COLUMNS ), 128, static_cast<byte>( m.blend ), 255 }, { ( m.from % COLUMNS + 0.5f ) / COLUMNS, ( m.from / COLUMNS + 0.5f ) / ROWS } };
+	}
+	const std::vector<uint32> flowed = ParticleColumns( gpu, fixture, moved, MOVES, texture, texture, vec4_zero, idVec4( 1.0f / COLUMNS, 1.0f / ROWS, 0.0f, 1.0f ), "particle", textureHandle_t::NONE, vec4_zero, motion );
+	for ( int n = 0; n < static_cast<int>( flowed.size() ); n++ ) {
+		const moved_t & m = moves[n];
+		bool matches = true;
+		for ( int c = 0; c < 4; c++ ) {
+			const double want = sheet[m.readA][c] + ( sheet[m.readB][c] - sheet[m.readA][c] ) * ( m.blend / 255.0 );
+			matches = matches && std::abs( static_cast<int>( ( flowed[n] >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want + 0.5 ) ) <= 1;
+		}
+		Check( matches, va( "moved: frame %d to %d at %d/255 reads %d and %d: 0x%08x", m.from, m.to, m.blend, m.readA, m.readB, flowed[n] ) );
+	}
+	gpu.textures.Destroy( motion );
 	gpu.textures.Destroy( texture );
 	CheckNoLayerErrors( gpu );
 }

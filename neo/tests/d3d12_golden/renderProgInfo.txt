@@ -58,4 +58,4 @@
 50 interaction_pbr_skinned vs=interaction_pbr_skinned.vfp fs=interaction_pbr_skinned.vfp loaded=1 samplerMask=0x00ff cubeMask=0x0000 attribMask=0x031d usesJoints=1 vsParms=4,5,6,7,8,9,10,11,12,13,14,15,21,22,23,24 fsParms=2,3,61
 51 interaction_rt_pbr vs=interaction_rt_pbr.vfp fs=interaction_rt_pbr.vfp loaded=1 samplerMask=0x00ff cubeMask=0x0000 attribMask=0x030d usesJoints=0 vsParms=4,5,6,7,8,9,10,11,12,13,14,15,16,17,21,22,23,24,25,26,27 fsParms=2,3,59,60,61 traces=1
 52 interaction_rt_pbr_skinned vs=interaction_rt_pbr_skinned.vfp fs=interaction_rt_pbr_skinned.vfp loaded=1 samplerMask=0x00ff cubeMask=0x0000 attribMask=0x031d usesJoints=1 vsParms=4,5,6,7,8,9,10,11,12,13,14,15,21,22,23,24,25,26,27 fsParms=2,3,59,60,61 traces=1
-53 particle vs=particle.vfp fs=particle.vfp loaded=1 samplerMask=0x0007 cubeMask=0x0000 attribMask=0x0119 usesJoints=0 vsParms=16,17,18,21,22,23,24,37,38,64,67,68,69,70,71,72,73,74 fsParms=31,52,62,63
+53 particle vs=particle.vfp fs=particle.vfp loaded=1 samplerMask=0x000f cubeMask=0x0000 attribMask=0x0119 usesJoints=0 vsParms=16,17,18,21,22,23,24,37,38,64,67,68,69,70,71,72,73,74 fsParms=31,52,62,63

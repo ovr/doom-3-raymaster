@@ -13,6 +13,7 @@ textures/fire/flame
 	noimpact
 	hdrEmissive 2
 	emissiveRamp textures/fire/ramp_fire.tga 2.5
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend gl_one, gl_one_minus_src_alpha
@@ -32,6 +33,7 @@ textures/fire/flame_hell
 	noimpact
 	hdrEmissive 2
 	emissiveRamp textures/fire/ramp_hell.tga 4
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend gl_one, gl_one_minus_src_alpha
@@ -51,6 +53,7 @@ textures/fire/flame_edge
 	noimpact
 	hdrEmissive 1
 	emissiveRamp textures/fire/ramp_hell.tga 1
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend add
@@ -70,6 +73,7 @@ textures/fire/fireball
 	noimpact
 	hdrEmissive 3
 	emissiveRamp textures/fire/ramp_fire.tga 3.5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend add
@@ -89,6 +93,7 @@ textures/fire/fireball_hell
 	noimpact
 	hdrEmissive 3
 	emissiveRamp textures/fire/ramp_hell.tga 5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend add
@@ -108,6 +113,7 @@ textures/fire/fireball_blue
 	noimpact
 	hdrEmissive 3
 	emissiveRamp textures/fire/ramp_blue.tga 3.5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend add
@@ -127,6 +133,7 @@ textures/fire/explosion
 	noimpact
 	hdrEmissive 2
 	emissiveRamp textures/fire/ramp_fire.tga 3
+	flipbookMotion textures/fire/explosion_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend gl_one, gl_one_minus_src_alpha
@@ -146,6 +153,7 @@ textures/fire/explosion_blue
 	noimpact
 	hdrEmissive 2
 	emissiveRamp textures/fire/ramp_blue.tga 3
+	flipbookMotion textures/fire/explosion_motion.tga 0.0625
 	particleNearFade 96
 	{
 		blend gl_one, gl_one_minus_src_alpha

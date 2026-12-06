@@ -38,6 +38,8 @@ F32 = np.float32
 CELL = 128
 FRAMES = 64
 MARGIN = 2
+# the farthest a motion sheet moves a texel between two frames, in texels of the cell (make_fire_decls.py: the same)
+MOTION_REACH = 8
 TAU = 2 * np.pi
 
 # the 12 edge directions of a cube, 4 of them twice
@@ -444,6 +446,29 @@ def proxy_ball():
     return np.stack([level, level, level, level], axis=2)
 
 
+def motion(frames, loop):
+    """Where a frame's picture goes by the next frame (optical flow, OpenCV): r to the right, g down, 0.5 = at
+    rest, the ends MOTION_REACH texels of the cell; half the sheet's size. The particle program moves both frames
+    of a blend along it, so a flame flows between its frames and does not fade from one into the other."""
+    import cv2
+    cv2.setNumThreads(1)
+    n = frames.shape[0]
+    grey = (frames[..., 0].astype(np.uint16) * frames[..., 3] // 255).astype(np.uint8)
+    out = np.full((n, CELL // 2, CELL // 2, 4), 128, np.uint8)
+    out[..., 3] = 255
+    for i in range(n):
+        j = (i + 1) % n
+        if j == 0 and not loop:
+            continue
+        flow = cv2.calcOpticalFlowFarneback(grey[i], grey[j], None, 0.5, 4, 11, 5, 7, 1.5, 0)
+        # nothing moves where both frames are empty
+        flow *= (np.maximum(frames[i, ..., 3], frames[j, ..., 3]) > 4)[..., None]
+        flow = cv2.GaussianBlur(flow, (0, 0), 1.0)
+        half = flow.reshape(CELL // 2, 2, CELL // 2, 2, 2).mean(axis=(1, 3))
+        out[i, ..., :2] = np.rint(np.clip(half / MOTION_REACH, -1, 1) * 127 + 128).astype(np.uint8)
+    return out
+
+
 def main():
     args = sys.argv[1:]
     preview = None
@@ -459,6 +484,8 @@ def main():
     for name, (frames, columns) in sheets.items():
         check_margins(name, frames)
         write_tga(textures / f'{name}.tga', atlas(frames, columns))
+    for name, loop in (('flame', True), ('fireball', True), ('explosion', False)):
+        write_tga(textures / f'{name}_motion.tga', atlas(motion(sheets[name][0], loop), sheets[name][1]))
     write_tga(textures / 'proxy.tga', proxy(sheets['flame'][0]))
     write_tga(textures / 'proxy_ball.tga', proxy_ball())
     write_tga(textures / 'glow.tga', glow())

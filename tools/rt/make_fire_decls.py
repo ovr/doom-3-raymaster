@@ -267,12 +267,19 @@ EXPLODE_LIGHTS = {
 COVERING = ('flame', 'flame_hell', 'explosion', 'explosion_blue')
 
 
+MOTION_SHEETS = ('flame', 'fireball', 'explosion')
+
+
 def materials():
     lines = list(HEADER)
     for name, (sheet, ramp, emissive, boost) in EMISSIVE.items():
         lines += [f'textures/fire/{name}', '{', '\tqer_editorimage textures/fire/' + sheet + '.tga', '\tnoSelfShadow', '\tnoShadows',
                   '\ttranslucent', '\tnonsolid', '\tnoimpact', f'\thdrEmissive {emissive:g}',
-                  f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend ' + ('gl_one, gl_one_minus_src_alpha' if name in COVERING else 'add'), f'\t\tmap textures/fire/{sheet}.tga',
+                  f'\temissiveRamp textures/fire/{ramp}.tga {boost:g}']
+        if sheet in MOTION_SHEETS:
+            # make_fire_textures.py: MOTION_REACH texels of its 128
+            lines += [f'\tflipbookMotion textures/fire/{sheet}_motion.tga 0.0625']
+        lines += [f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend ' + ('gl_one, gl_one_minus_src_alpha' if name in COVERING else 'add'), f'\t\tmap textures/fire/{sheet}.tga',
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
               '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', f'\tparticleLit {SMOKE_AMBIENT:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']

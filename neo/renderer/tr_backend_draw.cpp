@@ -44,6 +44,7 @@ constexpr double LAVA_DRIFT_PER_SECOND = 0.012;
 constexpr double LAVA_PULSES_PER_SECOND = 0.07;
 
 idCVar r_hdrEmissiveLinear( "r_hdrEmissiveLinear", "1", CVAR_RENDERER | CVAR_BOOL, "the additive stages of hdrEmissive materials add in linear light, after the fog; 0: in gamma with the other unlit stages, where overlapping layers grow too bright" );
+idCVar r_particleFlipbookMotion( "r_particleFlipbookMotion", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "a flipbook with a flipbookMotion image flows between its frames; 0 = fades from one into the other" );
 idCVar r_particleLit( "r_particleLit", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "smoke of a particleLit material takes the light of the point lights around it" );
 idCVar r_softParticleScale( "r_softParticleScale", "0.1", CVAR_RENDERER | CVAR_FLOAT, "the depth a particle fades over, times its stage's largest size; more thins the big glows set into walls" );
 idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDERER | CVAR_BOOL, "force Z-pass rendering for performance testing" );
@@ -2163,6 +2164,7 @@ struct particleStage_t {
 	softParticleMode_t	soft = softParticleMode_t::NONE;
 	idImage *			ramp = nullptr;
 	bool				flipbook = false;
+	idImage *			motion = nullptr;						// the material's flipbookMotion, of a flipbook stage
 	softParticleMode_t	nearFade = softParticleMode_t::NONE;	// the material's particleNearFade, by the stage's blend
 	bool				lit = false;							// the material's particleLit
 	[[nodiscard]] bool	Any() const { return soft != softParticleMode_t::NONE || ramp != nullptr || flipbook || nearFade != softParticleMode_t::NONE || lit; }
@@ -2177,6 +2179,7 @@ static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMateri
 	// a lava's ramp is the lava program's: with r_lavaFlow 0 its add is the plain texture
 	stage.ramp = ( shader->GetLavaFlow() == nullptr ) ? shader->GetEmissiveRamp() : nullptr;
 	stage.flipbook = surf->particleGrid != 0;
+	stage.motion = ( stage.flipbook && r_particleFlipbookMotion.GetBool() ) ? shader->GetFlipbookMotion() : nullptr;
 	stage.lit = r_particleLit.GetBool() && shader->GetParticleLit() >= 0.0f;
 	if ( shader->GetParticleNearFade() > 0.0f && !surf->space->weaponDepthHack ) {
 		stage.nearFade = GLS_SoftParticleMode( stateBits );
@@ -2265,7 +2268,8 @@ static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader,
 	const int columns = surf->particleGrid & 255;
 	const int rows = surf->particleGrid >> 8;
 	const bool lit = stage.lit && backEnd.viewDef->viewEntitys != NULL;
-	const float grid[4] = { stage.flipbook ? 1.0f / columns : 0.0f, stage.flipbook ? 1.0f / rows : 0.0f, lit ? 1.0f : 0.0f, 0.0f };
+	const float grid[4] = { stage.flipbook ? 1.0f / columns : 0.0f, stage.flipbook ? 1.0f / rows : 0.0f, lit ? 1.0f : 0.0f,
+		stage.motion != nullptr ? shader->GetFlipbookMotionReach() : 0.0f };
 	SetVertexParm( RENDERPARM_PARTICLE_GRID, grid );
 	if ( lit ) {
 		RB_ParticleLights( surf, shader->GetParticleLit() );
@@ -2273,6 +2277,7 @@ static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader,
 	// a slot the stage does not read still holds a texture
 	( soft ? globalImages->currentDepthImage : globalImages->whiteImage )->Bind( 1 );
 	( stage.ramp != nullptr ? stage.ramp : globalImages->whiteImage )->Bind( 2 );
+	( stage.motion != nullptr ? stage.motion : globalImages->whiteImage )->Bind( 3 );
 }
 
 // The lava program for an add of a lavaFlow material. The clocks come from the view's time, wrapped here: a float

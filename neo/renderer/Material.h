@@ -580,6 +580,11 @@ public:
 	idImage *			GetEmissiveRamp() const { return emissiveRamp; }
 	float				GetEmissiveRampBoost() const { return emissiveRampBoost; }
 
+	// "flipbookMotion <image> <reach>": where each frame of the flipbook goes by the next (RG, 0.5 at rest, the
+	// ends reach cells); the particle program moves the two frames of a blend along it
+	idImage *			GetFlipbookMotion() const { return flipbookMotion; }
+	float				GetFlipbookMotionReach() const { return flipbookMotionReach; }
+
 	// "particleNearFade <distance>": a stage of the particle program fades out from that view depth to a quarter
 	// of it, so a fire or a smoke the eye is inside does not fill the screen
 	float				GetParticleNearFade() const { return particleNearFade; }
@@ -700,6 +705,8 @@ private:
 	float				hdrEmissive;
 	idImage *			emissiveRamp;
 	float				emissiveRampBoost;
+	idImage *			flipbookMotion;
+	float				flipbookMotionReach;
 	float				particleNearFade;
 	float				particleLit;
 	idImage *			lavaFlow;

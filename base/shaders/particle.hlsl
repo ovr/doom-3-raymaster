@@ -7,7 +7,10 @@
 
 	  the soft fade     where the quad meets the scene's depth (rpSoftParticle, GLS_SoftParticleMode; y < 0: none)
 	  the flipbook      COLOR1 = the step to the next frame in cells (128 = none), the blend, 255 when it is set
-	                    (idParticleStage::CreateParticle); rpParticle.xy is the size of a cell
+	                    (idParticleStage::CreateParticle); rpParticleGrid.xy is the size of a cell
+	  its motion        a material's flipbookMotion (rpParticleGrid.w, the reach in cells): where a frame's picture
+	                    goes by the next one. Both frames of a blend are read moved along it, so the picture flows
+	                    from one to the other and no double image fades through
 	  the heat ramp     a material's emissiveRamp (rpParticle.z): the texture's red times the vertex colour is a
 	                    heat, the ramp gives its colour and rpParticle.w how much brighter the hottest is; alpha
 	                    stays the texture's times the vertex colour's
@@ -31,7 +34,7 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpMVPmatrixW;
 	float4 rpTextureMatrixS;
 	float4 rpTextureMatrixT;
-	float4 rpParticleGrid;		// xy the size of a flipbook cell in texture coordinates, z 1: lit
+	float4 rpParticleGrid;		// xy the size of a flipbook cell in texture coordinates, z 1: lit, w the motion's reach in cells
 	float4 rpParticleLightOrigin0;	// a point light in the surface's space, w = 1 / its radius
 	float4 rpParticleLightOrigin1;
 	float4 rpParticleLightOrigin2;
@@ -54,6 +57,8 @@ SAMPLER( textureSampler, 0 );
 TEXTURE2D( Texture2D, viewDepthMap, 1 );	// the view's depth copy: GL window z
 TEXTURE2D( Texture2D, rampMap, 2 );
 SAMPLER( rampSampler, 2 );
+TEXTURE2D( Texture2D, motionMap, 3 );
+SAMPLER( motionSampler, 3 );
 
 // idRenderMatrix::ApplyDepthHack: the weapon's clip z is a quarter of the true one
 static const float WEAPON_DEPTH_SCALE = 0.25;
@@ -82,6 +87,7 @@ struct VSOutput {
 	float3 nextFrame : TEXCOORD1;	// the next frame's coordinates and its weight
 	float4 heatColor : COLOR1;		// the vertex colour not decoded: a heat is no colour
 	float3 light : TEXCOORD2;		// what lights a particleLit material here; 1 without
+	float2 motion : TEXCOORD3;		// the motion image's reach in texture coordinates; 0 without
 };
 
 static const float PARTICLE_LIGHT_GAIN = 2.0;
@@ -112,6 +118,8 @@ VSOutput VSMain( VSInput input ) {
 	output.nextFrame.x = dot4( next, rpTextureMatrixS );
 	output.nextFrame.y = dot4( next, rpTextureMatrixT );
 	output.nextFrame.z = flipbook ? input.color2.z : 0.0;
+	// the stage's matrix of a flipbook only moves it
+	output.motion = flipbook ? rpParticleGrid.xy * rpParticleGrid.w : 0.0;
 
 	output.light = 1.0;
 	if ( rpParticleGrid.z > 0.5 ) {
@@ -128,9 +136,17 @@ VSOutput VSMain( VSInput input ) {
 }
 
 float4 PSMain( VSOutput input ) : SV_Target {
-	float4 texel = textureMap.Sample( textureSampler, input.texcoord );
-	if ( input.nextFrame.z > 0.0 ) {
-		texel = lerp( texel, textureMap.Sample( textureSampler, input.nextFrame.xy ), input.nextFrame.z );
+	float4 texel;
+	if ( input.nextFrame.z > 0.0 && input.motion.x > 0.0 ) {
+		// what is here now left the first frame a part of the way back and reaches the second the rest ahead
+		const float2 way = ( motionMap.Sample( motionSampler, input.texcoord ).rg * 2.0 - 1.0 ) * input.motion;
+		texel = lerp( textureMap.Sample( textureSampler, input.texcoord - way * input.nextFrame.z ),
+			textureMap.Sample( textureSampler, input.nextFrame.xy + way * ( 1.0 - input.nextFrame.z ) ), input.nextFrame.z );
+	} else {
+		texel = textureMap.Sample( textureSampler, input.texcoord );
+		if ( input.nextFrame.z > 0.0 ) {
+			texel = lerp( texel, textureMap.Sample( textureSampler, input.nextFrame.xy ), input.nextFrame.z );
+		}
 	}
 
 	float4 color;
