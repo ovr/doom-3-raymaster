@@ -65,6 +65,7 @@ static const float2 LAVA_JUMP = float2( 13.0, 29.0 ) / 64.0;
 static const float THICK_CRUST = 0.46;
 static const float THIN_CRUST = -0.22;
 static const float PULSE = 0.16;
+static const float PLATE_DARK = 0.45;
 static const float SHORE = 0.55;
 // regions many plates wide of thicker and thinner crust: the difference of two readings, none over a flat image
 static const float REGION_SCALE = 1.0 / 19.0;
@@ -147,7 +148,9 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	float4 color;
 	if ( rpLava.w > 0.5 ) {
 		const float level = lerp( THICK_CRUST, THIN_CRUST, thin );
-		const float heat = saturate( ( texel.a - level ) / ( 1.0 - level ) );
+		const float warm = saturate( ( texel.a - level ) / ( 1.0 - level ) );
+		// a plate's inside is nearly black, as on a real lake: the low heats fall off faster than the cracks
+		const float heat = warm * smoothstep( 0.0, PLATE_DARK, warm );
 		// the ramp is an 8 bit colour: the boost is light, so in the gamma phase it goes through linear
 		const float3 ramp = rampMap.SampleLevel( rampSampler, float2( heat, 0.5 ), 0.0 ).rgb;
 		const float gain = 1.0 + rpLava.z * heat * heat * heat;
