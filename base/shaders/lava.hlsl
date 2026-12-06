@@ -74,11 +74,11 @@ static const float REGION_SCALE = 1.0 / 19.0;
 static const float REGION = 0.9;
 // the open melt: the crust's thinness it opens between, its grain, the threads' length in repeats of the grain and
 // the heats of its dark and bright threads
-static const float2 MELT_OPEN = float2( 0.42, 0.7 );
+static const float2 MELT_OPEN = float2( 0.28, 0.56 );
 static const float MELT_SCALE = 13.0;
-static const float MELT_LENGTH = 1.3;
-static const float2 MELT_HEAT = float2( 0.3, 1.0 );
-static const int MELT_TAPS = 10;
+static const float MELT_LENGTH = 2.2;
+static const float2 MELT_HEAT = float2( 0.3, 0.92 );
+static const int MELT_TAPS = 12;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
@@ -175,8 +175,10 @@ float4 PSMain( VSOutput input ) : SV_Target {
 			const float2 run = ( flow.rg - 0.5 ) * 2.0;
 			const float2 grain = still * MELT_SCALE;
 			const float2 carried = run * rpLava.y * MELT_SCALE;
-			const float one = Threads( grain + carried * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, run * MELT_LENGTH );
-			const float two = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), run * MELT_LENGTH );
+			// a slow flow draws threads as well, only the still points keep the grain
+			const float2 along = run * ( MELT_LENGTH / max( length( run ), 0.3 ) );
+			const float one = Threads( grain + carried * ( phase.x - 0.5 ) + cycle.x * LAVA_JUMP, along );
+			const float two = Threads( grain + carried * ( phase.y - 0.5 ) + cycle.y * LAVA_JUMP + float2( 0.37, 0.61 ), along );
 			const float threads = lerp( one, two, smoothstep( 0.3, 0.7, abs( 1.0 - 2.0 * phase.x ) ) );
 			heat = lerp( heat, max( heat, lerp( MELT_HEAT.x, MELT_HEAT.y, threads ) ), open );
 		}
