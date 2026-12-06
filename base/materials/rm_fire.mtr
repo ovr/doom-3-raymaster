@@ -365,11 +365,27 @@ textures/fire/haze_lava
 	{
 		vertexProgram heatHazeSoft.vfp
 		vertexParm 0 time * 0.8 , time * 0.5
-		vertexParm 1 6
+		vertexParm 1 2
 		fragmentProgram heatHazeSoft.vfp
 		fragmentMap 0 _currentRender
 		fragmentMap 1 textures/sfx/vp1.tga
 		fragmentMap 3 textures/sfx/vp1_alpha.tga
+	}
+}
+
+textures/fire/fumes
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	{
+		blend blend
+		map textures/fire/smoke.tga
+		vertexColor
 	}
 }
 

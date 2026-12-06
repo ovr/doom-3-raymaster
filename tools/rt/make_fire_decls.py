@@ -68,7 +68,7 @@ NEAR_FADE = 96.0     # our fire and smoke fade out from this view depth to a qua
 HAZE = 'textures/fire/haze'
 # heatHazeSoft materials: the mask that shapes the distortion and its magnitude. The bump is retail's
 HAZES = {'haze': ('textures/sfx/vp1_alpha.tga', 3.0), 'shock': ('textures/fire/ring.tga', 10.0),
-         'haze_lava': ('textures/sfx/vp1_alpha.tga', 6.0)}
+         'haze_lava': ('textures/sfx/vp1_alpha.tga', 2.0)}
 
 
 def num(value):
@@ -262,6 +262,9 @@ def materials():
                   '		vertexProgram heatHazeSoft.vfp', '		vertexParm 0 time * 0.8 , time * 0.5', f'		vertexParm 1 {magnitude:g}',
                   '		fragmentProgram heatHazeSoft.vfp', '		fragmentMap 0 _currentRender', '		fragmentMap 1 textures/sfx/vp1.tga',
                   f'		fragmentMap 3 {mask}', '	}', '}', '']
+    # the fumes over lava: dark by their colour. Lit, Hell's strong lights would make a yellow murk of them
+    lines += ['textures/fire/fumes', '{', '	qer_editorimage textures/fire/smoke.tga', '	noSelfShadow', '	noShadows', '	translucent',
+              '	nonsolid', '	noimpact', f'	particleNearFade {NEAR_FADE:g}', '	{', '		blend blend', '		map textures/fire/smoke.tga', '		vertexColor', '	}', '}', '']
     for name, emissive in RETAIL_EMISSIVE.items():
         lines += [f'patch material {name} {{', f'\thdrEmissive {emissive:g}', '}', '']
     return lines

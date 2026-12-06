@@ -11,7 +11,7 @@ textures/rm_lava/lava
 	deform particle rm_lava_rise
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -66,7 +66,7 @@ patch material textures/hell/lava1 {
 	deform particle rm_lava_rise
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -183,7 +183,7 @@ patch material textures/hell/lavascroll {
 	deform particle rm_lava_rise
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -221,7 +221,7 @@ patch material textures/hell/lavascroll_ns {
 	deform particle rm_lava_rise
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -257,7 +257,7 @@ patch material textures/hell/lava21hell_hub {
 	deform particle rm_lava_rise
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -291,7 +291,7 @@ patch material textures/hell/lavasharpyblend {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -342,7 +342,7 @@ patch material textures/hell/lavasharpyblend2 {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -393,7 +393,7 @@ patch material textures/hell/lavasharpydarkblend {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -444,7 +444,7 @@ patch material textures/david/lavasharprock_dark {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -496,7 +496,7 @@ patch material textures/hell/lavaboneyblend {
 	stone
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -547,7 +547,7 @@ patch material textures/hell/lavahelltower {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga
@@ -599,7 +599,7 @@ patch material textures/hell/lavalanrockblend {
 	noshadows
 	hdrEmissive 2
 	emissiveRamp textures/lava/ramp_lava.tga 4
-	lavaFlow textures/lava/flow.tga 0.4 1
+	lavaFlow textures/lava/flow.tga 0.5 0.5
 	{
 		blend bumpmap
 		map textures/lava/lava_local.tga

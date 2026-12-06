@@ -40,8 +40,9 @@ EMISSIVE = 2.0
 RAMP = 'textures/lava/ramp_lava.tga'
 # how much brighter than the ramp the hottest is
 BOOST = 4.0
-# lavaFlow's reach (texture repeats a cycle of 8 s) and speed: a pool, and what runs down
-FLOW = (0.4, 1.0)
+# lavaFlow's reach (texture repeats a cycle of 8 s) and speed: a pool (a cycle of 16 s: heavy and slow), and
+# what runs down
+FLOW = (0.5, 0.5)
 FAST = (0.2, 2.0)
 
 
@@ -136,9 +137,9 @@ def particles():
     # counts are per 64 x 64 units of lava
     lines = list(HEADER) + ['particle rm_lava_rise {']
     lines += rise_stage('textures/fire/embers', (4, 4), 5.0, 1, 5.0, 30.0, 35.0, (10.0, 26.0), (3.0, 1.0), (0.05, 0.7), (1, 1, 1, 1), -5.0, additive=True)
-    lines += rise_stage('textures/fire/smoke', (8, 8), 6.0, 1, 7.0, 30.0, 10.0, (6.0, 2.0), (22.0, 60.0), (0.35, 0.65), (0.10, 0.07, 0.06, 0.24), -4.0, (3.0, 9.0))
+    lines += rise_stage('textures/fire/fumes', (8, 8), 6.0, 1, 7.0, 30.0, 10.0, (6.0, 2.0), (22.0, 60.0), (0.35, 0.65), (0.10, 0.07, 0.06, 0.24), -4.0, (3.0, 9.0))
     # the air over the melt shimmers
-    lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 2, 4.0, 30.0, 10.0, (10.0, 16.0), (44.0, 80.0), (0.35, 0.45), (0.8, 0.8, 0.8, 1), -4.0, additive=True)
+    lines += rise_stage('textures/fire/haze_lava', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (40.0, 70.0), (0.35, 0.45), (0.6, 0.6, 0.6, 1), -4.0, additive=True)
     lines += ['}', '']
     return lines
 
