@@ -1437,12 +1437,14 @@ RB_RenderInteractions
 With added sorting and trivial path work.
 =============
 */
-// A light whose interactions trace its shadows themselves (R17): interaction_rt in place of interaction.
+// A light whose interactions trace its shadows themselves (R17): interaction_rt in place of interaction, or
+// interaction_rt_hard in a view that is not the main one.
 struct tracedLight_t {
 	uint32	mask;		// gpuSceneInstance_t::MASK_SHADOW*: the casters the surfaces drawn take shadows of
 	int		noise;		// the index of the noise: the point of the light's disk a pixel aims at
 	float	penumbra;	// rtShadowSettings_t::PENUMBRA_SCALE for NRD, else 0
 	float	least;		// rtShadowSettings_t::LEAST_LIGHT, 0 for the reference
+	bool	hard;		// one ray to the light's centre, the pixel shadowed in place
 };
 
 static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t * vLight, int depthFunc, bool performStencilTest, bool useLightDepthBounds,
@@ -1454,7 +1456,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 	assert( traced == nullptr || !vLight->lightShader->IsAmbientLight() );
 	if ( traced != nullptr ) {
 		const idVec3 & origin = vLight->globalLightOrigin;
-		const float rtLight[4] = { origin.x, origin.y, origin.z, vLight->emitterRadius };
+		const float rtLight[4] = { origin.x, origin.y, origin.z, traced->hard ? 0.0f : vLight->emitterRadius };
 		const float rtShadow[4] = { static_cast<float>( traced->mask ), static_cast<float>( traced->noise ), traced->penumbra, traced->least };
 		SetFragmentParm( RENDERPARM_RT_LIGHT, rtLight );
 		SetFragmentParm( RENDERPARM_RT_SHADOW, rtShadow );
@@ -1581,12 +1583,16 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 				renderProgManager.BindShader_InteractionAmbient();
 			} else if ( pbr ) {
 				// the same light through the material's own roughness and metalness
-				if ( traced != nullptr ) {
+				if ( traced != nullptr && traced->hard ) {
+					renderProgManager.BindShader_InteractionRtHardPbr();
+				} else if ( traced != nullptr ) {
 					renderProgManager.BindShader_InteractionRtPbr();
 				} else {
 					renderProgManager.BindShader_InteractionPbr();
 				}
 				RB_BindPbrMaps( surf->material, pbr, INTERACTION_TEXUNIT_ROUGHNESS, false );
+			} else if ( traced != nullptr && traced->hard ) {
+				renderProgManager.BindShader_InteractionRtHard();
 			} else if ( traced != nullptr ) {
 				renderProgManager.BindShader_InteractionRt();
 			} else {
@@ -2156,6 +2162,11 @@ static void RB_DrawInteractions() {
 	const bool traced = backEnd.tracedShadows && RB_DrawTracedLights( useLightDepthBounds );
 	// r_rtDebug 6 shows the traced lights alone: nothing else adds to them
 	const bool tracedAlone = traced && backEnd.viewDef->rayTracing.shadow.show;
+	// R17 in another view of the frame's world: a hard shadow in each opaque interaction, a local surface
+	// (MF_NOSELFSHADOW) taking those of the others only
+	const float least = backEnd.viewDef->rayTracing.shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
+	const tracedLight_t hardLocal = { gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0, 0.0f, least, true };
+	const tracedLight_t hardGlobal = { gpuSceneInstance_t::MASK_SHADOW, 0, 0.0f, least, true };
 
 	//
 	// for each light, perform shadowing and adding
@@ -2171,10 +2182,11 @@ static void RB_DrawInteractions() {
 
 		// a traced light has drawn its opaque interactions, shadows in them: its translucent ones are left
 		const bool drawn = traced && RB_LightTracesShadows( *vLight );
+		const bool hard = backEnd.hardShadows && R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
 		const drawSurf_t * const localInteractions = drawn ? nullptr : vLight->localInteractions;
 		const drawSurf_t * const globalInteractions = drawn ? nullptr : vLight->globalInteractions;
-		const drawSurf_t * const localShadows = drawn ? nullptr : vLight->localShadows;
-		const drawSurf_t * const globalShadows = drawn ? nullptr : vLight->globalShadows;
+		const drawSurf_t * const localShadows = ( drawn || hard ) ? nullptr : vLight->localShadows;
+		const drawSurf_t * const globalShadows = ( drawn || hard ) ? nullptr : vLight->globalShadows;
 
 		if ( localInteractions == nullptr && globalInteractions == nullptr && vLight->translucentInteractions == nullptr ) {
 			continue;
@@ -2230,7 +2242,7 @@ static void RB_DrawInteractions() {
 		if ( localInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Local Light Interactions" );
-			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds );
+			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds, hard ? &hardLocal : nullptr );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
@@ -2246,7 +2258,7 @@ static void RB_DrawInteractions() {
 		if ( globalInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Global Light Interactions" );
-			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds );
+			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds, hard ? &hardGlobal : nullptr );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
@@ -3556,6 +3568,21 @@ static void RB_TracedShadowStats( bool traced, bool withoutVolumes, bool held ) 
 	}
 }
 
+void RB_UpdateFrameScene( const viewDef_t * mainView ) {
+	backEnd.frameSceneApplied = false;
+	backEnd.frameSceneTraceable = false;
+	backEnd.frameScene = nullptr;
+	backEnd.frameSceneWorld = nullptr;
+	if ( mainView == nullptr || mainView->gpuScene == nullptr || !RB_ViewDraws( mainView ) ) {
+		return;
+	}
+	renderLog.OpenMainBlock( MRB_RT_SCENE );
+	backEnd.frameSceneTraceable = RB_UpdateGpuScene( *mainView->gpuScene, backEnd.frameSceneApplied );
+	renderLog.CloseMainBlock();
+	backEnd.frameScene = mainView->gpuScene;
+	backEnd.frameSceneWorld = mainView->renderWorld;
+}
+
 void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	const drawSurfsCommand_t * cmd = (const drawSurfsCommand_t *)data;
 
@@ -3571,15 +3598,10 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 
 	backEnd.pc.c_surfaces += backEnd.viewDef->numDrawSurfs;
 
-	// R15: the GPU scene before anything of the view traces it; the second eye sends the same update again.
-	// Only the main view sends: a world gathered for another view leaves a gap, and the next delta is refused.
-	bool traceable = false;
-	backEnd.sceneApplied = false;
-	if ( hdrMainView && backEnd.viewDef->gpuScene != nullptr ) {
-		renderLog.OpenMainBlock( MRB_RT_SCENE );
-		traceable = RB_UpdateGpuScene( *backEnd.viewDef->gpuScene, backEnd.sceneApplied );
-		renderLog.CloseMainBlock();
-	}
+	// R15: the main view's update went before the frame's first view (RB_UpdateFrameScene). Only the main view
+	// sends: a world gathered for another view leaves a gap, and the next delta is refused.
+	const bool traceable = hdrMainView && backEnd.frameSceneTraceable;
+	backEnd.sceneApplied = hdrMainView && backEnd.frameSceneApplied;
 
 	// render the scene; a frame that cannot trace every caster draws its stencil shadows. Where the front end made
 	// none, counting on the trace, the lights draw as traced ones and keep the shadows their history holds (R18)
@@ -3588,6 +3610,8 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	backEnd.gbufferView = hdrMainView && backEnd.hdrPhase && backEnd.viewDef->rayTracing.gbuffer;
 	backEnd.tracedShadows = shadows && ( traceable || shadow.WithoutVolumes() );
 	backEnd.tracedHeld = backEnd.tracedShadows && !traceable;
+	backEnd.hardShadows = !hdrMainView && backEnd.hdrPhase && shadow.hard && backEnd.frameSceneTraceable
+		&& backEnd.viewDef->renderWorld == backEnd.frameSceneWorld;
 	const bool history = hdrMainView && backEnd.hdrPhase;
 	backEnd.viewFollows = false;
 	backEnd.taaFollows = false;
@@ -3644,9 +3668,9 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	}
 	// what the front end's next views go by: the main view that asked for traced shadows got them, and so did
 	// every view that has no volumes
-	if ( shadow.enabled && ( hdrMainView || shadow.WithoutVolumes() ) ) {
-		const gpuSceneFrame_t * const scene = backEnd.viewDef->gpuScene;
-		const bool traced = backEnd.tracedShadows && !backEnd.tracedHeld;
+	if ( ( shadow.enabled || shadow.hard ) && ( hdrMainView || shadow.WithoutVolumes() ) ) {
+		const gpuSceneFrame_t * const scene = hdrMainView ? backEnd.viewDef->gpuScene : backEnd.frameScene;
+		const bool traced = hdrMainView ? ( backEnd.tracedShadows && !backEnd.tracedHeld ) : backEnd.hardShadows;
 		backEnd.shadowLatch.View( ( scene != nullptr ) ? scene->sceneId : 0, ( scene != nullptr ) ? scene->sequence : 0, traced );
 		if ( r_rtStats.GetBool() ) {
 			RB_TracedShadowStats( traced, shadow.WithoutVolumes(), backEnd.tracedHeld );
@@ -3665,6 +3689,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	backEnd.sceneDraws = nullptr;
 	backEnd.tracedShadows = false;
 	backEnd.tracedHeld = false;
+	backEnd.hardShadows = false;
 	backEnd.viewFollows = false;
 	backEnd.taaFollows = false;
 

@@ -408,7 +408,8 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	fullPending = fullPending || scene.LastStats().full;
 	valid = false;
 	stats = {};
-	builds++;
+	builds += gap ? 2 : 1; // nothing was built in the frames between: no skinned BLAS is refitted across them
+	gap = false;
 	if ( scene.StaticGeneration() != generation ) {
 		DropCache();
 		generation = scene.StaticGeneration();

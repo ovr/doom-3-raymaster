@@ -128,6 +128,8 @@ struct rtIndirectSettings_t {
 // NRD filters what is left of the lights before the scene takes it (R18), from the penumbra of the nearest caster.
 // The front end makes no stencil shadow volumes for such a view once the back end has traced its world's main view
 // (volumes false): a frame that then cannot trace keeps the shadows its history holds, and the next has volumes.
+// A subview of what the main view's scene holds (a mirror, a camera in a room the view's areas reach) traces a hard
+// shadow in each interaction (hard).
 struct rtShadowSettings_t {
 	// NRD: the light target's alpha holds the luminance a caster takes times its penumbra's radius times this
 	static constexpr float PENUMBRA_SCALE = 1.0f / 64.0f;
@@ -136,6 +138,7 @@ struct rtShadowSettings_t {
 	static constexpr float LEAST_LIGHT = 1.0f / 2048.0f;
 	rtDenoiser_t denoiser = rtDenoiser_t::NRD;
 	bool enabled = false;	  // with scene; never in a view that is not its frame's main one
+	bool hard = false;		  // such a subview, of a frame that traces: one ray to each light's centre, no light target
 	bool volumes = true;	  // the view's traced lights have their stencil shadow volumes
 	bool keepVolumes = false; // r_rtShadowVolumes: they are made whatever the back end traced
 	bool show = false;		  // rtDebug_t::SHADOWS
@@ -143,13 +146,19 @@ struct rtShadowSettings_t {
 	bool reference = false;	  // r_rtReference: a plain mean while the eye stands still, unfiltered
 	// the interactions send NRD the nearest caster's penumbra; NRD reads the G-buffer
 	[[nodiscard]] bool Penumbrae() const { return enabled && denoiser == rtDenoiser_t::NRD; }
-	// A view the back end never traces (a subview, a portal sky's): its shadows are the stencil ones.
+	// A subview of what the main view's scene holds: hard shadows where its parent's are traced, and its volumes.
+	void TraceHard() {
+		hard = enabled || hard;
+		enabled = false;
+	}
+	// Any other view that is not its frame's main one (a portal sky's, a camera elsewhere): the stencil shadows.
 	void KeepStencil() {
 		enabled = false;
+		hard = false;
 		volumes = true;
 	}
 	// no volume is made for a light the view would trace
-	[[nodiscard]] bool WithoutVolumes() const { return enabled && !volumes; }
+	[[nodiscard]] bool WithoutVolumes() const { return ( enabled || hard ) && !volumes; }
 };
 
 // R23: what the traced lights' interactions take from tracedLight_t, for all the lights of a frame at once.

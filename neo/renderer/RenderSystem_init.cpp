@@ -249,7 +249,7 @@ idCVar r_screenFog( "r_screenFog", "0", CVAR_RENDERER | CVAR_BOOL, "fog and blen
 idCVar r_screenLighting( "r_screenLighting", "0", CVAR_RENDERER | CVAR_BOOL, "the lights that trace their shadows light the surfaces of the GPU scene in one pass over the screen, from the G-buffer and the light clusters; 0 = an interaction draw per surface and light" );
 idCVar r_lightClusterDebug( "r_lightClusterDebug", "0", CVAR_RENDERER | CVAR_BOOL, "shows how many lights of the GPU scene each pixel's cluster holds: nearly black none, blue one, red 64 and more; lines along the tiles, every other depth slice darker" );
 idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows what a ray per pixel of the main view hits: 1 = the instances, 2 = the rays against the depth (grey agrees, red misses a drawn surface, blue hits in front of one, yellow a back face), 3 = the hit normal, 4 = the hit's diffuse colour, 5 = the reflections alone, 6 = what the traced shadows leave of the lights (blue where none reaches), 7 = the indirect light alone, as a white surface takes it", 0, 7 );
-idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_BOOL, "ray traced shadows of the main view's lights, soft by the size of each light, instead of stencil shadow volumes (needs r_useGPUSkinning 1)" );
+idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_BOOL, "ray traced shadows of the lights, soft by the size of each light in the main view, hard in its mirrors, instead of stencil shadow volumes (needs r_useGPUSkinning 1 or r_sceneFrameGeometry 1)" );
 idCVar r_rtHistory( "r_rtHistory", "1", CVAR_RENDERER | CVAR_BOOL, "the denoiser of the ray traced passes averages their noise over the frames before; 0 = every frame alone, with the same noise (only the spatial filter)" );
 idCVar r_rtShadowVolumes( "r_rtShadowVolumes", "0", CVAR_RENDERER | CVAR_BOOL, "the front end makes the stencil shadow volumes also for a view whose shadows are ray traced: a frame that cannot trace then draws them (to measure what they cost)" );
 idCVar r_rtDenoiser( "r_rtDenoiser", "1", CVAR_RENDERER | CVAR_INTEGER, "what filters the noise of the ray traced passes over the frames and the neighbours: 0 = nothing, 1 = NVIDIA NRD (where the build has it)", 0, 1 );
@@ -322,10 +322,10 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	const rtReblurSettings_t reblur = { r_rtNrdStabilize.GetBool(), r_rtNrdPrepass.GetBool() };
 	reflection.reblur = reblur;
 
-	// without GPU skinning no MD5 is in the GPU scene: none would cast a shadow
+	// an MD5 skinned on the CPU is in the GPU scene only as frame geometry (R27); without it none would cast
 	rtShadowSettings_t & shadow = settings.shadow;
 	shadow.show = ( settings.rtDebug == rtDebug_t::SHADOWS );
-	shadow.enabled = tracing && r_useGPUSkinning.GetBool() && ( r_rtShadows.GetBool() || shadow.show );
+	shadow.enabled = tracing && ( r_useGPUSkinning.GetBool() || r_sceneFrameGeometry.GetBool() ) && ( r_rtShadows.GetBool() || shadow.show );
 	shadow.keepVolumes = r_rtShadowVolumes.GetBool();
 	shadow.reference = r_rtReference.GetBool();
 	shadow.history = r_rtHistory.GetBool() || shadow.reference;

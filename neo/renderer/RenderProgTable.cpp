@@ -69,6 +69,8 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "interaction_pbr", .builtin = INTERACTION_PBR, .own = true },
 	{ .name = "interaction_rt_pbr", .builtin = INTERACTION_RT_PBR, .own = true, .traces = true },
 	{ .name = "gbuffer_scene", .builtin = GBUFFER_SCENE, .skinned = GBUFFER_SCENE_SKINNED, .own = true },
+	{ .name = "interaction_rt_hard", .builtin = INTERACTION_RT_HARD, .own = true, .traces = true },
+	{ .name = "interaction_rt_hard_pbr", .builtin = INTERACTION_RT_HARD_PBR, .own = true, .traces = true },
 
 	// the programs retail materials name
 	{ .name = "heatHaze" },

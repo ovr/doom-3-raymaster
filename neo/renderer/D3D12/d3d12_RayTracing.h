@@ -126,7 +126,10 @@ public:
 	// same update again builds nothing and keeps what the last build made.
 	[[nodiscard]] bool Build( idD3D12RenderGraph & graph, const idD3D12GpuScene & scene, idD3D12DebugGroups * groups,
 		gpuSceneStats_t & stats );
-	void Invalidate() { valid = false; } // a refused update
+	void Invalidate() { // a refused update, or one that does not trace
+		valid = false;
+		gap = true;
+	}
 	[[nodiscard]] bool Valid() const { return valid; }
 
 	// The last build's, while Valid: views for ResourceDescriptorHeap, the buffers for the graph's imports.
@@ -240,6 +243,7 @@ private:
 	std::map<uint32, ownBlas_t> ownCache; // by the instance's firstGeometry
 	int generation = -1;
 	uint64 builds = 0;
+	bool gap = false; // an update without a build came after the last build
 	uint32 builtScene = 0;
 	uint32 builtSequence = 0;
 	bool valid = false;

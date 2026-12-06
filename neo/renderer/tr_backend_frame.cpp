@@ -348,6 +348,7 @@ void RB_StereoRenderExecuteBackEndCommands( const emptyCommand_t * const allCmds
 		renderProgManager.ZeroUniforms();
 		const drawSurfsCommand_t * const hdrView = RB_FindHdrMainView( allCmds, stereoEye );
 		RB_BeginHdrScene( hdrView );
+		RB_UpdateFrameScene( ( hdrView != nullptr ) ? hdrView->viewDef : nullptr );
 
 		for ( const emptyCommand_t * cmds = allCmds; cmds != NULL; cmds = (const emptyCommand_t *)cmds->next ) {
 			switch ( cmds->commandId ) {
@@ -586,6 +587,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 
 	const drawSurfsCommand_t * const hdrView = RB_FindHdrMainView( cmds, 0 );
 	RB_BeginHdrScene( hdrView );
+	RB_UpdateFrameScene( ( hdrView != nullptr ) ? hdrView->viewDef : nullptr );
 	for ( ; cmds != NULL; cmds = (const emptyCommand_t *)cmds->next ) {
 		switch ( cmds->commandId ) {
 		case RC_NOP:
