@@ -256,8 +256,9 @@ void idRenderModelDecal::CreateDecalFromWinding( const idWinding &w, const idMat
 		decal.numIndexes += 3;
 	}
 
-	// add degenerate triangles until the index size is a multiple of 16 bytes
-	for ( ; ( ( ( decal.numIndexes * sizeof( triIndex_t ) ) & 15 ) != 0 ); decal.numIndexes += 3 ) {
+	// Add degenerate triangles up to a multiple of 8 indexes, which was 16 bytes of 16-bit ones. 4 would do
+	// for the copy now, but the count decides which windings merge into one decal, and so which decals stay.
+	for ( ; ( decal.numIndexes & 7 ) != 0; decal.numIndexes += 3 ) {
 		assert( decal.numIndexes + 3 <= MAX_DECAL_INDEXES );
 		decal.indexes[decal.numIndexes + 0] = 0;
 		decal.indexes[decal.numIndexes + 1] = 0;
@@ -608,7 +609,6 @@ static void R_CopyDecalSurface( idDrawVert * verts, int numVerts, triIndex_t * i
 #ifdef ID_WIN_X86_SSE2_INTRIN
 
 	const __m128i vector_int_num_verts = _mm_shuffle_epi32( _mm_cvtsi32_si128( numVerts ), 0 );
-	const __m128i vector_short_num_verts = _mm_packs_epi32( vector_int_num_verts, vector_int_num_verts );
 	const __m128 vector_fade_color = _mm_load_ps( fadeColor );
 	const __m128i vector_color_mask = _mm_set_epi32( 0, -1, 0, 0 );
 
@@ -633,12 +633,12 @@ static void R_CopyDecalSurface( idDrawVert * verts, int numVerts, triIndex_t * i
 	}
 
 	// copy indexes
-	assert( ( decal->numIndexes & 7 ) == 0 );
-	assert( sizeof( triIndex_t ) == 2 );
-	for ( int i = 0; i < decal->numIndexes; i += 8 ) {
+	assert( ( decal->numIndexes & 3 ) == 0 );
+	static_assert( sizeof( triIndex_t ) == 4 );
+	for ( int i = 0; i < decal->numIndexes; i += 4 ) {
 		__m128i vi = _mm_load_si128( (const __m128i *)&decal->indexes[i] );
 
-		vi = _mm_add_epi16( vi, vector_short_num_verts );
+		vi = _mm_add_epi32( vi, vector_int_num_verts );
 
 		_mm_stream_si128( (__m128i *)&indexes[numIndexes + i], vi );
 	}

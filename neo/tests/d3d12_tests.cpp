@@ -458,6 +458,52 @@ void Test_WarpStaticBuffer() {
 	CheckNoLayerErrors( *gpu );
 }
 
+// A STATIC buffer with a capacity is written past its end, then grows: the mapped memory stays, the handle changes.
+void Test_WarpStaticBufferGrows() {
+	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 8 << 20 );
+	if ( !gpu ) {
+		return;
+	}
+	constexpr int SIZE = 1 << 20;
+	constexpr int CAPACITY = 64 << 20;
+	constexpr int USED = 3 << 20;
+	const bufferHandle_t handle = gpu->buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC, SIZE, nullptr, CAPACITY );
+	if ( !Check( handle != bufferHandle_t::NONE, "Create" ) ) {
+		return;
+	}
+	Check( gpu->buffers.Get( handle ).capacity == CAPACITY && gpu->buffers.Get( handle ).bytes == SIZE, "the resource has the size, the mirror the capacity" );
+	Check( gpu->buffers.MirrorBytes() == SIZE, "the mirror counts what the buffer holds" );
+	byte * mapped = static_cast<byte *>( gpu->buffers.Map( handle ) );
+	Check( mapped[CAPACITY - 1] == 0, "the whole capacity is readable and zero" );
+	const std::vector<byte> data = Pattern( USED, 3 );
+	memcpy( mapped, data.data(), data.size() );
+	gpu->buffers.Unmap( handle, 0, SIZE );
+
+	Check( gpu->buffers.Resize( handle, SIZE ) == bufferHandle_t::NONE, "no smaller or equal size" );
+	Check( gpu->buffers.Resize( handle, CAPACITY + 1 ) == bufferHandle_t::NONE, "not past the capacity" );
+	Check( gpu->buffers.Find( handle ) != nullptr, "a refused Resize leaves the buffer" );
+	const bufferHandle_t grown = gpu->buffers.Resize( handle, 4 << 20 );
+	if ( !Check( grown != bufferHandle_t::NONE && grown != handle, "Resize gives a new handle" ) ) {
+		return;
+	}
+	Check( gpu->buffers.Find( handle ) == nullptr && gpu->buffers.Num() == 1, "the old handle is dead" );
+	Check( gpu->buffers.Map( grown ) == mapped, "Map gives the same memory" );
+	Check( gpu->buffers.Bytes( bufferUsage_t::STATIC ) == ( 4 << 20 ) && gpu->buffers.MirrorBytes() == ( 4 << 20 ), "the byte counts" );
+	gpu->buffers.Unmap( grown, 0, USED );
+	gpu->WaitIdle();
+	const d3d12Buffer_t & buffer = gpu->buffers.Get( grown );
+	d3d12ResourceState_t state;
+	state.decays = true;
+	Check( gpu->Read( *buffer.resource.Get(), &state, 0, USED ) == data, "what was written past the old end reached the GPU" );
+
+	const bufferHandle_t plain = gpu->buffers.Create( bufferType_t::INDEX, bufferUsage_t::STATIC, SIZE, nullptr );
+	Check( gpu->buffers.Resize( plain, 2 * SIZE ) == bufferHandle_t::NONE, "a buffer without a capacity does not grow" );
+	gpu->buffers.Destroy( plain );
+	gpu->buffers.Destroy( grown );
+	Check( gpu->buffers.Num() == 0 && gpu->buffers.Bytes( bufferUsage_t::STATIC ) == 0 && gpu->buffers.MirrorBytes() == 0, "Destroy" );
+	CheckNoLayerErrors( *gpu );
+}
+
 // A FRAME buffer in each place r_d3d12FrameBuffers has: what the CPU writes between Map and Unmap reaches the GPU;
 // only a STAGED one goes through the staging ring.
 void FrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
@@ -3167,7 +3213,7 @@ void idTestRaster::Draw( d3d12Program_t & program, const draw_t & draw, std::spa
 	const D3D12_GPU_VIRTUAL_ADDRESS vertexParms = stageParms( program.vertexInfo );
 	const D3D12_GPU_VIRTUAL_ADDRESS fragmentParms = stageParms( program.fragmentInfo );
 	const D3D12_VERTEX_BUFFER_VIEW vertexView = { Put( verts.data(), verts.size_bytes() ), static_cast<UINT>( verts.size_bytes() ), sizeof( idDrawVert ) };
-	const D3D12_INDEX_BUFFER_VIEW indexView = { Put( indexes.data(), indexes.size_bytes() ), static_cast<UINT>( indexes.size_bytes() ), DXGI_FORMAT_R16_UINT };
+	const D3D12_INDEX_BUFFER_VIEW indexView = { Put( indexes.data(), indexes.size_bytes() ), static_cast<UINT>( indexes.size_bytes() ), DXGI_FORMAT_R32_UINT };
 
 	Target( D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	ID3D12GraphicsCommandList4 & list = gpu.List();
@@ -5580,7 +5626,7 @@ constexpr const char * RAY_QUERY_COMPUTE =
 	"}\n";
 
 /*
-	A BLAS of one quad of idDrawVerts (stride 32, 16-bit indexes: the vertex cache's layout), 4 x 4 at z = 0:
+	A BLAS of one quad of idDrawVerts (stride 32, 32-bit indexes: the vertex cache's layout), 4 x 4 at z = 0:
 	triangle 0 below the diagonal, 1 above. The TLAS holds it twice:
 
 	  instance 0   InstanceID 10, mask 1, opaque               at the origin
@@ -5660,7 +5706,7 @@ idTestRayScene::idTestRayScene( idTestGpu & owner ) : gpu( owner ),
 	}
 	geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
 	geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-	geometry.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
+	geometry.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
 	geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
 	geometry.Triangles.IndexCount = static_cast<UINT>( INDEXES.size() );
 	geometry.Triangles.VertexCount = static_cast<UINT>( vertices.size() );
@@ -14033,6 +14079,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Handle_FindDuringAdd", Test_HandleFindDuringAdd },
 	{ "Warp_StaticBuffer", Test_WarpStaticBuffer },
 	{ "Warp_FrameBuffers", Test_WarpFrameBuffers },
+	{ "Warp_StaticBufferGrows", Test_WarpStaticBufferGrows },
 	{ "Warp_FrameBuffersStaged", Test_WarpFrameBuffersStaged },
 	{ "Gpu_FrameBuffersGpuUpload", Test_GpuFrameBuffersGpuUpload },
 	{ "Warp_LargeStage", Test_WarpLargeStage },

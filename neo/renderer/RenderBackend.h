@@ -418,7 +418,11 @@ public:
 
 	// ---- buffers ----------------------------------------------------------------------------------------
 	// Allocates size bytes; data may be nullptr. JOINT buffers get any tail padding the API needs.
-	virtual bufferHandle_t	CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data ) = 0;
+	// capacity above size, STATIC only: MapBuffer returns that many bytes, and ResizeBuffer may grow the buffer to it.
+	virtual bufferHandle_t	CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) = 0;
+	// Gives a buffer made with a capacity newSize bytes and a new handle. MapBuffer's memory stays where it is;
+	// the buffer itself is empty until UnmapBuffer reports what it holds. NONE: nothing changed.
+	virtual bufferHandle_t	ResizeBuffer( bufferHandle_t buffer, int newSize ) = 0;
 	// Releases the buffer after the next Present.
 	virtual void			DestroyBuffer( bufferHandle_t buffer ) = 0;
 	// Maps the whole buffer for writing only. The pointer may be written by any thread until UnmapBuffer.

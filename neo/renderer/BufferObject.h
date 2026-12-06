@@ -43,9 +43,12 @@ If you have questions concerning this license or the applicable additional terms
 
 class idBufferObject {
 public:
-	// Allocate or free the buffer. data may be nullptr.
-	bool				AllocBufferObject( const void * data, int allocSize, bufferUsage_t usage );
+	// Allocate or free the buffer. data may be nullptr. capacity above allocSize (STATIC): MapBuffer returns
+	// that many bytes, of which the buffer holds the first GetSize() until Resize.
+	bool				AllocBufferObject( const void * data, int allocSize, bufferUsage_t usage, int capacity = 0 );
 	void				FreeBufferObject();
+	// Up to the capacity. The handle changes, MapBuffer's memory does not; the caller unmaps all of it again.
+	bool				Resize( int newSize );
 
 	// Maps the whole buffer for writing only.
 	void *				MapBuffer();
@@ -54,6 +57,7 @@ public:
 
 	bufferHandle_t		GetHandle() const { return handle; }
 	int					GetSize() const { return size; }
+	int					GetCapacity() const { return capacity; }
 
 protected:
 	explicit			idBufferObject( bufferType_t bufferType ) : type( bufferType ) {}
@@ -61,6 +65,7 @@ protected:
 private:
 	bufferHandle_t		handle = bufferHandle_t::NONE;
 	int					size = 0;				// size in bytes
+	int					capacity = 0;			// bytes MapBuffer returns: size or more
 	const bufferType_t	type;
 
 	DISALLOW_COPY_AND_ASSIGN( idBufferObject );

@@ -36,6 +36,16 @@ idCVar swf_titleSafe( "swf_titleSafe", "0.005", CVAR_FLOAT, "space between UI el
 
 idCVar swf_forceAlpha( "swf_forceAlpha", "0", CVAR_FLOAT, "force an alpha value on all elements, useful to show invisible animating elements", 0.0f, 1.0f );
 
+// A .bswf keeps the indexes of its shapes as 16 bits; a draw takes them widened. Valid until the next call.
+static const triIndex_t * WideIndexes( const idList< uint16, TAG_SWF > & indices ) {
+	static idList< triIndex_t, TAG_SWF > wide;
+	wide.SetNum( indices.Num() );
+	for ( int i = 0; i < indices.Num(); i++ ) {
+		wide[i] = indices[i];
+	}
+	return wide.Ptr();
+}
+
 extern idCVar swf_textStrokeSize;
 extern idCVar swf_textStrokeSizeGlyphSpacer;
 extern idCVar in_useJoystick;
@@ -478,7 +488,7 @@ void idSWF::RenderMorphShape( idRenderSystem * gui, const idSWFShape * shape, co
 
 		gui->SetRenderState( GLStateForRenderState( renderState ) );
 
-		idDrawVert * verts = gui->AllocTris( fill.startVerts.Num(), fill.indices.Ptr(), fill.indices.Num(), material, renderState.stereoDepth );	
+		idDrawVert * verts = gui->AllocTris( fill.startVerts.Num(), WideIndexes( fill.indices ), fill.indices.Num(), material, renderState.stereoDepth );
 		if ( verts == NULL ) {
 			continue;
 		}
@@ -576,7 +586,7 @@ void idSWF::RenderShape( idRenderSystem * gui, const idSWFShape * shape, const s
 
 		gui->SetRenderState( GLStateForRenderState( renderState ) );
 
-		idDrawVert * verts = gui->AllocTris( fill.startVerts.Num(), fill.indices.Ptr(), fill.indices.Num(), material, renderState.stereoDepth );	
+		idDrawVert * verts = gui->AllocTris( fill.startVerts.Num(), WideIndexes( fill.indices ), fill.indices.Num(), material, renderState.stereoDepth );
 		if ( verts == NULL ) {
 			continue;
 		}
@@ -640,7 +650,7 @@ void idSWF::RenderShape( idRenderSystem * gui, const idSWFShape * shape, const s
 
 		gui->SetRenderState( GLStateForRenderState( renderState ) | GLS_POLYMODE_LINE );
 
-		idDrawVert * verts = gui->AllocTris( line.startVerts.Num(), line.indices.Ptr(), line.indices.Num(), white, renderState.stereoDepth );	
+		idDrawVert * verts = gui->AllocTris( line.startVerts.Num(), WideIndexes( line.indices ), line.indices.Num(), white, renderState.stereoDepth );
 		if ( verts == NULL ) {
 			continue;
 		}
