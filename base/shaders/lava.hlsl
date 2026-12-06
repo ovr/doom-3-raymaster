@@ -77,7 +77,7 @@ static const float REGION = 0.9;
 static const float2 MELT_OPEN = float2( 0.28, 0.56 );
 static const float MELT_SCALE = 13.0;
 static const float MELT_LENGTH = 2.2;
-static const float2 MELT_HEAT = float2( 0.3, 0.92 );
+static const float2 MELT_HEAT = float2( 0.4, 0.9 );
 static const int MELT_TAPS = 12;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
@@ -99,7 +99,7 @@ float Threads( float2 at, float2 along ) {
 		sum += flowMap.Sample( flowSampler, at + along * ( ( tap + 0.5 ) / MELT_TAPS - 0.5 ) ).a;
 	}
 	// the average of many readings is flat: back to the grain's contrast
-	return saturate( ( sum / MELT_TAPS - 0.5 ) * 3.6 + 0.5 );
+	return saturate( ( sum / MELT_TAPS - 0.5 ) * 2.4 + 0.5 );
 }
 
 struct VSInput {
