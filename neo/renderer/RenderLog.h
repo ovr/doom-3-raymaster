@@ -83,6 +83,8 @@ void	PC_BeginMainBlock( renderLogMainBlock_t block );
 void	PC_EndMainBlock();
 void	PC_BeginNamedEvent( const char * name );
 void	PC_EndNamedEvent();
+// a DrawIndexed of the main block that is open: the draws and indexes columns of r_pix 1
+void	PC_CountDraw( int numIndexes );
 // after the swap of the previous frame, while the game thread is idle
 void	PC_FinishRendering( uint64 gpuTotalMicroseconds );
 int		PC_GetPassTimings( std::span<renderPassTiming_t> passes );
