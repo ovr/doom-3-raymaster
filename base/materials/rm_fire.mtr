@@ -304,6 +304,42 @@ textures/fire/smoke
 	}
 }
 
+textures/fire/haze
+{
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	{
+		vertexProgram heatHazeSoft.vfp
+		vertexParm 0 time * 0.8 , time * 0.5
+		vertexParm 1 3
+		fragmentProgram heatHazeSoft.vfp
+		fragmentMap 0 _currentRender
+		fragmentMap 1 textures/sfx/vp1.tga
+		fragmentMap 3 textures/sfx/vp1_alpha.tga
+	}
+}
+
+textures/fire/shock
+{
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	{
+		vertexProgram heatHazeSoft.vfp
+		vertexParm 0 time * 0.8 , time * 0.5
+		vertexParm 1 10
+		fragmentProgram heatHazeSoft.vfp
+		fragmentMap 0 _currentRender
+		fragmentMap 1 textures/sfx/vp1.tga
+		fragmentMap 3 textures/fire/ring.tga
+	}
+}
+
 patch material textures/particles/pfirebig {
 	hdrEmissive 2
 }

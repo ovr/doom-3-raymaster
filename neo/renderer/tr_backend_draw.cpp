@@ -2152,6 +2152,11 @@ static softParticleMode_t RB_SoftParticleMode( const drawSurf_t * surf, uint64 s
 	return GLS_SoftParticleMode( stateBits );
 }
 
+// A program of the table's viewDepth: the texture unit of the depth copy, and the fade depth of a surface that is
+// no particle, in units
+constexpr int VIEW_DEPTH_UNIT = 2;
+constexpr float VIEW_DEPTH_FADE = 16.0f;
+
 // What the particle program does for a stage; a stage with none of it keeps texture_color.
 struct particleStage_t {
 	softParticleMode_t	soft = softParticleMode_t::NONE;
@@ -2176,16 +2181,25 @@ static particleStage_t RB_ParticleStage( const drawSurf_t * surf, const idMateri
 	return stage;
 }
 
-// The particle program; its soft fade reads the view's depth, copied at the first soft particle: the copy ends the
-// pass, so it comes before the stage binds anything.
+// The view's depth for the stages that read it, copied at the first of them: the copy ends the pass, so it comes
+// before the stage binds anything. Nothing blended writes depth, so one copy serves the view.
+static void RB_CopyViewDepth() {
+	if ( backEnd.softParticleDepth ) {
+		return;
+	}
+	const idScreenRect & viewport = backEnd.viewDef->viewport;
+	renderLog.OpenBlock( "RB_SoftParticleDepth" );
+	globalImages->currentDepthImage->CopyDepthbuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
+	renderLog.CloseBlock();
+	backEnd.softParticleDepth = true;
+}
+
+// The particle program; its soft fade reads the view's depth.
 static void RB_BindParticle( const drawSurf_t * surf, const idMaterial * shader, const particleStage_t & stage ) {
 	const idScreenRect & viewport = backEnd.viewDef->viewport;
 	const bool soft = stage.soft != softParticleMode_t::NONE;
-	if ( soft && !backEnd.softParticleDepth ) {
-		renderLog.OpenBlock( "RB_SoftParticleDepth" );
-		globalImages->currentDepthImage->CopyDepthbuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
-		renderLog.CloseBlock();
-		backEnd.softParticleDepth = true;
+	if ( soft ) {
+		RB_CopyViewDepth();
 	}
 	renderProgManager.BindShader_Particle();
 	const float fade[4] = { soft ? 1.0f / ( r_softParticleScale.GetFloat() * surf->particleSize ) : 0.0f, soft ? static_cast<float>( stage.soft ) : -1.0f,
@@ -2411,9 +2425,13 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				}
 				renderLog.OpenBlock( "New Shader Stage" );
 
-				renderBackend->State( stageGLState );
-			
 				renderProgManager.BindShader( newStage->glslProgram, newStage->glslProgram );
+				const bool viewDepth = renderProgManager.ShaderReadsViewDepth();
+				if ( viewDepth ) {
+					RB_CopyViewDepth();
+				}
+
+				renderBackend->State( stageGLState );
 
 				for ( int j = 0; j < newStage->numVertexParms; j++ ) {
 					float parm[4];
@@ -2436,6 +2454,14 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 					if ( image != NULL ) {
 						image->Bind( j );
 					}
+				}
+				if ( viewDepth ) {
+					// a haze fades out over this depth: a particle's by its size, as the soft particles'
+					const float depth = ( surf->particleSize > 0.0f ) ? Max( 0.01f, r_softParticleScale.GetFloat() ) * surf->particleSize : VIEW_DEPTH_FADE;
+					const idScreenRect & viewport = backEnd.viewDef->viewport;
+					const float fade[4] = { 1.0f / depth, -1.0f, static_cast<float>( viewport.x1 ), static_cast<float>( viewport.y1 ) };
+					SetFragmentParm( RENDERPARM_SOFTPARTICLE, fade );
+					globalImages->currentDepthImage->Bind( VIEW_DEPTH_UNIT );
 				}
 
 				// draw it

@@ -12,7 +12,8 @@ The particles are built from four stages, each scaled by one size S, a flame's h
   flame    a few upright quads that stay in place and play the looping tongue at different phases
   embers   sparks that rise and wander
   smoke    puffs above the flame
-  haze     a heat haze quad over the flame (stage of a retail heatHaze material)
+  haze     a heat haze quad over the flame (heatHazeSoft: it fades with the particle and does not leak past
+           what stands in front); shock is an explosion's ring of the same
 Fires: fire_candle .. fire_wall. A monster's fireball is a ball (the model of its projectile), a trail
 (smoke_fly) and an explosion (model_detonate), in a ramp of its own.
 
@@ -63,7 +64,9 @@ RETAIL_EMISSIVE = {
     'textures/particles/firestrip': 2.0, 'textures/sfx/flamesparks': 3.0, 'textures/particles/ember_small': 3.0,
 }
 NEAR_FADE = 96.0     # our fire and smoke fade out from this view depth to a quarter of it
-HAZE = 'textures/sfx/vp1particle2'      # retail: heatHazeWithMaskAndVertex
+HAZE = 'textures/fire/haze'
+# heatHazeSoft materials: the mask that shapes the distortion and its magnitude. The bump is retail's
+HAZES = {'haze': ('textures/sfx/vp1_alpha.tga', 3.0), 'shock': ('textures/fire/ring.tga', 10.0)}
 
 
 def num(value):
@@ -170,6 +173,9 @@ def explosion_stages(s, explosion, embers, flash='flash', ring='ring'):
     stages += stage(f'textures/fire/{explosion}', 5, 0.5, (s * 0.35, s * 0.85), grid=(8, 8), cycles=1.0, bunching=0.0, time_offset=0.03,
                     distribution=ball, direction='outward', speed=(s * 3.0, s * 0.1), rotation=(-40.0, 40.0), fade_out=0.15,
                     color=(0.8, 0.8, 0.8, 1.0), offset=back)
+    # the air itself: the shock front bends what is behind it, and the heat stays a second
+    stages += stage('textures/fire/shock', 1, 0.28, (s * 0.4, s * 3.2), cycles=1.0, fade_out=0.6, offset=back)
+    stages += stage(HAZE, 2, 1.2, (s * 1.2, s * 2.0), cycles=1.0, bunching=0.0, fade_in=0.1, fade_out=0.7, offset=back, gravity=-s * 0.3)
     # sparks: quads stretched along their flight, fast and soon stopped by the air
     stages += stage(f'textures/fire/{embers}', 34, 0.5, 2.4, grid=(4, 4), rate=6.0, cycles=1.0, bunching=0.0,
                     distribution=ball, direction='outward', orientation='aimed 0 0.035', speed=(s * 7.0, s * 1.0), fade_out=0.6,
@@ -198,6 +204,8 @@ PARTICLES = {
     'fire_explosion_hellknight': explosion_stages(56.0, 'explosion_blue', 'embers_blue', 'flash_blue', 'ring_blue'),
     'fire_ball_mancubus': ball_stages(24.0, 'fireball_hell'),
     'fire_explosion_mancubus': explosion_stages(48.0, 'explosion', 'embers'),
+    'fire_haze': stage(HAZE, 3, 1.6, (34.0, 48.0), distribution='rect 8.000 8.000 0.000', fade_in=0.4, fade_out=0.5,
+                       color=(0.7, 0.7, 0.7, 1.0), offset=(0.0, 0.0, 30.0), gravity=-24.0),
     'fire_flamewall': fire_stages(46.0, flame='flame_hell', smoke=False, haze=False, count=5),
 }
 # retail particles that maps place by name: flames of this size are added to their stages. Replaced, Hell lost
@@ -233,6 +241,11 @@ def materials():
                   '\t\tvertexColor', '\t\tuncompressed', '\t}', '}', '']
     lines += ['textures/fire/smoke', '{', '\tqer_editorimage textures/fire/smoke.tga', '\tnoSelfShadow', '\tnoShadows', '\ttranslucent',
               '\tnonsolid', '\tnoimpact', f'\tparticleNearFade {NEAR_FADE:g}', '\t{', '\t\tblend blend', '\t\tmap textures/fire/smoke.tga', '\t\tvertexColor', '\t}', '}', '']
+    for name, (mask, magnitude) in HAZES.items():
+        lines += [f'textures/fire/{name}', '{', '	noSelfShadow', '	noShadows', '	translucent', '	nonsolid', '	noimpact', '	{',
+                  '		vertexProgram heatHazeSoft.vfp', '		vertexParm 0 time * 0.8 , time * 0.5', f'		vertexParm 1 {magnitude:g}',
+                  '		fragmentProgram heatHazeSoft.vfp', '		fragmentMap 0 _currentRender', '		fragmentMap 1 textures/sfx/vp1.tga',
+                  f'		fragmentMap 3 {mask}', '	}', '}', '']
     for name, emissive in RETAIL_EMISSIVE.items():
         lines += [f'patch material {name} {{', f'\thdrEmissive {emissive:g}', '}', '']
     return lines

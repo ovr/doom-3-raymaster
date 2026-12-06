@@ -108,6 +108,8 @@ public:
 	bool	ShaderUsesJoints() const { return vertexShaders[currentVertexShader].usesJoints; }
 	// the rpEnableSkinning render parm should only be set for vertex programs that use it
 	bool	ShaderHasOptionalSkinning() const { return vertexShaders[currentVertexShader].optionalSkinning; }
+	// by the program's own vertex stage: a program a material names has another index than its stages
+	bool	ShaderReadsViewDepth() const { return vertexShaders[renderProgs[currentRenderProgram].vertexShaderIndex].viewDepth; }
 
 	// unbind the currently bound render program
 	void	Unbind();
@@ -145,6 +147,7 @@ protected:
 		shaderStageInfo_t	info = {};
 		bool				usesJoints = false;			// the program table's skinned variants and optional skinning
 		bool				optionalSkinning = false;
+		bool				viewDepth = false;			// the program table's: the pixel stage reads the view's depth copy
 	};
 	[[nodiscard]] static vertexShader_t	NewVertexShader( const char * name );
 	void	LoadBuiltin( const renderProgDef_t & program, bool skinned );

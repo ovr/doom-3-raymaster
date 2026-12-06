@@ -75,6 +75,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "heatHaze", .optionalSkinning = true },
 	{ .name = "heatHazeWithMask", .optionalSkinning = true },
 	{ .name = "heatHazeWithMaskAndVertex", .optionalSkinning = true },
+	{ .name = "heatHazeSoft", .optionalSkinning = true, .viewDepth = true },
 	{ .name = "bloodorb1_capture" },
 	{ .name = "bloodorb2_capture" },
 	{ .name = "bloodorb3_capture" },

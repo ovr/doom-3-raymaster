@@ -173,6 +173,7 @@ idRenderProgManager::vertexShader_t idRenderProgManager::NewVertexShader( const 
 	shader.name = name;
 	if ( const std::optional<renderProgStage_t> found = R_FindRenderProg( name ) ) {
 		shader.optionalSkinning = found->program->optionalSkinning;
+		shader.viewDepth = found->program->viewDepth;
 		shader.usesJoints = found->skinned || shader.optionalSkinning;
 	}
 	return shader;

@@ -1217,6 +1217,18 @@ brushDef3
 {
 brushDef3
 {
+( 1 0 0 -1539 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( -1 0 0 1533 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 1 0 -2993 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 -1 0 2987 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 1 -150 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+}
+}
+// primitive 101
+{
+brushDef3
+{
 ( 1 0 0 -1644 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 ( -1 0 0 1636 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 ( 0 1 0 -3044 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
@@ -1225,7 +1237,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 101
+// primitive 102
 {
 brushDef3
 {
@@ -1237,7 +1249,7 @@ brushDef3
 ( 0 0 -1 -16 ) ( ( 0.015625 0 0 ) ( 0 0.015625 0 ) ) "textures/rt/checker" 0 0 0
 }
 }
-// primitive 102
+// primitive 103
 {
 brushDef3
 {
@@ -1249,7 +1261,7 @@ brushDef3
 ( 0 0 -1 256 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 103
+// primitive 104
 {
 brushDef3
 {
@@ -1261,7 +1273,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 104
+// primitive 105
 {
 brushDef3
 {
@@ -1273,7 +1285,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 105
+// primitive 106
 {
 brushDef3
 {
@@ -1285,7 +1297,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 106
+// primitive 107
 {
 brushDef3
 {
@@ -1297,7 +1309,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/grey" 0 0 0
 }
 }
-// primitive 107
+// primitive 108
 {
 brushDef3
 {
@@ -1309,7 +1321,7 @@ brushDef3
 ( 0 0 -1 -16 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 108
+// primitive 109
 {
 brushDef3
 {
@@ -1321,7 +1333,7 @@ brushDef3
 ( 0 0 -1 256 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 109
+// primitive 110
 {
 brushDef3
 {
@@ -1333,7 +1345,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 110
+// primitive 111
 {
 brushDef3
 {
@@ -1345,7 +1357,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 111
+// primitive 112
 {
 brushDef3
 {
@@ -1357,7 +1369,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 112
+// primitive 113
 {
 brushDef3
 {
@@ -1369,7 +1381,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 113
+// primitive 114
 {
 brushDef3
 {
@@ -1389,7 +1401,7 @@ brushDef3
 ( 0 0.707107 0.707107 -2167.989391 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 114
+// primitive 115
 {
 brushDef3
 {
@@ -1401,7 +1413,7 @@ brushDef3
 ( 0 0 -1 40 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/firelab_coals" 0 0 0
 }
 }
-// primitive 115
+// primitive 116
 {
 brushDef3
 {
@@ -1413,7 +1425,7 @@ brushDef3
 ( 0 0 -1 -16 ) ( ( 0.015625 0 0 ) ( 0 0.015625 0 ) ) "textures/rt/checker" 0 0 0
 }
 }
-// primitive 116
+// primitive 117
 {
 brushDef3
 {
@@ -1425,7 +1437,7 @@ brushDef3
 ( 0 0 -1 256 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/white" 0 0 0
 }
 }
-// primitive 117
+// primitive 118
 {
 brushDef3
 {
@@ -1437,7 +1449,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/white" 0 0 0
 }
 }
-// primitive 118
+// primitive 119
 {
 brushDef3
 {
@@ -1449,7 +1461,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/white" 0 0 0
 }
 }
-// primitive 119
+// primitive 120
 {
 brushDef3
 {
@@ -1461,7 +1473,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/white" 0 0 0
 }
 }
-// primitive 120
+// primitive 121
 {
 brushDef3
 {
@@ -1473,7 +1485,7 @@ brushDef3
 ( 0 0 -1 0 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/white" 0 0 0
 }
 }
-// primitive 121
+// primitive 122
 {
 brushDef3
 {
@@ -1493,7 +1505,7 @@ brushDef3
 ( 0 0.707107 0.707107 -2167.989391 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
 }
 }
-// primitive 122
+// primitive 123
 {
 brushDef3
 {
@@ -1763,8 +1775,8 @@ brushDef3
 {
 "classname" "func_emitter"
 "name" "haze_2"
-"origin" "1536 3040 110"
-"model" "mc1_hotgrate.prt"
+"origin" "1536 3040 60"
+"model" "fire_haze.prt"
 }
 // entity 37
 {

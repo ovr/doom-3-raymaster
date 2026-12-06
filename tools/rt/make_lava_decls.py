@@ -12,8 +12,8 @@ what stands by it.
   textures/rm_lava/lava        a pool: nothing scrolls, the flow alone moves it
   textures/rm_lava/lava_fall   a fall or a channel: the whole scrolls down the texture
 
-A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, and thin
-dark fumes. A fall and a blend into rock do not: the deform would cover the rock as well.
+A pool also breathes out (deform particle rm_lava_rise, by its area): sparks that drift up and die, thin
+dark fumes and a heat haze (textures/fire/haze of make_fire_decls.py). A fall and a blend into rock do not: the deform would cover the rock as well.
 
 The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
 ("replace"), with their own keys and scroll. A blend into rock by vertex colour keeps its rock stages as they
@@ -137,6 +137,8 @@ def particles():
     lines = list(HEADER) + ['particle rm_lava_rise {']
     lines += rise_stage('textures/fire/embers', (4, 4), 5.0, 1, 5.0, 30.0, 35.0, (10.0, 26.0), (3.0, 1.0), (0.05, 0.7), (1, 1, 1, 1), -5.0, additive=True)
     lines += rise_stage('textures/fire/smoke', (8, 8), 6.0, 1, 7.0, 30.0, 10.0, (6.0, 2.0), (22.0, 60.0), (0.35, 0.65), (0.10, 0.07, 0.06, 0.24), -4.0, (3.0, 9.0))
+    # the air over the melt shimmers
+    lines += rise_stage('textures/fire/haze', (1, 1), 0.0, 1, 4.0, 30.0, 10.0, (10.0, 16.0), (36.0, 64.0), (0.35, 0.45), (0.45, 0.45, 0.45, 1), -4.0, additive=True)
     lines += ['}', '']
     return lines
 

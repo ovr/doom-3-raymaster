@@ -108,6 +108,7 @@ struct renderProgDef_t {
 	bool				fragment = true;							// false: vertex only (shadow volumes)
 	bool				optionalSkinning = false;					// skins only when rpEnableSkinning is set
 	bool				own = false;								// ours, made last: the game data has no such program
+	bool				viewDepth = false;							// its pixel stage reads the view's depth copy (texture 2, rpSoftParticle)
 	bool				traces = false;								// its pixel stage reads the GPU scene (R15) through b4
 };
 

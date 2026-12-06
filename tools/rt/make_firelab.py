@@ -61,6 +61,7 @@ PARTICLES = {
     'SMOKE': 'mc1_smoke1',              # retail: puffs of 36 to 82 rising 170 units
     'BRAZIER': 'fire_medium',
     'HAZE': 'mc1_hotgrate',             # retail: a heat haze quad and thin smoke
+    'HAZE_SOFT': 'fire_haze',           # ours: the haze alone, of the program that reads the depth
     'HAZE_FLAME': 'caverns_enginefire',  # retail: a small flame inside its haze
 }
 # retail entityDefs
@@ -184,7 +185,9 @@ def haze(m):
     w.append(pole(1536, 3232, r.h, DARK, half=6))
     # the haze quad hangs 30 units under its emitter
     emitter(m, 'haze_1', 'HAZE', (1440, 3040, 110))
-    emitter(m, 'haze_2', 'HAZE', (1536, 3040, 110))
+    emitter(m, 'haze_2', 'HAZE_SOFT', (1536, 3040, 60))
+    # a thin pole before our haze: it must stay sharp, the wall behind must swim
+    w.append(pole(1536, 2990, 150, DARK, half=3))
     emitter(m, 'haze_flame', 'HAZE_FLAME', (1640, 3040, 80))
     w.append(pole(1640, 3040, 72, GREY))
     m.light('haze_light', (1536, 3000, 220), (360, 420, 300), (1, 1, 1))
