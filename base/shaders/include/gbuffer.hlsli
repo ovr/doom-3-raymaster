@@ -28,6 +28,8 @@ static const uint GBUFFER_ID_NO_REFLECT = 1u << 24;	// the scene is not reflecte
 // lit by the interactions only: its lights cannot be told from the G-buffer (several stage groups, a vertex colour
 // on them), or the entity's are not the scene's (a spectrum, a depth hack, no dynamic interactions)
 static const uint GBUFFER_ID_FORWARD = 1u << 25;
+// fogged by draws only: fog and blend lights take no such surface, or not at its depth (the weapon, a depth hack)
+static const uint GBUFFER_ID_NO_FOG = 1u << 26;
 
 float3 GBufferReflectedF0( float3 f0, uint id ) {
 	return ( ( id & GBUFFER_ID_NO_REFLECT ) != 0 ) ? float3( 0.0, 0.0, 0.0 ) : f0;

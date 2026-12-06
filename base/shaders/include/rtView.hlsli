@@ -29,9 +29,9 @@ float3 RtPositionAt( RtView view, int2 pixel, float depth ) {
 	return p.xyz / p.w;
 }
 
-// The plane the depth holds at pixel, toward the eye: on each axis the neighbour nearer in depth, as across an edge
-// the other side is farther.
-float3 RtDepthNormal( RtView view, int2 pixel, float depth, float3 position ) {
+// The world steps of a pixel along x and y on the surface the depth holds at pixel: on each axis the neighbour
+// nearer in depth, as across an edge the other side is farther.
+void RtDepthSteps( RtView view, int2 pixel, float depth, float3 position, out float3 alongX, out float3 alongY ) {
 	const int2 first = int2( view.viewport.xy );
 	const int2 last = first + int2( view.viewport.zw ) - 1;
 	float3 axes[2];
@@ -46,7 +46,15 @@ float3 RtDepthNormal( RtView view, int2 pixel, float depth, float3 position ) {
 		const bool takePlus = hasPlus && ( all( minus == pixel ) || abs( plusDepth - depth ) <= abs( minusDepth - depth ) );
 		axes[a] = takePlus ? RtPositionAt( view, plus, plusDepth ) - position : position - RtPositionAt( view, minus, minusDepth );
 	}
-	const float3 n = cross( axes[0], axes[1] );
+	alongX = axes[0];
+	alongY = axes[1];
+}
+
+// The plane the depth holds at pixel, toward the eye.
+float3 RtDepthNormal( RtView view, int2 pixel, float depth, float3 position ) {
+	float3 alongX, alongY;
+	RtDepthSteps( view, pixel, depth, position, alongX, alongY );
+	const float3 n = cross( alongX, alongY );
 	const float size = length( n );
 	if ( size <= 0.0 ) {
 		return normalize( view.eye - position );

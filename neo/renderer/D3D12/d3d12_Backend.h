@@ -86,6 +86,7 @@ public:
 	[[nodiscard]] bool UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) override;
 	[[nodiscard]] bool SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) override;
 	[[nodiscard]] bool DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) override;
+	[[nodiscard]] bool DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) override;
 	[[nodiscard]] bool BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) override;
 	void DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) override;
 	void DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) override;

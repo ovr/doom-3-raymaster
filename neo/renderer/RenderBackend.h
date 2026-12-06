@@ -261,8 +261,14 @@ If you have questions concerning this license or the applicable additional terms
 	R23	DrawScreenLights, between BeginTracedLights and EndTracedLights of a frame whose G-buffer is filled
 		and whose scene traces: builds R22's clusters of viewport and adds, to every pixel whose id (R14)
 		names a record without bits 24 and 25, the lights of the table that cast shadows, are not
-		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene, what a caster takes into
-		the light target. Shared code then draws those lights' interactions for the other surfaces only.
+		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene,
+		what a caster takes into the light target. Shared code then draws those lights' interactions
+		for the other surfaces only.
+	R24	DrawScreenFog, in the gamma phase of a frame whose G-buffer is filled: a fog light, or a stage
+		of a blend light, over the depth of rect, for every pixel whose id (R14) names a record without
+		bit 26 and whose point lies in the light's volume (screenFog_t) give or take a world unit, as
+		fog or blendlight would draw it there, with the blend asked. Shared code then draws that light
+		for the other surfaces only; the fog volume's back faces stay its draw.
 
 ===============================================================================
 */
@@ -278,6 +284,23 @@ class idImageOpts;
 struct gpuSceneUpdate_t;
 struct gpuSceneSpace_t;
 struct gpuSceneStats_t;
+
+// R24: a fog light or a blend light's stage over the depth, in world space, as RB_FogPass and RB_BlendLight
+// set it per surface.
+struct screenFog_t {
+	enum class blend_t : uint8 {
+		ALPHA,	   // the fog, a blend light's blend: SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+		ADD,	   // ONE, ONE
+		MULTIPLY, // filter, modulate: a factor, not exposed
+	};
+	bool blendLight = false;			 // false: the fog, fog.hlsl's maps; true: blendlight.hlsl's
+	blend_t blend = blend_t::ALPHA;
+	float texGen[4][4] = {};			 // the fog: its S0, T0, T1, S1 planes; a blend light: S, T, Q, falloff
+	float volume[4][4] = {};			 // the light's S, T, Q and falloff: inside where Q > 0 and the three are in [0, 1]
+	float color[4] = {};				 // RB_SetColor's
+	textureHandle_t images[2] = {};	 // the fog and its entering fade; a blend light's projection and falloff
+	renderRect_t rect;					 // the light's scissor in the scene
+};
 
 // r_debugMaxDraws and r_hashDrawStream for every backend. The cvars are read once a frame, so with
 // both off a draw pays one compare.
@@ -366,6 +389,8 @@ public:
 	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
 	// R23, between BeginTracedLights and EndTracedLights. False: nothing was added.
 	[[nodiscard]] virtual bool	DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) { return false; }
+	// R24, in the gamma phase. False: nothing was drawn.
+	[[nodiscard]] virtual bool	DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
 	[[nodiscard]] virtual bool	BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// After the resolve and a BuildLightClusters of the view that returned true: r_lightClusterDebug.

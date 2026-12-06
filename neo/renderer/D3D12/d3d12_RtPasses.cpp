@@ -80,6 +80,7 @@ struct screenLightAddParms_t {
 	uint32 sourceSrv;
 	uint32 unused;
 };
+static_assert( sizeof( screenLightAddParms_t ) == 16 );
 
 // b0 of internal/rtReflect.hlsl.
 struct rtReflectParms_t {

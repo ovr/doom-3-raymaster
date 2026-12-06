@@ -84,6 +84,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "lightClusterDebug", shaderStageType_t::FRAGMENT, "internal_lightClusterDebug", nullptr },
 	{ "screenLight", shaderStageType_t::COMPUTE, "internal_screenLight", "RT_PBR=1" },
 	{ "screenLightAdd", shaderStageType_t::FRAGMENT, "internal_screenLightAdd", nullptr },
+	{ "screenFog", shaderStageType_t::FRAGMENT, "internal_screenFog", nullptr },
 	{ "rtSkin", shaderStageType_t::COMPUTE, "internal_rtSkin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
 	{ "rtReflect", shaderStageType_t::COMPUTE, "internal_rtReflect", nullptr },
@@ -197,6 +198,9 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 		target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
 		target.SrcBlendAlpha = D3D12_BLEND_ZERO;
 		target.DestBlendAlpha = D3D12_BLEND_ONE;
+	} else if ( blend == d3d12PassBlend_t::OVER ) {
+		target.SrcBlend = target.SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
+		target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
 	}
 	target.BlendOp = target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 	target.LogicOp = D3D12_LOGIC_OP_NOOP;

@@ -243,6 +243,7 @@ struct rayTracingSettings_t {
 	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
 	bool lightClusterDebug = false;		 // with scene: R22's counts over the frame
+	bool screenFog = false;				 // with scene and gbuffer: R24 draws the fog and blend lights over the depth
 	bool screenLights = false;			 // with scene, gbuffer and shadow.enabled: R23 draws the traced lights
 	rtDebug_t rtDebug = rtDebug_t::NONE; // with scene
 	rtReflectionSettings_t reflection;

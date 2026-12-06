@@ -146,6 +146,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
 																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
 																									lightClusters( device, computeRootSignature, passes, graveyard, srvPool ),
+																									screenFog( device, passes, textures ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
@@ -575,6 +576,18 @@ bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces 
 		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
 	}
 	return written;
+}
+
+// The gamma phase only: the pass writes radiance encoded as the composite leaves the scene.
+bool idD3D12Context::DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) {
+	if ( !hdrScene || !recorder.HdrGamma() || recorder.GBuffer() || device.IsLost() ) {
+		return false;
+	}
+	recorder.EndPass();
+	const float exposure = ( fog.blend == screenFog_t::blend_t::MULTIPLY ) ? 1.0f : preExposure;
+	const bool drawn = screenFog.Draw( graph, scene, fog, view, viewport, exposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return drawn;
 }
 
 bool idD3D12Context::DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) {
