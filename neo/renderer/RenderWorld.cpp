@@ -345,20 +345,17 @@ void idRenderWorldLocal::UpdateEntityDef( qhandle_t entityHandle, const renderEn
 // rayOnly def of the built-in _FIREPROXY beside it, of that size, while it emits: reflections show a flame there.
 void idRenderWorldLocal::UpdateFireProxy( idRenderEntityLocal * def ) {
 	const renderEntity_t & parms = def->parms;
-	const idDeclParticle * particle = NULL;
-	if ( !parms.rayOnly && parms.hModel != NULL && parms.hModel->IsDynamicModel() == DM_CONTINUOUS
+	const idDeclParticle * particle = nullptr;
+	// a demo holds the proxy as an entity of its own
+	if ( !common->ReadDemo() && !parms.rayOnly && parms.hModel != nullptr && parms.hModel->IsDynamicModel() == DM_CONTINUOUS
 		&& parms.shaderParms[SHADERPARM_PARTICLE_STOPTIME] == 0.0f ) {
 		const idStr name = parms.hModel->Name();
 		if ( name.Right( 4 ).Icmp( ".prt" ) == 0 ) {
 			particle = static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, name, false ) );
 		}
 	}
-	if ( particle == NULL || particle->proxyWidth <= 0.0f ) {
-		if ( def->fireProxy != -1 ) {
-			const qhandle_t handle = def->fireProxy;
-			def->fireProxy = -1;
-			FreeEntityDef( handle );
-		}
+	if ( particle == nullptr || particle->proxyWidth <= 0.0f ) {
+		FreeFireProxy( def );
 		return;
 	}
 	renderEntity_t proxy;
@@ -375,11 +372,26 @@ void idRenderWorldLocal::UpdateFireProxy( idRenderEntityLocal * def ) {
 	proxy.shaderParms[SHADERPARM_GREEN] = particle->proxyColor.y;
 	proxy.shaderParms[SHADERPARM_BLUE] = particle->proxyColor.z;
 	proxy.shaderParms[SHADERPARM_ALPHA] = 1.0f;
-	if ( def->fireProxy == -1 ) {
+	if ( !OwnsFireProxy( def ) ) {
 		// the list of defs may move under the add: def itself does not
 		def->fireProxy = AddEntityDef( &proxy );
+		entityDefs[def->fireProxy]->fireProxyOwner = def->index;
 	} else {
 		UpdateEntityDef( def->fireProxy, &proxy );
+	}
+}
+
+bool idRenderWorldLocal::OwnsFireProxy( const idRenderEntityLocal * def ) const {
+	const qhandle_t handle = def->fireProxy;
+	return handle >= 0 && handle < entityDefs.Num() && entityDefs[handle] != nullptr && entityDefs[handle]->fireProxyOwner == def->index;
+}
+
+void idRenderWorldLocal::FreeFireProxy( idRenderEntityLocal * def ) {
+	const bool owned = OwnsFireProxy( def );
+	const qhandle_t handle = def->fireProxy;
+	def->fireProxy = -1;
+	if ( owned ) {
+		FreeEntityDef( handle );
 	}
 }
 
@@ -405,11 +417,7 @@ void idRenderWorldLocal::FreeEntityDef( qhandle_t entityHandle ) {
 		return;
 	}
 
-	if ( def->fireProxy != -1 ) {
-		const qhandle_t handle = def->fireProxy;
-		def->fireProxy = -1;
-		FreeEntityDef( handle );
-	}
+	FreeFireProxy( def );
 
 	R_FreeEntityDefDerivedData( def, false, false );
 	gpuScene.FreeEntity( entityHandle );

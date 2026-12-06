@@ -369,7 +369,6 @@ private:
 	bool				hidden;
 	// the light of the particle decl's "light", while the emitter runs; not saved, a restore makes it again
 	qhandle_t			lightHandle;
-	// the flame the rays see (the decl's "proxy"), as long as the light
 
 	void				UpdateLight();
 

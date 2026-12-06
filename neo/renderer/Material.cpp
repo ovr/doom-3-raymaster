@@ -1731,13 +1731,14 @@ void idMaterial::ParseDeform( idLexer &src ) {
 			return;
 		}
 		deformDecl = declManager->FindType( DECL_PARTICLE, token.c_str(), true );
+		// an optional weight; anything else on the line is the material's
 		if ( src.ReadTokenOnLine( &token ) ) {
 			if ( !token.Icmp( "vertexColor" ) ) {
 				deformColorWeight = 1;
 			} else if ( !token.Icmp( "inverseVertexColor" ) ) {
 				deformColorWeight = -1;
 			} else {
-				src.Warning( "deform particle: unknown weight '%s'", token.c_str() );
+				src.UnreadToken( &token );
 			}
 		}
 		return;
@@ -1933,15 +1934,21 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			continue;
 		}
 		else if ( !token.Icmp( "emissiveRamp" ) ) {
-			src.ReadTokenOnLine( &token );
+			if ( !src.ReadTokenOnLine( &token ) ) {
+				src.Warning( "emissiveRamp without an image" );
+				continue;
+			}
 			emissiveRamp = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
 			emissiveRampBoost = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 64.0f, token.GetFloatValue() ) : 0.0f;
 			continue;
 		}
 		else if ( !token.Icmp( "flipbookMotion" ) ) {
-			src.ReadTokenOnLine( &token );
+			if ( !src.ReadTokenOnLine( &token ) ) {
+				src.Warning( "flipbookMotion without an image" );
+				continue;
+			}
 			flipbookMotion = globalImages->ImageFromFile( token, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA );
-			flipbookMotionReach = idMath::ClampFloat( 0.0f, 0.5f, src.ParseFloat() );
+			flipbookMotionReach = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 0.5f, token.GetFloatValue() ) : 0.0f;
 			continue;
 		}
 		else if ( !token.Icmp( "particleLit" ) ) {
@@ -1953,10 +1960,13 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			continue;
 		}
 		else if ( !token.Icmp( "lavaFlow" ) ) {
-			src.ReadTokenOnLine( &token );
+			if ( !src.ReadTokenOnLine( &token ) ) {
+				src.Warning( "lavaFlow without an image" );
+				continue;
+			}
 			lavaFlow = globalImages->ImageFromFile( token, TF_LINEAR, TR_REPEAT, TD_LOOKUP_TABLE_RGBA );
-			lavaFlowParms.x = idMath::ClampFloat( 0.0f, 4.0f, src.ParseFloat() );
-			lavaFlowParms.y = idMath::ClampFloat( 0.0f, 16.0f, src.ParseFloat() );
+			lavaFlowParms.x = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 4.0f, token.GetFloatValue() ) : 0.0f;
+			lavaFlowParms.y = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 16.0f, token.GetFloatValue() ) : 0.0f;
 			continue;
 		}
 		else if ( !token.Icmp( "polygonOffset" ) ) {

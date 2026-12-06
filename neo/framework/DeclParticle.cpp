@@ -1334,7 +1334,19 @@ void idParticleStage::ParticleOrigin( particleGen_t *g, idVec3 &origin ) const {
 }
 
 bool idParticleStage::GpuFlipbook() const {
-	return animationFrames > 1 && r_particleFlipbook.GetBool();
+	// color2 carries the step to the next frame as 128 + cells: a sheet of at most 128 a side
+	if ( animationFrames <= 1 || !r_particleFlipbook.GetBool() || AnimationColumns() > 128 || AnimationRows() > 128
+		|| material == nullptr || material->GetLavaFlow() != nullptr ) {
+		return false;
+	}
+	// only the particle program blends the two frames: a stage drawn by any other keeps the cross faded quads
+	for ( int i = 0; i < material->GetNumStages(); i++ ) {
+		const shaderStage_t * stage = material->GetStage( i );
+		if ( stage->newStage != nullptr || stage->texture.cinematic || stage->texture.texgen != TG_EXPLICIT ) {
+			return false;
+		}
+	}
+	return true;
 }
 
 float idParticleStage::SoftParticleSize() const {
@@ -1530,7 +1542,8 @@ void idParticleStage::ParticleTexCoords( particleGen_t *g, idDrawVert *verts ) c
 		g->animationFrameFrac = floatFrame - intFrame;
 		g->animationFrame = intFrame;
 		// a strip relies on the sampler's repeat, a grid names its column
-		s = width * ( ( animationGridRows > 1 ) ? ( intFrame % animationFrames ) % AnimationColumns() : intFrame );
+		// the same wrap as CreateParticle's row and next frame
+		s = width * ( ( animationGridRows > 1 ) ? ( Max( 0, intFrame ) % animationFrames ) % AnimationColumns() : intFrame );
 	} else {
 		s = 0.0f;
 		width = 1.0f;

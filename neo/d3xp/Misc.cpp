@@ -1688,21 +1688,21 @@ idFuncEmitter::idFuncEmitter() {
 }
 
 idFuncEmitter::~idFuncEmitter() {
-	if ( lightHandle != -1 && gameRenderWorld != NULL ) {
+	if ( lightHandle != -1 && gameRenderWorld != nullptr ) {
 		gameRenderWorld->FreeLightDef( lightHandle );
 	}
 }
 
 // The fire's light is on while the emitter runs. Its flicker starts at another time for every emitter.
 void idFuncEmitter::UpdateLight() {
-	const idDeclParticle * particle = NULL;
+	const idDeclParticle * particle = nullptr;
 	if ( !hidden ) {
 		const char * model = spawnArgs.GetString( "model" );
 		if ( idStr::Icmp( idStr( model ).Right( 4 ), ".prt" ) == 0 ) {
 			particle = static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, model, false ) );
 		}
 	}
-	if ( particle == NULL || particle->lightRadius <= 0.0f ) {
+	if ( particle == nullptr || particle->lightRadius <= 0.0f ) {
 		if ( lightHandle != -1 ) {
 			gameRenderWorld->FreeLightDef( lightHandle );
 			lightHandle = -1;
@@ -1812,6 +1812,7 @@ void idFuncEmitter::ReadFromSnapshot( const idBitMsg &msg ) {
 	renderEntity.shaderParms[ SHADERPARM_TIMEOFFSET ] = msg.ReadFloat();
 	if ( msg.HasChanged() ) {
 		UpdateVisuals();
+		UpdateLight();
 	}
 }
 
