@@ -215,6 +215,13 @@ def brazier(m, name, x0, lit):
     emitter(m, f'{name}_fire', 'BRAZIER', (cx, cy, 42 + FLAME_BASE))
     if lit:
         m.light(f'{name}_light', (cx, 2880, 224), (400, 400, 300), (2, 2, 2))
+    else:
+        # a pan that slides across the room (a bobber's reach is 0.64 of height times speed, both ways): the fire's light goes with the
+        # emitter bound to it
+        px, py = x0 + 256, 3120
+        m.add('func_bobbing', f'{name}_pan', [('x_axis', '1'), ('height', '38'), ('speed', '5')],
+              prims=[box((px - 12, py - 12, 60), (px + 12, py + 12, 64), DARK)], origin=(px, py, 62))
+        m.add('func_emitter', f'{name}_pan_fire', [('model', PARTICLES['FLAME_SMALL'] + '.prt'), ('bind', f'{name}_pan')], origin=(px, py, 68))
 
 
 def build():

@@ -1728,6 +1728,15 @@ void idFuncEmitter::UpdateLight() {
 	}
 }
 
+// An emitter bound to a mover takes its light along.
+void idFuncEmitter::Present() {
+	const bool moved = ( thinkFlags & TH_UPDATEVISUALS ) != 0;
+	idStaticEntity::Present();
+	if ( moved && lightHandle != -1 ) {
+		UpdateLight();
+	}
+}
+
 /*
 ===============
 idFuncEmitter::Spawn

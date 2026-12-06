@@ -360,6 +360,7 @@ public:
 
 	void				Spawn();
 	void				Event_Activate( idEntity *activator );
+	virtual void		Present();
 
 	virtual void		WriteToSnapshot( idBitMsg &msg ) const;
 	virtual void		ReadFromSnapshot( const idBitMsg &msg );

@@ -1841,12 +1841,42 @@ brushDef3
 }
 // entity 45
 {
+"classname" "func_bobbing"
+"name" "brazier_dark_pan"
+"origin" "3072 3120 62"
+"model" "brazier_dark_pan"
+"x_axis" "1"
+"height" "38"
+"speed" "5"
+// primitive 0
+{
+brushDef3
+{
+( 1 0 0 -12 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( -1 0 0 -12 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 1 0 -12 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 -1 0 -12 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 1 -2 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+( 0 0 -1 -2 ) ( ( 0.0078125 0 0 ) ( 0 0.0078125 0 ) ) "textures/rt/dark" 0 0 0
+}
+}
+}
+// entity 46
+{
+"classname" "func_emitter"
+"name" "brazier_dark_pan_fire"
+"origin" "3072 3120 68"
+"model" "fire_small.prt"
+"bind" "brazier_dark_pan"
+}
+// entity 47
+{
 "classname" "func_emitter"
 "name" "brazier_lit_fire"
 "origin" "3840 3008 62"
 "model" "fire_medium.prt"
 }
-// entity 46
+// entity 48
 {
 "classname" "light"
 "name" "brazier_lit_light"
