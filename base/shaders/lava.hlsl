@@ -15,6 +15,8 @@
 	               their cracks and close again, instead of dimming as a whole
 	  the plates   in patches (both ends of the image's A at another scale) the texture is read turned and larger, so a
 	               lake does not repeat one size of plate
+	  the shore    where a material blends the lava into rock by the vertex colour, the crust is thin half way:
+	               the lava glows along the rock it meets
 	  the colour   a material's emissiveRamp at the heat, the hottest 1 + boost times brighter (rpLava.z);
 	               without a ramp the texture's rgb, dimmed and reddened by the crust
 
@@ -61,6 +63,7 @@ static const float2 LAVA_JUMP = float2( 13.0, 29.0 ) / 64.0;
 static const float THICK_CRUST = 0.34;
 static const float THIN_CRUST = -0.22;
 static const float PULSE = 0.16;
+static const float SHORE = 0.55;
 // without a ramp: how far the crust dims the texture and the thin crust brightens it
 static const float CRUST_DARK = 0.42;
 static const float CRUST_BRIGHT = 1.25;
@@ -84,6 +87,7 @@ struct VSOutput {
 	float4 position : SV_Position;
 	float4 texcoord : TEXCOORD0;	// xy through the stage's matrix, zw without its scroll: the fields stay with the surface
 	float4 color : COLOR0;
+	float shore : TEXCOORD1;		// 1 half way between the lava and the rock of a blend, 0 at both and without a blend
 };
 
 VSOutput VSMain( VSInput input ) {
@@ -103,6 +107,8 @@ VSOutput VSMain( VSInput input ) {
 
 	const float4 vertexColor = ( DecodeColor( input.color ) * rpVertexColorModulate ) + rpVertexColorAdd;
 	output.color = saturate( vertexColor * rpColor );
+	const float weight = saturate( vertexColor.r );
+	output.shore = 4.0 * weight * ( 1.0 - weight );
 	return output;
 }
 
@@ -130,7 +136,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 	const float one = flowMap.Sample( flowSampler, still * CRUST_SCALE + rpLavaDrift.xy ).b;
 	const float two = flowMap.Sample( flowSampler, still * CRUST_SCALE * 1.7 - rpLavaDrift.yx * 1.3 + 0.5 ).b;
 	const float pulse = sin( 6.2831853 * ( rpLavaDrift.z + start ) );
-	const float thin = saturate( one + two - 0.5 + PULSE * pulse );
+	const float thin = saturate( one + two - 0.5 + PULSE * pulse + SHORE * input.shore );
 
 	float4 color;
 	if ( rpLava.w > 0.5 ) {

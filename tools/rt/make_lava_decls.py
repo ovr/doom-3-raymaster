@@ -17,8 +17,8 @@ dark fumes and a heat haze (textures/fire/haze_lava of make_fire_decls.py). A fa
 
 The tail is decl patches (com_enhancedEffects): the retail lava materials take our stages in place of theirs
 ("replace"), with their own keys and scroll. A blend into rock by vertex colour keeps its rock stages as they
-were. Left alone: the blends that mask the lava by the destination alpha (lavascroll over rock) and the
-cracked floors.
+were, and so do the blends of lavascroll over rock that masked the glow by the destination alpha. Left
+alone: the cracked floors.
 
 The file carries the rm_ prefix because a retail resource of the same name wins over a loose file.
 The output is the same bytes on every run.
@@ -54,10 +54,12 @@ def stage(blend, image, moves=(), extra=()):
     return ['\t{', f'\t\tblend {blend}', f'\t\tmap {image}'] + [f'\t\t{m}' for m in moves] + [f'\t\t{e}' for e in extra] + ['\t}']
 
 
-def lava(own=(), moves=(), glow=(), flow=FLOW, rock=None):
+def lava(own=(), moves=(), glow=(), flow=FLOW, rock=None, inverse=False):
     """The body of a lava material: its own keys, what scales and scrolls every stage, and the glow's colour.
-    rock = ( normals, diffuse, specular ): the lava shows by the vertex colour and that rock by its inverse."""
-    weight = ('vertexColor',) if rock else ()
+    rock = ( normals, diffuse, specular ): the lava shows by the vertex colour and that rock by its inverse,
+    or the other way round (inverse)."""
+    mine, other = ('inverseVertexColor', 'vertexColor') if inverse else ('vertexColor', 'inverseVertexColor')
+    weight = (mine,) if rock else ()
     lines = ['\tqer_editorimage textures/lava/lava.tga'] + [f'\t{k}' for k in own] + keys(flow)
     lines += stage('bumpmap', 'textures/lava/lava_local.tga', moves)
     lines += stage('diffusemap', 'textures/lava/lava_d.tga', moves, weight)
@@ -65,8 +67,8 @@ def lava(own=(), moves=(), glow=(), flow=FLOW, rock=None):
     lines += stage('add', 'textures/lava/lava.tga', moves, tuple(glow) + weight)
     if rock:
         lines += stage('bumpmap', rock[0])
-        lines += stage('diffusemap', rock[1], extra=('inverseVertexColor',))
-        lines += stage('specularmap', rock[2], extra=('inverseVertexColor',))
+        lines += stage('diffusemap', rock[1], extra=(other,))
+        lines += stage('specularmap', rock[2], extra=(other,))
     return lines
 
 
@@ -92,6 +94,8 @@ TOWER = ('addnormals( models/mapobjects/skullgate/helltower_local.tga, heightmap
          'models/mapobjects/skullgate/helltower.tga', 'models/mapobjects/skullgate/helltower_s.tga')
 LANROCK = ('addnormals( textures/rock/lanrock1_local.tga, heightmap( textures/rock/lanrock1_h.tga, 8 ) )',
            'textures/rock/lanrock1_d.tga', 'textures/rock/lanrock1_s.tga')
+GREENROCKS = ('addnormals( textures/hell/greenrocks_local, heightmap( textures/hell/greenrocks_bmp.tga, 8 ) )',
+              'textures/hell/greenrocks.tga', 'textures/hell/greenrocks_s.tga')
 # retail lava: its keys, its scale and scroll, the colour its glow had, the rock it blends into
 REPLACED = {
     'textures/hell/lava1': lava(own=RISE),
@@ -107,6 +111,11 @@ REPLACED = {
     'textures/david/lavasharprock_dark': lava(own=QUIET, moves=HUB, rock=SHARPROCK_DARK),
     'textures/hell/lavaboneyblend': lava(own=QUIET + ('stone',), moves=('scale .5 , .5', 'translate time * 0 , time * -0.02'), rock=BONEY),
     'textures/hell/lavahelltower': lava(own=QUIET, moves=HUB, rock=TOWER),
+    'textures/david/sharprock_dark_lavascroll_xp': lava(own=('stone',), moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/sharprock_dark_lavascroll': lava(own=('stone',), moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/sharprock_dark_lavascroll_ns': lava(own=('stone',) + QUIET, moves=SCROLL, rock=SHARPROCK_DARK, inverse=True),
+    'textures/rock/greenrocks2_lavascroll': lava(moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
+    'textures/david/g2_lavascroll': lava(moves=SCROLL, glow=('red parm0', 'green parm1', 'blue parm2'), rock=GREENROCKS, inverse=True),
     'textures/hell/lavalanrockblend': lava(own=('stone',) + QUIET, moves=('translate time * 0 , time * 0.01',), rock=LANROCK),
 }
 
