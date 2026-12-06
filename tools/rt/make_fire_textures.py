@@ -154,7 +154,7 @@ def flame():
     lift = fbm(u * 2.0, v * 2.0 - t * 4, t * 2, 2, (0, 4, 2), 37) * 0.10
     # a teardrop: widest low, a point at the top
     width = 0.64 * np.minimum(1, v / 0.12) ** 0.5 * (1 - v) ** 0.80 + 0.015
-    body = np.exp(-(x / width) ** 2 * 1.5) * smoothstep(0.0, 0.07, v) * (1 - v) ** 0.30
+    body = np.exp(-(x / width) ** 2 * 1.5) * smoothstep(0.0, 0.2, v) * (1 - v) ** 0.30
     # tongues: noise stretched upwards and scrolling up, the finer octaves faster
     y = v + lift
     n = (0.50 * noise(x * 2.4, y * 2.0 - t * 4, t * 2, (0, 4, 2), 41)
