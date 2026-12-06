@@ -8,6 +8,7 @@
 
 #include "../tr_local.h"
 #include "d3d12_RayTracing.h"
+#include "d3d12_Skinning.h"
 
 namespace {
 
@@ -27,15 +28,6 @@ constexpr uint64 AS_ALIGN = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNME
 	return view;
 }
 
-[[nodiscard]] D3D12_UNORDERED_ACCESS_VIEW_DESC RawUav( uint64 bytes ) {
-	D3D12_UNORDERED_ACCESS_VIEW_DESC view = {};
-	view.Format = DXGI_FORMAT_R32_TYPELESS;
-	view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-	view.Buffer.NumElements = static_cast<UINT>( bytes / 4 );
-	view.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-	return view;
-}
-
 // The triangles every ray takes at once: no alpha test, and a shadow caster, since the shadow rays look at the rest
 // (a lamp's noshadows model around its light).
 [[nodiscard]] bool BlasOpaque( const gpuSceneGeometry_t & record ) {
@@ -43,9 +35,9 @@ constexpr uint64 AS_ALIGN = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNME
 	return ( record.flags & BOTH ) == BOTH;
 }
 
-// vertices: the geometry's first idDrawVert.
+// vertices: the geometry's first idDrawVert, or of R26's skinned vertices with their stride.
 [[nodiscard]] D3D12_RAYTRACING_GEOMETRY_DESC Triangles( const gpuSceneGeometry_t & record, D3D12_GPU_VIRTUAL_ADDRESS vertices,
-	D3D12_GPU_VIRTUAL_ADDRESS indexes ) {
+	D3D12_GPU_VIRTUAL_ADDRESS indexes, UINT64 stride = sizeof( idDrawVert ) ) {
 	D3D12_RAYTRACING_GEOMETRY_DESC desc = {};
 	desc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
 	desc.Flags = BlasOpaque( record ) ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
@@ -54,7 +46,8 @@ constexpr uint64 AS_ALIGN = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNME
 	desc.Triangles.IndexCount = record.numIndexes;
 	desc.Triangles.VertexCount = record.numVerts;
 	desc.Triangles.IndexBuffer = indexes + record.indexOffset;
-	desc.Triangles.VertexBuffer = { vertices + DRAWVERT_XYZ_OFFSET, sizeof( idDrawVert ) };
+	desc.Triangles.VertexBuffer = { vertices + DRAWVERT_XYZ_OFFSET, stride };
+	static_assert( DRAWVERT_XYZ_OFFSET == SKINNEDVERT_XYZ_OFFSET );
 	return desc;
 }
 
@@ -171,17 +164,46 @@ idD3D12RayTracing::idD3D12RayTracing( const idD3D12Device & owner, idD3D12Submit
 					  unusedBuilds( unused ),
 					  scratchBudget( budget ),
 					  builtArena( owner, submit, graves, L"doom3 rt blas" ),
-					  compactedArena( owner, submit, graves, L"doom3 rt blas compacted" ) {
+					  compactedArena( owner, submit, graves, L"doom3 rt blas compacted" ),
+					  skinnedArena( owner, submit, graves, L"doom3 rt blas skinned" ) {
 	scratchState.decays = true;
-	skinnedState.decays = true;
 	tableState.decays = true;
 	sizesState.decays = true;
-	skinnedBlasState.current = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 	tlasState.current = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 }
 
-void idD3D12RayTracing::CreateDefaults( const d3d12HlslStage_t & skinStage, const idD3D12ComputeRootSignature & computeRoot ) {
-	skinPipeline = D3D12_CreateComputePipeline( device, computeRoot, skinStage.code, skinStage.reflection, L"doom3 rt skin" );
+d3d12Descriptor_t idD3D12RayTracing::SkinnedVerticesSrv() const {
+	return ( skinning != nullptr ) ? skinning->Srv() : d3d12Descriptor_t{};
+}
+
+ID3D12Resource * idD3D12RayTracing::SkinnedVertices() const {
+	return ( skinning != nullptr ) ? skinning->Buffer() : nullptr;
+}
+
+d3d12ResourceState_t & idD3D12RayTracing::SkinnedVerticesState() {
+	assert( skinning != nullptr );
+	return skinning->State();
+}
+
+std::optional<uint32> idD3D12RayTracing::SkinnedBase( bufferHandle_t vertexBuffer, const gpuSceneInstance_t & instance,
+	std::span<const gpuSceneGeometry_t> records ) const {
+	if ( skinning == nullptr || !skinning->Valid() || records.empty() ) {
+		return std::nullopt;
+	}
+	std::optional<uint32> base;
+	for ( const gpuSceneGeometry_t & record : records ) {
+		const std::optional<uint32> first = skinning->Find( vertexBuffer, static_cast<int>( record.vertexOffset / sizeof( idDrawVert ) ),
+			instance.jointBuffer, instance.jointOffset );
+		const uint32 before = record.skinnedOffset / SKINNED_VERT_BYTES;
+		if ( !first || *first < before || ( base && *base != *first - before ) ) {
+			return std::nullopt;
+		}
+		base = *first - before;
+	}
+	return base;
+}
+
+void idD3D12RayTracing::CreateDefaults() {
 	sizes = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_DEFAULT, MAX_SIZES * sizeof( uint64 ), D3D12_RESOURCE_STATE_COMMON, L"doom3 rt blas sizes",
 		D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	sizesReadback = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_READBACK, MAX_SIZES * sizeof( uint64 ), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -212,7 +234,7 @@ bool idD3D12RayTracing::Reserve( idComPtr<ID3D12Resource> & buffer, d3d12Resourc
 	return true;
 }
 
-// A raw view per buffer rtSkin reads; the views of dead buffers go to the graveyard.
+// A raw view of each static buffer the hits read; the views of dead buffers go to the graveyard.
 d3d12Descriptor_t idD3D12RayTracing::BufferSrv( bufferHandle_t handle ) {
 	for ( size_t i = 0; i < bufferSrvs.size(); ) {
 		if ( buffers.Find( bufferSrvs[i].first ) == nullptr ) {
@@ -237,7 +259,9 @@ d3d12Descriptor_t idD3D12RayTracing::BufferSrv( bufferHandle_t handle ) {
 void idD3D12RayTracing::DropCache() {
 	builtArena.Drop();
 	compactedArena.Drop();
+	skinnedArena.Drop();
 	cache.clear();
+	skinnedCache.clear();
 	pending.clear();
 }
 
@@ -303,6 +327,14 @@ void idD3D12RayTracing::Evict() {
 			++it;
 		}
 	}
+	for ( auto it = skinnedCache.begin(); it != skinnedCache.end(); ) {
+		if ( builds - it->second.lastUsed > unusedBuilds ) {
+			skinnedArena.Free( it->second.range );
+			it = skinnedCache.erase( it );
+		} else {
+			++it;
+		}
+	}
 }
 
 // One batch in flight: the static BLAS whose size nobody asked for yet, this build's among them.
@@ -329,29 +361,14 @@ uint64 idD3D12RayTracing::TakeScratch( uint64 bytes ) {
 }
 
 // The frame's buffers at their sizes, and their views when one was made again.
-bool idD3D12RayTracing::PlaceBuffers( uint64 skinnedBytes, uint64 skinnedBlasBytes, uint64 tlasBytes ) {
-	ID3D12Resource * const oldSkinned = skinned.Get();
+bool idD3D12RayTracing::PlaceBuffers( uint64 tlasBytes ) {
 	ID3D12Resource * const oldTlas = tlas.Get();
 	ID3D12Resource * const oldTable = table.Get();
 	const uint64 tableBytes = Max<uint64>( instances.size(), 1 ) * sizeof( d3d12RtInstance_t );
 	if ( !Reserve( scratch, scratchState, scratchCapacity, scratchBytes, D3D12_RESOURCE_STATE_COMMON, L"doom3 rt scratch" )
-		|| !Reserve( skinned, skinnedState, skinnedCapacity, Max( skinnedBytes, 4ull ), D3D12_RESOURCE_STATE_COMMON, L"doom3 rt skinned vertices" )
-		|| !Reserve( skinnedBlas, skinnedBlasState, skinnedBlasCapacity, skinnedBlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-			L"doom3 rt skinned blas" )
 		|| !Reserve( tlas, tlasState, tlasCapacity, tlasBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, L"doom3 rt tlas" )
 		|| !Reserve( table, tableState, tableCapacity, tableBytes, D3D12_RESOURCE_STATE_COMMON, L"doom3 rt instance table" ) ) {
 		return false;
-	}
-	if ( skinned.Get() != oldSkinned ) {
-		for ( d3d12Descriptor_t * view : { &skinnedSrv, &skinnedUav } ) {
-			if ( view->IsValid() ) {
-				graveyard.Bury( srvPool, *view );
-			}
-		}
-		skinnedSrv = srvPool.Allocate();
-		srvPool.CreateSrv( skinnedSrv, *skinned.Get(), RawSrv( skinnedCapacity ) );
-		skinnedUav = srvPool.Allocate();
-		srvPool.CreateUav( skinnedUav, *skinned.Get(), RawUav( skinnedCapacity ) );
 	}
 	if ( tlas.Get() != oldTlas ) {
 		if ( tlasSrv.IsValid() ) {
@@ -378,7 +395,7 @@ void idD3D12RayTracing::Abandon() {
 }
 
 bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene & scene, idD3D12DebugGroups * groups, gpuSceneStats_t & stats ) {
-	if ( device.IsLost() || !scene.Valid() || !skinPipeline || !sizes || !sizesReadback ) {
+	if ( device.IsLost() || !scene.Valid() || !sizes || !sizesReadback ) {
 		valid = false;
 		stats = {};
 		return false;
@@ -409,7 +426,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	geometryDescs.clear();
 	blasBuilds.clear();
 	built.clear();
-	skins.clear();
+	skinnedBuilds = false;
 	compactions.clear();
 	asking.clear();
 	instanceDescs.clear();
@@ -417,6 +434,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	scratchBytes = 0;
 	builtArena.Retire();
 	compactedArena.Retire();
+	skinnedArena.Retire();
 	ReadCompactedSizes();
 	Evict(); // before anything of this build points at an entry
 	Compact();
@@ -448,8 +466,6 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	uint64 batchScratch = 0;  // of the batch being filled
 	uint64 batchRegion = 0;	  // the largest batch
 	uint32 batch = 0;
-	uint64 skinnedBytes = 0;
-	uint64 skinnedBlasBytes = 0;
 
 	for ( size_t i = 0; i < sceneInstances.size(); i++ ) {
 		const gpuSceneInstance_t & instance = sceneInstances[i];
@@ -465,38 +481,65 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 		inputs.NumDescs = instance.numGeometries;
 
 		if ( instance.blasKey == 0 ) {
-			// skinned: this frame's vertices, a BLAS of its own
-			const d3d12Descriptor_t jointSrv = BufferSrv( instance.jointBuffer );
-			if ( instance.skinnedVerts == 0 || !jointSrv.IsValid() || buffers.Use( instance.jointBuffer ) == nullptr ) {
+			// skinned: R26's vertices of the frame, in its geometries' order, and a BLAS of its own
+			const std::optional<uint32> base = SkinnedBase( scene.StaticVertexBuffer(), instance, records );
+			if ( instance.skinnedVerts == 0 || !base ) {
 				wait( instance.blasKey );
 				continue;
 			}
-			const uint64 base = skinnedBytes;
-			skinnedBytes += static_cast<uint64>( instance.skinnedVerts ) * sizeof( idDrawVert );
+			const uint64 baseBytes = static_cast<uint64>( *base ) * SKINNED_VERT_BYTES;
+			const D3D12_GPU_VIRTUAL_ADDRESS skinnedAddress = skinning->Buffer()->GetGPUVirtualAddress() + baseBytes;
 			const size_t firstDesc = geometryDescs.size();
+			std::vector<blasGeometry_t> madeFrom;
 			for ( const gpuSceneGeometry_t & record : records ) {
-				// relative to the skinned vertices: placed once their buffer is
-				const uint32 target = static_cast<uint32>( base ) + record.skinnedOffset;
-				geometryDescs.push_back( Triangles( record, target, indexBuffer->gpu ) );
-				skin_t & skin = skins.emplace_back();
-				const uint32 constants[8] = { vertexSrv.index, record.vertexOffset, record.numVerts, jointSrv.index,
-					static_cast<uint32>( instance.jointOffset ), 0, target, 0 };
-				memcpy( skin.constants, constants, sizeof( constants ) );
-				skin.numVerts = record.numVerts;
+				geometryDescs.push_back( Triangles( record, skinnedAddress + record.skinnedOffset, indexBuffer->gpu, SKINNED_VERT_BYTES ) );
+				madeFrom.push_back( { record.vertexOffset, record.indexOffset, record.numIndexes, record.numVerts, BlasOpaque( record ) } );
 			}
-			inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+			inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
 			inputs.pGeometryDescs = &geometryDescs[firstDesc];
-			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
-			device.Get().GetRaytracingAccelerationStructurePrebuildInfo( &inputs, &info );
+			auto found = skinnedCache.find( instance.firstGeometry );
+			if ( found != skinnedCache.end() && found->second.geometries != madeFrom ) {
+				skinnedArena.Free( found->second.range ); // another model took the records
+				skinnedCache.erase( found );
+				found = skinnedCache.end();
+			}
+			if ( found == skinnedCache.end() ) {
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+				device.Get().GetRaytracingAccelerationStructurePrebuildInfo( &inputs, &info );
+				const std::optional<idD3D12BlasArena::range_t> range = skinnedArena.Allocate( info.ResultDataMaxSizeInBytes );
+				if ( !range ) {
+					geometryDescs.resize( firstDesc );
+					wait( instance.blasKey );
+					continue;
+				}
+				skinnedBlas_t entry;
+				entry.geometries = std::move( madeFrom );
+				entry.range = *range;
+				entry.buildScratch = info.ScratchDataSizeInBytes;
+				entry.updateScratch = info.UpdateScratchDataSizeInBytes;
+				entry.refitsLeft = -static_cast<int>( instance.firstGeometry % SKINNED_REBUILD ); // models that come together are built again apart
+				found = skinnedCache.emplace( instance.firstGeometry, std::move( entry ) ).first;
+			}
+			skinnedBlas_t & entry = found->second;
+			// not in the build before: the records may be another entity's now, or the pose far off
+			const bool refit = entry.refitsLeft > 0 && entry.lastUsed + 1 == builds;
+			entry.refitsLeft = refit ? entry.refitsLeft - 1 : SKINNED_REBUILD - 1 + Min( entry.refitsLeft, 0 );
+			entry.lastUsed = builds;
+			if ( refit ) {
+				inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+				stats.refitted++;
+			}
+			skinnedBuilds = true;
 			build_t & build = blasBuilds.emplace_back();
 			build.inputs = inputs;
 			build.firstDesc = firstDesc;
-			build.targetOffset = Align( skinnedBlasBytes );
-			build.scratchOffset = TakeScratch( info.ScratchDataSizeInBytes ); // after the batches' region, once that is known
+			build.target = skinnedArena.Buffer( entry.range.chunk ).Get();
+			build.targetOffset = entry.range.offset;
+			build.scratchOffset = TakeScratch( refit ? entry.updateScratch : entry.buildScratch ); // after the batches' region, once that is known
 			build.batch = batch;
-			skinnedBlasBytes = build.targetOffset + Align( info.ResultDataMaxSizeInBytes );
-			placed[i] = { std::addressof( skinnedBlas ), build.targetOffset }; // ComPtr's & releases it
-			skinnedOffsets[i] = static_cast<uint32>( base );
+			build.skinned = true;
+			placed[i] = { std::addressof( skinnedArena.Buffer( entry.range.chunk ) ), entry.range.offset };
+			skinnedOffsets[i] = static_cast<uint32>( baseBytes );
 			stats.skinned++;
 			stats.skinnedVerts += static_cast<int>( instance.skinnedVerts );
 			continue;
@@ -567,7 +610,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 
 	// the scratch of the skinned builds and of the TLAS lies after the batches' region
 	for ( build_t & build : blasBuilds ) {
-		if ( build.target == nullptr ) {
+		if ( build.skinned ) {
 			build.scratchOffset += batchRegion;
 		}
 	}
@@ -588,24 +631,11 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO tlasInfo = {};
 	device.Get().GetRaytracingAccelerationStructurePrebuildInfo( &tlasBuild.inputs, &tlasInfo );
 	tlasBuild.scratchOffset = TakeScratch( tlasInfo.ScratchDataSizeInBytes );
-	if ( !PlaceBuffers( skinnedBytes, skinnedBlasBytes, Align( tlasInfo.ResultDataMaxSizeInBytes ) ) ) {
+	if ( !PlaceBuffers( Align( tlasInfo.ResultDataMaxSizeInBytes ) ) ) {
 		Abandon();
 		return false;
 	}
 
-	// what the buffers' places decide: the skinned geometry and BLAS, the instances' structures
-	const D3D12_GPU_VIRTUAL_ADDRESS skinnedAddress = skinned->GetGPUVirtualAddress();
-	for ( build_t & build : blasBuilds ) {
-		if ( build.target == nullptr ) {
-			build.target = skinnedBlas.Get();
-			for ( UINT d = 0; d < build.inputs.NumDescs; d++ ) {
-				geometryDescs[build.firstDesc + d].Triangles.VertexBuffer.StartAddress += skinnedAddress;
-			}
-		}
-	}
-	for ( skin_t & skin : skins ) {
-		skin.constants[5] = skinnedUav.index;
-	}
 	for ( const d3d12RtInstance_t & entry : instances ) {
 		const gpuSceneInstance_t & instance = sceneInstances[entry.sceneInstance];
 		D3D12_RAYTRACING_INSTANCE_DESC & desc = instanceDescs.emplace_back();
@@ -644,7 +674,10 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	for ( const auto & [key, entry] : cache ) {
 		stats.blasBytes += entry.bytes;
 	}
-	stats.frameBytes = scratchCapacity + skinnedCapacity + skinnedBlasCapacity + tlasCapacity + tableCapacity;
+	stats.frameBytes = scratchCapacity + tlasCapacity + tableCapacity;
+	for ( const auto & [first, entry] : skinnedCache ) {
+		stats.frameBytes += entry.range.bytes;
+	}
 	lacking = std::move( stillLacking );
 	fullPending = false;
 	valid = !device.IsLost();
@@ -659,8 +692,9 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 	using access = d3d12GraphAccess_t;
 	using pass = d3d12GraphPass_t;
 	const d3d12GraphResource_t scratchUse = graph.Import( "rt scratch", { scratch.Get(), &scratchState, {}, {}, {}, 0, 0 } );
-	const d3d12GraphResource_t skinnedUse = graph.Import( "rt skinned vertices", { skinned.Get(), &skinnedState, skinnedSrv, skinnedUav, {}, 0, 0 } );
-	const d3d12GraphResource_t skinnedBlasUse = graph.Import( "rt skinned blas", { skinnedBlas.Get(), &skinnedBlasState, {}, {}, {}, 0, 0 } );
+	const d3d12GraphResource_t skinnedUse = skinnedBuilds
+		? graph.Import( "skinned vertices", { skinning->Buffer(), &skinning->State(), skinning->Srv(), {}, {}, 0, 0 } )
+		: d3d12GraphResource_t{};
 	const d3d12GraphResource_t tlasUse = graph.Import( "rt tlas", { tlas.Get(), &tlasState, tlasSrv, {}, {}, 0, 0 } );
 	const d3d12GraphResource_t sizesUse = graph.Import( "rt blas sizes", { sizes.Get(), &sizesState, {}, {}, {}, 0, 0 } );
 	// one import per buffer of the arenas, named once in a pass
@@ -678,14 +712,6 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		}
 	};
 
-	if ( !skins.empty() ) {
-		graph.AddPass( "rt skin", pass::COMPUTE, { { skinnedUse, access::UAV } }, [this]( idD3D12GraphContext & context ) {
-			for ( const skin_t & skin : skins ) {
-				context.Dispatch( skinPipeline, nullptr, skin.numVerts, 1, 1, skin.constants );
-			}
-		} );
-	}
-
 	std::vector<d3d12GraphUse_t> tlasUses = { { tlasUse, access::AS_WRITE }, { scratchUse, access::UAV } };
 	if ( !blasBuilds.empty() ) {
 		std::vector<d3d12GraphUse_t> uses = { { scratchUse, access::UAV } };
@@ -693,10 +719,14 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 			Add( uses, Use( *entry->arena, entry->range.chunk ), access::AS_WRITE );
 			Add( tlasUses, Use( *entry->arena, entry->range.chunk ), access::AS_READ );
 		}
-		if ( !skins.empty() ) {
+		for ( const auto & [first, entry] : skinnedCache ) {
+			if ( entry.lastUsed == builds ) { // built or refitted
+				Add( uses, Use( skinnedArena, entry.range.chunk ), access::AS_WRITE );
+				Add( tlasUses, Use( skinnedArena, entry.range.chunk ), access::AS_READ );
+			}
+		}
+		if ( skinnedBuilds ) {
 			uses.push_back( { skinnedUse, access::SRV } );
-			uses.push_back( { skinnedBlasUse, access::AS_WRITE } );
-			tlasUses.push_back( { skinnedBlasUse, access::AS_READ } );
 		}
 		graph.AddPass( "rt blas", pass::AS_BUILD, uses, [this, scratchUse]( idD3D12GraphContext & context ) {
 			uint32 batch = 0;
@@ -710,6 +740,10 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 				D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
 				desc.Inputs = build.inputs;
 				desc.DestAccelerationStructureData = build.target->GetGPUVirtualAddress() + build.targetOffset;
+				// a refit in place
+				desc.SourceAccelerationStructureData = ( build.inputs.Flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE ) != 0
+					? desc.DestAccelerationStructureData
+					: 0;
 				desc.ScratchAccelerationStructureData = context.Address( scratchUse ) + build.scratchOffset;
 				context.List().BuildRaytracingAccelerationStructure( &desc, 0, nullptr );
 			}

@@ -4,16 +4,13 @@
 
 // The thin G-buffer (include/gbuffer.hlsli) of a surface of the GPU scene, from its tables (include/sceneDraw.hlsli):
 // gbuffer.hlsl and gbuffer_pbr in one. The draw writes its depth and black into the scene too, as the depth pass
-// does, so it stands with that pass before it or without. SKINNED=1 is gbuffer_scene_skinned.
+// does, so it stands with that pass before it or without. SKINNED=1 is gbuffer_scene_skinned, of R26's skinned
+// vertices: PREVPOSITION is the position under the previous frame's joints.
 
 #include "include/common.hlsli"
 #include "include/gbuffer.hlsli"
 #include "include/pbr.hlsli"
 #include "include/sceneDraw.hlsli"
-#if SKINNED
-#define JOINT_VECTORS 816
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpGlobalEyePos;
@@ -32,8 +29,7 @@ struct VSInput {
 	float4 normal : NORMAL;
 	float4 tangent : TANGENT;
 #if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
+	float3 prevPosition : PREVPOSITION;
 #endif
 };
 
@@ -56,18 +52,13 @@ VSOutput VSMain( VSInput input ) {
 	const float4 vNormal = input.normal * 2.0 - 1.0;
 	const float4 vTangent = input.tangent * 2.0 - 1.0;
 	const float3 vBinormal = cross( vNormal.xyz, vTangent.xyz ) * vTangent.w;
-#if SKINNED
-	const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-	const float3 normal = SkinDirection( skin, vNormal.xyz );
-	const float3 tangent = SkinDirection( skin, vTangent.xyz );
-	const float3 binormal = SkinDirection( skin, vBinormal );
-	const float4 modelPosition = SkinPosition( skin, input.position );
-	precise const float4 prevPosition = SkinPosition( SkinningMatrixAt( input.color, input.color2, int( SceneJointRow() ) ), input.position );
-#else
 	const float3 normal = vNormal.xyz;
 	const float3 tangent = vTangent.xyz;
 	const float3 binormal = vBinormal;
 	const float4 modelPosition = input.position;
+#if SKINNED
+	const float4 prevPosition = float4( input.prevPosition, 1.0 );
+#else
 	const float4 prevPosition = input.position;
 #endif
 

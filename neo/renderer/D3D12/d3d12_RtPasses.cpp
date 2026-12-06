@@ -423,7 +423,9 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 		trace.indices[d3d12TraceResources_t::INSTANCES] = rt.InstanceTableSrv().index;
 	}
 	if ( rt.SkinnedVertices() != nullptr ) {
-		barriers.Transition( *rt.SkinnedVertices(), rt.SkinnedVerticesState(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+		// a skinned draw of a tracing program reads them as its vertices too (R26)
+		barriers.Transition( *rt.SkinnedVertices(), rt.SkinnedVerticesState(),
+			D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 		trace.indices[d3d12TraceResources_t::SKINNED] = rt.SkinnedVerticesSrv().index;
 	}
 	textures.MakeReadable( noise );

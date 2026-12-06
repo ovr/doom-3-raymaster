@@ -144,9 +144,10 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									resourcePool( device, graveyard, srvPool, rtvPool ),
 																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
+																									skinning( device, computeRootSignature, passes, graveyard, barriers, srvPool, buffers ),
 																									gpuScene( device, *this, graveyard, srvPool, barriers, uploader, textures, samplers ),
 																									lightClusters( device, computeRootSignature, passes, graveyard, srvPool ),
-																									sceneDraws( device, rootSignature, computeRootSignature, passes, graveyard, srvPool, buffers, uploader ),
+																									sceneDraws( device, rootSignature, computeRootSignature, passes, graveyard, barriers, srvPool, buffers, uploader ),
 																									screenFog( device, passes, textures ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
@@ -157,6 +158,8 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
 	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
+	recorder.SetSkinning( &skinning );
+	rayTracing.SetSkinning( &skinning );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
 	rtPasses.SetNrd( &nrd );
@@ -262,7 +265,7 @@ void idD3D12Context::CreateDefaults() {
 	textures.CreateDefaults();
 	passes.CreateDefaults();
 	hdr.CreateDefaults();
-	rayTracing.CreateDefaults( passes.Stage( "internal_rtSkin" ), computeRootSignature );
+	rayTracing.CreateDefaults();
 	rtPasses.CreateDefaults();
 	buffers.CreateDefaults();
 	shaders.Prebuild();
@@ -327,6 +330,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame();
+	skinning.End();
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
@@ -574,6 +578,17 @@ void idD3D12Context::EndGBuffer() {
 	if ( recorder.GBuffer() ) {
 		recorder.SetGBuffer( false );
 	}
+}
+
+bool idD3D12Context::SkinVertices( std::span<const skinJob_t> jobs ) {
+	skinning.End();
+	if ( device.IsLost() ) {
+		return false;
+	}
+	recorder.EndPass();
+	const bool begun = skinning.Begin( graph, jobs, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	recorder.Invalidate();
+	return begun;
 }
 
 bool idD3D12Context::BeginSceneDraws( std::span<const sceneDraw_t> draws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) {

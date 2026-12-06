@@ -84,7 +84,7 @@ struct gpuSceneGeometry_t {
 	uint32 numIndexes;
 	uint32 numVerts;
 	uint32 flags;		  // GEO_*
-	uint32 skinnedOffset; // GEO_SKINNED: the bytes of the instance's skinned vertices before this geometry's
+	uint32 skinnedOffset; // GEO_SKINNED: the bytes of the instance's skinned vertices (R26) before this geometry's
 	uint32 material;	  // its gpuSceneMaterial_t
 	uint32 surface;		  // of the model the slot was built from
 };
@@ -261,7 +261,7 @@ static_assert( sizeof( gpuSceneSpace_t ) == 176 );
 // A draw surface of a view by the records: its viewDef_t::sceneSpaces entry, its material record + 1 and what the
 // G-buffer's id gets (R14); material 0 is a surface the tables do not hold, drawn with parms.
 struct gpuSceneDraw_t {
-	static constexpr uint32 MATERIAL_BITS = 20;	   // of the constant a draw sends; the row of the previous joints is above
+	static constexpr uint32 MATERIAL_BITS = 20;	   // of the constant a draw sends: the material records it can name
 	static constexpr uint32 ID_RECORD_BITS = 24;   // of the id: the geometry record + 1
 	static constexpr uint32 ID_FORWARD = 1u << 25; // lit by the interactions only: MAT_FORWARD, a spectrum, a depth hack, no interactions
 	static constexpr uint32 ID_NO_FOG = 1u << 26;  // fogged by draws only: no lighting, a spectrum, the weapon, a depth hack, no interactions
@@ -269,6 +269,14 @@ struct gpuSceneDraw_t {
 	uint32 material;
 	uint32 id;
 	float bounds[2][3]; // the surface's in its model, for the GPU's culling (R25); min above max: never culled
+};
+
+// R26: a geometry of a skinned instance the frame traces, in the order of the instances and their geometries.
+struct gpuSceneSkin_t {
+	uint32 vertexOffset; // bytes into the static vertex buffer: idDrawVert
+	uint32 numVerts;
+	vertCacheHandle_t jointCache;
+	int prevJointRow; // R_SetupDrawSurfJoints'
 };
 
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
@@ -287,6 +295,8 @@ struct gpuSceneFrame_t {
 	int numMaterialWrites;
 	gpuSceneInstance_t * instances;
 	int numInstances;
+	gpuSceneSkin_t * skins; // of the skinned instances that a ray meets
+	int numSkins;
 	int numGeometries;			   // records in live slots, for r_rtStats
 	int numMaterials;			   // material records in use, for r_rtStats
 	gpuSceneLightWrite_t * lights; // all of the frame's
@@ -327,7 +337,8 @@ struct gpuSceneStats_t {
 	int blas = 0;	   // static BLAS kept, one per distinct model
 	int built = 0;	   // static BLAS built this frame
 	int compacted = 0; // static BLAS copied at their compacted size this frame
-	int skinned = 0;   // skinned instances, skinned and built again every frame
+	int skinned = 0;   // skinned instances, skinned every frame
+	int refitted = 0;  // of those, the BLAS refitted, not built again
 	int skinnedVerts = 0;
 	uint64 blasBytes = 0;  // of the static BLAS
 	uint64 frameBytes = 0; // the TLAS, the skinned BLAS and vertices, the scratch
@@ -363,7 +374,7 @@ struct gpuSceneGroups_t {
 	for ( gpuSceneWrite_t & write : writes ) {
 		gpuSceneGeometry_t & record = write.record;
 		const int group = GpuScene_Group( record.flags );
-		record.skinnedOffset = static_cast<uint32>( groups.skinnedVerts[group] * sizeof( idDrawVert ) );
+		record.skinnedOffset = static_cast<uint32>( groups.skinnedVerts[group] * SKINNED_VERT_BYTES );
 		groups.skinnedVerts[group] += ( record.flags & gpuSceneGeometry_t::GEO_SKINNED ) != 0 ? static_cast<int>( record.numVerts ) : 0;
 		groups.count[group]++;
 	}
@@ -594,6 +605,7 @@ private:
 	idBounds slotBounds[GPU_SCENE_GROUPS]; // BuildSlot's, of each group
 	idList<gpuSceneInstance_t> instances;
 	idList<gpuSceneInstance_t> untraced; // the gather's instances of mask 0, which go after the others
+	idList<gpuSceneSkin_t> skins;
 	idList<gpuSceneLightWrite_t> lights;
 	idList<int> seen;						 // by slot: the gather it was last taken in
 	idList<const viewEntity_t *> drawSpaces; // MapDraws': the view entities its draws name

@@ -49,6 +49,61 @@ static void RB_ViewportAndScissor( int x, int y, int w, int h ) {
 	renderBackend->Scissor( x, y, w, h );
 }
 
+// R26: every skinned geometry the frame's views draw or trace, skinned once before the first draw. The traced
+// instances' go first, so each instance's geometries stay in a row as R15 builds them; the stencil shadow volumes
+// skin their own vertices.
+static void RB_SkinFrame( const emptyCommand_t * cmds ) {
+	static idList<skinJob_t> jobs;
+	jobs.SetNum( 0 );
+	const auto add = [&]( bufferHandle_t vertexBuffer, int vertexOffset, int numVerts, vertCacheHandle_t jointCache, int prevJointRow ) {
+		skinJob_t job;
+		int numJoints = 0;
+		if ( numVerts > 0 && vertexBuffer != bufferHandle_t::NONE && vertexCache.ResolveJoint( jointCache, job.jointBuffer, job.jointOffset, numJoints ) ) {
+			job.vertexBuffer = vertexBuffer;
+			job.baseVertex = vertexOffset / static_cast<int>( sizeof( idDrawVert ) );
+			job.numVerts = numVerts;
+			job.prevJointRow = prevJointRow;
+			jobs.Append( job );
+		}
+	};
+	const auto addSurface = [&]( const drawSurf_t * surf ) {
+		bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
+		int vertexOffset = 0;
+		if ( surf->jointCache != 0 && vertexCache.ResolveVertex( surf->ambientCache, vertexBuffer, vertexOffset ) ) {
+			add( vertexBuffer, vertexOffset, idVertexCache::CacheBytes( surf->ambientCache ) / static_cast<int>( sizeof( idDrawVert ) ), surf->jointCache, surf->prevJointRow );
+		}
+	};
+	for ( int pass = 0; pass < 2; pass++ ) {
+		for ( const emptyCommand_t * cmd = cmds; cmd != nullptr; cmd = (const emptyCommand_t *)cmd->next ) {
+			if ( cmd->commandId != RC_DRAW_VIEW_3D && cmd->commandId != RC_DRAW_VIEW_GUI ) {
+				continue;
+			}
+			const viewDef_t * viewDef = ( (const drawSurfsCommand_t *)cmd )->viewDef;
+			const gpuSceneFrame_t * scene = viewDef->gpuScene;
+			if ( pass == 0 ) {
+				for ( int i = 0; scene != nullptr && scene->trace && i < scene->numSkins; i++ ) {
+					const gpuSceneSkin_t & skin = scene->skins[i];
+					add( vertexCache.StaticVertexBuffer(), static_cast<int>( skin.vertexOffset ), static_cast<int>( skin.numVerts ), skin.jointCache, skin.prevJointRow );
+				}
+				continue;
+			}
+			for ( int i = 0; i < viewDef->numDrawSurfs; i++ ) {
+				addSurface( viewDef->drawSurfs[i] );
+			}
+			for ( const viewLight_t * vLight = viewDef->viewLights; vLight != nullptr; vLight = vLight->next ) {
+				for ( const drawSurf_t * list : { vLight->globalInteractions, vLight->localInteractions, vLight->translucentInteractions } ) {
+					for ( const drawSurf_t * surf = list; surf != nullptr; surf = surf->nextOnLight ) {
+						addSurface( surf );
+					}
+				}
+			}
+		}
+	}
+	renderLog.OpenMainBlock( MRB_SKINNING );
+	static_cast<void>( renderBackend->SkinVertices( jobs.Ptr(), jobs.Num() ) );
+	renderLog.CloseMainBlock();
+}
+
 /*
 ============================================================================
 
@@ -517,6 +572,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	resolutionScale.SetCurrentGPUFrameTime( commonLocal.GetRendererGPUMicroseconds() );
 
 	renderLog.StartFrame();
+	RB_SkinFrame( cmds );
 
 	if ( renderSystem->GetStereo3DMode() != STEREO3D_OFF ) {
 		RB_StereoRenderExecuteBackEndCommands( cmds );

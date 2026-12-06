@@ -59,20 +59,14 @@ public:
 	void	BindShader_Color( ) { BindShader_Builtin( renderProgBuiltin_t::COLOR ); }
 	void	BindShader_Texture( ) { BindShader_Builtin( renderProgBuiltin_t::TEXTURED ); }
 	void	BindShader_TextureVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_VERTEXCOLOR ); };
-	void	BindShader_TextureVertexColorSkinned() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_VERTEXCOLOR_SKINNED ); };
 	void	BindShader_TextureTexGenVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_TEXGEN_VERTEXCOLOR ); };
 	void	BindShader_Interaction()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION ); }
-	void	BindShader_InteractionSkinned()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_SKINNED ); }
 	void	BindShader_InteractionAmbient()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_AMBIENT ); }
-	void	BindShader_InteractionAmbientSkinned()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_AMBIENT_SKINNED ); }
 	void	BindShader_SimpleShade() { BindShader_Builtin( renderProgBuiltin_t::SIMPLESHADE ); }
 	void	BindShader_Environment() { BindShader_Builtin( renderProgBuiltin_t::ENVIRONMENT ); }
-	void	BindShader_EnvironmentSkinned() { BindShader_Builtin( renderProgBuiltin_t::ENVIRONMENT_SKINNED ); }
 	void	BindShader_BumpyEnvironment() { BindShader_Builtin( renderProgBuiltin_t::BUMPY_ENVIRONMENT ); }
-	void	BindShader_BumpyEnvironmentSkinned() { BindShader_Builtin( renderProgBuiltin_t::BUMPY_ENVIRONMENT_SKINNED ); }
 
 	void	BindShader_Depth() { BindShader_Builtin( renderProgBuiltin_t::DEPTH ); }
-	void	BindShader_DepthSkinned() { BindShader_Builtin( renderProgBuiltin_t::DEPTH_SKINNED ); }
 	void	BindShader_Shadow() { BindShader( Builtin( renderProgBuiltin_t::SHADOW ), -1 ); }
 	void	BindShader_ShadowSkinned() { BindShader( Builtin( renderProgBuiltin_t::SHADOW_SKINNED ), -1 ); }
 	void	BindShader_ShadowDebug() { BindShader_Builtin( renderProgBuiltin_t::SHADOW_DEBUG ); }
@@ -80,7 +74,6 @@ public:
 
 	void	BindShader_BlendLight() { BindShader_Builtin( renderProgBuiltin_t::BLENDLIGHT ); }
 	void	BindShader_Fog() { BindShader_Builtin( renderProgBuiltin_t::FOG ); }
-	void	BindShader_FogSkinned() { BindShader_Builtin( renderProgBuiltin_t::FOG_SKINNED ); }
 	void	BindShader_SkyBox() { BindShader_Builtin( renderProgBuiltin_t::SKYBOX ); }
 	void	BindShader_WobbleSky() { BindShader_Builtin( renderProgBuiltin_t::WOBBLESKY ); }
 	void	BindShader_StereoDeGhost() { BindShader_Builtin( renderProgBuiltin_t::STEREO_DEGHOST ); }
@@ -100,16 +93,11 @@ public:
 	// both programs of the draws from the GPU scene's tables compiled
 	[[nodiscard]] bool GBufferSceneLoaded() const;
 	void	BindShader_InteractionPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR ); }
-	void	BindShader_InteractionPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_PBR_SKINNED ); }
 	void	BindShader_InteractionRtPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR ); }
-	void	BindShader_InteractionRtPbrSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_PBR_SKINNED ); }
 	void	BindShader_InteractionRt() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT ); }
-	void	BindShader_InteractionRtSkinned() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_SKINNED ); }
 
 	// the joints buffer should only be bound for vertex programs that use joints
 	bool	ShaderUsesJoints() const { return vertexShaders[currentVertexShader].usesJoints; }
-	// the rpEnableSkinning render parm should only be set for vertex programs that use it
-	bool	ShaderHasOptionalSkinning() const { return vertexShaders[currentVertexShader].optionalSkinning; }
 
 	// unbind the currently bound render program
 	void	Unbind();
@@ -145,8 +133,7 @@ protected:
 		idStr				name;
 		shaderHandle_t		handle = shaderHandle_t::NONE;
 		shaderStageInfo_t	info = {};
-		bool				usesJoints = false;			// the program table's skinned variants and optional skinning
-		bool				optionalSkinning = false;
+		bool				usesJoints = false;			// the _skinned variants of the table that skin in the vertex stage
 	};
 	[[nodiscard]] static vertexShader_t	NewVertexShader( const char * name );
 	void	LoadBuiltin( const renderProgDef_t & program, bool skinned );

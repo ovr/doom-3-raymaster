@@ -177,13 +177,12 @@ bool idRenderProgManager::GBufferSceneLoaded() const {
 	return true;
 }
 
-// Its joint use from the program table: shared code binds the joints and rpEnableSkinning by it.
+// Its joint use from the program table: shared code binds the joints by it.
 idRenderProgManager::vertexShader_t idRenderProgManager::NewVertexShader( const char * name ) {
 	vertexShader_t shader;
 	shader.name = name;
 	if ( const std::optional<renderProgStage_t> found = R_FindRenderProg( name ) ) {
-		shader.optionalSkinning = found->program->optionalSkinning;
-		shader.usesJoints = found->skinned || shader.optionalSkinning;
+		shader.usesJoints = found->skinned && found->program->skinsInVertexStage;
 	}
 	return shader;
 }

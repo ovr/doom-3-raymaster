@@ -3,12 +3,8 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // A cube map reflected about the vertex normal, times rpColor (renderprogs/environment).
-// SKINNED=1 is environment_skinned: the joints in COLOR0 and COLOR1 move the position and the normal.
 
 #include "include/common.hlsli"
-#if SKINNED
-#include "include/skinning.hlsli"
-#endif
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpLocalViewOrigin;
@@ -25,10 +21,6 @@ SAMPLER( environmentSampler, 0 );
 struct VSInput {
 	float4 position : POSITION;
 	float4 normal : NORMAL;
-#if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
-#endif
 };
 
 struct VSOutput {
@@ -41,14 +33,8 @@ struct VSOutput {
 VSOutput VSMain( VSInput input ) {
 	VSOutput output;
 	const float4 vNormal = input.normal * 2.0 - 1.0;
-#if SKINNED
-	const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-	const float3 normal = SkinDirection( skin, vNormal.xyz );
-	const float4 modelPosition = SkinPosition( skin, input.position );
-#else
 	const float3 normal = vNormal.xyz;
 	const float4 modelPosition = input.position;
-#endif
 
 	float4 glPosition;
 	glPosition.x = dot4( modelPosition, rpMVPmatrixX );

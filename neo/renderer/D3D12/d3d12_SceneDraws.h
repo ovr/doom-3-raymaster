@@ -24,23 +24,22 @@
 class idD3D12GpuScene;
 class idD3D12InternalPasses;
 
-// One command as the signature reads it: b2, the records of b3, the draw.
+// One command as the signature reads it: the records of b3, the draw.
 struct d3d12SceneCommand_t {
-	D3D12_GPU_VIRTUAL_ADDRESS joints;
 	uint32 sceneRecord[3];
 	D3D12_DRAW_INDEXED_ARGUMENTS draw;
 };
-static_assert( sizeof( d3d12SceneCommand_t ) == 40 );
+static_assert( sizeof( d3d12SceneCommand_t ) == 32 );
 
 class idD3D12SceneDraws {
 public:
 	idD3D12SceneDraws( const idD3D12Device & device, const idD3D12RootSignature & root, const idD3D12ComputeRootSignature & computeRoot,
-		idD3D12InternalPasses & passes, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool, idD3D12BufferStore & buffers,
-		idD3D12Uploader & uploader );
+		idD3D12InternalPasses & passes, idD3D12Graveyard & graveyard, idD3D12Barriers & barriers, idD3D12DescriptorPool & srvPool,
+		idD3D12BufferStore & buffers, idD3D12Uploader & uploader );
 	idD3D12SceneDraws( const idD3D12SceneDraws & ) = delete;
 	idD3D12SceneDraws & operator=( const idD3D12SceneDraws & ) = delete;
-	// The view's commands, written and culled. False: none taken (a lost device, no tables, a joint buffer gone, the
-	// buffer could not grow).
+	// The view's commands, written and culled. False: none taken (a lost device, no tables, the buffer could not
+	// grow).
 	[[nodiscard]] bool Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpuScene, std::span<const sceneDraw_t> draws, bufferHandle_t vertexBuffer,
 		bufferHandle_t indexBuffer, idD3D12DebugGroups * groups );
 	void End() { count = 0; }
@@ -55,6 +54,7 @@ private:
 	const idD3D12ComputeRootSignature & computeRoot;
 	idD3D12InternalPasses & passes;
 	idD3D12Graveyard & graveyard;
+	idD3D12Barriers & barriers;
 	idD3D12DescriptorPool & srvPool;
 	idD3D12BufferStore & buffers;
 	idD3D12Uploader & uploader;
@@ -65,8 +65,7 @@ private:
 	d3d12Descriptor_t uav;
 	uint64 capacity = 0;
 	std::vector<byte> bytes;
-	std::vector<uint32> materials;		 // of each command
-	std::vector<bufferHandle_t> joints; // of each command, NONE for none
+	std::vector<uint32> materials; // of each command
 	bufferHandle_t vertices = bufferHandle_t::NONE;
 	bufferHandle_t indexes = bufferHandle_t::NONE;
 	int count = 0;

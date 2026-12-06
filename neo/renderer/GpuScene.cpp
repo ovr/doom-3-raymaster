@@ -554,6 +554,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	gatherCount++;
 	instances.SetNum( 0 );
 	untraced.SetNum( 0 );
+	skins.SetNum( 0 );
 	const int numDefs = world.entityDefs.Num();
 	while ( slots.Num() < numDefs ) {
 		slots.Append( slot_t() );
@@ -651,6 +652,10 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 				if ( skinned ) {
 					instance.jointCache = joints->jointsInvertedBuffer;
 					instance.numJoints = joints->numInvertedJoints;
+					for ( int g = first; mask != 0 && g < first + counts[group]; g++ ) {
+						const gpuSceneGeometry_t & record = sent[g].record;
+						skins.Append( { record.vertexOffset, record.numVerts, joints->jointsInvertedBuffer, joints->jointsMotionRow } );
+					}
 				}
 			}
 		}
@@ -701,6 +706,9 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	out->numInstances = instances.Num();
 	out->instances = static_cast<gpuSceneInstance_t *>( R_FrameAlloc( Max( 1, instances.Num() ) * sizeof( gpuSceneInstance_t ), FRAME_ALLOC_GPU_SCENE ) );
 	memcpy( out->instances, instances.Ptr(), instances.Num() * sizeof( gpuSceneInstance_t ) );
+	out->numSkins = skins.Num();
+	out->skins = static_cast<gpuSceneSkin_t *>( R_FrameAlloc( Max( 1, skins.Num() ) * sizeof( gpuSceneSkin_t ), FRAME_ALLOC_GPU_SCENE ) );
+	memcpy( out->skins, skins.Ptr(), skins.Num() * sizeof( gpuSceneSkin_t ) );
 	out->numGeometries = numGeometries;
 	out->numLights = lights.Num();
 	out->lights = static_cast<gpuSceneLightWrite_t *>( R_FrameAlloc( Max( 1, lights.Num() ) * sizeof( gpuSceneLightWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
@@ -853,12 +861,12 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
 		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
-						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
+						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
 			frame.sceneId, frame.sequence,
 			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
 			frame.numMaterialWrites, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
-			stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
+			stats.refitted, stats.skinnedVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
 		refused = 0;
 	}
 	// what the full update could not build keeps the frame from tracing every caster, for a while (gpuSceneSettle_t)

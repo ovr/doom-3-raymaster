@@ -470,7 +470,7 @@ static void R_UploadJoints( idRenderModelStatic & model ) {
 	}
 	const int alignment = renderBackend->Caps().uniformBufferOffsetAlignment;
 	if ( tr.viewDef->rayTracing.gbuffer ) {
-		// the skinned programs read the first joints as before; gbuffer_skinned those after them too (R14)
+		// the shadow volumes read the first joints as before; R26's skinning those after them too (R14)
 		const jointMotionLayout_t layout = R_JointMotionLayout( model.numInvertedJoints, alignment );
 		model.jointsInvertedBuffer = vertexCache.AllocJoint( R_JointsWithMotion( model, layout ), layout.bytes );
 		model.jointsMotionRow = layout.motionRow;

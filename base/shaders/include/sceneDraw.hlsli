@@ -9,8 +9,7 @@
 	and the stages read the view entity and the material by them, with no parm and no texture slot of the draw.
 
 	  sceneRecord0   the view entity: gpuSceneSpace_t of the table sceneSpaces
-	  sceneRecord1   low SCENE_MATERIAL_BITS the material: gpuSceneMaterial_t of the table sceneMaterials;
-	                 above them the row of the previous frame's joints, 0 when the model has none
+	  sceneRecord1   the material, in the low SCENE_MATERIAL_BITS: gpuSceneMaterial_t of the table sceneMaterials
 	  sceneRecord2   what the G-buffer's id gets (include/gbuffer.hlsli): the geometry record + 1 and its flags
 
 	The matrices of a view entity are the ones the other programs of the view get as parms, to the bit: the same
@@ -81,10 +80,6 @@ uint SceneSpaceFlags() {
 // The byte the draw's material record begins at.
 uint SceneMaterial() {
 	return ( sceneRecord1 & ( ( 1u << SCENE_MATERIAL_BITS ) - 1 ) ) * SCENE_MATERIAL_BYTES;
-}
-
-uint SceneJointRow() {
-	return sceneRecord1 >> SCENE_MATERIAL_BITS;
 }
 
 // The S and T rows of a texture's stage matrix.

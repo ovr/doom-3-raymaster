@@ -66,6 +66,7 @@ enum renderLogMainBlock_t {
 	MRB_RT_INDIRECT,				// the indirect light with its filter (R19)
 	MRB_LIGHT_CLUSTERS,				// R22: the lights sorted into the view's clusters
 	MRB_RT_DEBUG,					// r_rtDebug's views of the GPU scene
+	MRB_SKINNING,					// R26: the frame's skinned vertices, before its first view
 	MRB_GPU_SYNC,
 	MRB_END_FRAME,
 	MRB_BINK_FRAME,

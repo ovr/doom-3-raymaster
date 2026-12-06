@@ -1244,7 +1244,7 @@ void R_SetupDrawSurfShader( drawSurf_t * drawSurf, const idMaterial * shader, co
 void R_SetupDrawSurfJoints( drawSurf_t * drawSurf, const srfTriangles_t * tri, const idMaterial * shader );
 
 // The joint block of a model drawn into the G-buffer (R14): its joints, then those of the frame before right after
-// them, the whole aligned. gbuffer_skinned declares 816 rows: twice the 136 joints of the skinned programs.
+// them, the whole aligned. R26 skins the previous position from the second copy, by its row.
 struct jointMotionLayout_t {
 	int		jointBytes;		// of each of the two copies
 	int		bytes;			// of the block

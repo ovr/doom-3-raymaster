@@ -3,18 +3,14 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // The thin G-buffer (include/gbuffer.hlsli), drawn depth-equal after the depth pass, so the clip position is
-// the depth program's to the bit. SKINNED=1 is gbuffer_skinned: rpJointMotion.x is the row of the previous
-// frame's joints in the same block, 0 when the model has none. PBR=1 is gbuffer_pbr, for a material with maps
-// of its own (include/pbr.hlsli): its roughness, metalness, occlusion and the parallax of its height.
+// the depth program's to the bit. SKINNED=1 is gbuffer_skinned, of R26's skinned vertices: PREVPOSITION is the
+// position under the previous frame's joints. PBR=1 is gbuffer_pbr, for a material with maps of its own
+// (include/pbr.hlsli): its roughness, metalness, occlusion and the parallax of its height.
 
 #include "include/common.hlsli"
 #include "include/gbuffer.hlsli"
 #if PBR
 #include "include/pbr.hlsli"
-#endif
-#if SKINNED
-#define JOINT_VECTORS 816
-#include "include/skinning.hlsli"
 #endif
 
 cbuffer VertexParms : register( b0 ) {
@@ -35,9 +31,6 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpSpecularMatrixS;
 	float4 rpSpecularMatrixT;
 	float4 rpGlobalEyePos;
-#if SKINNED
-	float4 rpJointMotion;
-#endif
 };
 
 // rpGBufferParms: x the gloss scale, y flags (1 may reflect, 2 two-sided, 4 the weapon's depth hack, 8 lit by the
@@ -74,8 +67,7 @@ struct VSInput {
 	float4 normal : NORMAL;
 	float4 tangent : TANGENT;
 #if SKINNED
-	float4 color : COLOR0;
-	float4 color2 : COLOR1;
+	float3 prevPosition : PREVPOSITION;
 #endif
 };
 
@@ -100,18 +92,13 @@ VSOutput VSMain( VSInput input ) {
 	const float4 vNormal = input.normal * 2.0 - 1.0;
 	const float4 vTangent = input.tangent * 2.0 - 1.0;
 	const float3 vBinormal = cross( vNormal.xyz, vTangent.xyz ) * vTangent.w;
-#if SKINNED
-	const SkinMatrix skin = SkinningMatrix( input.color, input.color2 );
-	const float3 normal = SkinDirection( skin, vNormal.xyz );
-	const float3 tangent = SkinDirection( skin, vTangent.xyz );
-	const float3 binormal = SkinDirection( skin, vBinormal );
-	const float4 modelPosition = SkinPosition( skin, input.position );
-	precise const float4 prevPosition = SkinPosition( SkinningMatrixAt( input.color, input.color2, int( rpJointMotion.x ) ), input.position );
-#else
 	const float3 normal = vNormal.xyz;
 	const float3 tangent = vTangent.xyz;
 	const float3 binormal = vBinormal;
 	const float4 modelPosition = input.position;
+#if SKINNED
+	const float4 prevPosition = float4( input.prevPosition, 1.0 );
+#else
 	const float4 prevPosition = input.position;
 #endif
 

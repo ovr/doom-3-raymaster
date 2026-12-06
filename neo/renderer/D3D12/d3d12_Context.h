@@ -46,6 +46,7 @@
 	      ├── idD3D12ResourcePool             the render graph's transient textures and buffers, kept 30 frames unused
 	      ├── idD3D12RenderGraph              the post-process passes: culling, transient resources, barriers
 	      ├── idD3D12HdrPipeline              R13: the HDR scene's resolve on the graph, the combine LUT, the tonemap
+	      ├── idD3D12Skinning                 R26: the frame's skinned vertices, which draws and BLAS read
 	      ├── idD3D12GpuScene                 R15: the geometry records in a DEFAULT buffer, kept by the updates
 	      ├── idD3D12LightClusters            R22: the lights of its table by cluster of a view (r_lightClusterDebug)
 	      ├── idD3D12SceneDraws               R25: a view's commands from the tables, culled for ExecuteIndirect
@@ -84,6 +85,7 @@
 #include "d3d12_Hdr.h"
 #include "d3d12_LightClusters.h"
 #include "d3d12_SceneDraws.h"
+#include "d3d12_Skinning.h"
 #include "d3d12_ScreenFog.h"
 #include "d3d12_Nrd.h"
 #include "d3d12_Programs.h"
@@ -158,6 +160,8 @@ public:
 	[[nodiscard]] bool DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	// R24: ends the pass; the next draw binds the scene again.
 	[[nodiscard]] bool DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport );
+	// R26, in a frame before its first draw: ends the pass.
+	[[nodiscard]] bool SkinVertices( std::span<const skinJob_t> jobs );
 	// R25, between BeginGBuffer and EndGBuffer.
 	[[nodiscard]] bool BeginSceneDraws( std::span<const sceneDraw_t> draws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer );
 	[[nodiscard]] bool DrawSceneDraws( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc, int first, int count );
@@ -215,6 +219,7 @@ public:
 	idD3D12ResourcePool resourcePool;
 	idD3D12RenderGraph graph;
 	idD3D12HdrPipeline hdr;
+	idD3D12Skinning skinning;
 	idD3D12GpuScene gpuScene;
 	idD3D12LightClusters lightClusters;
 	idD3D12SceneDraws sceneDraws;

@@ -26,15 +26,16 @@ constexpr uint64 BOUNDS_BYTES = 32;
 } // namespace
 
 idD3D12SceneDraws::idD3D12SceneDraws( const idD3D12Device & owner, const idD3D12RootSignature & graphicsRoot, const idD3D12ComputeRootSignature & compute,
-	idD3D12InternalPasses & internalPasses, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs, idD3D12BufferStore & bufferStore,
-	idD3D12Uploader & copies ) : device( owner ),
-								 root( graphicsRoot ),
-								 computeRoot( compute ),
-								 passes( internalPasses ),
-								 graveyard( graves ),
-								 srvPool( srvs ),
-								 buffers( bufferStore ),
-								 uploader( copies ) {
+	idD3D12InternalPasses & internalPasses, idD3D12Graveyard & graves, idD3D12Barriers & barrierBatch, idD3D12DescriptorPool & srvs,
+	idD3D12BufferStore & bufferStore, idD3D12Uploader & copies ) : device( owner ),
+																   root( graphicsRoot ),
+																   computeRoot( compute ),
+																   passes( internalPasses ),
+																   graveyard( graves ),
+																   barriers( barrierBatch ),
+																   srvPool( srvs ),
+																   buffers( bufferStore ),
+																   uploader( copies ) {
 }
 
 bool idD3D12SceneDraws::Reserve( uint64 needed ) {
@@ -48,6 +49,7 @@ bool idD3D12SceneDraws::Reserve( uint64 needed ) {
 		return false;
 	}
 	if ( buffer ) {
+		barriers.Flush(); // the batch may still name the old state
 		graveyard.Bury( std::move( buffer ) );
 		graveyard.Bury( srvPool, uav );
 	}
@@ -73,14 +75,12 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 		return false;
 	}
 	if ( !signature ) {
-		std::array<D3D12_INDIRECT_ARGUMENT_DESC, 3> arguments = {};
-		arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW;
-		arguments[0].ConstantBufferView.RootParameterIndex = D3D12_Root( d3d12RootSlot_t::JOINTS );
-		arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-		arguments[1].Constant.RootParameterIndex = D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES );
-		arguments[1].Constant.DestOffsetIn32BitValues = d3d12DrawResources_t::SCENE_RECORDS;
-		arguments[1].Constant.Num32BitValuesToSet = 3;
-		arguments[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+		std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments = {};
+		arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+		arguments[0].Constant.RootParameterIndex = D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES );
+		arguments[0].Constant.DestOffsetIn32BitValues = d3d12DrawResources_t::SCENE_RECORDS;
+		arguments[0].Constant.Num32BitValuesToSet = 3;
+		arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
 		const D3D12_COMMAND_SIGNATURE_DESC desc = { sizeof( d3d12SceneCommand_t ), static_cast<UINT>( arguments.size() ), arguments.data(), 0 };
 		if ( FAILED( device.Get().CreateCommandSignature( &desc, root.Get(), IID_PPV_ARGS( &signature ) ) ) ) {
 			signature = nullptr;
@@ -100,18 +100,9 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 	bytes.resize( static_cast<size_t>( total ) );
 	std::fill( bytes.begin() + static_cast<ptrdiff_t>( commandBytes ), bytes.begin() + static_cast<ptrdiff_t>( boundsOffset ), byte( 0 ) );
 	materials.resize( draws.size() );
-	joints.resize( draws.size() );
 	for ( size_t i = 0; i < draws.size(); i++ ) {
 		const sceneDraw_t & draw = draws[i];
 		d3d12SceneCommand_t command = {};
-		command.joints = buffers.ZeroJoints();
-		if ( draw.jointBuffer != bufferHandle_t::NONE ) {
-			const d3d12Buffer_t * jointBuffer = buffers.Find( draw.jointBuffer );
-			if ( jointBuffer == nullptr ) {
-				return false;
-			}
-			command.joints = jointBuffer->gpu + static_cast<uint64>( draw.jointOffset );
-		}
 		memcpy( command.sceneRecord, draw.sceneRecord, sizeof( command.sceneRecord ) );
 		command.draw.IndexCountPerInstance = static_cast<UINT>( draw.numIndexes );
 		command.draw.InstanceCount = 1;
@@ -120,8 +111,7 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 		memcpy( bytes.data() + i * sizeof( command ), &command, sizeof( command ) );
 		const float bounds[8] = { draw.bounds[0][0], draw.bounds[0][1], draw.bounds[0][2], 0.0f, draw.bounds[1][0], draw.bounds[1][1], draw.bounds[1][2], 0.0f };
 		memcpy( bytes.data() + boundsOffset + i * BOUNDS_BYTES, bounds, sizeof( bounds ) );
-		materials[i] = draw.sceneRecord[1] & ( ( 1u << gpuSceneDraw_t::MATERIAL_BITS ) - 1 );
-		joints[i] = draw.jointBuffer;
+		materials[i] = draw.sceneRecord[1];
 	}
 	uploader.BufferRange( *buffer.Get(), state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0, bytes );
 
@@ -152,6 +142,5 @@ std::optional<d3d12SceneRun_t> idD3D12SceneDraws::Run( int first, int num, buffe
 	run.offset = static_cast<uint64>( first ) * sizeof( d3d12SceneCommand_t );
 	run.count = static_cast<uint32>( num );
 	run.materials = std::span( materials ).subspan( static_cast<size_t>( first ), static_cast<size_t>( num ) );
-	run.joints = std::span( joints ).subspan( static_cast<size_t>( first ), static_cast<size_t>( num ) );
 	return run;
 }
