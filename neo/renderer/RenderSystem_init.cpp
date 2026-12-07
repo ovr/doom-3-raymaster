@@ -348,7 +348,8 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	settings.scene = available && renderBackend->Caps().rayTracing;
 	settings.lightClusterDebug = settings.scene && r_lightClusterDebug.GetBool();
 	settings.screenLights = settings.scene && shadow.enabled && r_screenLighting.GetBool();
-	settings.screenFog = settings.scene && r_screenFog.GetBool();
+	// r_rayTracing 0 keeps the frames of before: the fog drawn per surface, no G-buffer for it
+	settings.screenFog = settings.scene && tracing && r_screenFog.GetBool();
 	settings.gbuffer = settings.gbuffer || settings.screenLights || settings.screenFog;
 	settings.trace = tracing && ( r_rtStats.GetBool() || settings.rtDebug != rtDebug_t::NONE || reflection.enabled || shadow.enabled || indirect.enabled );
 	return settings;
