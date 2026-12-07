@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# 40_fire_explosion: a fireball's explosion up close on our own map (tools/rt/make_firelab.py), 13 s. From 300 units
+# 42_fire_explosion: a fireball's explosion up close on our own map (tools/rt/make_firelab.py), 13 s. From 300 units
 # before the lane's target wall testProjectile throws a ball into it, and the first second after the hit is a frame every
 # 4 tics: an imp's from behind, an imp's from the side (the view cuts there one tic after the throw), a hellknight's and
 # a mancubus's from behind.

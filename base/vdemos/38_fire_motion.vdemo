@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# 36_fire_motion: fire that moves on our own map (tools/rt/make_firelab.py), 24 s. In the lane testProjectile throws an imp's
+# 38_fire_motion: fire that moves on our own map (tools/rt/make_firelab.py), 24 s. In the lane testProjectile throws an imp's
 # fireball from the eye: seen from behind, then from the side (the view cuts there one tic after the throw) as it lands on
 # the mirror strip; a hellknight's from behind; a fast one into the target wall. Then the barrel on the pad goes off, and
 # the camera strafes 99 units a second past the lit flame row.

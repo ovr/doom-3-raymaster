@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# 37_fire_retail: retail fire on hell, 29 s. Close stops of 2.5 s by the map's own fires (the stops of 24_rt_hell, moved up
+# 39_fire_retail: retail fire on hell, 29 s. Close stops of 2.5 s by the map's own fires (the stops of 24_rt_hell, moved up
 # to the emitters): two fires by the start, the fires over the lava pool, a torch in the hall, a pillar fire by the
 # glowing pits, the lava path from above. Then the player stands at the start, an imp throws fireballs at him and
 # burns away, and a barrel goes off.

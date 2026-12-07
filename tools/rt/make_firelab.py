@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-"""Writes base/maps/rt/firelab.map, the test map of the fire and smoke work (demos 35-36), and
+"""Writes base/maps/rt/firelab.map, the test map of the fire and smoke work (demos 37-38), and
 its one material of its own (base/materials/rt_firelab.mtr).
 
 Closed rooms that share no wall, each lit in a way of its own; a demo moves between them with
@@ -252,7 +252,7 @@ def materials():
 def main():
     base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'base'
     write_text(base / 'materials' / 'rt_firelab.mtr', materials())
-    mapgen.write_map(base / 'maps' / 'rt' / 'firelab.map', build(), mapgen.header('make_firelab.py', 'the fire rooms of demos 35-36'))
+    mapgen.write_map(base / 'maps' / 'rt' / 'firelab.map', build(), mapgen.header('make_firelab.py', 'the fire rooms of demos 37-38'))
 
 
 if __name__ == '__main__':

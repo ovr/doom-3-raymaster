@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# 38_lava_lab: every station of our own map (tools/rt/make_lavalab.py), 32 s. Still stops of 2.5 s: the pool with its rocks
+# 40_lava_lab: every station of our own map (tools/rt/make_lavalab.py), 32 s. Still stops of 2.5 s: the pool with its rocks
 # and bridge lit by the lava alone, under a weak light and before lit white walls, the fall and its channel, the row of
 # retail lava beside ours, the pool before the mirror and the gloss strips, the long pool at a grazing angle. Between
 # them a flight of 99 units a second down the channel to the fall. A stop's two frames come 100 and 140 tics after the cut.

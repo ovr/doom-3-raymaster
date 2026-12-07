@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# 39_lava_retail: retail lava on hell, 20 s. The two lava stops of 37_fire_retail, each from several heights and angles a
+# 41_lava_retail: retail lava on hell, 20 s. The two lava stops of 39_fire_retail, each from several heights and angles a
 # few units apart: the lava pool at a grazing angle, from above and turned to its edge, then the lava path from above
 # and from low over it with a slow move forward, straight down and turned to its edge.
 map game/hell
