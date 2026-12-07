@@ -1,0 +1,16 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_camlab.py: the monitor of the camera lab, see there
+
+textures/rt/camera_screen
+{
+	qer_editorimage textures/rt/white.tga
+	noshadows
+	{
+		blend gl_one, gl_zero
+		remoteRenderMap 512 256
+		scale 1, -1
+		translate 0, -1
+	}
+}
