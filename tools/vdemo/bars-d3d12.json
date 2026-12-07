@@ -51,6 +51,7 @@
 		"_x8_rtdebug":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_x9_gbuffer":        { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
 		"_xb_gbuffer_burn":   { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
-		"_xc_rt_switch":      { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" }
+		"_xc_rt_switch":      { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "rt" },
+		"_xa_rt_portalsky":   { "ssimMin": 0.990, "ssimMean": 0.999, "frac8": 0.001, "blob": 64,  "differences": "none: D3D12's own frames", "stage": "scene S11a" }
 	}
 }

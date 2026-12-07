@@ -127,7 +127,7 @@ void idGpuScene::FreeEntity( int index ) {
 
 // Static; with R27 also in this frame's vertex cache, or to be put there from the surface's own copy.
 static bool R_GpuSceneCached( vertCacheHandle_t cache, const void * data, bool frame ) {
-	return idVertexCache::CacheIsStatic( cache ) || ( frame && ( ( cache != 0 && vertexCache.CacheIsCurrent( cache ) ) || data != nullptr ) );
+	return idVertexCache::CacheIsStatic( cache ) || ( frame && ( vertexCache.CacheIsCurrent( cache ) || data != nullptr ) );
 }
 
 // A surface the scene holds: vertex cache geometry, static or the frame's, of a drawn, not translucent and not
@@ -323,8 +323,8 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 		// half of the frame's memory stays for what comes after the gather (out of it is a fatal error)
 		const int vertexBytes = ALIGN( tri.numVerts * static_cast<int>( sizeof( idDrawVert ) ), VERTEX_CACHE_ALIGN );
 		const int indexBytes = ALIGN( tri.numIndexes * static_cast<int>( sizeof( triIndex_t ) ), INDEX_CACHE_ALIGN );
-		const bool vertsHeld = tri.ambientCache != 0 && vertexCache.CacheIsCurrent( tri.ambientCache );
-		const bool indexesHeld = tri.indexCache != 0 && vertexCache.CacheIsCurrent( tri.indexCache );
+		const bool vertsHeld = vertexCache.CacheIsCurrent( tri.ambientCache );
+		const bool indexesHeld = vertexCache.CacheIsCurrent( tri.indexCache );
 		if ( ( !vertsHeld && vertexCache.FrameVertexRoom() - vertexBytes < VERTCACHE_VERTEX_MEMORY_PER_FRAME / 2 )
 			|| ( !indexesHeld && vertexCache.FrameIndexRoom() - indexBytes < VERTCACHE_INDEX_MEMORY_PER_FRAME / 2 ) ) {
 			slot.frame = true; // the next frame tries again

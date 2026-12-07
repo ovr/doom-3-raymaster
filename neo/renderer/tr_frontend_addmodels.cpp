@@ -457,8 +457,8 @@ static const idJointMat * R_JointsWithMotion( idRenderModelStatic & model, const
 static void R_UploadJoints( idRenderModelStatic & model ) {
 	assert( model.jointsInverted != NULL );
 
-	// 0 = changed since the upload (InstantiateDynamicModel); CacheIsCurrent takes it for frame 0 of the 15-bit counter
-	if ( model.jointsInvertedBuffer != 0 && vertexCache.CacheIsCurrent( model.jointsInvertedBuffer ) ) {
+	// 0 = changed since the upload (InstantiateDynamicModel)
+	if ( vertexCache.CacheIsCurrent( model.jointsInvertedBuffer ) ) {
 		return;
 	}
 	const int alignment = renderBackend->Caps().uniformBufferOffsetAlignment;

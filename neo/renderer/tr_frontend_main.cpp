@@ -406,7 +406,8 @@ void R_RenderView( viewDef_t *parms ) {
 	// sort all the ambient surfaces for translucency ordering
 	R_SortDrawSurfs( tr.viewDef->drawSurfs, tr.viewDef->numDrawSurfs );
 
-	// the draws of the main view by the scene's tables, in their sorted order; a subview has a copy of its parent's
+	// the draws of the main view by the scene's tables, in their sorted order; a subview draws its own surfaces (the
+	// copy of its parent's it took is cleared)
 	tr.viewDef->sceneDraws = nullptr;
 	tr.viewDef->numSceneSpaces = 0;
 	if ( tr.viewDef->rayTracing.scene && !tr.viewDef->isSubview ) {
