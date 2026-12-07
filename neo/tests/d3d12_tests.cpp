@@ -12981,6 +12981,71 @@ void RtDraw( idTestGpu & gpu ) {
 		checkHard( "two draws across a submit", read( true ), BOTH, reference, 2.0f );
 	}
 
+	// interaction_rt_hard (R17) outside the bracket: interaction.vfp's colour, black inside the shadows
+	const programHandle_t hard = fixture.Program( "interaction_rt_hard" );
+	Check( hard != programHandle_t::NONE && fixture.shaders.Program( hard ).traces, "interaction_rt_hard traces" );
+	const auto checkScene = [&]( const char * label, std::span<const rect_t> casters ) {
+		const std::vector<idVec4> scene = read( false ).scene;
+		if ( !Check( scene.size() == numTexels, va( "%s: read", label ) ) ) {
+			return;
+		}
+		int wrong = 0, shadowed = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const size_t at = static_cast<size_t>( row ) * SIZE + column;
+				const float depth = depthIn( column - 31.5f, row - 31.5f, casters );
+				if ( idMath::Fabs( depth ) < 0.25f ) {
+					continue;
+				}
+				shadowed += ( depth > 0.0f ) ? 1 : 0;
+				const idVec3 want = ( depth > 0.0f ) ? vec3_zero : reference[at].ToVec3();
+				if ( !same( scene[at], want, 2e-3f ) && wrong++ == 0 ) {
+					first = va( "( %d, %d ) holds %s, not %s", column, row, scene[at].ToString( 4 ), want.ToString( 4 ) );
+				}
+			}
+		}
+		Check( wrong == 0 && casters.empty() == ( shadowed == 0 ), va( "%s: %d pixels wrong, %d in shadow; %s", label, wrong, shadowed, first.c_str() ) );
+	};
+	if ( hard != programHandle_t::NONE ) {
+		if ( begin( false ) ) {
+			draw( hard, EVERY, 0.0f, 0 );
+			checkScene( "hard, every caster", BOTH );
+		}
+		if ( begin( false ) ) {
+			draw( hard, gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0.0f, 0 );
+			checkScene( "hard, the casters of a local surface", GLOBAL );
+		}
+		if ( begin( false ) ) {
+			traceable = false;
+			draw( hard, EVERY, 0.0f, 0 );
+			traceable = true;
+			checkScene( "hard, nothing to trace", {} );
+		}
+		// The ray ends the disk's radius short of the centre, as interaction_rt's: a lamp 2 units under G lights
+		// the floor straight above it past G when its radius is 3, and is hidden by G when it is 0.
+		const bed_t::light_t lamp = { idVec3( 14.0f, 9.0f, -6.0f ), lightColor, 3.0f };
+		const size_t above = static_cast<size_t>( 40 ) * SIZE + 45;
+		std::vector<idVec4> lampLit, mounted, point;
+		if ( begin( false ) ) {
+			bed.Draw( plain, lamp, EVERY, 0 );
+			lampLit = read( false ).scene;
+		}
+		if ( begin( false ) ) {
+			bed.Draw( hard, lamp, EVERY, 0 );
+			mounted = read( false ).scene;
+		}
+		if ( begin( false ) ) {
+			bed.Draw( hard, { lamp.origin, lamp.color, 0.0f }, EVERY, 0 );
+			point = read( false ).scene;
+		}
+		if ( Check( lampLit.size() == numTexels && mounted.size() == numTexels && point.size() == numTexels, "the lamp's frames are read" ) ) {
+			Check( lampLit[above].x > 0.0f && same( mounted[above], lampLit[above].ToVec3(), 2e-3f ) && point[above].ToVec3() == vec3_zero,
+				va( "a lamp of radius 3 lights past its mount, of radius 0 not: %s, %s, %s", lampLit[above].ToString( 4 ), mounted[above].ToString( 4 ),
+					point[above].ToString( 4 ) ) );
+		}
+	}
+
 	// A light of radius 6 is a disk that faces the pixel: 1 where the casters stop every ray to it, -1 where none,
 	// 0 in the penumbra. The disk's image on the casters' plane is convex, so its rim decides; the casters are
 	// shrunk and grown by half a unit for the pixel's own size.

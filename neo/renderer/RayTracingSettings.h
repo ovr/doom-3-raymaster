@@ -133,11 +133,12 @@ struct rtShadowSettings_t {
 	// unshadowed, it lifts a black pixel by 2 of 255 at most after the curve; r_rtReference traces them
 	static constexpr float LEAST_LIGHT = 1.0f / 2048.0f;
 	rtDenoiser_t denoiser = rtDenoiser_t::NRD;
-	bool enabled = false;	// with scene; never in a view that is not its frame's main one
-	bool hard = false;		// such a view, of a frame that traces: one ray to each light's centre, no light target
-	bool show = false;		// rtDebug_t::SHADOWS
-	bool history = true;	// r_rtHistory; false: every frame alone, with the same noise
-	bool reference = false; // r_rtReference: a plain mean while the eye stands still, unfiltered
+	bool enabled = false;	 // with scene; never in a view that is not its frame's main one
+	bool hard = false;		 // such a view, of a frame that traces: one ray toward each light's centre, no light target
+	bool show = false;		 // rtDebug_t::SHADOWS
+	bool history = true;	 // r_rtHistory; false: every frame alone, with the same noise
+	bool reference = false;	 // r_rtReference: a plain mean while the eye stands still, unfiltered
+	bool translucent = true; // r_rtTranslucentShadows: a translucent interaction traces a hard shadow
 	// the interactions send NRD the nearest caster's penumbra; NRD reads the G-buffer
 	[[nodiscard]] bool Penumbrae() const { return enabled && denoiser == rtDenoiser_t::NRD; }
 	// Another view of the frame's world: hard shadows where its parent's are traced.

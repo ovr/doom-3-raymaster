@@ -207,8 +207,9 @@ If you have questions concerning this license or the applicable additional terms
 		viewDef_t::notMainView) are traced, and a frame that then cannot trace has none of its own
 		(rtView_t::held, R18) and says so. Shared code sends the main view's update before the frame's
 		first view; its subviews and the views drawn for it (a mirror, a camera, the portal sky) draw their
-		lights' opaque interactions with interaction_rt_hard: one ray to the light's centre, the pixel
-		shadowed in place, without the light target (rtShadowSettings_t::hard). What only such a view
+		lights' interactions with interaction_rt_hard: one ray toward the light's centre, the pixel
+		shadowed in place, without the light target (rtShadowSettings_t::hard). So do the translucent
+		interactions of the main view, after the resolve: they leave no depth to filter by. What only such a view
 		gathered joins the update under the aux masks (gpuSceneInstance_t::MASK_AUX_SHADOW).
 	R18	A ray traced pass may keep a history per eye for the next frame: that of its filter, NVIDIA NRD
 		(rtDenoiser_t::NRD, with caps.nrd), or with settings.reference the plain mean of its rays while the

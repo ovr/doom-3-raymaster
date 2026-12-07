@@ -14,8 +14,9 @@
 	of a point, as id's stencil volumes drew it: the ray starts on the side of the surface that the eye sees and stops at
 	the triangles that face away from the light (RtOccluded), so a surface with the light behind it shadows
 	itself. While nothing may be traced (rtFlags) the light target gets nothing: the frame stays lit.
-	RT_HARD (interaction_rt_hard.hlsl), in a view that is not the main one: no light target, the ray goes to the
-	light's centre (radius 0) and a pixel it finds a caster for adds nothing.
+	RT_HARD (interaction_rt_hard.hlsl), in a view that is not the main one and on a translucent surface: no light
+	target, the ray aims at the light's centre, ending a radius short of it as the others do, and a pixel it finds
+	a caster for adds nothing.
 	With rpRtShadow.z (NRD's SIGMA) the ray finds the caster nearest to the surface, and the alpha of the light target
 	sums the radius of its penumbra (SIGMA_FrontEnd_PackPenumbra's for a local light) times the luminance it takes
 	times rpRtShadow.z, for internal/nrdShadowPack.hlsl. No ray where the light adds less than rpRtShadow.w to
@@ -54,7 +55,6 @@ PSOutput PSMain( VSOutput input ) {
 
 	const float3 position = input.worldPosition.xyz;
 	const float radius = rpRtLight.w;
-	const float2 disk = RtDisk( RtNoise( rtNoise, uint2( input.position.xy ), uint( rpRtShadow.y ) ) ) * radius;
 
 	// the side of the surface the eye sees
 	const float footprint = max( length( dx ), length( dy ) );
@@ -63,10 +63,11 @@ PSOutput PSMain( VSOutput input ) {
 	side = ( area > 1e-16 ) ? side / area : normalize( input.toEye.xyz );
 	side = ( dot( side, input.toEye.xyz ) < 0.0 ) ? -side : side;
 #if RT_HARD
-	if ( RtDiskOccluded( RtDrawHeap(), position, side, rpRtLight.xyz, 0.0, float2( 0.0, 0.0 ), footprint, rtSampler, uint( rpRtShadow.x ) ) ) {
+	if ( RtDiskOccluded( RtDrawHeap(), position, side, rpRtLight.xyz, radius, float2( 0.0, 0.0 ), footprint, rtSampler, uint( rpRtShadow.x ) ) ) {
 		output.scene.rgb = float3( 0.0, 0.0, 0.0 );
 	}
 #else
+	const float2 disk = RtDisk( RtNoise( rtNoise, uint2( input.position.xy ), uint( rpRtShadow.y ) ) ) * radius;
 	if ( rpRtShadow.z > 0.0 ) {
 		float occluder, emitter;
 		if ( RtDiskOccluder( RtDrawHeap(), position, side, rpRtLight.xyz, radius, disk, footprint, rtSampler, uint( rpRtShadow.x ), occluder, emitter ) ) {

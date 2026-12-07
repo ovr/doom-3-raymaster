@@ -247,6 +247,7 @@ idCVar r_screenLighting( "r_screenLighting", "0", CVAR_RENDERER | CVAR_BOOL, "th
 idCVar r_lightClusterDebug( "r_lightClusterDebug", "0", CVAR_RENDERER | CVAR_BOOL, "shows how many lights of the GPU scene each pixel's cluster holds: nearly black none, blue one, red 64 and more; lines along the tiles, every other depth slice darker" );
 idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows what a ray per pixel of the main view hits: 1 = the instances, 2 = the rays against the depth (grey agrees, red misses a drawn surface, blue hits in front of one, yellow a back face), 3 = the hit normal, 4 = the hit's diffuse colour, 5 = the reflections alone, 6 = what the traced shadows leave of the lights (blue where none reaches), 7 = the indirect light alone, as a white surface takes it", 0, 7 );
 idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_BOOL, "ray traced shadows of the lights, soft by the size of each light in the main view, hard in its other views; 0: the lights cast none (an MD5 casts with r_useGPUSkinning 1 or r_sceneFrameGeometry 1)" );
+idCVar r_rtTranslucentShadows( "r_rtTranslucentShadows", "1", CVAR_RENDERER | CVAR_BOOL, "with r_rtShadows, the lights' interactions with translucent surfaces (decals, glass) trace a hard shadow; 0: they take none, as id's never did" );
 idCVar r_rtHistory( "r_rtHistory", "1", CVAR_RENDERER | CVAR_BOOL, "the denoiser of the ray traced passes averages their noise over the frames before; 0 = every frame alone, with the same noise (only the spatial filter)" );
 idCVar r_rtDenoiser( "r_rtDenoiser", "1", CVAR_RENDERER | CVAR_INTEGER, "what filters the noise of the ray traced passes over the frames and the neighbours: 0 = nothing, 1 = NVIDIA NRD (where the build has it)", 0, 1 );
 idCVar r_rtNrdValidation( "r_rtNrdValidation", "0", CVAR_RENDERER | CVAR_INTEGER, "with r_rtDenoiser 1: NRD's validation view of a signal's inputs over the main view: 1 = the glossy reflections, 2 = the indirect light (SIGMA has none)", 0, 2 );
@@ -324,6 +325,7 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	shadow.reference = r_rtReference.GetBool();
 	shadow.history = r_rtHistory.GetBool() || shadow.reference;
 	shadow.denoiser = shadow.reference ? rtDenoiser_t::NONE : denoiser;
+	shadow.translucent = r_rtTranslucentShadows.GetBool();
 
 	// another picture in the scene's place takes nothing on top
 	rtIndirectSettings_t & indirect = settings.indirect;
