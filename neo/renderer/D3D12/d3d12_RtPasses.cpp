@@ -513,7 +513,8 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 	}
 	const lightClusterGrid_t grid = clusters.Grid();
 	if ( grid.numLights == 0 ) {
-		return true;
+		// the table holds none of the view's lights: their interactions draw them
+		return false;
 	}
 
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );

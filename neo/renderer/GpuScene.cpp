@@ -429,7 +429,8 @@ void idGpuScene::GatherLights( idRenderWorldLocal & world, const viewDef_t & vie
 				continue;
 			}
 			lightSeen[light.index] = gatherCount;
-			if ( !GpuScene_LightReaches( light.areaNum, view.connectedAreas ) ) {
+			// as AddAreaViewLights culls: a view light the table lacks would lose the screen lights' surfaces
+			if ( r_useLightAreaCulling.GetBool() && !GpuScene_LightReaches( light.areaNum, view.connectedAreas ) ) {
 				continue;
 			}
 			const idMaterial * shader = light.lightShader;

@@ -274,6 +274,8 @@ struct gpuSceneDraw_t {
 	static constexpr uint32 ID_RECORD_BITS = 24;   // of the id: the geometry record + 1
 	static constexpr uint32 ID_FORWARD = 1u << 25; // lit by the interactions only: MAT_FORWARD, a spectrum, a depth hack, no interactions, no lighting
 	static constexpr uint32 ID_NO_FOG = 1u << 26;  // fogged by draws only: no lighting, a spectrum, the weapon, a depth hack, no interactions
+	// the material record a draw's constant names, as sceneDraw.hlsli reads it
+	static constexpr uint32 MaterialOf( uint32 constant ) { return constant & ( ( 1u << MATERIAL_BITS ) - 1 ); }
 	uint32 space;
 	uint32 material;
 	uint32 id;

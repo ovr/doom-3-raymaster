@@ -606,11 +606,15 @@ void idCommonLocal::ExecuteMapChange() {
 	{
 		int vertexMemUsedKB = vertexCache.staticData.vertexMemUsed.GetValue() / 1024;
 		int indexMemUsedKB = vertexCache.staticData.indexMemUsed.GetValue() / 1024;
-		// against the capacity: the load may have written past the size, and the buffer grows at the next frame
-		const int vertexKB = Max( vertexCache.staticData.vertexBuffer.GetCapacity() / 1024, 1 );
-		const int indexKB = Max( vertexCache.staticData.indexBuffer.GetCapacity() / 1024, 1 );
-		idLib::Printf( "Used %dkb of static vertex memory (%d%% of %d MB)\n", vertexMemUsedKB, vertexMemUsedKB * 100 / vertexKB, vertexKB >> 10 );
-		idLib::Printf( "Used %dkb of static index memory (%d%% of %d MB)\n", indexMemUsedKB, indexMemUsedKB * 100 / indexKB, indexKB >> 10 );
+		// against the buffer's size: past 100 % the load wrote past its end, and it grows at the next frame
+		const idBufferObject & vertexes = vertexCache.staticData.vertexBuffer;
+		const idBufferObject & indexes = vertexCache.staticData.indexBuffer;
+		const int vertexKB = Max( vertexes.GetSize() / 1024, 1 );
+		const int indexKB = Max( indexes.GetSize() / 1024, 1 );
+		idLib::Printf( "Used %dkb of static vertex memory (%d%% of the buffer's %d MB, which grows up to %d MB)\n", vertexMemUsedKB,
+			vertexMemUsedKB * 100 / vertexKB, vertexKB >> 10, vertexes.GetCapacity() >> 20 );
+		idLib::Printf( "Used %dkb of static index memory (%d%% of the buffer's %d MB, which grows up to %d MB)\n", indexMemUsedKB,
+			indexMemUsedKB * 100 / indexKB, indexKB >> 10, indexes.GetCapacity() >> 20 );
 	}
 
 	if ( common->JapaneseCensorship() ) {

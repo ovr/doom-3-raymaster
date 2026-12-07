@@ -727,6 +727,7 @@ struct backEndState_t {
 	bool				hdrGamma;				// in hdrPhase, the gamma composite: they do not
 	bool				gbufferView;			// the view being drawn is the HDR main view and writes the G-buffer (R14)
 	bool				gbufferWritten;			// and its BeginGBuffer took it: rtView_t::gbuffer
+	bool				clustersBuilt;			// its screen lights (R23) built its light clusters (R22)
 	bool				sceneApplied;			// the view's update of the GPU scene was applied: its tables may be drawn from
 	bool				sceneDepth;				// r_sceneDraw 2: the depth pass left sceneDraws' surfaces to the G-buffer pass
 	const gpuSceneDraw_t *	sceneDraws;			// R21, of the view being drawn: by drawSurfs index, the surfaces the G-buffer pass draws from the tables with their depth

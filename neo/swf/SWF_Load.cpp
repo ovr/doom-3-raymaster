@@ -122,6 +122,29 @@ bool idSWF::LoadSWF( const char * fullpath ) {
 	return true;
 }
 
+// A .bswf keeps a shape's indexes as 16 bits; the draws take them as they are held, widened once here.
+static void ReadShapeIndexes( idFile * f, idList< triIndex_t, TAG_SWF > & indices ) {
+	int num = 0;
+	f->ReadBig( num );
+	idList< uint16, TAG_SWF > narrow;
+	narrow.SetNum( num );
+	f->ReadBigArray( narrow.Ptr(), narrow.Num() );
+	indices.SetNum( num );
+	for ( int i = 0; i < num; i++ ) {
+		indices[i] = narrow[i];
+	}
+}
+
+static void WriteShapeIndexes( idFile * file, const idList< triIndex_t, TAG_SWF > & indices ) {
+	idList< uint16, TAG_SWF > narrow;
+	narrow.SetNum( indices.Num() );
+	for ( int i = 0; i < indices.Num(); i++ ) {
+		narrow[i] = static_cast< uint16 >( indices[i] );
+	}
+	file->WriteBig( narrow.Num() );
+	file->WriteBigArray( narrow.Ptr(), narrow.Num() );
+}
+
 /*
 ===================
 idSWF::LoadBinary
@@ -211,8 +234,7 @@ bool idSWF::LoadBinary( const char * bfilename, ID_TIME_T sourceTime ) {
 					f->ReadBigArray( fillDraw.startVerts.Ptr(), fillDraw.startVerts.Num() );
 					f->ReadBig( num ); fillDraw.endVerts.SetNum( num );
 					f->ReadBigArray( fillDraw.endVerts.Ptr(), fillDraw.endVerts.Num() );
-					f->ReadBig( num ); fillDraw.indices.SetNum( num );
-					f->ReadBigArray( fillDraw.indices.Ptr(), fillDraw.indices.Num() );
+					ReadShapeIndexes( f, fillDraw.indices );
 				}
 				f->ReadBig( num ); shape->lineDraws.SetNum( num );
 				for ( int d = 0; d < shape->lineDraws.Num(); d++ ) {
@@ -225,8 +247,7 @@ bool idSWF::LoadBinary( const char * bfilename, ID_TIME_T sourceTime ) {
 					f->ReadBigArray( lineDraw.startVerts.Ptr(), lineDraw.startVerts.Num() );
 					f->ReadBig( num ); lineDraw.endVerts.SetNum( num );
 					f->ReadBigArray( lineDraw.endVerts.Ptr(), lineDraw.endVerts.Num() );
-					f->ReadBig( num ); lineDraw.indices.SetNum( num );
-					f->ReadBigArray( lineDraw.indices.Ptr(), lineDraw.indices.Num() );
+					ReadShapeIndexes( f, lineDraw.indices );
 				}
 				break;
 			}
@@ -372,8 +393,7 @@ void idSWF::WriteBinary( const char * bfilename ) {
 					file->WriteBigArray( fillDraw.startVerts.Ptr(), fillDraw.startVerts.Num() );
 					file->WriteBig( fillDraw.endVerts.Num() );
 					file->WriteBigArray( fillDraw.endVerts.Ptr(), fillDraw.endVerts.Num() );
-					file->WriteBig( fillDraw.indices.Num() );
-					file->WriteBigArray( fillDraw.indices.Ptr(), fillDraw.indices.Num() );
+					WriteShapeIndexes( file, fillDraw.indices );
 				}
 				file->WriteBig( shape->lineDraws.Num() );
 				for ( int d = 0; d < shape->lineDraws.Num(); d++ ) {
@@ -386,8 +406,7 @@ void idSWF::WriteBinary( const char * bfilename ) {
 					file->WriteBigArray( lineDraw.startVerts.Ptr(), lineDraw.startVerts.Num() );
 					file->WriteBig( lineDraw.endVerts.Num() );
 					file->WriteBigArray( lineDraw.endVerts.Ptr(), lineDraw.endVerts.Num() );
-					file->WriteBig( lineDraw.indices.Num() );
-					file->WriteBigArray( lineDraw.indices.Ptr(), lineDraw.indices.Num() );
+					WriteShapeIndexes( file, lineDraw.indices );
 				}
 				break;
 			}

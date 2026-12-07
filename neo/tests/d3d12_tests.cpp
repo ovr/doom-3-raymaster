@@ -12168,7 +12168,9 @@ void ScreenLights( idTestGpu & gpu ) {
 	drawn( "an ambient light", true, false, false );
 	lights.clear();
 	if ( apply( true ) ) {
-		checkShot( "no lights", run( view, viewport ), false, false );
+		const shot_t none = run( view, viewport );
+		Check( !none.drawn, "nor without a light in the table" );
+		checkShot( "no lights", none, false, false );
 	}
 
 	release();

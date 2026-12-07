@@ -481,7 +481,7 @@ idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepare
 		}
 	}
 	if ( program.sceneRecords ) {
-		sceneUse( dc.sceneRecord[1] & ( ( 1u << gpuSceneDraw_t::MATERIAL_BITS ) - 1 ) );
+		sceneUse( gpuSceneDraw_t::MaterialOf( dc.sceneRecord[1] ) );
 	}
 	// after the draw's own buffers: the rays read the static ones too, in the same state
 	if ( program.traces ) {
