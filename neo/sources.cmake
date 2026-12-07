@@ -10,7 +10,6 @@ set(IDLIB_SOURCES
 	idlib/CommandLink.cpp
 	idlib/containers/HashIndex.cpp
 	idlib/Dict.cpp
-	idlib/geometry/DrawVert.cpp
 	idlib/geometry/JointTransform.cpp
 	idlib/geometry/RenderMatrix.cpp
 	idlib/geometry/Surface.cpp
@@ -364,10 +363,6 @@ set(ENGINE_SOURCES
 	renderer/Image_program.cpp
 	renderer/ImageManager.cpp
 	renderer/Interaction.cpp
-	renderer/jobs/dynamicshadowvolume/DynamicShadowVolume.cpp
-	renderer/jobs/prelightshadowvolume/PreLightShadowVolume.cpp
-	renderer/jobs/ShadowShared.cpp
-	renderer/jobs/staticshadowvolume/StaticShadowVolume.cpp
 	renderer/Material.cpp
 	renderer/MonoFont.cpp
 	renderer/Model.cpp

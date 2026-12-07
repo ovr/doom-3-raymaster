@@ -471,8 +471,6 @@ void idMD5Mesh::UpdateSurface( const struct renderEntity_s *ent, const idJointMa
 	tri->mirroredVerts = deformInfo->mirroredVerts;
 	tri->numDupVerts = deformInfo->numDupVerts;
 	tri->dupVerts = deformInfo->dupVerts;
-	tri->numSilEdges = deformInfo->numSilEdges;
-	tri->silEdges = deformInfo->silEdges;
 
 	tri->indexCache = deformInfo->staticIndexCache;
 
@@ -483,7 +481,6 @@ void idMD5Mesh::UpdateSurface( const struct renderEntity_s *ent, const idJointMa
 		}
 		tri->verts = deformInfo->verts;
 		tri->ambientCache = deformInfo->staticAmbientCache;
-		tri->shadowCache = deformInfo->staticShadowCache;
 		tri->referencedVerts = true;
 	} else {
 		if ( tri->verts == NULL || tri->verts == deformInfo->verts ) {
@@ -712,7 +709,8 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 		file->ReadBig( deform.numIndexes );
 		file->ReadBig( deform.numMirroredVerts );
 		file->ReadBig( deform.numDupVerts );
-		file->ReadBig( deform.numSilEdges );
+		int numSilEdges = 0;	// the stencil shadows' edges, four indexes each
+		file->ReadBig( numSilEdges );
 
 		srfTriangles_t	tri;
 		memset( &tri, 0, sizeof( srfTriangles_t ) );
@@ -744,21 +742,13 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			file->ReadBigArray( deform.dupVerts, deform.numDupVerts * 2 );
 		}
 
-		if ( deform.numSilEdges > 0 ) {
-			R_AllocStaticTriSurfSilEdges( &tri, deform.numSilEdges );
-			deform.silEdges = tri.silEdges;
-			assert( deform.silEdges != NULL );
-			R_ReadModelIndexes( file, &deform.silEdges[0].p1, deform.numSilEdges * 4, narrow );
+		if ( numSilEdges > 0 ) {
+			idTempArray<triIndex_t> silEdges( numSilEdges * 4 );
+			R_ReadModelIndexes( file, silEdges.Ptr(), numSilEdges * 4, narrow );
 		}
-
-		idShadowVertSkinned * shadowVerts = (idShadowVertSkinned *) Mem_Alloc( ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), 16 ), TAG_MODEL );
-		idShadowVertSkinned::CreateShadowCache( shadowVerts, deform.verts, deform.numOutputVerts );
 
 		deform.staticAmbientCache = vertexCache.AllocStaticVertex( deform.verts, ALIGN( deform.numOutputVerts * sizeof( idDrawVert ), VERTEX_CACHE_ALIGN ) );
 		deform.staticIndexCache = vertexCache.AllocStaticIndex( deform.indexes, ALIGN( deform.numIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
-		deform.staticShadowCache = vertexCache.AllocStaticVertex( shadowVerts, ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), VERTEX_CACHE_ALIGN ) );
-
-		Mem_Free( shadowVerts );
 
 		file->ReadBig( meshes[i].surfaceNum );
 	}
@@ -828,7 +818,7 @@ void idRenderModelMD5::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp ) 
 		file->WriteBig( deform.numIndexes );
 		file->WriteBig( deform.numMirroredVerts );
 		file->WriteBig( deform.numDupVerts );
-		file->WriteBig( deform.numSilEdges );
+		file->WriteBig( ( int ) 0 );	// silhouette edges
 
 		if ( deform.numOutputVerts > 0 ) {
 			file->WriteBigArray( deform.verts, deform.numOutputVerts );
@@ -845,15 +835,6 @@ void idRenderModelMD5::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp ) 
 
 		if ( deform.numDupVerts > 0 ) {
 			file->WriteBigArray( deform.dupVerts, deform.numDupVerts * 2 );
-		}
-
-		if ( deform.numSilEdges > 0 ) {
-			for ( int j = 0; j < deform.numSilEdges; j++ ) {
-				file->WriteBig( deform.silEdges[j].p1 );
-				file->WriteBig( deform.silEdges[j].p2 );
-				file->WriteBig( deform.silEdges[j].v1 );
-				file->WriteBig( deform.silEdges[j].v2 );
-			}
 		}
 
 		file->WriteBig( meshes[i].surfaceNum );

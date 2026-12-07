@@ -35,14 +35,7 @@ If you have questions concerning this license or the applicable additional terms
 #include <atomic>
 
 idCVar r_interpolateSkeletons( "r_interpolateSkeletons", "1", CVAR_RENDERER | CVAR_INTEGER, "with r_interpolate, draw the animated models between their joints of the last two game tics: 1 = all, 2 = only view-attached ones (the view weapon), 0 = the tic joints", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
-idCVar r_skipStaticShadows( "r_skipStaticShadows", "0", CVAR_RENDERER | CVAR_BOOL, "skip static shadows" );
-idCVar r_skipDynamicShadows( "r_skipDynamicShadows", "0", CVAR_RENDERER | CVAR_BOOL, "skip dynamic shadows" );
 idCVar r_useParallelAddModels( "r_useParallelAddModels", "1", CVAR_RENDERER | CVAR_BOOL, "add all models in parallel with jobs" );
-idCVar r_useParallelAddShadows( "r_useParallelAddShadows", "1", CVAR_RENDERER | CVAR_INTEGER, "0 = off, 1 = threaded", 0, 1 );
-idCVar r_useShadowPreciseInsideTest( "r_useShadowPreciseInsideTest", "1", CVAR_RENDERER | CVAR_BOOL, "use a precise and more expensive test to determine whether the view is inside a shadow volume" );
-idCVar r_cullDynamicShadowTriangles( "r_cullDynamicShadowTriangles", "1", CVAR_RENDERER | CVAR_BOOL, "cull occluder triangles that are outside the light frustum so they do not contribute to the dynamic shadow volume" );
-idCVar r_cullDynamicLightTriangles( "r_cullDynamicLightTriangles", "1", CVAR_RENDERER | CVAR_BOOL, "cull surface triangles that are outside the light frustum so they do not get rendered for interactions (not for the lights whose shadows are ray traced)" );
-idCVar r_forceShadowCaps( "r_forceShadowCaps", "0", CVAR_RENDERER | CVAR_BOOL, "0 = skip rendering shadow caps if view is outside shadow volume, 1 = always render shadow caps" );
 
 static const float CHECK_BOUNDS_EPSILON = 1.0f;
 
@@ -470,7 +463,7 @@ static void R_UploadJoints( idRenderModelStatic & model ) {
 	}
 	const int alignment = renderBackend->Caps().uniformBufferOffsetAlignment;
 	if ( tr.viewDef->rayTracing.gbuffer ) {
-		// the shadow volumes read the first joints as before; R26's skinning those after them too (R14)
+		// R26's skinning reads the drawn joints and those of the frame before after them (R14)
 		const jointMotionLayout_t layout = R_JointMotionLayout( model.numInvertedJoints, alignment );
 		model.jointsInvertedBuffer = vertexCache.AllocJoint( R_JointsWithMotion( model, layout ), layout.bytes );
 		model.jointsMotionRow = layout.motionRow;
@@ -522,8 +515,6 @@ two or more lights.
 void R_AddSingleModel( viewEntity_t * vEntity ) {
 	// we will add all interaction surfs here, to be chained to the lights in later serial code
 	vEntity->drawSurfs = NULL;
-	vEntity->staticShadowVolumes = NULL;
-	vEntity->dynamicShadowVolumes = NULL;
 
 	// globals we really should pass in...
 	const viewDef_t * viewDef = tr.viewDef;
@@ -539,9 +530,6 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 	}
 
 	SCOPED_PROFILE_EVENT( renderEntity->hModel == NULL ? "Unknown Model" : renderEntity->hModel->Name() );
-
-	// calculate the znear for testing whether or not the view is inside a shadow projection
-	const float znear = ( viewDef->renderView.cramZNear ) ? ( r_znear.GetFloat() * 0.25f ) : r_znear.GetFloat();
 
 	// if the entity wasn't seen through a portal chain, it was added just for light shadows
 	const bool modelIsVisible = !vEntity->scissorRect.IsEmpty();
@@ -700,11 +688,6 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 		idRenderMatrix::ApplyModelDepthHack( vEntity->mvp, renderEntity->modelDepthHack );
 	}
 
-	// local light and view origins are used to determine if the view is definitely outside
-	// an extruded shadow volume, which means we can skip drawing the end caps
-	idVec3 localViewOrigin;
-	R_GlobalPointToLocal( vEntity->modelMatrix, viewDef->renderView.vieworg, localViewOrigin );
-
 	//---------------------------
 	// add all the model surfaces
 	//---------------------------
@@ -817,7 +800,6 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			// G-buffer's motion behind it; RB_DrawShaderPasses keeps the bit for the stages that mark TAA's mask
 			const bool ownMotion = ( renderEntity->hModel != nullptr && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS ) || shader->Deform() != DFRM_NONE;
 			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
-			baseDrawSurf->renderZFail = 0;
 
 			R_SetupDrawSurfShader( baseDrawSurf, shader, renderEntity );
 
@@ -853,7 +835,6 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 				baseDrawSurf->numIndexes = tri->numIndexes;
 				baseDrawSurf->ambientCache = tri->ambientCache;
 				baseDrawSurf->indexCache = tri->indexCache;
-				baseDrawSurf->shadowCache = 0;
 
 				baseDrawSurf->linkChain = NULL;		// link to the view
 				baseDrawSurf->nextOnLight = vEntity->drawSurfs;
@@ -887,16 +868,9 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 				continue;
 			}
 
-			// Calculate the local light origin to determine if the view is inside the shadow
-			// projection and to calculate the triangle facing for dynamic shadow volumes.
-			idVec3 localLightOrigin;
-			R_GlobalPointToLocal( vEntity->modelMatrix, lightDef->globalLightOrigin, localLightOrigin );
-
 			//--------------------------
 			// surface light interactions
 			//--------------------------
-
-			dynamicShadowVolumeParms_t * dynamicShadowParms = NULL;
 
 			if ( addInteractions && surfaceDirectlyVisible && shader->ReceivesLighting() ) {
 				// static interactions can commonly find that no triangles from a surface
@@ -913,62 +887,8 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 						// throw the entire source surface at it without any per-triangle culling
 						lightDrawSurf->numIndexes = tri->numIndexes;
 						lightDrawSurf->indexCache = tri->indexCache;
-
-						// optionally cull the triangles to the light volume. Not for a light whose shadows are traced: the
-						// cull skins the surface on the CPU per light, the GPU draws it whole for less; stencil frames stay
-						const bool traced = viewDef->rayTracing.shadow.WithoutVolumes() && R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
-						if ( r_cullDynamicLightTriangles.GetBool() && !traced ) {
-
-							vertCacheHandle_t lightIndexCache = vertexCache.AllocIndex( NULL, ALIGN( lightDrawSurf->numIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
-							if ( vertexCache.CacheIsCurrent( lightIndexCache ) ) {
-								lightDrawSurf->indexCache = lightIndexCache;
-
-								dynamicShadowParms = (dynamicShadowVolumeParms_t *)R_FrameAlloc( sizeof( dynamicShadowParms[0] ), FRAME_ALLOC_SHADOW_VOLUME_PARMS );
-
-								dynamicShadowParms->verts = tri->verts;
-								dynamicShadowParms->numVerts = tri->numVerts;
-								dynamicShadowParms->indexes = tri->indexes;
-								dynamicShadowParms->numIndexes = tri->numIndexes;
-								dynamicShadowParms->silEdges = tri->silEdges;
-								dynamicShadowParms->numSilEdges = tri->numSilEdges;
-								dynamicShadowParms->joints = gpuSkinned ? tri->staticModelWithJoints->jointsInverted : NULL;
-								dynamicShadowParms->numJoints = gpuSkinned ? tri->staticModelWithJoints->numInvertedJoints : 0;
-								dynamicShadowParms->triangleBounds = tri->bounds;
-								dynamicShadowParms->triangleMVP = vEntity->mvp;
-								dynamicShadowParms->localLightOrigin = localLightOrigin;
-								dynamicShadowParms->localViewOrigin = localViewOrigin;
-								idRenderMatrix::Multiply( vLight->lightDef->baseLightProject, entityDef->modelRenderMatrix, dynamicShadowParms->localLightProject );
-								dynamicShadowParms->zNear = znear;
-								dynamicShadowParms->lightZMin = vLight->scissorRect.zmin;
-								dynamicShadowParms->lightZMax = vLight->scissorRect.zmax;
-								dynamicShadowParms->cullShadowTrianglesToLight = false;
-								dynamicShadowParms->forceShadowCaps = false;
-								dynamicShadowParms->useShadowPreciseInsideTest = false;
-								dynamicShadowParms->useShadowDepthBounds = false;
-								dynamicShadowParms->tempFacing = NULL;
-								dynamicShadowParms->tempCulled = NULL;
-								dynamicShadowParms->tempVerts = NULL;
-								dynamicShadowParms->indexBuffer = NULL;
-								dynamicShadowParms->shadowIndices = NULL;
-								dynamicShadowParms->maxShadowIndices = 0;
-								dynamicShadowParms->numShadowIndices = NULL;
-								dynamicShadowParms->lightIndices = (triIndex_t *)vertexCache.MappedIndexBuffer( lightIndexCache );
-								dynamicShadowParms->maxLightIndices = lightDrawSurf->numIndexes;
-								dynamicShadowParms->numLightIndices = &lightDrawSurf->numIndexes;
-								dynamicShadowParms->renderZFail = NULL;
-								dynamicShadowParms->shadowZMin = NULL;
-								dynamicShadowParms->shadowZMax = NULL;
-								dynamicShadowParms->shadowVolumeState = & lightDrawSurf->shadowVolumeState;
-
-								lightDrawSurf->shadowVolumeState = SHADOWVOLUME_UNFINISHED;
-
-								dynamicShadowParms->next = vEntity->dynamicShadowVolumes;
-								vEntity->dynamicShadowVolumes = dynamicShadowParms;
-							}
-						}
 					}
 					lightDrawSurf->ambientCache = tri->ambientCache;
-					lightDrawSurf->shadowCache = 0;
 					lightDrawSurf->frontEndGeo = tri;
 					lightDrawSurf->viewSurf = baseDrawSurf;
 					lightDrawSurf->screenLit = false;
@@ -978,7 +898,6 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 					lightDrawSurf->extraGLState = 0;
 					lightDrawSurf->scissorRect = vLight->scissorRect; // interactionScissor;
 					lightDrawSurf->sort = 0.0f;
-					lightDrawSurf->renderZFail = 0;
 					lightDrawSurf->shaderRegisters = baseDrawSurf->shaderRegisters;
 
 					R_SetupDrawSurfJoints( lightDrawSurf, tri, shader );
@@ -998,192 +917,10 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 				}
 			}
 
-			//--------------------------
-			// surface shadows
-			//--------------------------
-
-			if ( !shader->SurfaceCastsShadow() ) {
-				continue;
+			// a caster the view does not draw is in the GPU scene by its joints (R15)
+			if ( gpuSkinned && shader->SurfaceCastsShadow() && lightDef->LightCastsShadows() && !entityDef->parms.noShadow ) {
+				R_UploadJoints( *tri->staticModelWithJoints );
 			}
-			if ( !lightDef->LightCastsShadows() ) {
-				continue;
-			}
-			if ( tri->silEdges == NULL ) {
-				continue;		// can happen for beam models (shouldn't use a shadow casting material, though...)
-			}
-
-			// if the static shadow does not have any shadows
-			if ( surfInter != NULL && surfInter->numShadowIndexes == 0 ) {
-				continue;
-			}
-
-			// some entities, like view weapons, don't cast any shadows
-			if ( entityDef->parms.noShadow ) {
-				continue;
-			}
-
-			// No shadow if it's suppressed for this light.
-			if ( entityDef->parms.suppressShadowInLightID && entityDef->parms.suppressShadowInLightID == lightDef->parms.lightId ) {
-				continue;
-			}
-
-			if ( lightDef->parms.prelightModel && lightDef->lightHasMoved == false &&
-					entityDef->parms.hModel->IsStaticWorldModel() && !r_skipPrelightShadows.GetBool() ) {
-				// static light / world model shadow interacitons
-				// are always captured in the prelight shadow volume
-				continue;
-			}
-
-			// A view that counts on the trace of this light's shadows makes no volume (rtShadowSettings_t). Of the
-			// shadow surface the joints are left: a caster the view does not draw is in the GPU scene by them.
-			if ( viewDef->rayTracing.shadow.WithoutVolumes() && R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader ) ) {
-				if ( gpuSkinned ) {
-					R_UploadJoints( *tri->staticModelWithJoints );
-				}
-				continue;
-			}
-
-			// If the shadow is drawn (or translucent), but the model isn't, we must include the shadow caps
-			// because we may be able to see into the shadow volume even though the view is outside it.
-			// This happens for the player world weapon and possibly some animations in multiplayer.
-			const bool forceShadowCaps = !addInteractions || r_forceShadowCaps.GetBool();
-
-			drawSurf_t * shadowDrawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *shadowDrawSurf ), FRAME_ALLOC_DRAW_SURFACE );
-
-			if ( surfInter != NULL ) {
-				shadowDrawSurf->numIndexes = 0;
-				shadowDrawSurf->indexCache = surfInter->shadowIndexCache;
-				shadowDrawSurf->shadowCache = tri->shadowCache;
-				shadowDrawSurf->scissorRect = vLight->scissorRect;		// default to the light scissor and light depth bounds
-				shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_DONE;	// assume the shadow volume is done in case r_skipStaticShadows is set
-
-				if ( !r_skipStaticShadows.GetBool() ) {
-					staticShadowVolumeParms_t * staticShadowParms = (staticShadowVolumeParms_t *)R_FrameAlloc( sizeof( staticShadowParms[0] ), FRAME_ALLOC_SHADOW_VOLUME_PARMS );
-
-					staticShadowParms->verts = tri->staticShadowVertexes;
-					staticShadowParms->numVerts = tri->numVerts * 2;
-					staticShadowParms->indexes = surfInter->shadowIndexes;
-					staticShadowParms->numIndexes = surfInter->numShadowIndexes;
-					staticShadowParms->numShadowIndicesWithCaps = surfInter->numShadowIndexes;
-					staticShadowParms->numShadowIndicesNoCaps = surfInter->numShadowIndexesNoCaps;
-					staticShadowParms->triangleBounds = tri->bounds;
-					staticShadowParms->triangleMVP = vEntity->mvp;
-					staticShadowParms->localLightOrigin = localLightOrigin;
-					staticShadowParms->localViewOrigin = localViewOrigin;
-					staticShadowParms->zNear = znear;
-					staticShadowParms->lightZMin = vLight->scissorRect.zmin;
-					staticShadowParms->lightZMax = vLight->scissorRect.zmax;
-					staticShadowParms->forceShadowCaps = forceShadowCaps;
-					staticShadowParms->useShadowPreciseInsideTest = r_useShadowPreciseInsideTest.GetBool();
-					staticShadowParms->useShadowDepthBounds = r_useShadowDepthBounds.GetBool();
-					staticShadowParms->numShadowIndices = & shadowDrawSurf->numIndexes;
-					staticShadowParms->renderZFail = & shadowDrawSurf->renderZFail;
-					staticShadowParms->shadowZMin = & shadowDrawSurf->scissorRect.zmin;
-					staticShadowParms->shadowZMax = & shadowDrawSurf->scissorRect.zmax;
-					staticShadowParms->shadowVolumeState = & shadowDrawSurf->shadowVolumeState;
-
-					shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_UNFINISHED;
-
-					staticShadowParms->next = vEntity->staticShadowVolumes;
-					vEntity->staticShadowVolumes = staticShadowParms;
-				}
-
-			} else {
-				// When CPU skinning the dynamic shadow verts of a dynamic model may not have been copied to buffer memory yet.
-				if ( !vertexCache.CacheIsCurrent( tri->shadowCache ) ) {
-					assert( !gpuSkinned );	// the shadow cache should be static when using GPU skinning
-					// Extracts just the xyz values from a set of full size drawverts, and
-					// duplicates them with w set to 0 and 1 for the vertex program to project.
-					// This is constant for any number of lights, the vertex program takes care
-					// of projecting the verts to infinity for a particular light.
-					tri->shadowCache = vertexCache.AllocVertex( NULL, ALIGN( tri->numVerts * 2 * sizeof( idShadowVert ), VERTEX_CACHE_ALIGN ) );
-					idShadowVert * shadowVerts = (idShadowVert *)vertexCache.MappedVertexBuffer( tri->shadowCache );
-					idShadowVert::CreateShadowCache( shadowVerts, tri->verts, tri->numVerts );
-				}
-
-				const int maxShadowVolumeIndexes = tri->numSilEdges * 6 + tri->numIndexes * 2;
-
-				shadowDrawSurf->numIndexes = 0;
-				shadowDrawSurf->indexCache = vertexCache.AllocIndex( NULL, ALIGN( maxShadowVolumeIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
-				shadowDrawSurf->shadowCache = tri->shadowCache;
-				shadowDrawSurf->scissorRect = vLight->scissorRect;		// default to the light scissor and light depth bounds
-				shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_DONE;	// assume the shadow volume is done in case the index cache allocation failed
-
-				// if the index cache was successfully allocated then setup the parms to create a shadow volume in parallel
-				if ( vertexCache.CacheIsCurrent( shadowDrawSurf->indexCache ) && !r_skipDynamicShadows.GetBool() ) {
-
-					// if the parms were not already allocated for culling interaction triangles to the light frustum
-					if ( dynamicShadowParms == NULL ) {
-						dynamicShadowParms = (dynamicShadowVolumeParms_t *)R_FrameAlloc( sizeof( dynamicShadowParms[0] ), FRAME_ALLOC_SHADOW_VOLUME_PARMS );
-					} else {
-						// the shadow volume will be rendered first so when the interaction surface is drawn the triangles have been culled for sure
-						*dynamicShadowParms->shadowVolumeState = SHADOWVOLUME_DONE;
-					}
-
-					dynamicShadowParms->verts = tri->verts;
-					dynamicShadowParms->numVerts = tri->numVerts;
-					dynamicShadowParms->indexes = tri->indexes;
-					dynamicShadowParms->numIndexes = tri->numIndexes;
-					dynamicShadowParms->silEdges = tri->silEdges;
-					dynamicShadowParms->numSilEdges = tri->numSilEdges;
-					dynamicShadowParms->joints = gpuSkinned ? tri->staticModelWithJoints->jointsInverted : NULL;
-					dynamicShadowParms->numJoints = gpuSkinned ? tri->staticModelWithJoints->numInvertedJoints : 0;
-					dynamicShadowParms->triangleBounds = tri->bounds;
-					dynamicShadowParms->triangleMVP = vEntity->mvp;
-					dynamicShadowParms->localLightOrigin = localLightOrigin;
-					dynamicShadowParms->localViewOrigin = localViewOrigin;
-					idRenderMatrix::Multiply( vLight->lightDef->baseLightProject, entityDef->modelRenderMatrix, dynamicShadowParms->localLightProject );
-					dynamicShadowParms->zNear = znear;
-					dynamicShadowParms->lightZMin = vLight->scissorRect.zmin;
-					dynamicShadowParms->lightZMax = vLight->scissorRect.zmax;
-					dynamicShadowParms->cullShadowTrianglesToLight = r_cullDynamicShadowTriangles.GetBool();
-					dynamicShadowParms->forceShadowCaps = forceShadowCaps;
-					dynamicShadowParms->useShadowPreciseInsideTest = r_useShadowPreciseInsideTest.GetBool();
-					dynamicShadowParms->useShadowDepthBounds = r_useShadowDepthBounds.GetBool();
-					dynamicShadowParms->tempFacing = NULL;
-					dynamicShadowParms->tempCulled = NULL;
-					dynamicShadowParms->tempVerts = NULL;
-					dynamicShadowParms->indexBuffer = NULL;
-					dynamicShadowParms->shadowIndices = (triIndex_t *)vertexCache.MappedIndexBuffer( shadowDrawSurf->indexCache );
-					dynamicShadowParms->maxShadowIndices = maxShadowVolumeIndexes;
-					dynamicShadowParms->numShadowIndices = & shadowDrawSurf->numIndexes;
-					// dynamicShadowParms->lightIndices may have already been set for the interaction surface
-					// dynamicShadowParms->maxLightIndices may have already been set for the interaction surface
-					// dynamicShadowParms->numLightIndices may have already been set for the interaction surface
-					dynamicShadowParms->renderZFail = & shadowDrawSurf->renderZFail;
-					dynamicShadowParms->shadowZMin = & shadowDrawSurf->scissorRect.zmin;
-					dynamicShadowParms->shadowZMax = & shadowDrawSurf->scissorRect.zmax;
-					dynamicShadowParms->shadowVolumeState = & shadowDrawSurf->shadowVolumeState;
-
-					shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_UNFINISHED;
-
-					// if the parms we not already linked for culling interaction triangles to the light frustum
-					if ( dynamicShadowParms->lightIndices == NULL ) {
-						dynamicShadowParms->next = vEntity->dynamicShadowVolumes;
-						vEntity->dynamicShadowVolumes = dynamicShadowParms;
-					}
-
-					tr.pc.c_createShadowVolumes++;
-				}
-			}
-
-			assert( vertexCache.CacheIsCurrent( shadowDrawSurf->shadowCache ) );
-			assert( vertexCache.CacheIsCurrent( shadowDrawSurf->indexCache ) );
-
-			shadowDrawSurf->ambientCache = 0;
-			shadowDrawSurf->frontEndGeo = NULL;
-			shadowDrawSurf->space = vEntity;
-			shadowDrawSurf->material = NULL;
-			shadowDrawSurf->extraGLState = 0;
-			shadowDrawSurf->sort = 0.0f;
-			shadowDrawSurf->shaderRegisters = NULL;
-
-			R_SetupDrawSurfJoints( shadowDrawSurf, tri, NULL );
-
-			// determine which linked list to add the shadow surface to
-			shadowDrawSurf->linkChain = shader->TestMaterialFlag( MF_NOSELFSHADOW ) ? &vLight->localShadows : &vLight->globalShadows;
-			shadowDrawSurf->nextOnLight = vEntity->drawSurfs;
-			vEntity->drawSurfs = shadowDrawSurf;
 		}
 	}
 }
@@ -1247,42 +984,6 @@ void R_AddModels() {
 		for ( viewEntity_t * vEntity = tr.viewDef->viewEntitys; vEntity != NULL; vEntity = vEntity->next ) {
 			R_AddSingleModel( vEntity );
 		}
-	}
-
-	//-------------------------------------------------
-	// Kick off jobs to setup static and dynamic shadow volumes.
-	//-------------------------------------------------
-
-	if ( r_useParallelAddShadows.GetInteger() == 1 ) {
-		for ( viewEntity_t * vEntity = tr.viewDef->viewEntitys; vEntity != NULL; vEntity = vEntity->next ) {
-			for ( staticShadowVolumeParms_t * shadowParms = vEntity->staticShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				tr.frontEndJobList->AddJob( (jobRun_t)StaticShadowVolumeJob, shadowParms );
-			}
-			for ( dynamicShadowVolumeParms_t * shadowParms = vEntity->dynamicShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				tr.frontEndJobList->AddJob( (jobRun_t)DynamicShadowVolumeJob, shadowParms );
-			}
-			vEntity->staticShadowVolumes = NULL;
-			vEntity->dynamicShadowVolumes = NULL;
-		}
-		tr.frontEndJobList->Submit();
-		// wait here otherwise the shadow volume index buffer may be unmapped before all shadow volumes have been constructed
-		tr.frontEndJobList->Wait();
-	} else {
-		int start = Sys_Microseconds();
-
-		for ( viewEntity_t * vEntity = tr.viewDef->viewEntitys; vEntity != NULL; vEntity = vEntity->next ) {
-			for ( staticShadowVolumeParms_t * shadowParms = vEntity->staticShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				StaticShadowVolumeJob( shadowParms );
-			}
-			for ( dynamicShadowVolumeParms_t * shadowParms = vEntity->dynamicShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				DynamicShadowVolumeJob( shadowParms );
-			}
-			vEntity->staticShadowVolumes = NULL;
-			vEntity->dynamicShadowVolumes = NULL;
-		}
-
-		int end = Sys_Microseconds();
-		backEnd.pc.shadowMicroSec += end - start;
 	}
 
 	//-------------------------------------------------

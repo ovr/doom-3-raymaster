@@ -382,7 +382,6 @@ void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepa
 	}
 	BindDynamicState( list, latch, dc.topology, prepared.stencilRef );
 	BindParms( list, reserved, latch, dc, program );
-	BindJoints( list, used.joints );
 	BindResources( list, prepared, dc, program );
 	BindTrace( list, used.trace );
 	BindGeometry( list, prepared, dc, used );
@@ -446,7 +445,7 @@ void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const re
 	if ( !reserved.parms ) {
 		return;
 	}
-	std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> parms = { buffers.ZeroJoints(), buffers.ZeroJoints() };
+	std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> parms = { buffers.ZeroParms(), buffers.ZeroParms() };
 	if ( reserved.vertexParms ) {
 		R_PackRenderParms( reinterpret_cast<idVec4 *>( reserved.vertexParms->cpu ), dc.parms, program.vertexInfo );
 		parms[0] = reserved.vertexParms->gpu;
@@ -463,8 +462,7 @@ void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const re
 }
 
 // A STAGED buffer decays to COMMON with every list, so it transitions in each list it is drawn from, also when it
-// stays bound, and an upload may have put a texture back into COPY_DEST. A skinned program drawn without joints
-// reads the zero block.
+// stays bound, and an upload may have put a texture back into COPY_DEST.
 idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program ) {
 	used_t used;
 	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
@@ -477,13 +475,6 @@ idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepare
 	}
 	used.index = buffers.Use( dc.indexBuffer );
 	assert( used.index != nullptr );
-	if ( program.info.usesJoints ) {
-		used.joints = buffers.ZeroJoints();
-		if ( const d3d12Buffer_t * joints = buffers.Use( dc.jointBuffer ) ) {
-			assert( dc.jointOffset >= 0 && dc.jointOffset < joints->size && ( dc.jointOffset % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT ) == 0 );
-			used.joints = joints->gpu + static_cast<uint64>( dc.jointOffset );
-		}
-	}
 	for ( const textureHandle_t texture : prepared.textures ) {
 		if ( texture != textureHandle_t::NONE ) {
 			textures.MakeReadable( texture );
@@ -497,15 +488,6 @@ idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepare
 		used.trace = traceSource ? traceSource() : d3d12TraceResources_t();
 	}
 	return used;
-}
-
-// Root CBV b2, which the JOINT buffer's zero tail (JOINT_TAIL) keeps readable for every row a program declares;
-// nothing for other programs.
-void idD3D12DrawRecorder::BindJoints( ID3D12GraphicsCommandList4 & list, std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints ) {
-	if ( joints && bound.joints != joints ) {
-		list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::JOINTS ), *joints );
-		bound.joints = joints;
-	}
 }
 
 // A program that neither samples nor reads the colour or the scene constants does not read b3, so it keeps what

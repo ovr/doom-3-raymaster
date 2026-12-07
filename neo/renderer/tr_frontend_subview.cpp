@@ -205,6 +205,7 @@ static viewDef_t *R_MirrorViewBySurface( const drawSurf_t *drawSurf ) {
 	*parms = *tr.viewDef;
 	parms->renderView.viewID = 0;	// clear to allow player bodies to show up, and suppress view weapons
 	parms->rayTracing.shadow.TraceHard();
+	parms->rayTracing.ownScene = false;
 
 	parms->isSubview = true;
 	parms->isMirror = true;
@@ -259,6 +260,7 @@ static viewDef_t *R_XrayViewBySurface( const drawSurf_t *drawSurf ) {
 	*parms = *tr.viewDef;
 	parms->renderView.viewID = 0;	// clear to allow player bodies to show up, and suppress view weapons
 	parms->rayTracing.shadow.TraceHard();
+	parms->rayTracing.ownScene = false;
 
 	parms->isSubview = true;
 	parms->isXraySubview = true;
@@ -292,13 +294,11 @@ static void R_RemoteRender( const drawSurf_t *surf, textureStage_t *stage ) {
 	parms->renderView = *surf->space->entityDef->parms.remoteRenderView;
 	parms->renderView.viewID = 0;	// clear to allow player bodies to show up, and suppress view weapons
 	parms->initialViewAreaOrigin = parms->renderView.vieworg;
-	// a camera in a part of the map the view's areas do not reach sees what the frame's scene does not hold
+	// a camera in a part of the map the view's areas do not reach gathers what it sees (idGpuScene::FinishFrame); one
+	// in no area would gather them all, and traces the view's scene
 	const int cameraArea = tr.viewDef->renderWorld->PointInArea( parms->initialViewAreaOrigin );
-	if ( cameraArea >= 0 && tr.viewDef->connectedAreas != nullptr && tr.viewDef->connectedAreas[cameraArea] ) {
-		parms->rayTracing.shadow.TraceHard();
-	} else {
-		parms->rayTracing.shadow.KeepStencil();
-	}
+	parms->rayTracing.ownScene = cameraArea >= 0 && tr.viewDef->connectedAreas != nullptr && !tr.viewDef->connectedAreas[cameraArea];
+	parms->rayTracing.shadow.TraceHard();
 	parms->isSubview = true;
 	parms->isMirror = false;
 

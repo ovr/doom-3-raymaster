@@ -66,7 +66,7 @@ std::expected<d3d12ShaderStage_t, idStr> D3D12_BuildHlslStage( idD3D12HlslCompil
 	return StageOf( type, name, compiler.Build( source, type, parms.value_or( D3D12_ProgramParms( name ) ) ) );
 }
 
-// GL reflects the linked program: the masks of the PS, the inputs and the joints of the VS of the pair.
+// GL reflects the linked program: the masks of the PS, the inputs of the VS of the pair.
 std::expected<d3d12Program_t, idStr> D3D12_LinkProgram( const d3d12ShaderStage_t & vertex, const d3d12ShaderStage_t * fragment ) {
 	d3d12Program_t program;
 	program.vertexCode = vertex.code;
@@ -86,7 +86,6 @@ std::expected<d3d12Program_t, idStr> D3D12_LinkProgram( const d3d12ShaderStage_t
 	program.colorConstants = program.colorConstants || vertex.reflection.colorConstants;
 	program.sceneRecords = program.sceneRecords || vertex.reflection.sceneRecords;
 	program.info.attribMask = vertex.reflection.attribMask;
-	program.info.usesJoints = vertex.reflection.usesJoints;
 	program.journalName = vertex.name + "|" + ( ( fragment != nullptr ) ? fragment->name.c_str() : "-" );
 	return program;
 }
@@ -113,10 +112,8 @@ void idD3D12ShaderLibrary::Prebuild() {
 			}
 			sources.push_back( std::move( *source ) );
 			for ( const shaderStageType_t type : { shaderStageType_t::VERTEX, shaderStageType_t::FRAGMENT } ) {
-				if ( type == shaderStageType_t::VERTEX || program.fragment ) {
-					wanted.push_back( { PrebuiltIndex( { &program, skinned }, type ), sources.size() - 1, type,
-						program.traces ? hlslParms_t::TRACING : hlslParms_t::RENDER_PARMS } );
-				}
+				wanted.push_back( { PrebuiltIndex( { &program, skinned }, type ), sources.size() - 1, type,
+					program.traces ? hlslParms_t::TRACING : hlslParms_t::RENDER_PARMS } );
 			}
 		}
 	}
@@ -140,7 +137,7 @@ void idD3D12ShaderLibrary::DropPrebuilt() {
 shaderHandle_t idD3D12ShaderLibrary::CreateStage( shaderStageType_t type, const char * name, shaderStageInfo_t & info ) {
 	info.numParms = 0;
 	const std::optional<renderProgStage_t> found = R_FindRenderProg( name );
-	if ( !found || ( type == shaderStageType_t::FRAGMENT && !found->program->fragment ) ) {
+	if ( !found ) {
 		d3d12ShaderStage_t missing;
 		missing.type = type;
 		missing.name = name;

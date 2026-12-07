@@ -36,7 +36,7 @@ namespace {
 
 using enum renderProgBuiltin_t;
 
-// The builtins in the order Init creates them (then the vertex-only programs, then our own).
+// The builtins in the order Init creates them, our own after id's.
 constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "gui", .builtin = GUI },
 	{ .name = "color", .builtin = COLOR },
@@ -49,8 +49,6 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "environment", .builtin = ENVIRONMENT },
 	{ .name = "bumpyEnvironment", .builtin = BUMPY_ENVIRONMENT },
 	{ .name = "depth", .builtin = DEPTH },
-	{ .name = "shadow", .builtin = SHADOW, .skinned = SHADOW_SKINNED, .skinsInVertexStage = true, .fragment = false },
-	{ .name = "shadowDebug", .builtin = SHADOW_DEBUG, .skinned = SHADOW_DEBUG_SKINNED, .skinsInVertexStage = true },
 	{ .name = "blendlight", .builtin = BLENDLIGHT },
 	{ .name = "fog", .builtin = FOG },
 	{ .name = "skybox", .builtin = SKYBOX },
@@ -214,12 +212,7 @@ std::optional<renderProgStage_t> R_FindRenderProg( std::string_view stageName ) 
 }
 
 idStr R_RenderProgStageName( const renderProgDef_t & program, bool skinned ) {
-	return va( "%s%s%s", program.name, skinned ? "_skinned" : "", program.fragment ? ".vfp" : ".vp" );
-}
-
-bool R_RenderProgHasStage( std::string_view stageName, shaderStageType_t stage ) {
-	const std::optional<renderProgStage_t> found = R_FindRenderProg( stageName );
-	return found && ( stage == shaderStageType_t::VERTEX || found->program->fragment );
+	return va( "%s%s.vfp", program.name, skinned ? "_skinned" : "" );
 }
 
 std::span<const renderProgVertexInput_t> R_VertexInputs() {

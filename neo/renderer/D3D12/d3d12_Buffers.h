@@ -22,7 +22,7 @@ struct d3d12Buffer_t {
 	d3d12BufferPlacement_t placement = d3d12BufferPlacement_t::UPLOAD;
 	int size = 0;	  // what shared code asked for
 	int capacity = 0; // STAGED: the bytes of the mirror, size or what Resize may reach
-	uint64 bytes = 0; // of resource: size + JOINT_TAIL for JOINT
+	uint64 bytes = 0; // of resource
 	idComPtr<ID3D12Resource> resource;
 	D3D12_GPU_VIRTUAL_ADDRESS gpu = 0;
 	byte * cpu = nullptr;		// MapBuffer's pointer, the mapped heap or the mirror; never changes
@@ -35,13 +35,11 @@ struct d3d12Buffer_t {
 // thread (R1); everything else runs on the owner thread.
 class idD3D12BufferStore {
 public:
-	// the joints' cbuffer is declared whole and a root CBV has no size: skinning.hlsli's 408 rows, which the
-	// shadow volumes read (R26 skins the rest)
-	static constexpr int JOINT_TAIL = 408 * 16;
+	static constexpr int ZERO_PARM_BYTES = MAX_RENDER_PARMS * static_cast<int>( sizeof( idVec4 ) );
 
 	idD3D12BufferStore( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12Uploader & uploader,
 		idD3D12Barriers & barriers, d3d12BufferPlacement_t framePlacement );
-	void CreateDefaults(); // the zero joints and the (0,0,0,1) attribute, after construction
+	void CreateDefaults(); // the zero parms and the (0,0,0,1) attribute, after construction
 	[[nodiscard]] bufferHandle_t Create( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity = 0 );
 	// A new handle for a buffer of newSize bytes that keeps the mirror, and so Map's pointer; NONE leaves the old one.
 	[[nodiscard]] bufferHandle_t Resize( bufferHandle_t buffer, int newSize );
@@ -54,8 +52,8 @@ public:
 	// to COMMON in every list, so it transitions (batched) into its one read state; the mapped ones are read where
 	// they lie. nullptr for a dead handle.
 	const d3d12Buffer_t * Use( bufferHandle_t buffer );
-	// For a program with usesJoints and no joint buffer: JOINT_TAIL zero bytes.
-	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS ZeroJoints() const;
+	// What a stage without parms has at b0 or b1: ZERO_PARM_BYTES zero bytes.
+	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS ZeroParms() const;
 	// Stride 0, (0,0,0,1) as four floats: GL's current value of an attribute the layout lacks.
 	[[nodiscard]] D3D12_VERTEX_BUFFER_VIEW DefaultAttribs() const;
 	void DestroyAll(); // Shutdown, the GPU idle
@@ -73,7 +71,7 @@ private:
 	idD3D12Barriers & barriers;
 	d3d12BufferPlacement_t framePlacement;
 	idD3D12HandleTable<d3d12Buffer_t, bufferHandle_t> table;
-	idComPtr<ID3D12Resource> zeroJoints;
+	idComPtr<ID3D12Resource> zeroParms;
 	idComPtr<ID3D12Resource> defaultAttribs;
 	std::array<uint64, 2> bytes = {}; // GPU memory by bufferUsage_t
 	uint64 mirrorBytes = 0;

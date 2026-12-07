@@ -12,17 +12,16 @@
 #include "d3d12_StateMap.h"
 
 /*
-	The one root signature of every program and every internal pass, version 1.1, 49 DWORDs, with both heaps
+	The one root signature of every program and every internal pass, version 1.1, 47 DWORDs, with both heaps
 	directly indexed (SM 6.6 ResourceDescriptorHeap and SamplerDescriptorHeap):
 
 	  0  VERTEX_PARMS     root CBV b0, vertex shader     the program's vertex parms (GL's _va_[])
 	  1  FRAGMENT_PARMS   root CBV b1, pixel shader      the program's fragment parms (GL's _fa_[])
-	  2  JOINTS           root CBV b2, vertex shader     the joint block at the draw's joint offset
-	  3  DRAW_RESOURCES   31 constants b3, all stages    d3d12DrawResources_t: the heap indices of the slots'
+	  2  DRAW_RESOURCES   31 constants b3, all stages    d3d12DrawResources_t: the heap indices of the slots'
 	                                                     views and samplers (base/shaders/include/bindless.hlsli),
 	                                                     colorFlags and preExposure (include/colorspace.hlsli),
 	                                                     the scene's tables and the draw's records in them
-	  4  TRACE_RESOURCES  12 constants b4, pixel shader   d3d12TraceResources_t: what a tracing program's rays read
+	  3  TRACE_RESOURCES  12 constants b4, pixel shader   d3d12TraceResources_t: what a tracing program's rays read
 	                                                     (base/shaders/include/rtDraw.hlsli)
 */
 class idD3D12RootSignature {
@@ -102,7 +101,7 @@ struct d3d12JournalEntry_t {
 // its keys. It only grows.
 class idD3D12PipelineJournal {
 public:
-	static constexpr uint32 VERSION = 4; // bump when the bits of pipelineKey_t change their meaning
+	static constexpr uint32 VERSION = 5; // bump when the bits of pipelineKey_t change their meaning
 
 	void Record( std::string_view journalName, const d3d12JournalEntry_t & entry ); // a known one is ignored
 	[[nodiscard]] std::span<const d3d12JournalEntry_t> EntriesFor( std::string_view journalName ) const;
@@ -134,7 +133,7 @@ struct d3d12PipelineName_t {
 // other.
 class idD3D12PipelineLibrary {
 public:
-	static constexpr uint32 VERSION = 10; // bump when the root signature, the pipeline stream or the key's bits change
+	static constexpr uint32 VERSION = 11; // bump when the root signature, the pipeline stream or the key's bits change
 
 	// nullopt: the adapter keeps no pipeline library. A file of another driver, adapter or VERSION, or a corrupt
 	// one, gives an empty library, whose Write then replaces the file.

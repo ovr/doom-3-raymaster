@@ -123,13 +123,10 @@ void idRenderProgManager::Init() {
 	common->Printf( "----- Initializing Render Shaders -----\n" );
 
 	builtinShaders.fill( -1 );
-	// the vertex-only programs after the others, as the stage and program indexes always were; our own
-	// last, so every index of id's programs stays what the PSO journals hold
-	enum class phase_t { FRAGMENT, VERTEX_ONLY, OWN };
-	for ( const phase_t phase : { phase_t::FRAGMENT, phase_t::VERTEX_ONLY, phase_t::OWN } ) {
+	// our own last, so every index of id's programs stays what the PSO journals hold
+	for ( const bool own : { false, true } ) {
 		for ( const renderProgDef_t & program : R_RenderProgs() ) {
-			const phase_t programPhase = program.own ? phase_t::OWN : ( program.fragment ? phase_t::FRAGMENT : phase_t::VERTEX_ONLY );
-			if ( program.builtin == renderProgBuiltin_t::NONE || programPhase != phase ) {
+			if ( program.builtin == renderProgBuiltin_t::NONE || program.own != own ) {
 				continue;
 			}
 			LoadBuiltin( program, false );
@@ -145,18 +142,13 @@ void idRenderProgManager::Init() {
 	cmdSystem->AddCommand( "renderProgInfo", R_RenderProgInfo_f, CMD_FL_RENDERER, "lists what the render backend reported for every loaded program; renderProgInfo <file> writes it to fs_savepath" );
 }
 
-// A builtin's program has its vertex stage's index (BindShader takes it as the program). The fragment list
-// lacks the vertex-only programs, so a builtin loaded after them has a smaller fragment index.
+// A builtin's program has its vertex stage's index (BindShader takes it as the program).
 void idRenderProgManager::LoadBuiltin( const renderProgDef_t & program, bool skinned ) {
 	const idStr name = R_RenderProgStageName( program, skinned );
 	int & index = builtinShaders[static_cast<size_t>( skinned ? program.skinned : program.builtin )];
-	if ( !program.fragment ) {
-		index = FindVertexShader( name );
-		[[maybe_unused]] const int programIndex = FindGLSLProgram( name, index, -1 );
-		assert( programIndex == index );
-		return;
-	}
-	index = vertexShaders.Append( NewVertexShader( name ) );
+	vertexShader_t vertex;
+	vertex.name = name;
+	index = vertexShaders.Append( vertex );
 	fragmentShader_t fragment;
 	fragment.name = name;
 	const int fragmentIndex = fragmentShaders.Append( fragment );
@@ -175,16 +167,6 @@ bool idRenderProgManager::GBufferSceneLoaded() const {
 		}
 	}
 	return true;
-}
-
-// Its joint use from the program table: shared code binds the joints by it.
-idRenderProgManager::vertexShader_t idRenderProgManager::NewVertexShader( const char * name ) {
-	vertexShader_t shader;
-	shader.name = name;
-	if ( const std::optional<renderProgStage_t> found = R_FindRenderProg( name ) ) {
-		shader.usesJoints = found->skinned && found->program->skinsInVertexStage;
-	}
-	return shader;
 }
 
 /*
@@ -261,7 +243,9 @@ int idRenderProgManager::FindVertexShader( const char * name ) {
 			return i;
 		}
 	}
-	const int index = vertexShaders.Append( NewVertexShader( name ) );
+	vertexShader_t shader;
+	shader.name = name;
+	const int index = vertexShaders.Append( shader );
 	LoadVertexShader( index );
 	currentVertexShader = index;
 	return index;
@@ -467,10 +451,10 @@ idStrList idRenderProgManager::ProgramInfoLines() const {
 		const vertexShader_t * vertex = ( prog.vertexShaderIndex >= 0 ) ? &vertexShaders[prog.vertexShaderIndex] : nullptr;
 		const fragmentShader_t * fragment = ( prog.fragmentShaderIndex >= 0 ) ? &fragmentShaders[prog.fragmentShaderIndex] : nullptr;
 		const programInfo_t & info = prog.info;
-		lines.Append( va( "%d %s vs=%s fs=%s loaded=%d samplerMask=0x%04x cubeMask=0x%04x attribMask=0x%04x usesJoints=%d vsParms=%s fsParms=%s",
+		lines.Append( va( "%d %s vs=%s fs=%s loaded=%d samplerMask=0x%04x cubeMask=0x%04x attribMask=0x%04x vsParms=%s fsParms=%s",
 			i, prog.name.IsEmpty() ? "-" : prog.name.c_str(),
 			( vertex != nullptr ) ? vertex->name.c_str() : "-", ( fragment != nullptr ) ? fragment->name.c_str() : "-",
-			( prog.handle != programHandle_t::NONE ) ? 1 : 0, info.samplerMask, info.cubeMask, info.attribMask, info.usesJoints ? 1 : 0,
+			( prog.handle != programHandle_t::NONE ) ? 1 : 0, info.samplerMask, info.cubeMask, info.attribMask,
 			( vertex != nullptr ) ? R_ParmList( vertex->info ).c_str() : "-", ( fragment != nullptr ) ? R_ParmList( fragment->info ).c_str() : "-" ) );
 	}
 	return lines;

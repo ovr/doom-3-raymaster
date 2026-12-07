@@ -83,7 +83,6 @@ struct d3d12BoundState_t {
 	std::optional<std::pair<float, float>> depthBounds;			   // (0, 1) is the test off
 	std::optional<std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2>> parms; // b0, b1
 	programHandle_t parmsProgram = programHandle_t::NONE;
-	std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints;			  // b2: a joint buffer + jointOffset, or the zero block
 	std::optional<d3d12DrawResources_t> resources;				  // b3
 	std::optional<d3d12TraceResources_t> trace;					  // b4
 	std::optional<std::pair<bufferHandle_t, uint8>> vertexBuffer; // and its layout, which gives the stride
@@ -174,8 +173,7 @@ private:
 		const d3d12Buffer_t * vertex = nullptr; // none for LAYOUT_SKINNED_VERT
 		D3D12_VERTEX_BUFFER_VIEW vertexView = {};
 		const d3d12Buffer_t * index = nullptr;
-		std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints; // b2 of a program with usesJoints
-		std::optional<d3d12TraceResources_t> trace;		 // b4 of a program that traces
+		std::optional<d3d12TraceResources_t> trace; // b4 of a program that traces
 	};
 
 	[[nodiscard]] std::optional<prepared_t> Prepare( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc,
@@ -196,7 +194,6 @@ private:
 	// Queues the transitions, which Record flushes before it binds anything: the layer takes the state of a root
 	// CBV's buffer when SetGraphicsRootConstantBufferView is recorded, so a barrier after it mismatches (#527).
 	[[nodiscard]] used_t Use( const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program );
-	void BindJoints( ID3D12GraphicsCommandList4 & list, std::optional<D3D12_GPU_VIRTUAL_ADDRESS> joints );
 	void BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program );
 	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace );
 	void BindGeometry( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const used_t & used );

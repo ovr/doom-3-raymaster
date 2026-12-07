@@ -195,6 +195,9 @@ struct gpuSceneInstance_t {
 	static constexpr uint32 MASK_VISIBLE = 1u << 0;		  // reflection and debug rays
 	static constexpr uint32 MASK_SHADOW = 1u << 1;		  // shadow rays: every caster
 	static constexpr uint32 MASK_SHADOW_GLOBAL = 1u << 2; // the shadow rays of a local surface: the casters that are not local
+	// the same two for a view the sent update does not hold (a portal sky's, a far camera's: idGpuScene::FinishFrame)
+	static constexpr uint32 MASK_AUX_SHADOW = 1u << 3;
+	static constexpr uint32 MASK_AUX_SHADOW_GLOBAL = 1u << 4;
 
 	static constexpr uint32 INST_DRAWN = 1u << 0; // the view draws it: no hull, not suppressed in the view
 	static constexpr uint32 INST_SKINNED = 1u << 1;
@@ -301,6 +304,7 @@ struct gpuSceneFrame_t {
 	int numMaterialWrites;
 	gpuSceneInstance_t * instances;
 	int numInstances;
+	int numAuxInstances;	// of them, the casters of another view of the frame (FinishFrame), for r_rtStats
 	gpuSceneSkin_t * skins; // of the skinned instances that a ray meets
 	int numSkins;
 	int numGeometries;			   // records in live slots, for r_rtStats
@@ -409,6 +413,38 @@ struct gpuSceneGroups_t {
 		hash( record.flags & ( gpuSceneGeometry_t::GEO_OPAQUE | gpuSceneGeometry_t::GEO_CASTS_SHADOW ) );
 	}
 	return key | 1;
+}
+
+// The casters of another gather of the frame join the update under the aux masks. One the update holds (by
+// firstGeometry: its own BLAS must not be built twice at once) takes the bits, any other joins undrawn. Returns how many changed.
+[[nodiscard]] inline int GpuScene_MergeAux( idList<gpuSceneInstance_t> & instances, std::span<const gpuSceneInstance_t> other ) {
+	idHashIndex byGeometry( 1024, Max( 1024, instances.Num() ) );
+	for ( int i = 0; i < instances.Num(); i++ ) {
+		byGeometry.Add( static_cast<int>( instances[i].firstGeometry ), i );
+	}
+	int changed = 0;
+	for ( gpuSceneInstance_t instance : other ) {
+		instance.mask = ( ( instance.mask & gpuSceneInstance_t::MASK_SHADOW ) != 0 ? gpuSceneInstance_t::MASK_AUX_SHADOW : 0 )
+			| ( ( instance.mask & gpuSceneInstance_t::MASK_SHADOW_GLOBAL ) != 0 ? gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL : 0 );
+		if ( instance.mask == 0 ) {
+			continue;
+		}
+		const int key = static_cast<int>( instance.firstGeometry );
+		int held = byGeometry.First( key );
+		while ( held != -1 && instances[held].firstGeometry != instance.firstGeometry ) {
+			held = byGeometry.Next( held );
+		}
+		if ( held != -1 ) {
+			changed += ( ( instances[held].mask | instance.mask ) != instances[held].mask ) ? 1 : 0;
+			instances[held].mask |= instance.mask;
+			continue;
+		}
+		instance.flags &= ~gpuSceneInstance_t::INST_DRAWN;
+		byGeometry.Add( key, instances.Num() );
+		instances.Append( instance );
+		changed++;
+	}
+	return changed;
 }
 
 // A light whose own area the view cannot reach (a closed door) is left out: the scene holds none of that area's
@@ -556,12 +592,12 @@ public:
 	// The sorted draw surfaces of a view by the records (viewDef_t::sceneDraws, sceneSpaces): those of the opaque and
 	// plainly perforated surfaces the frame's last gather, the view's, holds. Any other view gets none.
 	void MapDraws( viewDef_t & view );
+	// After the frame's last view: the main view's update takes the casters of the world's other gathers of the
+	// frame under the aux masks, and every write of the frame (R15). No other update of the frame is sent.
+	void FinishFrame();
 	void FreeEntity( int index ); // FreeEntityDef
 	void Reset();				  // the next Gather sends a full update
 	[[nodiscard]] uint32 Id() const { return id; }
-	// Whether a view may count on the trace, as far as the front end knows before it gathers: the back end traced
-	// this scene at or after its last full update, and the next update is no full one.
-	[[nodiscard]] bool TracedSince( const rtTracedScene_t & traced ) const;
 
 private:
 	struct slot_t {
@@ -625,10 +661,9 @@ private:
 	idList<gather_t> gathers; // of gatherFrame
 	uint32 id;
 	uint32 sequence = 0;
-	uint32 fullSequence = 0; // of the last full update
-	uint32 frameBase = 0;	 // the sequence before gatherFrame's first gather
+	uint32 frameBase = 0; // the sequence before gatherFrame's first gather
 	int staticGeneration = -1;
-	bool full = true;			// the next gather drops every slot
+	bool full = true;			// the next frame's first gather drops every slot
 	bool fastPath = false;		// the interaction fast path, likewise
 	bool pbrMaps = true;		// r_pbrMaps the records were built with
 	bool frameGeometry = false; // r_sceneFrameGeometry (R27), likewise
@@ -638,6 +673,7 @@ private:
 	int gatherFrame = -1;
 	uint32 frameGatherMicroseconds = 0; // of gatherFrame's gathers so far
 	int gatherCount = 0;
+	uint32 frameFirstGather = 1; // gatherCount of gatherFrame's first gather
 };
 
 // The back end's half, on the main thread: textures and joints, then the backend; a failure asks for a full one.

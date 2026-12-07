@@ -67,10 +67,6 @@ public:
 	void	BindShader_BumpyEnvironment() { BindShader_Builtin( renderProgBuiltin_t::BUMPY_ENVIRONMENT ); }
 
 	void	BindShader_Depth() { BindShader_Builtin( renderProgBuiltin_t::DEPTH ); }
-	void	BindShader_Shadow() { BindShader( Builtin( renderProgBuiltin_t::SHADOW ), -1 ); }
-	void	BindShader_ShadowSkinned() { BindShader( Builtin( renderProgBuiltin_t::SHADOW_SKINNED ), -1 ); }
-	void	BindShader_ShadowDebug() { BindShader_Builtin( renderProgBuiltin_t::SHADOW_DEBUG ); }
-	void	BindShader_ShadowDebugSkinned() { BindShader_Builtin( renderProgBuiltin_t::SHADOW_DEBUG_SKINNED ); }
 
 	void	BindShader_BlendLight() { BindShader_Builtin( renderProgBuiltin_t::BLENDLIGHT ); }
 	void	BindShader_Fog() { BindShader_Builtin( renderProgBuiltin_t::FOG ); }
@@ -97,9 +93,6 @@ public:
 	void	BindShader_InteractionRt() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT ); }
 	void	BindShader_InteractionRtHard() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD ); }
 	void	BindShader_InteractionRtHardPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD_PBR ); }
-
-	// the joints buffer should only be bound for vertex programs that use joints
-	bool	ShaderUsesJoints() const { return vertexShaders[currentVertexShader].usesJoints; }
 
 	// unbind the currently bound render program
 	void	Unbind();
@@ -135,9 +128,7 @@ protected:
 		idStr				name;
 		shaderHandle_t		handle = shaderHandle_t::NONE;
 		shaderStageInfo_t	info = {};
-		bool				usesJoints = false;			// the _skinned variants of the table that skin in the vertex stage
 	};
-	[[nodiscard]] static vertexShader_t	NewVertexShader( const char * name );
 	void	LoadBuiltin( const renderProgDef_t & program, bool skinned );
 	struct fragmentShader_t {
 		idStr				name;

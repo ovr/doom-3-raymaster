@@ -113,8 +113,6 @@ struct samplerDesc_t {
 enum vertexLayoutType_t : uint8 {
 	LAYOUT_UNKNOWN,
 	LAYOUT_DRAW_VERT,					// idDrawVert, 32 bytes
-	LAYOUT_DRAW_SHADOW_VERT,			// idShadowVert, 16 bytes
-	LAYOUT_DRAW_SHADOW_VERT_SKINNED,	// idShadowVertSkinned, 32 bytes
 	LAYOUT_SKINNED_VERT,				// R26: skinned vertices, SKINNED_VERT_BYTES
 	NUM_VERTEX_LAYOUTS
 };
@@ -142,7 +140,7 @@ constexpr int SKINNEDVERT_TANGENT_OFFSET = 32;
 constexpr int SKINNEDVERT_PREV_OFFSET	= 48;
 constexpr int SKINNEDVERT_COLOR2_OFFSET	= 60;
 
-static_assert( sizeof( idDrawVert ) == 32 && sizeof( idShadowVert ) == 16 && sizeof( idShadowVertSkinned ) == 32 );
+static_assert( sizeof( idDrawVert ) == 32 );
 
 // The vertex inputs of every layout, in the order id's OpenGL path set them up.
 inline constexpr vertexLayoutDesc_t vertexLayouts[NUM_VERTEX_LAYOUTS] = {
@@ -160,24 +158,6 @@ inline constexpr vertexLayoutDesc_t vertexLayouts[NUM_VERTEX_LAYOUTS] = {
 			{ PC_ATTRIB_INDEX_COLOR2,	vertexAttribFormat_t::UBYTE4_NORM,	DRAWVERT_COLOR2_OFFSET },
 			{ PC_ATTRIB_INDEX_ST,		vertexAttribFormat_t::HALF2,		DRAWVERT_ST_OFFSET },
 			{ PC_ATTRIB_INDEX_TANGENT,	vertexAttribFormat_t::UBYTE4_NORM,	DRAWVERT_TANGENT_OFFSET }
-		}
-	},
-	// LAYOUT_DRAW_SHADOW_VERT
-	{
-		sizeof( idShadowVert ), 1,
-		1 << PC_ATTRIB_INDEX_VERTEX,
-		{
-			{ PC_ATTRIB_INDEX_VERTEX,	vertexAttribFormat_t::FLOAT4,		SHADOWVERT_XYZW_OFFSET }
-		}
-	},
-	// LAYOUT_DRAW_SHADOW_VERT_SKINNED
-	{
-		sizeof( idShadowVertSkinned ), 3,
-		( 1 << PC_ATTRIB_INDEX_VERTEX ) | ( 1 << PC_ATTRIB_INDEX_COLOR ) | ( 1 << PC_ATTRIB_INDEX_COLOR2 ),
-		{
-			{ PC_ATTRIB_INDEX_VERTEX,	vertexAttribFormat_t::FLOAT4,		SHADOWVERTSKINNED_XYZW_OFFSET },
-			{ PC_ATTRIB_INDEX_COLOR,	vertexAttribFormat_t::UBYTE4_NORM,	SHADOWVERTSKINNED_COLOR_OFFSET },
-			{ PC_ATTRIB_INDEX_COLOR2,	vertexAttribFormat_t::UBYTE4_NORM,	SHADOWVERTSKINNED_COLOR2_OFFSET }
 		}
 	},
 	// LAYOUT_SKINNED_VERT
@@ -235,7 +215,6 @@ struct programInfo_t {
 	uint16		samplerMask;		// texture slots it samples
 	uint16		cubeMask;			// those of them that are cube maps
 	uint16		attribMask;			// PC_ATTRIB_INDEX_* inputs of the vertex stage
-	bool		usesJoints;			// reads the joint block
 };
 
 struct drawCall_t {

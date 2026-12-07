@@ -60,8 +60,8 @@ If you have questions concerning this license or the applicable additional terms
 	copies in the viewEntity_t / viewLight_t, made inside R_RenderView.
 
 	A light that moved has no per-pose caches: UpdateLightDef drops its prelight shadows (lightHasMoved)
-	and R_FreeLightDefDerivedData its static interactions, so its interactions and shadow volumes are
-	made every frame from the drawn pose. Its areaNum (the area culling) stays the one of the tic pose.
+	and R_FreeLightDefDerivedData its static interactions, so its interactions are made every
+	frame from the drawn pose. Its areaNum (the area culling) stays the one of the tic pose.
 
 	View-attached defs (viewAttachedID = the id of the drawn first-person view: the view weapon, its
 	emitters and lights, the flashlight) skip the world lerp. Every frame, also with r_interpolate 0,

@@ -231,7 +231,6 @@ idD3D12RootSignature::idD3D12RootSignature( const idD3D12Device & device, const 
 	std::array<D3D12_ROOT_PARAMETER1, D3D12_Root( d3d12RootSlot_t::COUNT )> parameters;
 	parameters[D3D12_Root( d3d12RootSlot_t::VERTEX_PARMS )] = RootCbv( 0, D3D12_SHADER_VISIBILITY_VERTEX );
 	parameters[D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS )] = RootCbv( 1, D3D12_SHADER_VISIBILITY_PIXEL );
-	parameters[D3D12_Root( d3d12RootSlot_t::JOINTS )] = RootCbv( 2, D3D12_SHADER_VISIBILITY_VERTEX );
 	parameters[D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES )] = resources;
 	parameters[D3D12_Root( d3d12RootSlot_t::TRACE_RESOURCES )] = trace;
 

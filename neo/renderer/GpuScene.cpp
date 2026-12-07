@@ -52,10 +52,6 @@ void idGpuScene::Reset() {
 	full = true;
 }
 
-bool idGpuScene::TracedSince( const rtTracedScene_t & traced ) const {
-	return traced.scene == id && traced.sequence >= fullSequence && !full && staticGeneration == vertexCache.StaticGeneration();
-}
-
 // FNV-1a over what makes two material records one.
 static int R_GpuSceneMaterialKey( const gpuSceneMaterialWrite_t & write ) {
 	uint32 key = 2166136261u;
@@ -524,7 +520,8 @@ static bool R_GpuSceneSameView( const viewDef_t & a, const viewDef_t & b, int nu
 }
 
 void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
-	if ( gatherFrame != tr.frameCount ) {
+	const bool firstGather = ( gatherFrame != tr.frameCount );
+	if ( firstGather ) {
 		gatherFrame = tr.frameCount;
 		gathers.SetNum( 0 );
 		writes.SetNum( 0 );
@@ -532,6 +529,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		frameBase = sequence;
 		frameFull = false;
 		frameGatherMicroseconds = 0;
+		frameFirstGather = static_cast<uint32>( gatherCount + 1 );
 	}
 	for ( int i = 0; i < gathers.Num(); i++ ) {
 		if ( R_GpuSceneSameView( *gathers[i].view, view, world.numPortalAreas ) ) {
@@ -562,7 +560,8 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		full = true;
 	}
 	staticGeneration = vertexCache.StaticGeneration();
-	if ( full ) {
+	// only the frame's first gather resets: the instances and draws of an earlier one name the records it kept
+	if ( full && firstGather ) {
 		slots.Clear();
 		seen.Clear();
 		geometries.Clear();
@@ -611,7 +610,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			}
 			// the weapon is drawn into a depth range of its own: no ray may meet it
 			const bool weapon = parms.weaponDepthHack;
-			// the view's suppressions as the stencil shadows take them: what it does not draw of itself (the player's
+			// the view's suppressions as id's stencil shadows took them: what it does not draw of itself (the player's
 			// body) still casts, and what it suppresses the shadow of casts nothing, drawn or not
 			const bool visible = ( parms.suppressSurfaceInViewID == 0 || parms.suppressSurfaceInViewID != viewID );
 			const bool casts = !parms.noShadow && ( parms.suppressShadowInViewID == 0 || parms.suppressShadowInViewID != viewID );
@@ -638,7 +637,12 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			}
 			slot_t & slot = slots[index];
 			const bool skinned = ( joints != nullptr );
-			if ( slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.animated || slot.frame || slot.skinned != skinned ) {
+			// a slot an earlier gather of the frame took stays as it is, for the same reason; of another model it is left out
+			const bool takenThisFrame = slot.gathered >= frameFirstGather;
+			if ( takenThisFrame && ( slot.model != model || slot.skinned != skinned ) ) {
+				continue;
+			}
+			if ( !takenThisFrame && ( slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.animated || slot.frame || slot.skinned != skinned ) ) {
 				BuildSlot( slot, def, *model, skinned );
 			}
 			if ( slot.numGeometries == 0 ) {
@@ -723,7 +727,6 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	out->base = frameBase;
 	out->full = frameFull;
 	out->trace = view.rayTracing.trace;
-	fullSequence = frameFull ? sequence : fullSequence;
 	out->staticGeneration = staticGeneration;
 	out->geometryCapacity = geometries.Capacity();
 	out->numWrites = writes.Num();
@@ -832,6 +835,76 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 	memcpy( view.sceneSpaces, drawSpaces.Ptr(), drawSpaces.Num() * sizeof( const viewEntity_t * ) );
 }
 
+void idGpuScene::FinishFrame() {
+	if ( gatherFrame != tr.frameCount || gathers.Num() < 2 ) {
+		return;
+	}
+	gpuSceneFrame_t * main = nullptr;
+	for ( int g = 0; g < gathers.Num() && main == nullptr; g++ ) {
+		if ( !gathers[g].view->notMainView && !gathers[g].view->isSubview ) {
+			main = gathers[g].out;
+		}
+	}
+	if ( main == nullptr ) {
+		return;
+	}
+	idList<gpuSceneInstance_t> merged;
+	idList<gpuSceneSkin_t> mergedSkins;
+	for ( int i = 0; i < main->numInstances; i++ ) {
+		merged.Append( main->instances[i] );
+	}
+	for ( int i = 0; i < main->numSkins; i++ ) {
+		mergedSkins.Append( main->skins[i] );
+	}
+	int changed = 0;
+	for ( int g = 0; g < gathers.Num(); g++ ) {
+		if ( gathers[g].out == main ) {
+			continue;
+		}
+		const gpuSceneFrame_t & other = *gathers[g].out;
+		changed += GpuScene_MergeAux( merged, std::span<const gpuSceneInstance_t>( other.instances, other.numInstances ) );
+		for ( int i = 0; i < other.numSkins; i++ ) {
+			const gpuSceneSkin_t & skin = other.skins[i];
+			bool held = false;
+			for ( int k = 0; k < mergedSkins.Num() && !held; k++ ) {
+				held = mergedSkins[k].vertexOffset == skin.vertexOffset && mergedSkins[k].jointCache == skin.jointCache;
+			}
+			if ( !held ) {
+				mergedSkins.Append( skin );
+			}
+		}
+	}
+	if ( changed > 0 ) {
+		main->instances = static_cast<gpuSceneInstance_t *>( R_FrameAlloc( merged.Num() * sizeof( gpuSceneInstance_t ), FRAME_ALLOC_GPU_SCENE ) );
+		memcpy( main->instances, merged.Ptr(), merged.Num() * sizeof( gpuSceneInstance_t ) );
+		main->numInstances = merged.Num();
+		for ( const gpuSceneInstance_t & instance : std::span<const gpuSceneInstance_t>( main->instances, main->numInstances ) ) {
+			main->numAuxInstances += ( instance.mask & ( gpuSceneInstance_t::MASK_AUX_SHADOW | gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL ) ) != 0 ? 1 : 0;
+		}
+	}
+	if ( mergedSkins.Num() > main->numSkins ) {
+		main->skins = static_cast<gpuSceneSkin_t *>( R_FrameAlloc( mergedSkins.Num() * sizeof( gpuSceneSkin_t ), FRAME_ALLOC_GPU_SCENE ) );
+		memcpy( main->skins, mergedSkins.Ptr(), mergedSkins.Num() * sizeof( gpuSceneSkin_t ) );
+		main->numSkins = mergedSkins.Num();
+	}
+	// a gather after the main view's (a far camera's) wrote more: the update follows the frame's last
+	if ( main->sequence != sequence ) {
+		main->sequence = sequence;
+		main->full = frameFull;
+		main->geometryCapacity = geometries.Capacity();
+		main->numWrites = writes.Num();
+		main->writes = static_cast<gpuSceneWrite_t *>( R_FrameAlloc( Max( 1, writes.Num() ) * sizeof( gpuSceneWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
+		memcpy( main->writes, writes.Ptr(), writes.Num() * sizeof( gpuSceneWrite_t ) );
+		main->materialCapacity = materials.Num();
+		main->numMaterialWrites = materialWrites.Num();
+		main->materialWrites = static_cast<gpuSceneMaterialWrite_t *>(
+			R_FrameAlloc( Max( 1, materialWrites.Num() ) * sizeof( gpuSceneMaterialWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
+		memcpy( main->materialWrites, materialWrites.Ptr(), materialWrites.Num() * sizeof( gpuSceneMaterialWrite_t ) );
+		main->numMaterials = numMaterials;
+		main->gatherMicroseconds = frameGatherMicroseconds;
+	}
+}
+
 /*
 ================================================================================================
 
@@ -893,10 +966,10 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 	static int lastPrint = 0;
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
-		common->Printf( "rt scene %u.%u: %d instances, %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
+		common->Printf( "rt scene %u.%u: %d instances (%d aux), %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
 						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), frame %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
 			frame.sceneId, frame.sequence,
-			frame.numInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
+			frame.numInstances, frame.numAuxInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
 			frame.numMaterialWrites, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
 			stats.refitted, stats.skinnedVerts, stats.frame, stats.frameVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );

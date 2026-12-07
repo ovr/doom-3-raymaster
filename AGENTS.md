@@ -132,7 +132,7 @@ GitHub Actions, in `.github/`:
 - Windows' `d3d12.dll` and `dxgi.dll` are loaded at Init only from System32, never linked and never from the exe's folder; the DLLs that ship with the exe (FFmpeg, DXC's `dxcompiler.dll` and `dxil.dll`) load only from its folder. The runtime is the Agility SDK's `D3D12\D3D12Core.dll` when it is newer than the system's.
 - Ask the device through `D3D12_CheckFeature`: the Agility debug layer warns at every plain `CheckFeatureSupport` (#989).
 - The render programs are HLSL 2021 in `base/shaders`, compiled by DXC at run time: `<name>` is `shaders/<name>.hlsl` with `VSMain` (`vs_6_6`) and `PSMain` (`ps_6_6`), `<name>_skinned` the same file with `SKINNED=1`. The backend's own passes are `shaders/internal/*.hlsl` (compute stages `CSMain`, `cs_6_6`). The programs are the table `renderer/RenderProgTable.cpp`. Copy `base/shaders` into the game install with the exe.
-- A stage's parms are the `float4` members of its cbuffer (b0 VS, b1 PS) named like `renderParm_t`, in that order; b2 is the joint block, b3 the bindless slots of `include/bindless.hlsli`, b4 only in programs that trace. Everything is read through `ResourceDescriptorHeap`/`SamplerDescriptorHeap`: a `register( t# )`, `s#` or `u#` binding is refused. Only NRD's own compiled DXIL binds registers, under root signatures of its own (`d3d12_Nrd.h`).
+- A stage's parms are the `float4` members of its cbuffer (b0 VS, b1 PS) named like `renderParm_t`, in that order; b3 the bindless slots of `include/bindless.hlsli`, b4 only in programs that trace. Everything is read through `ResourceDescriptorHeap`/`SamplerDescriptorHeap`: a `register( t# )`, `s#` or `u#` binding is refused. Only NRD's own compiled DXIL binds registers, under root signatures of its own (`d3d12_Nrd.h`).
 - Ports of id's programs are one to one: the same math in the same order, with GL's conventions (`include/common.hlsli`). `Hlsl_ProgramInterfaces` holds every program to `neo/tests/d3d12_golden/renderProgInfo.txt` (a wanted change of an interface is a change of its line); `Hlsl_SourcesCompile` allows no DXC warning.
 - Shaders compile on worker threads: code there must not call `va` (shared buffers) or `fileSystem`.
 - Caches: the DXIL in `fs_savepath/base/shaders/cache`, the PSOs in `fs_savepath/base/renderprogs/dxbc`. Delete both folders for a cold start; a stale or broken file is rebuilt on its own.
@@ -200,5 +200,5 @@ GitHub Actions, in `.github/`:
 
 ## Not included (from README.txt)
 
-- Steam integration, Bink video and the patented "depth fail" stencil shadows (Carmack's Reverse) have been removed.
+- Steam integration, Bink video and the stencil shadows have been removed: shadows are traced, and `r_rayTracing 0` draws lights without them.
 - These third-party pieces are under their own licenses: jpeg-6 (`neo/renderer/jpeg-6`), zlib (`third_party/zlib`, a submodule), Base64 (`neo/idlib/Base64.cpp`), the optional NRD (`third_party/NRD`, NVIDIA RTX SDKs License) with MathLib and ShaderMake (MIT, submodules), and the optional FidelityFX SDK (`third_party/FidelityFX-SDK`, a submodule: the FFX API headers MIT, AMD's DLLs binary only, no reverse engineering).

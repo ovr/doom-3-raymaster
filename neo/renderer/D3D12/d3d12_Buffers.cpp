@@ -70,15 +70,15 @@ idD3D12BufferStore::idD3D12BufferStore( const idD3D12Device & owner, idD3D12Grav
 
 // Both live in the UPLOAD heap: GENERIC_READ never changes, so no draw has to transition them in its list.
 void idD3D12BufferStore::CreateDefaults() {
-	zeroJoints = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, JOINT_TAIL, D3D12_RESOURCE_STATE_GENERIC_READ, L"doom3 zero joints" );
+	zeroParms = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, ZERO_PARM_BYTES, D3D12_RESOURCE_STATE_GENERIC_READ, L"doom3 zero parms" );
 	defaultAttribs = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, sizeof( DEFAULT_ATTRIB ), D3D12_RESOURCE_STATE_GENERIC_READ,
 		L"doom3 default attribute" );
-	if ( !zeroJoints || !defaultAttribs ) {
+	if ( !zeroParms || !defaultAttribs ) {
 		return;
 	}
-	if ( byte * joints = MapUpload( device, *zeroJoints.Get() ) ) {
-		memset( joints, 0, JOINT_TAIL );
-		zeroJoints->Unmap( 0, nullptr );
+	if ( byte * parms = MapUpload( device, *zeroParms.Get() ) ) {
+		memset( parms, 0, ZERO_PARM_BYTES );
+		zeroParms->Unmap( 0, nullptr );
 	}
 	if ( byte * attrib = MapUpload( device, *defaultAttribs.Get() ) ) {
 		memcpy( attrib, DEFAULT_ATTRIB, sizeof( DEFAULT_ATTRIB ) );
@@ -94,7 +94,7 @@ bufferHandle_t idD3D12BufferStore::Create( bufferType_t type, bufferUsage_t usag
 	buffer.usage = usage;
 	buffer.placement = ( usage == bufferUsage_t::FRAME ) ? framePlacement : d3d12BufferPlacement_t::STAGED;
 	buffer.size = size;
-	buffer.bytes = static_cast<uint64>( size ) + ( ( type == bufferType_t::JOINT ) ? JOINT_TAIL : 0 );
+	buffer.bytes = static_cast<uint64>( size );
 	const bool staged = ( buffer.placement == d3d12BufferPlacement_t::STAGED );
 	buffer.resource = D3D12_CreateBuffer( device, HeapType( buffer.placement ), buffer.bytes, InitialState( buffer.placement ), BufferName( type, usage ) );
 	if ( !buffer.resource ) {
@@ -168,7 +168,7 @@ bufferHandle_t idD3D12BufferStore::Resize( bufferHandle_t handle, int newSize ) 
 	grown.placement = d3d12BufferPlacement_t::STAGED;
 	grown.size = newSize;
 	grown.capacity = old->capacity;
-	grown.bytes = static_cast<uint64>( newSize ) + ( ( old->type == bufferType_t::JOINT ) ? JOINT_TAIL : 0 );
+	grown.bytes = static_cast<uint64>( newSize );
 	grown.resource = D3D12_CreateBuffer( device, HeapType( grown.placement ), grown.bytes, InitialState( grown.placement ),
 		BufferName( grown.type, grown.usage ) );
 	if ( !grown.resource ) {
@@ -217,8 +217,8 @@ const d3d12Buffer_t * idD3D12BufferStore::Use( bufferHandle_t handle ) {
 	return buffer;
 }
 
-D3D12_GPU_VIRTUAL_ADDRESS idD3D12BufferStore::ZeroJoints() const {
-	return zeroJoints ? zeroJoints->GetGPUVirtualAddress() : 0;
+D3D12_GPU_VIRTUAL_ADDRESS idD3D12BufferStore::ZeroParms() const {
+	return zeroParms ? zeroParms->GetGPUVirtualAddress() : 0;
 }
 
 D3D12_VERTEX_BUFFER_VIEW idD3D12BufferStore::DefaultAttribs() const {

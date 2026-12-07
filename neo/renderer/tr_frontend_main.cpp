@@ -384,9 +384,6 @@ void R_RenderView( viewDef_t *parms ) {
 	// for all the the entityDefs and lightDefs that are in the visible portal areas
 	static_cast<idRenderWorldLocal *>(parms->renderWorld)->FindViewLightsAndEntities();
 
-	// wait for any shadow volume jobs from the previous frame to finish
-	tr.frontEndJobList->Wait();
-
 	// make sure that interactions exist for all light / entity combinations that are visible
 	// add any pre-generated light shadows, and calculate the light shader values
 	R_AddLights();
@@ -398,7 +395,7 @@ void R_RenderView( viewDef_t *parms ) {
 	R_AddInGameGuis( tr.viewDef->drawSurfs, tr.viewDef->numDrawSurfs );
 
 	// the GPU scene after the dynamic models of the view are instantiated and their joints uploaded
-	if ( tr.viewDef->rayTracing.scene && !tr.viewDef->isSubview ) {
+	if ( tr.viewDef->rayTracing.scene && ( !tr.viewDef->isSubview || tr.viewDef->rayTracing.ownScene ) ) {
 		idRenderWorldLocal * world = static_cast<idRenderWorldLocal *>( parms->renderWorld );
 		world->gpuScene.Gather( *world, *tr.viewDef );
 	}

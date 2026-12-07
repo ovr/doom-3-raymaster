@@ -46,22 +46,15 @@ only be called when the back end thread is idle.
 */
 static int r_lastFrameDraws;
 static int r_lastFrameTris;
-static int r_lastFrameShadowTris;
 static renderInterpStats_t r_lastFrameInterp;
 
 static void R_PerformanceCounters() {
-	r_lastFrameDraws = backEnd.pc.c_drawElements + backEnd.pc.c_shadowElements;
-	r_lastFrameTris = ( backEnd.pc.c_drawIndexes + backEnd.pc.c_shadowIndexes ) / 3;
-	r_lastFrameShadowTris = backEnd.pc.c_shadowIndexes / 3;
+	r_lastFrameDraws = backEnd.pc.c_drawElements;
+	r_lastFrameTris = backEnd.pc.c_drawIndexes / 3;
 	r_lastFrameInterp = tr.pc.interp;
 
 	if ( r_showPrimitives.GetInteger() != 0 ) {
-		common->Printf( "views:%i draws:%i tris:%i (shdw:%i)\n",
-			tr.pc.c_numViews,
-			backEnd.pc.c_drawElements + backEnd.pc.c_shadowElements,
-			( backEnd.pc.c_drawIndexes + backEnd.pc.c_shadowIndexes ) / 3,
-			backEnd.pc.c_shadowIndexes / 3
-			);
+		common->Printf( "views:%i draws:%i tris:%i\n", tr.pc.c_numViews, r_lastFrameDraws, r_lastFrameTris );
 	}
 
 	if ( r_showDynamic.GetBool() ) {
@@ -81,8 +74,7 @@ static void R_PerformanceCounters() {
 	}
 	
 	if ( r_showAddModel.GetBool() ) {
-		common->Printf( "callback:%i createInteractions:%i createShadowVolumes:%i\n",
-			tr.pc.c_entityDefCallbacks, tr.pc.c_createInteractions, tr.pc.c_createShadowVolumes );
+		common->Printf( "callback:%i createInteractions:%i\n", tr.pc.c_entityDefCallbacks, tr.pc.c_createInteractions );
 		common->Printf( "viewEntities:%i  shadowEntities:%i  viewLights:%i\n", tr.pc.c_visibleViewEntities,
 			tr.pc.c_shadowViewEntities, tr.pc.c_viewLights );
 	}
@@ -703,7 +695,7 @@ idRenderSystemLocal::GetLastFrameDrawStats
 void idRenderSystemLocal::GetLastFrameDrawStats( int & numDraws, int & numTris, int & numShadowTris ) const {
 	numDraws = r_lastFrameDraws;
 	numTris = r_lastFrameTris;
-	numShadowTris = r_lastFrameShadowTris;
+	numShadowTris = 0; // no shadow volumes
 }
 
 /*
@@ -799,7 +791,7 @@ void idRenderSystemLocal::SwapCommandBuffers_FinishRendering(
 		*backEndMicroSec = backEnd.pc.totalMicroSec;
 	}
 	if ( shadowMicroSec != NULL ) {
-		*shadowMicroSec = backEnd.pc.shadowMicroSec;
+		*shadowMicroSec = 0;
 	}
 
 	// print any other statistics and clear all of them
@@ -831,6 +823,11 @@ const emptyCommand_t * idRenderSystemLocal::SwapCommandBuffers_FinishCommandBuff
 
 	// unmap the buffer objects so they can be used by the GPU
 	vertexCache.BeginBackEnd();
+
+	// a view after the main one may have gathered: only now is each world's update of the frame whole (R15)
+	for ( int i = 0; i < worlds.Num(); i++ ) {
+		worlds[i]->gpuScene.FinishFrame();
+	}
 
 	// save off this command buffer
 	const emptyCommand_t * commandBufferHead = frameData->cmdHead;
@@ -879,8 +876,6 @@ const emptyCommand_t * idRenderSystemLocal::SwapCommandBuffers_FinishCommandBuff
 	// this is the ONLY place this is modified
 	frameCount++;
 
-	// no front end runs here and the back end has drawn the frame before: what it traced, for the next views
-	tracedScene = backEnd.tracedScene;
 	mainViewForecast.BeginFrame();
 
 	// just in case we did a common->Error while this

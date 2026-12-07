@@ -24,7 +24,7 @@ struct d3d12Pipeline_t {
 // What a programHandle_t names; its PSOs die with it.
 struct d3d12Program_t {
 	d3d12Bytecode_t vertexCode;	  // own copies: KillAllShaders destroys the stages before the programs
-	d3d12Bytecode_t fragmentCode; // empty for shadow.vp and shadow_skinned.vp: a PSO without a PS
+	d3d12Bytecode_t fragmentCode; // empty for a program linked without one: a PSO without a PS
 	shaderStageInfo_t vertexInfo = {};
 	shaderStageInfo_t fragmentInfo = {};
 	programInfo_t info = {};
