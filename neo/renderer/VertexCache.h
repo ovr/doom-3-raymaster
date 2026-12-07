@@ -134,15 +134,13 @@ public:
 	// This can only be called by the front end, the back end should only be looking at
 	// vertCacheHandle_t that are already validated.
 	bool			CacheIsCurrent( const vertCacheHandle_t handle ) {
-		const int isStatic = handle & VERTCACHE_STATIC;
-		if ( isStatic ) {
-			return true;
-		}
-		const uint64 frameNum = (int)( handle >> VERTCACHE_FRAME_SHIFT ) & VERTCACHE_FRAME_MASK;
-		if ( frameNum != ( currentFrame & VERTCACHE_FRAME_MASK ) ) {
-			return false;
-		}
-		return true;
+		return CacheIsStatic( handle ) || HandleOfFrame( handle, currentFrame );
+	}
+
+	// A per-frame handle of that frame. 0, a surface never uploaded, is none: its frame field matches every
+	// 32768th frame, where a surface made anew would otherwise skip its upload and draw the frame's first bytes.
+	static bool		HandleOfFrame( const vertCacheHandle_t handle, const int frame ) {
+		return handle != 0 && ( ( handle >> VERTCACHE_FRAME_SHIFT ) & VERTCACHE_FRAME_MASK ) == static_cast<uint64>( frame & VERTCACHE_FRAME_MASK );
 	}
 
 	static bool		CacheIsStatic( const vertCacheHandle_t handle ) {
@@ -234,8 +232,7 @@ private:
 
 	// the back end draws the frame before the one being written
 	bool			IsDrawnFrame( const vertCacheHandle_t handle ) const {
-		const uint64 frameNum = (int)( handle >> VERTCACHE_FRAME_SHIFT ) & VERTCACHE_FRAME_MASK;
-		return frameNum == ( ( currentFrame - 1 ) & VERTCACHE_FRAME_MASK );
+		return HandleOfFrame( handle, currentFrame - 1 );
 	}
 };
 

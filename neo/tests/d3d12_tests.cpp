@@ -98,6 +98,19 @@ bool Check( bool condition, const char * what, const std::source_location where 
 
 // ---- the ring ----------------------------------------------------------------------------------------------
 
+// A per-frame handle is of the frame its 15-bit field names, 0 of none: also where the counter wraps, where a surface
+// made anew once skipped its upload and drew the frame's first bytes.
+void Test_VertexCacheHandleOfFrame() {
+	const auto handleOf = []( int frame ) {
+		return ( static_cast<vertCacheHandle_t>( frame & VERTCACHE_FRAME_MASK ) << VERTCACHE_FRAME_SHIFT ) | ( 1ull << VERTCACHE_SIZE_SHIFT );
+	};
+	for ( const int frame : { 0, 1, 32767, 32768, 32769, 65536 } ) {
+		Check( !idVertexCache::HandleOfFrame( 0, frame ), va( "0 is of no frame (%d)", frame ) );
+		Check( idVertexCache::HandleOfFrame( handleOf( frame ), frame ), va( "a handle of frame %d is of it", frame ) );
+		Check( !idVertexCache::HandleOfFrame( handleOf( frame ), frame + 1 ), va( "and not of the next (%d)", frame ) );
+	}
+}
+
 void Test_RingWrap() {
 	idD3D12RingAllocator ring( 1000 );
 	Check( ring.TryAllocate( 400, 1 ) == 0u, "the first allocation is at 0" );
@@ -16751,6 +16764,7 @@ struct testCase_t {
 };
 
 constexpr testCase_t TESTS[] = {
+	{ "VertexCache_HandleOfFrame", Test_VertexCacheHandleOfFrame },
 	{ "Ring_Wrap", Test_RingWrap },
 	{ "Ring_Release", Test_RingRelease },
 	{ "Ring_Full", Test_RingFull },
