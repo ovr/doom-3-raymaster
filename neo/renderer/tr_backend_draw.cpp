@@ -1430,9 +1430,10 @@ With added sorting and trivial path work.
 =============
 */
 // A light whose interactions trace its shadows themselves (R17): interaction_rt in place of interaction, or
-// interaction_rt_hard in a view that is not the main one.
+// interaction_rt_hard in a view that is not the main one and on a translucent surface.
 struct tracedLight_t {
 	uint32	mask;		// gpuSceneInstance_t::MASK_SHADOW*: the casters the surfaces drawn take shadows of
+	uint32	localMask;	// those a local surface (MF_NOSELFSHADOW) takes: the casters that are not local
 	int		noise;		// the index of the noise: the point of the light's disk a pixel aims at
 	float	penumbra;	// rtShadowSettings_t::PENUMBRA_SCALE for NRD, else 0
 	float	least;		// rtShadowSettings_t::LEAST_LIGHT, 0 for the reference
@@ -1448,11 +1449,10 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 	assert( traced == nullptr || !vLight->lightShader->IsAmbientLight() );
 	if ( traced != nullptr ) {
 		const idVec3 & origin = vLight->globalLightOrigin;
-		const float rtLight[4] = { origin.x, origin.y, origin.z, traced->hard ? 0.0f : vLight->emitterRadius };
-		const float rtShadow[4] = { static_cast<float>( traced->mask ), static_cast<float>( traced->noise ), traced->penumbra, traced->least };
+		const float rtLight[4] = { origin.x, origin.y, origin.z, vLight->emitterRadius };
 		SetFragmentParm( RENDERPARM_RT_LIGHT, rtLight );
-		SetFragmentParm( RENDERPARM_RT_SHADOW, rtShadow );
 	}
+	uint32 shadowMask = ~0u;
 
 	// change the scissor if needed, it will be constant across all the surfaces lit by the light
 	if ( !backEnd.currentScissor.Equals( vLight->scissorRect ) && r_useScissor.GetBool() ) {
@@ -1577,6 +1577,16 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 
 			const idMaterial * surfaceShader = surf->material;
 			const float * surfaceRegs = surf->shaderRegisters;
+
+			if ( traced != nullptr ) {
+				// the front end's local interactions, and a translucent surface by the same rule
+				const uint32 mask = ( vLight->localSurfaces && surfaceShader->TestMaterialFlag( MF_NOSELFSHADOW ) ) ? traced->localMask : traced->mask;
+				if ( mask != shadowMask ) {
+					const float rtShadow[4] = { static_cast<float>( mask ), static_cast<float>( traced->noise ), traced->penumbra, traced->least };
+					SetFragmentParm( RENDERPARM_RT_SHADOW, rtShadow );
+					shadowMask = mask;
+				}
+			}
 
 			inter.surf = surf;
 
@@ -1810,6 +1820,8 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 	// with a history every frame takes other points of the disks (R18); without one each frame the same
 	const rtShadowSettings_t & shadow = backEnd.viewDef->rayTracing.shadow;
 	tracedLight_t traced = {};
+	traced.mask = gpuSceneInstance_t::MASK_SHADOW;
+	traced.localMask = gpuSceneInstance_t::MASK_SHADOW_GLOBAL;
 	traced.penumbra = shadow.Penumbrae() ? rtShadowSettings_t::PENUMBRA_SCALE : 0.0f;
 	traced.least = shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
 	const int sequence = shadow.history ? static_cast<int>( backEnd.viewSequence & 0xFFFFu ) : 0;
@@ -1825,10 +1837,7 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 		// Each light its own points of the disk, by its index in the world: two lights of a pixel share no noise,
 		// and a light that enters or leaves the view's list moves no other light's (a float holds the sum exactly).
 		traced.noise = sequence + 97 * ( vLight->lightIndex & 0xFFFF );
-		// a local surface (MF_NOSELFSHADOW) takes the shadows of the others only
-		traced.mask = gpuSceneInstance_t::MASK_SHADOW_GLOBAL;
 		RB_RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, &traced, screen );
-		traced.mask = gpuSceneInstance_t::MASK_SHADOW;
 		RB_RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, &traced, screen );
 		renderLog.CloseBlock();
 	}
@@ -1859,12 +1868,14 @@ static void RB_DrawInteractions() {
 	const bool traced = backEnd.tracedShadows && RB_DrawTracedLights( useLightDepthBounds );
 	// r_rtDebug 6 shows the traced lights alone: nothing else adds to them
 	const bool tracedAlone = traced && backEnd.viewDef->rayTracing.shadow.show;
-	// R17 in another view of the frame's world: a hard shadow in each opaque interaction, a local surface
-	// (MF_NOSELFSHADOW) taking those of the others only; a view with a gather of its own takes the aux casters
+	// R17: a hard shadow in each interaction of another view of the frame's world, and in the translucent ones
+	// of the main view, which leave the denoiser no depth; a view with a gather of its own takes the aux casters
 	const float least = backEnd.viewDef->rayTracing.shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
 	const bool aux = backEnd.viewDef->gpuScene != backEnd.frameScene;
-	const tracedLight_t hardLocal = { aux ? gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL : gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0, 0.0f, least, true };
-	const tracedLight_t hardGlobal = { aux ? gpuSceneInstance_t::MASK_AUX_SHADOW : gpuSceneInstance_t::MASK_SHADOW, 0, 0.0f, least, true };
+	const tracedLight_t hard = { aux ? gpuSceneInstance_t::MASK_AUX_SHADOW : gpuSceneInstance_t::MASK_SHADOW,
+		aux ? gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL : gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0, 0.0f, least, true };
+	const bool hardTranslucent = backEnd.viewDef->rayTracing.shadow.translucent
+		&& ( backEnd.hardShadows || ( backEnd.tracedShadows && !backEnd.tracedHeld ) );
 
 	//
 	// for each light, perform shadowing and adding
@@ -1880,7 +1891,8 @@ static void RB_DrawInteractions() {
 
 		// a traced light has drawn its opaque interactions, shadows in them: its translucent ones are left
 		const bool drawn = traced && RB_LightTracesShadows( *vLight );
-		const bool hard = backEnd.hardShadows && R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
+		const bool casts = R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
+		const tracedLight_t * const opaqueShadow = ( backEnd.hardShadows && casts ) ? &hard : nullptr;
 		const drawSurf_t * const localInteractions = drawn ? nullptr : vLight->localInteractions;
 		const drawSurf_t * const globalInteractions = drawn ? nullptr : vLight->globalInteractions;
 
@@ -1900,7 +1912,7 @@ static void RB_DrawInteractions() {
 		if ( localInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Local Light Interactions" );
-			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, hard ? &hardLocal : nullptr );
+			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, opaqueShadow );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
@@ -1908,7 +1920,7 @@ static void RB_DrawInteractions() {
 		if ( globalInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Global Light Interactions" );
-			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, hard ? &hardGlobal : nullptr );
+			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, opaqueShadow );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
@@ -1925,8 +1937,7 @@ static void RB_DrawInteractions() {
 
 			// The depth buffer wasn't filled in for translucent surfaces, so they
 			// can never be constrained to perforated surfaces with the depthfunc equal.
-			// Translucent surfaces receive no shadow.
-			RB_RenderInteractions( vLight->translucentInteractions, vLight, GLS_DEPTHFUNC_LESS, false );
+			RB_RenderInteractions( vLight->translucentInteractions, vLight, GLS_DEPTHFUNC_LESS, false, ( hardTranslucent && casts ) ? &hard : nullptr );
 
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
