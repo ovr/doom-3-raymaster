@@ -31,6 +31,12 @@ idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
 	1, 2 );
+idCVar r_d3d12GraphImmediate( "r_d3d12GraphImmediate", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = every render graph pass is recorded as it is added and none is culled: a debug layer error or a GPU fault "
+	"comes with its pass; the same frames" );
+idCVar r_d3d12GraphDump( "r_d3d12GraphDump", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = the next frame's render graph (batches, passes, uses, lifetimes, resources) into graph.json under fs_savepath, "
+	"then back to 0" );
 
 namespace {
 
@@ -146,7 +152,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									readback( device, *this, barriers, graveyard ),
 																									copies( *this, barriers, scene, textures, passes, rtvPool ),
 																									recorder( device, *this, barriers, scene, passes, pipelines, shaders, buffers, textures, constants, samplers ),
-																									resourcePool( device, graveyard, srvPool, rtvPool ),
+																									resourcePool( device, graveyard, srvPool, rtvPool, &dsvPool ),
 																									graph( device, *this, barriers, resourcePool, srvPool, rtvPool, constants, computeRootSignature ),
 																									hdr( device, *this, computeRootSignature, passes, samplers, srvPool ),
 																									skinning( device, computeRootSignature, passes, graveyard, barriers, srvPool, buffers ),
@@ -336,6 +342,8 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 	}
 	recorder.BeginFrame();
 	skinning.End();
+	graphDumping = r_d3d12GraphDump.GetBool();
+	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups } );
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
@@ -405,6 +413,11 @@ void idD3D12Context::EndFrameStats() {
 	frame.colorCopies = copied.color;
 	frame.depthCopies = copied.depth;
 	frame.copySurfaces = textures.CopySurfacesThisFrame();
+	const idD3D12RenderGraph::stats_t graphed = graph.TakeFrameStats();
+	frame.graphExecutes = graphed.executes;
+	frame.graphPasses = graphed.passes;
+	frame.graphCulled = graphed.culled;
+	frame.graphTransients = graphed.transients;
 	lastFrame = frame;
 	frame = {};
 	textures.ResetFrameCounters();
@@ -415,8 +428,16 @@ void idD3D12Context::EndFrameStats() {
 	samplers.ResetFrameCounters();
 	groups.ResetFrameCounters();
 	timers.ResetFrameCounters();
-	graph.Reset(); // what a trace held for a composite that never came
+	graph.EndFrame(); // what a trace held for a composite that never came
 	resourcePool.EndFrame();
+	if ( graphDumping ) {
+		const idStr & dump = graph.FrameDump();
+		if ( fileSystem->WriteFile( "graph.json", dump.c_str(), dump.Length() ) == dump.Length() ) {
+			common->Printf( "d3d12: the frame's render graph in %s\n", fileSystem->RelativePathToOSPath( "graph.json", "fs_savepath" ) );
+		}
+		graphDumping = false;
+		r_d3d12GraphDump.SetBool( false );
+	}
 }
 
 void idD3D12Context::PushGroup( const char * name ) {
