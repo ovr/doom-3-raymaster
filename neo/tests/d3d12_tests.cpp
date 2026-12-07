@@ -11877,23 +11877,27 @@ void ScreenLights( idTestGpu & gpu ) {
 	}
 
 	// a point light whose projection and falloff map its bounds onto [0, 1]
-	const auto lightOf = [&]( uint32 flags ) {
+	const auto lightAt = [&]( const idVec3 & o, float radius, const idVec3 & color, uint32 flags ) {
 		gpuSceneLightWrite_t light;
 		memset( &light, 0, sizeof( light ) );
-		const idVec3 & o = lightOrigin;
 		light.light.origin.Set( o.x, o.y, o.z, 1.0f );
-		light.light.project[0].Set( 0.5f / RADIUS, 0.0f, 0.0f, 0.5f - o.x * 0.5f / RADIUS );
-		light.light.project[1].Set( 0.0f, 0.5f / RADIUS, 0.0f, 0.5f - o.y * 0.5f / RADIUS );
+		light.light.project[0].Set( 0.5f / radius, 0.0f, 0.0f, 0.5f - o.x * 0.5f / radius );
+		light.light.project[1].Set( 0.0f, 0.5f / radius, 0.0f, 0.5f - o.y * 0.5f / radius );
 		light.light.project[2].Set( 0.0f, 0.0f, 0.0f, 1.0f );
-		light.light.project[3].Set( 0.0f, 0.0f, 0.5f / RADIUS, 0.5f - o.z * 0.5f / RADIUS );
-		light.light.color.Set( lightColor.x, lightColor.y, lightColor.z, 1.0f );
-		light.light.boundsMin.Set( o.x - RADIUS, o.y - RADIUS, o.z - RADIUS, 0.0f );
-		light.light.boundsMax.Set( o.x + RADIUS, o.y + RADIUS, o.z + RADIUS, 0.0f );
+		light.light.project[3].Set( 0.0f, 0.0f, 0.5f / radius, 0.5f - o.z * 0.5f / radius );
+		light.light.color.Set( color.x, color.y, color.z, 1.0f );
+		light.light.boundsMin.Set( o.x - radius, o.y - radius, o.z - radius, 0.0f );
+		light.light.boundsMax.Set( o.x + radius, o.y + radius, o.z + radius, 0.0f );
 		light.light.flags = flags;
 		light.textures[0] = white;
 		light.textures[1] = white;
 		return light;
 	};
+	const auto lightOf = [&]( uint32 flags ) { return lightAt( lightOrigin, RADIUS, lightColor, flags ); };
+	// a second light over x 2..22, y -22..-2 of the floor, which only some clusters hold
+	const idVec3 secondOrigin( 12.0f, -12.0f, 6.0f );
+	const idVec3 secondColor( 0.25f, 0.5f, 0.125f );
+	constexpr float SECOND_RADIUS = 10.0f;
 	uint32 sceneSequence = 0;
 	std::vector<gpuSceneLightWrite_t> lights;
 	const auto apply = [&]( bool caster ) {
@@ -12001,14 +12005,21 @@ void ScreenLights( idTestGpu & gpu ) {
 		return true;
 	};
 	// the shader's sum for F0 0: albedo x StageFactor x nDotL x the white images x preExposure
-	const auto litAt = [&]( int column, int row ) {
-		idVec3 toLight = lightOrigin - idVec3( column - 31.5f, row - 31.5f, 0.0f );
+	const auto litBy = [&]( const idVec3 & origin, const idVec3 & color, int column, int row ) {
+		idVec3 toLight = origin - idVec3( column - 31.5f, row - 31.5f, 0.0f );
 		toLight.Normalize();
 		idVec3 lit;
 		for ( int c = 0; c < 3; c++ ) {
-			lit[c] = tint[c] * R_SRGBToLinear( lightColor[c] ) * toLight.z * PRE_EXPOSURE;
+			lit[c] = tint[c] * R_SRGBToLinear( color[c] ) * toLight.z * PRE_EXPOSURE;
 		}
 		return lit;
+	};
+	const auto litAt = [&]( int column, int row ) { return litBy( lightOrigin, lightColor, column, row ); };
+	// How far inside the second light's bounds a floor pixel lies, in floor units; negative outside.
+	const auto secondDepth = [&]( int column, int row ) {
+		const float x = column - 31.5f - secondOrigin.x;
+		const float y = row - 31.5f - secondOrigin.y;
+		return SECOND_RADIUS - Max( idMath::Fabs( x ), idMath::Fabs( y ) );
 	};
 	// How deep a floor pixel lies in the caster's hard shadow, in floor units; negative outside.
 	const auto shadowDepth = [&]( int column, int row ) {
@@ -12019,8 +12030,9 @@ void ScreenLights( idTestGpu & gpu ) {
 		const float hy = y + ( lightOrigin.y - y ) * t;
 		return Min( Min( hx - 8.0f, 16.0f - hx ), Min( hy + 4.0f, 4.0f - hy ) ) / ( 1.0f - t );
 	};
-	// lit: the light adds to the scene; shadowed: the caster takes it, into the light target.
-	const auto checkShot = [&]( const char * label, const shot_t & shot, bool lit, bool shadowed ) {
+	// lit: the light adds to the scene; shadowed: the caster takes it, into the light target; second: the second light
+	// adds where it reaches, without a caster.
+	const auto checkShot = [&]( const char * label, const shot_t & shot, bool lit, bool shadowed, bool second = false ) {
 		if ( !Check( shot.scene.size() == numTexels && shot.lights.size() == numTexels, va( "%s: read", label ) ) ) {
 			return;
 		}
@@ -12030,7 +12042,11 @@ void ScreenLights( idTestGpu & gpu ) {
 			for ( int column = 0; column < SIZE; column++ ) {
 				const size_t at = static_cast<size_t>( row ) * SIZE + column;
 				const bool shaded = lit && column >= BANDS;
-				const idVec3 added = shaded ? litAt( column, row ) : vec3_zero;
+				const float reach = secondDepth( column, row );
+				if ( shaded && second && idMath::Fabs( reach ) < 1.0f ) {
+					continue;
+				}
+				const idVec3 added = shaded ? litAt( column, row ) + ( ( second && reach > 0.0f ) ? litBy( secondOrigin, secondColor, column, row ) : vec3_zero ) : vec3_zero;
 				// alpha as an interaction leaves a float scene: the larger of it and 1
 				const idVec4 want( base.x + added.x, base.y + added.y, base.z + added.z, shaded ? Max( base.w, 1.0f ) : base.w );
 				if ( !matches( shot.scene[at], want ) && wrongScene++ == 0 ) {
@@ -12082,15 +12098,18 @@ void ScreenLights( idTestGpu & gpu ) {
 	scene.rt.Invalidate();
 	Check( refused( view, viewport ), "nor when the last build cannot be traced" );
 
-	const auto drawn = [&]( const char * label, bool caster, bool lit, bool shadowed ) {
+	const auto drawn = [&]( const char * label, bool caster, bool lit, bool shadowed, bool second = false ) {
 		if ( apply( caster ) ) {
 			const shot_t shot = run( view, viewport );
 			Check( shot.drawn, va( "%s: drawn", label ) );
-			checkShot( label, shot, lit, shadowed );
+			checkShot( label, shot, lit, shadowed, second );
 		}
 	};
 	drawn( "a light that casts shadows", false, true, false );
 	drawn( "a caster under it", true, true, true );
+	// the sum of both where both reach, the scene's alpha still 1
+	lights = { lightOf( gpuSceneLight_t::LIGHT_SHADOWS ), lightAt( secondOrigin, SECOND_RADIUS, secondColor, gpuSceneLight_t::LIGHT_SHADOWS ) };
+	drawn( "a second light over part of the floor", false, true, false, true );
 	lights = { lightOf( 0 ) };
 	drawn( "a light without shadows", true, false, false );
 	lights = { lightOf( gpuSceneLight_t::LIGHT_SHADOWS | gpuSceneLight_t::LIGHT_AMBIENT ) };

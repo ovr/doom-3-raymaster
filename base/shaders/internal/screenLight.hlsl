@@ -197,14 +197,15 @@ struct ScreenLightOut {
 };
 
 // A pixel that takes nothing is discarded: the blend reads and writes only the pixels the lights reach. A discard
-// does not end the lane, so it comes after the shading, which only the pixels with a record enter.
+// does not end the lane, so it comes after the shading, which only the pixels with a record enter; no helper lane,
+// which may lie past the viewport, in another tile's clusters.
 ScreenLightOut PSMain( float4 position : SV_Position ) {
 	const int2 pixel = int2( position.xy );
 	Texture2D<uint> idMap = ResourceDescriptorHeap[idSrv];
 	const uint surface = idMap.Load( int3( pixel, 0 ) );
 	const uint record = surface & ( ( 1u << GBUFFER_ID_RECORD_BITS ) - 1u );
 	ScreenLightOut result = ( ScreenLightOut )0;
-	if ( record != 0 && ( surface & ( GBUFFER_ID_NO_REFLECT | GBUFFER_ID_FORWARD ) ) == 0 && numLights > 0 ) {
+	if ( !IsHelperLane() && record != 0 && ( surface & ( GBUFFER_ID_NO_REFLECT | GBUFFER_ID_FORWARD ) ) == 0 && numLights > 0 ) {
 		Shade( pixel, record, result.lit, result.blocked );
 	}
 	if ( !any( result.lit != 0.0 ) && !any( result.blocked != 0.0 ) ) {
