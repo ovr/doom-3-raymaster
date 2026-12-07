@@ -6,10 +6,11 @@
 	R23: the lights that trace their shadows, for every pixel at once. A pixel whose G-buffer id names a record of
 	the GPU scene without GBUFFER_ID_NO_REFLECT and GBUFFER_ID_FORWARD takes the lights of its cluster
 	(include/lightClusters.hlsli) that cast shadows, are not ambient and have no spectrum, each as interaction_rt.hlsl
-	gives it:
+	gives it, and adds to the two targets interaction_rt draws to:
 
-	  lit      what the lights add, unshadowed; 1 per light whose bounds hold the pixel
-	  blocked  what a caster of the GPU scene takes of it, a NRD's penumbra sum (interaction_rt's light target)
+	  SV_Target0  the scene: what the lights add, unshadowed; alpha 1 where a light's bounds hold the pixel,
+	              which the scene's MAX blend of alpha keeps as an interaction does
+	  SV_Target1  the light target: what a caster of the GPU scene takes of it, a NRD's penumbra sum
 
 	The surface is the G-buffer's: the albedo and F0 hold the stage colours already, and RB_ColorParm decodes the
 	light's colour times the stage's as one, so each term is scaled by decode( light x stage ) / decode( stage )
@@ -26,7 +27,7 @@
 #include "../include/rtNoise.hlsli"
 #include "../include/rtView.hlsli"
 
-cbuffer ScreenLightParms : register( b0 ) {
+cbuffer ScreenLightParms : register( b1 ) {
 	float4 clipToWorld[4];		// rows: GL's clip space to world
 	float4 origin;				// xyz the eye, w the radians per pixel
 	float4 viewport;			// x, y, width, height in the scene
@@ -56,10 +57,6 @@ cbuffer ScreenLightParms : register( b0 ) {
 	uint noiseSrv;
 	uint linearSampler;
 	uint clampSampler;
-	uint litUav;
-	uint blockedUav;
-	int2 first;					// the first pixel in the scene
-	uint2 size;
 	uint frameVerticesSrv;		// R27
 	uint frameIndexesSrv;
 };
@@ -131,17 +128,23 @@ void Shade( int2 pixel, uint record, out float4 lit, out float4 blocked ) {
 	const float viewDepth = LightClusterViewDepth( depth, projection );
 	const uint offset = LightClusterOffset( pixel - int2( viewport.xy ), viewDepth, nearDepth, tiles, words );
 	for ( uint word = 0; word < words; word++ ) {
-		uint bits = clusters.Load( offset + word * 4 );
+		const uint own = clusters.Load( offset + word * 4 );
+		// the wave walks its pixels' lights together, one light at a time: its loads are scalar, its rays coherent
+		uint bits = WaveActiveBitOr( own );
 		while ( bits != 0 ) {
-			const uint index = word * 32 + firstbitlow( bits );
+			const uint bit = firstbitlow( bits );
 			bits &= bits - 1;
+			if ( ( own & ( 1u << bit ) ) == 0 ) {
+				continue;
+			}
+			const uint index = word * 32 + bit;
 			const uint at = index * RT_LIGHT_BYTES;
 			const uint flags = lights.Load( at + LIGHT_FLAGS );
 			if ( ( flags & RT_LIGHT_SHADOWS ) == 0 || ( flags & ( RT_LIGHT_AMBIENT | RT_LIGHT_SPECTRUM ) ) != 0 || !RtLightHolds( lightsSrv, index, position ) ) {
 				continue;
 			}
-			// an interaction adds 1 over all it covers
-			lit.a += 1.0;
+			// an interaction writes 1 over all it covers
+			lit.a = 1.0;
 			const RtLight light = RtLoadLight( lightsSrv, index );
 			const float4 p = float4( position, 1.0 );
 			const float q = dot( p, light.project[2] );
@@ -188,22 +191,26 @@ void Shade( int2 pixel, uint record, out float4 lit, out float4 blocked ) {
 	}
 }
 
-[numthreads( 8, 8, 1 )]
-void CSMain( uint3 id : SV_DispatchThreadID ) {
-	if ( any( id.xy >= size ) ) {
-		return;
-	}
-	const int2 pixel = first + int2( id.xy );
+struct ScreenLightOut {
+	float4 lit : SV_Target0;
+	float4 blocked : SV_Target1;
+};
+
+// A pixel that takes nothing is discarded: the blend reads and writes only the pixels the lights reach. A discard
+// does not end the lane, so it comes after the shading, which only the pixels with a record enter.
+ScreenLightOut PSMain( float4 position : SV_Position ) {
+	const int2 pixel = int2( position.xy );
 	Texture2D<uint> idMap = ResourceDescriptorHeap[idSrv];
 	const uint surface = idMap.Load( int3( pixel, 0 ) );
 	const uint record = surface & ( ( 1u << GBUFFER_ID_RECORD_BITS ) - 1u );
-	float4 lit = float4( 0.0, 0.0, 0.0, 0.0 );
-	float4 blocked = float4( 0.0, 0.0, 0.0, 0.0 );
+	ScreenLightOut result = ( ScreenLightOut )0;
 	if ( record != 0 && ( surface & ( GBUFFER_ID_NO_REFLECT | GBUFFER_ID_FORWARD ) ) == 0 && numLights > 0 ) {
-		Shade( pixel, record, lit, blocked );
+		Shade( pixel, record, result.lit, result.blocked );
 	}
-	RWTexture2D<float4> litOut = ResourceDescriptorHeap[litUav];
-	RWTexture2D<float4> blockedOut = ResourceDescriptorHeap[blockedUav];
-	litOut[id.xy] = min( lit, 65504.0 );
-	blockedOut[id.xy] = min( blocked, 65504.0 );
+	if ( !any( result.lit != 0.0 ) && !any( result.blocked != 0.0 ) ) {
+		discard;
+	}
+	result.lit = min( result.lit, 65504.0 );
+	result.blocked = min( result.blocked, 65504.0 );
+	return result;
 }

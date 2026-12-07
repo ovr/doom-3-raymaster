@@ -12031,7 +12031,8 @@ void ScreenLights( idTestGpu & gpu ) {
 				const size_t at = static_cast<size_t>( row ) * SIZE + column;
 				const bool shaded = lit && column >= BANDS;
 				const idVec3 added = shaded ? litAt( column, row ) : vec3_zero;
-				const idVec4 want( base.x + added.x, base.y + added.y, base.z + added.z, base.w + ( shaded ? 1.0f : 0.0f ) );
+				// alpha as an interaction leaves a float scene: the larger of it and 1
+				const idVec4 want( base.x + added.x, base.y + added.y, base.z + added.z, shaded ? Max( base.w, 1.0f ) : base.w );
 				if ( !matches( shot.scene[at], want ) && wrongScene++ == 0 ) {
 					first = va( "scene ( %d, %d ) holds %s, not %s", column, row, shot.scene[at].ToString( 4 ), want.ToString( 4 ) );
 				}
