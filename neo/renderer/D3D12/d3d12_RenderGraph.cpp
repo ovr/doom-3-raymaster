@@ -358,10 +358,19 @@ void idD3D12GraphContext::Dispatch( const d3d12ComputePipeline_t & pipeline, con
 
 void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
 	const d3d12UploadSpan_t & parms ) {
+	Draw( pso, std::span( &target, 1 ), mip, viewport, parms );
+}
+
+void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, std::span<const d3d12GraphResource_t> targets, uint16 mip, const renderRect_t & viewport,
+	const d3d12UploadSpan_t & parms ) {
 	ID3D12GraphicsCommandList4 & list = List();
 	graph.barriers.Flush();
-	const D3D12_CPU_DESCRIPTOR_HANDLE rtv = Rtv( target, mip );
-	list.OMSetRenderTargets( 1, &rtv, FALSE, nullptr );
+	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs = {};
+	assert( !targets.empty() && targets.size() <= rtvs.size() );
+	for ( size_t i = 0; i < targets.size(); i++ ) {
+		rtvs[i] = Rtv( targets[i], mip );
+	}
+	list.OMSetRenderTargets( static_cast<UINT>( targets.size() ), rtvs.data(), FALSE, nullptr );
 	const D3D12_VIEWPORT view = { static_cast<float>( viewport.x ), static_cast<float>( viewport.y ),
 		static_cast<float>( viewport.width ), static_cast<float>( viewport.height ), 0.0f, 1.0f };
 	const D3D12_RECT scissor = { viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height };

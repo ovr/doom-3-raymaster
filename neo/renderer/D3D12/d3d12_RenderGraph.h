@@ -180,6 +180,9 @@ public:
 	// The pso has the graphics root signature, which every list of the backend has set.
 	void Draw( ID3D12PipelineState & pso, d3d12GraphResource_t target, uint16 mip, const renderRect_t & viewport,
 		const d3d12UploadSpan_t & parms );
+	// The same into several targets at once, SV_Target0 the first.
+	void Draw( ID3D12PipelineState & pso, std::span<const d3d12GraphResource_t> targets, uint16 mip, const renderRect_t & viewport,
+		const d3d12UploadSpan_t & parms );
 	// Between two dispatches of one pass that write and then read the same UAV.
 	void UavBarrier( d3d12GraphResource_t resource );
 	// Groups of compiled shaders that bind registers (NRD's) under a root signature of their own: parms the root

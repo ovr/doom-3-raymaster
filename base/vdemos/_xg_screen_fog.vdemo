@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# _xg_screen_fog: 36_fog_lab with the fog and blend lights drawn over the depth (r_screenFog), to hold against 36_fog_lab
-# itself: the same picture but past a fog's free side, where a surface takes the fog of the volume's back faces alone.
+# _xg_screen_fog: 36_fog_lab with the fog and blend lights drawn per surface (r_screenFog 0), to hold against 36_fog_lab
+# itself, which draws them over the depth: past a fog's free side the draws fog on, the pass leaves the back faces' fog.
 include 36_fog_lab
-set r_screenFog 1
+set r_screenFog 0

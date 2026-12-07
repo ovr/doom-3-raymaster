@@ -37,10 +37,11 @@ struct d3d12InternalStage_t {
 // How the colour of an internal pipeline meets its target.
 enum class d3d12PassBlend_t : uint8 {
 	REPLACE,
-	ADD,	  // target + colour
-	MULTIPLY, // target * colour
-	ALPHA,	  // colour over the target by its alpha, the target's alpha kept
-	OVER	  // GL's SRC_ALPHA, ONE_MINUS_SRC_ALPHA on all four channels
+	ADD,		   // target + colour
+	ADD_MAX_ALPHA, // target + colour, the larger alpha: an interaction into a float scene (D3D12_PipelineDescFor)
+	MULTIPLY,	   // target * colour
+	ALPHA,		   // colour over the target by its alpha, the target's alpha kept
+	OVER		   // GL's SRC_ALPHA, ONE_MINUS_SRC_ALPHA on all four channels
 };
 
 class idD3D12InternalPasses {
@@ -84,6 +85,9 @@ public:
 	// The triangle and pixelShader into one target of format, no depth: also the render graph's raster passes.
 	[[nodiscard]] idComPtr<ID3D12PipelineState> CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, uint8 writeMask,
 		const wchar_t * name, d3d12PassBlend_t blend = d3d12PassBlend_t::REPLACE ) const;
+	// Into a target of format per blend, SV_Target0 the first.
+	[[nodiscard]] idComPtr<ID3D12PipelineState> CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, uint8 writeMask,
+		const wchar_t * name, std::span<const d3d12PassBlend_t> blends ) const;
 
 private:
 	// The 256 bytes of root CBV b1. A full ring: submit, wait for the oldest chunk and take again, before anything is recorded.

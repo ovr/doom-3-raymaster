@@ -84,8 +84,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "lightClusters", shaderStageType_t::COMPUTE, "internal_lightClusters", nullptr },
 	{ "sceneCull", shaderStageType_t::COMPUTE, "internal_sceneCull", nullptr },
 	{ "lightClusterDebug", shaderStageType_t::FRAGMENT, "internal_lightClusterDebug", nullptr },
-	{ "screenLight", shaderStageType_t::COMPUTE, "internal_screenLight", "RT_PBR=1" },
-	{ "screenLightAdd", shaderStageType_t::FRAGMENT, "internal_screenLightAdd", nullptr },
+	{ "screenLight", shaderStageType_t::FRAGMENT, "internal_screenLight", "RT_PBR=1" },
 	{ "screenFog", shaderStageType_t::FRAGMENT, "internal_screenFog", nullptr },
 	{ "skin", shaderStageType_t::COMPUTE, "internal_skin", nullptr },
 	{ "rtDebug", shaderStageType_t::FRAGMENT, "internal_rtDebug", nullptr },
@@ -184,14 +183,11 @@ const d3d12HlslStage_t & idD3D12InternalPasses::Stage( const char * name ) const
 	return none;
 }
 
-idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, uint8 writeMask,
-	const wchar_t * name, d3d12PassBlend_t blend ) const {
-	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
-	desc.pRootSignature = root.Get();
-	desc.VS = { triangleVs.data(), triangleVs.size() };
-	desc.PS = { pixelShader.data(), pixelShader.size() };
+namespace {
+
+D3D12_RENDER_TARGET_BLEND_DESC PassTargetBlend( d3d12PassBlend_t blend, uint8 writeMask ) {
+	D3D12_RENDER_TARGET_BLEND_DESC target = {};
 	const bool multiply = ( blend == d3d12PassBlend_t::MULTIPLY );
-	D3D12_RENDER_TARGET_BLEND_DESC & target = desc.BlendState.RenderTarget[0];
 	target.BlendEnable = ( blend != d3d12PassBlend_t::REPLACE );
 	target.SrcBlend = target.SrcBlendAlpha = multiply ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
 	target.DestBlend = multiply ? D3D12_BLEND_SRC_COLOR : ( target.BlendEnable ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO );
@@ -206,8 +202,34 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 		target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
 	}
 	target.BlendOp = target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+	if ( blend == d3d12PassBlend_t::ADD_MAX_ALPHA ) {
+		target.BlendOpAlpha = D3D12_BLEND_OP_MAX;
+	}
 	target.LogicOp = D3D12_LOGIC_OP_NOOP;
 	target.RenderTargetWriteMask = writeMask;
+	return target;
+}
+
+} // namespace
+
+idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, uint8 writeMask,
+	const wchar_t * name, d3d12PassBlend_t blend ) const {
+	return CreatePipeline( pixelShader, format, writeMask, name, std::span( &blend, 1 ) );
+}
+
+idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12Bytecode_t & pixelShader, DXGI_FORMAT format, uint8 writeMask,
+	const wchar_t * name, std::span<const d3d12PassBlend_t> blends ) const {
+	assert( !blends.empty() && blends.size() <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT );
+	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+	desc.pRootSignature = root.Get();
+	desc.VS = { triangleVs.data(), triangleVs.size() };
+	desc.PS = { pixelShader.data(), pixelShader.size() };
+	desc.BlendState.IndependentBlendEnable = ( blends.size() > 1 );
+	desc.NumRenderTargets = static_cast<UINT>( blends.size() );
+	for ( size_t i = 0; i < blends.size(); i++ ) {
+		desc.BlendState.RenderTarget[i] = PassTargetBlend( blends[i], writeMask );
+		desc.RTVFormats[i] = format;
+	}
 	desc.SampleMask = UINT_MAX;
 	desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
 	desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -218,8 +240,6 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 	desc.DepthStencilState.FrontFace = keep;
 	desc.DepthStencilState.BackFace = keep;
 	desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-	desc.NumRenderTargets = 1;
-	desc.RTVFormats[0] = format;
 	desc.SampleDesc.Count = 1;
 	idComPtr<ID3D12PipelineState> pso;
 	if ( device.Check( device.Get().CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &pso ) ), "CreateGraphicsPipelineState (internal pass)" ) ) {

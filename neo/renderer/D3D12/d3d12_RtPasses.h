@@ -174,8 +174,7 @@ private:
 	idComPtr<ID3D12PipelineState> shadowRatio;
 	std::array<idComPtr<ID3D12PipelineState>, 4> shadowApply; // by NRD's output, then show
 	d3d12ComputePipeline_t guides;
-	d3d12ComputePipeline_t screenLight;
-	idComPtr<ID3D12PipelineState> screenLightAdd;
+	idComPtr<ID3D12PipelineState> screenLight; // into the scene and the light target
 	d3d12ComputePipeline_t indirect;
 	d3d12ComputePipeline_t accumulate;
 	std::array<idComPtr<ID3D12PipelineState>, 2> upsample; // by add

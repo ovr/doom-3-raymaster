@@ -36,7 +36,7 @@ struct rtDebugParms_t {
 };
 static_assert( sizeof( rtDebugParms_t ) == 144 );
 
-// b0 of internal/screenLight.hlsl.
+// b1 of internal/screenLight.hlsl.
 struct screenLightParms_t {
 	float clipToWorld[4][4];
 	float origin[4]; // w the radians per pixel
@@ -67,22 +67,10 @@ struct screenLightParms_t {
 	uint32 noiseSrv;
 	uint32 linearSampler;
 	uint32 clampSampler;
-	uint32 litUav;
-	uint32 blockedUav;
-	int32 first[2];
-	uint32 size[2];
 	uint32 frameVerticesSrv; // R27
 	uint32 frameIndexesSrv;
 };
-static_assert( sizeof( screenLightParms_t ) == 240 );
-
-// b1 of internal/screenLightAdd.hlsl.
-struct screenLightAddParms_t {
-	int32 first[2];
-	uint32 sourceSrv;
-	uint32 unused;
-};
-static_assert( sizeof( screenLightAddParms_t ) == 16 );
+static_assert( sizeof( screenLightParms_t ) == 216 );
 
 // b0 of internal/rtReflect.hlsl.
 struct rtReflectParms_t {
@@ -497,7 +485,8 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	graph.Execute( groups );
 }
 
-// Two outputs and two adds: a pass of the graph draws into one target, and the scene cannot be written as a UAV.
+// A pixel pass that adds to the scene and the light target at once, as interaction_rt does: a compute pass would
+// need two whole-screen outputs and two adds of them (the targets are no UAVs), most of the cost at 4K.
 bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
 	idD3D12LightClusters & clusters, const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport, float preExposure,
 	idD3D12DebugGroups * groups ) {
@@ -513,12 +502,13 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 		|| !ids.resource || rect.width <= 0 || rect.height <= 0 || !Traceable( rt, gpuScene ) ) {
 		return false;
 	}
-	const d3d12ComputePipeline_t * pipeline = ComputePipeline( screenLight, "internal_screenLight", L"doom3 screen lights" );
-	if ( !screenLightAdd ) {
-		screenLightAdd = passes.CreatePipeline( passes.Stage( "internal_screenLightAdd" ).code, d3d12TargetId_t::HDR_FORMAT,
-			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 screen lights add", d3d12PassBlend_t::ADD );
+	if ( !screenLight ) {
+		// the alphas as the interactions blend them: the scene's the larger, the light target's a sum of penumbrae
+		const std::array<d3d12PassBlend_t, 2> blends = { d3d12PassBlend_t::ADD_MAX_ALPHA, d3d12PassBlend_t::ADD };
+		screenLight = passes.CreatePipeline( passes.Stage( "internal_screenLight" ).code, d3d12TargetId_t::HDR_FORMAT,
+			static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ), L"doom3 screen lights", blends );
 	}
-	if ( pipeline == nullptr || !screenLightAdd || !clusters.Build( graph, gpuScene, view, viewport, groups ) ) {
+	if ( !screenLight || !clusters.Build( graph, gpuScene, view, viewport, groups ) ) {
 		return false;
 	}
 	const lightClusterGrid_t grid = clusters.Grid();
@@ -528,8 +518,6 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 
 	const uint32 sceneWidth = static_cast<uint32>( scene.Width() );
 	const uint32 sceneHeight = static_cast<uint32>( scene.Height() );
-	const uint32 width = static_cast<uint32>( rect.width );
-	const uint32 height = static_cast<uint32>( rect.height );
 	const d3d12GraphResource_t colorUse = graph.Import( "SceneColor", { sceneColor.resource.Get(), &sceneColor.state, sceneColor.srv, {}, scene.Rtv( false, true ), sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t lightsUse = graph.Import( "Lights", { lightTarget.resource.Get(), &lightTarget.state, lightTarget.srv, {}, scene.LightsRtvs()[1], sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, sceneWidth, sceneHeight } );
@@ -539,17 +527,10 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 	const d3d12GraphResource_t idUse = graph.Import( "GBuffer id", { ids.resource.Get(), &ids.state, ids.srv, {}, {}, sceneWidth, sceneHeight } );
 	const d3d12GraphResource_t lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );
 	const d3d12GraphResource_t clusterUse = graph.Import( "light clusters", { clusters.Buffer(), &clusters.BufferState(), clusters.BufferSrv(), {}, {}, 0, 0 } );
-	d3d12PoolDesc_t desc;
-	desc.format = d3d12TargetId_t::HDR_FORMAT;
-	desc.width = width;
-	desc.height = height;
-	desc.unorderedAccess = true;
-	const d3d12GraphResource_t lit = graph.Create( "screen lights lit", desc );
-	const d3d12GraphResource_t blocked = graph.Create( "screen lights blocked", desc );
 	std::vector<d3d12GraphUse_t> uses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { normalUse, d3d12GraphAccess_t::SRV },
 		{ materialUse, d3d12GraphAccess_t::SRV }, { albedoUse, d3d12GraphAccess_t::SRV }, { idUse, d3d12GraphAccess_t::SRV },
-		{ lights, d3d12GraphAccess_t::SRV }, { clusterUse, d3d12GraphAccess_t::SRV }, { lit, d3d12GraphAccess_t::UAV, 0 },
-		{ blocked, d3d12GraphAccess_t::UAV, 0 } };
+		{ lights, d3d12GraphAccess_t::SRV }, { clusterUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 },
+		{ lightsUse, d3d12GraphAccess_t::RTV, 0 } };
 	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, uses );
 	textures.MakeReadable( noise );
 
@@ -581,11 +562,9 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 	base.noiseSrv = textures.SampledView( noise, textureKind_t::TEX_2D ).index;
 	base.linearSampler = linearSampler;
 	base.clampSampler = clampSampler;
-	base.first[0] = rect.x;
-	base.first[1] = rect.y;
-	base.size[0] = width;
-	base.size[1] = height;
-	graph.AddPass( "screen lights", d3d12GraphPass_t::COMPUTE, uses, [pipeline, base, depthUse, normalUse, materialUse, albedoUse, idUse, lights, clusterUse, lit, blocked, imports]( idD3D12GraphContext & context ) {
+	ID3D12PipelineState * pso = screenLight.Get();
+	const std::array<d3d12GraphResource_t, 2> targets = { colorUse, lightsUse };
+	graph.AddPass( "screen lights", d3d12GraphPass_t::RASTER, uses, [pso, rect, base, depthUse, normalUse, materialUse, albedoUse, idUse, lights, clusterUse, targets, imports]( idD3D12GraphContext & context ) {
 		screenLightParms_t parms = base;
 		parms.tlasSrv = context.Srv( imports.tlas );
 		parms.recordsSrv = context.Srv( imports.records );
@@ -599,21 +578,9 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 		parms.materialSrv = context.Srv( materialUse );
 		parms.albedoSrv = context.Srv( albedoUse );
 		parms.idSrv = context.Srv( idUse );
-		parms.litUav = context.Uav( lit );
-		parms.blockedUav = context.Uav( blocked );
 		const d3d12UploadSpan_t span = context.Parms( parms );
-		context.Dispatch( *pipeline, &span, parms.size[0], parms.size[1] );
+		context.Draw( *pso, targets, 0, rect, span );
 	} );
-	ID3D12PipelineState * addPso = screenLightAdd.Get();
-	const auto add = [&graph, addPso, rect]( const char * name, d3d12GraphResource_t source, d3d12GraphResource_t target ) {
-		graph.AddPass( name, d3d12GraphPass_t::RASTER, { { source, d3d12GraphAccess_t::SRV }, { target, d3d12GraphAccess_t::RTV, 0 } }, [addPso, rect, source, target]( idD3D12GraphContext & context ) {
-			const screenLightAddParms_t parms = { { rect.x, rect.y }, context.Srv( source ), 0 };
-			const d3d12UploadSpan_t span = context.Parms( parms );
-			context.Draw( *addPso, target, 0, rect, span );
-		} );
-	};
-	add( "screen lights to the scene", lit, colorUse );
-	add( "screen lights to the light target", blocked, lightsUse );
 	graph.Execute( groups );
 	return true;
 }
