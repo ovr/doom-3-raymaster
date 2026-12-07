@@ -57,14 +57,6 @@ target_compile_definitions(engine PRIVATE
 	$<$<CONFIG:Retail>:ID_RETAIL>
 )
 target_precompile_headers(engine PRIVATE "${D3BFG_PCH}")
-set_source_files_properties(
-	renderer/jobs/ShadowShared.cpp
-	renderer/jobs/prelightshadowvolume/PreLightShadowVolume.cpp
-	renderer/jobs/staticshadowvolume/StaticShadowVolume.cpp
-	renderer/jobs/dynamicshadowvolume/DynamicShadowVolume.cpp
-	TARGET_DIRECTORY engine
-	PROPERTIES SKIP_PRECOMPILE_HEADERS ON
-)
 # renderer/D3D12/ is new code without warnings: /WX in every config, with no build option. Its DLLs are
 # loaded at Init (idD3D12Library), so no d3d12, dxgi or dxcompiler import library is linked.
 set_source_files_properties(${D3D12_SOURCES} TARGET_DIRECTORY engine PROPERTIES COMPILE_OPTIONS /WX)

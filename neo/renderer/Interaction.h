@@ -44,10 +44,6 @@ If you have questions concerning this license or the applicable additional terms
 #define LIGHT_CULL_ALL_FRONT		((byte *)-1)
 #define	LIGHT_CLIP_EPSILON			0.1f
 
-// enabling this define allows the precise inside shadow volume test
-// to be performed on interaction (static) shadow volumes
-#define KEEP_INTERACTION_CPU_DATA
-
 struct srfCullInfo_t {
 	// For each triangle a byte set to 1 if facing the light origin.
 	byte *					facing;
@@ -63,20 +59,12 @@ struct srfCullInfo_t {
 };
 
 
-// Pre-generated shadow volumes from dmap are not present in surfaceInteraction_t,
-// they are added separately.
 struct surfaceInteraction_t {
 	// The vertexes for light tris will always come from ambient triangles.
 	// For interactions created at load time, the indexes will be uniquely
 	// generated in static vertex memory.
 	int						numLightTrisIndexes;
 	vertCacheHandle_t		lightTrisIndexCache;
-
-	// shadow volume triangle surface
-	int						numShadowIndexes;
-	int						numShadowIndexesNoCaps;	// if the view is outside the shadow, this can be used
-	triIndex_t *			shadowIndexes;			// only != NULL if KEEP_INTERACTION_CPU_DATA is defined
-	vertCacheHandle_t		shadowIndexCache;
 };
 
 
@@ -130,9 +118,6 @@ public:
 
 	// returns true if the interaction is not yet completely created
 	bool					IsDeferred() const { return ( numSurfaces == -1 ); }
-
-	// returns true if the interaction has shadows
-	bool					HasShadows() const;
 
 	// called by GenerateAllInteractions
 	void					CreateStaticInteraction();

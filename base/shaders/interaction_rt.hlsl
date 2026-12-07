@@ -11,7 +11,7 @@
 	The light is a disk of radius rpRtLight.w that faces the pixel: one ray per pixel toward a point of it
 	(include/rtNoise.hlsli) gives a penumbra once the rays of many pixels or frames are averaged. The ray ends
 	a radius short of the disk, so what a lamp is mounted on does not shadow it. Radius 0 is the hard shadow
-	of a point, the stencil volumes': the ray starts on the side of the surface that the eye sees and stops at
+	of a point, as id's stencil volumes drew it: the ray starts on the side of the surface that the eye sees and stops at
 	the triangles that face away from the light (RtOccluded), so a surface with the light behind it shadows
 	itself. While nothing may be traced (rtFlags) the light target gets nothing: the frame stays lit.
 	RT_HARD (interaction_rt_hard.hlsl), in a view that is not the main one: no light target, the ray goes to the

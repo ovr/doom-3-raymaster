@@ -30,7 +30,7 @@ struct d3d12HlslSource_t {
 	idStrList defines; // "SKINNED=1"
 };
 
-// The source of a stage name the shared code uses ("gui.vfp", "heatHaze.vfp", "shadow.vp"); nullopt: no HLSL file.
+// The source of a stage name the shared code uses ("gui.vfp", "heatHaze.vfp", "gbuffer_skinned.vfp"); nullopt: no HLSL file.
 [[nodiscard]] std::optional<d3d12HlslSource_t> D3D12_FindHlslSource( const char * stageName, const d3d12ShaderReader_t & reader );
 // One file by its path under base/, without defines; nullopt when it is missing.
 [[nodiscard]] std::optional<d3d12HlslSource_t> D3D12_LoadHlslFile( const char * path, const char * name, const d3d12ShaderReader_t & reader );

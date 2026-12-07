@@ -123,13 +123,9 @@ struct rtIndirectSettings_t {
 	return ambient || ( pointLight && !castsShadows );
 }
 
-// r_rtShadows: the main view's lights that cast shadows trace them in their interactions (R16, R17), a ray per
-// lit pixel and light toward the light's disk, instead of drawing stencil shadow volumes.
-// NRD filters what is left of the lights before the scene takes it (R18), from the penumbra of the nearest caster.
-// The front end makes no stencil shadow volumes for such a view once the back end has traced its world's main view
-// (volumes false): a frame that then cannot trace keeps the shadows its history holds, and the next has volumes.
-// A subview of what the main view's scene holds (a mirror, a camera in a room the view's areas reach) traces a hard
-// shadow in each interaction (hard).
+// r_rtShadows: the main view's shadow-casting lights trace a ray per lit pixel toward the light's disk (R16-R18, NRD
+// by the nearest caster's penumbra); a frame that cannot trace keeps its history's. Another view of the frame's world
+// (a mirror, a camera, a portal sky) traces a hard shadow (hard); no other shadow is drawn.
 struct rtShadowSettings_t {
 	// NRD: the light target's alpha holds the luminance a caster takes times its penumbra's radius times this
 	static constexpr float PENUMBRA_SCALE = 1.0f / 64.0f;
@@ -137,28 +133,24 @@ struct rtShadowSettings_t {
 	// unshadowed, it lifts a black pixel by 2 of 255 at most after the curve; r_rtReference traces them
 	static constexpr float LEAST_LIGHT = 1.0f / 2048.0f;
 	rtDenoiser_t denoiser = rtDenoiser_t::NRD;
-	bool enabled = false;	  // with scene; never in a view that is not its frame's main one
-	bool hard = false;		  // such a subview, of a frame that traces: one ray to each light's centre, no light target
-	bool volumes = true;	  // the view's traced lights have their stencil shadow volumes
-	bool keepVolumes = false; // r_rtShadowVolumes: they are made whatever the back end traced
-	bool show = false;		  // rtDebug_t::SHADOWS
-	bool history = true;	  // r_rtHistory; false: every frame alone, with the same noise
-	bool reference = false;	  // r_rtReference: a plain mean while the eye stands still, unfiltered
+	bool enabled = false;	// with scene; never in a view that is not its frame's main one
+	bool hard = false;		// such a view, of a frame that traces: one ray to each light's centre, no light target
+	bool show = false;		// rtDebug_t::SHADOWS
+	bool history = true;	// r_rtHistory; false: every frame alone, with the same noise
+	bool reference = false; // r_rtReference: a plain mean while the eye stands still, unfiltered
 	// the interactions send NRD the nearest caster's penumbra; NRD reads the G-buffer
 	[[nodiscard]] bool Penumbrae() const { return enabled && denoiser == rtDenoiser_t::NRD; }
-	// A subview of what the main view's scene holds: hard shadows where its parent's are traced, and its volumes.
+	// Another view of the frame's world: hard shadows where its parent's are traced.
 	void TraceHard() {
 		hard = enabled || hard;
 		enabled = false;
 	}
-	// Any other view that is not its frame's main one (a portal sky's, a camera elsewhere): the stencil shadows.
-	void KeepStencil() {
+	// A view after the frame's main one (R13): no shadows.
+	void Untraced() {
 		enabled = false;
 		hard = false;
-		volumes = true;
 	}
-	// no volume is made for a light the view would trace
-	[[nodiscard]] bool WithoutVolumes() const { return ( enabled || hard ) && !volumes; }
+	[[nodiscard]] bool Traced() const { return enabled || hard; }
 };
 
 // R23: what the traced lights' interactions take from tracedLight_t, for all the lights of a frame at once.
@@ -168,35 +160,10 @@ struct screenLightSettings_t {
 	uint32 noiseSequence = 0;	// a light's noise index is this + 97 x its index in the world
 };
 
-// What tells the front end that it may leave the volumes out: the GPU scene, and the update of it, of which the
-// back end's last frame traced the shadows of every view that counted on it. A frame that draws none, one it could
-// not trace, or two scenes name none, and the views after it make their volumes again.
-struct rtTracedScene_t {
-	uint32 scene = 0;	 // idGpuScene's id; 0 none
-	uint32 sequence = 0; // the earliest of its updates the frame traced
-	constexpr bool operator==( const rtTracedScene_t & ) const = default;
-};
-
-struct rtShadowLatch_t {
-	rtTracedScene_t traced; // of the frame's views so far
-	bool failed = false;
-
-	void BeginFrame() {
-		traced = {};
-		failed = false;
-	}
-	void View( uint32 sceneId, uint32 sequence, bool wasTraced ) {
-		failed = failed || !wasTraced || sceneId == 0 || ( traced.scene != 0 && traced.scene != sceneId );
-		traced.sequence = ( traced.scene == 0 || sequence < traced.sequence ) ? sequence : traced.sequence;
-		traced.scene = sceneId;
-	}
-	[[nodiscard]] rtTracedScene_t EndFrame() const { return failed ? rtTracedScene_t() : traced; }
-};
-
 // The front end's side of R13, the view the back end takes for its frame's main one: the last view of a world that
 // is not marked (viewDef_t::notMainView), before the first GUI view that draws, per eye in stereo. A world's view
 // after that GUI view, or after a view of the same world that may be the main one (a second Draw of the frame: the
-// wipe at a level's end), is marked: the first stays the main one, the second keeps its stencil shadows.
+// wipe at a level's end), is marked: the first stays the main one, the second has no shadows.
 struct rtMainViewForecast_t {
 	static constexpr int MAX_WORLDS = 4;
 	struct scan_t {
@@ -247,9 +214,10 @@ struct rtMainViewForecast_t {
 };
 
 struct rayTracingSettings_t {
-	bool gbuffer = false; // the main view writes the G-buffer: a consumer is on, HDR
-	bool scene = false;	  // the main view gathers the GPU scene: caps.rayTracing, HDR
-	bool trace = false;	  // its acceleration structures are built: a consumer of them is on
+	bool gbuffer = false;  // the main view writes the G-buffer: a consumer is on, HDR
+	bool scene = false;	   // the main view gathers the GPU scene: caps.rayTracing, HDR
+	bool ownScene = false; // a subview that gathers its own areas (a camera far off); any other has its parent's
+	bool trace = false;	   // its acceleration structures are built: a consumer of them is on
 	gbufferDebug_t gbufferDebug = gbufferDebug_t::NONE;
 	bool lightClusterDebug = false;		 // with scene: R22's counts over the frame
 	bool screenFog = false;				 // with scene and gbuffer: R24 draws the fog and blend lights over the depth

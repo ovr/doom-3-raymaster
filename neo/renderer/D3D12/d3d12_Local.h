@@ -71,7 +71,6 @@ using idD3D12PageBlock = std::unique_ptr<byte[], d3d12VirtualFree_t>;
 enum class d3d12RootSlot_t : UINT {
 	VERTEX_PARMS,
 	FRAGMENT_PARMS,
-	JOINTS,
 	DRAW_RESOURCES,
 	TRACE_RESOURCES,
 	COUNT

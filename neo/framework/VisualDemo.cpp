@@ -186,7 +186,6 @@ constexpr struct {
 	{ "pm_thirdPerson",				"0" },
 	{ "g_skipViewEffects",			"0" },
 	{ "g_showcamerainfo",			"0" },
-	{ "r_useStencilShadowPreload",	"1" },
 	{ "com_disableAutoSaves",		"1" },
 };
 

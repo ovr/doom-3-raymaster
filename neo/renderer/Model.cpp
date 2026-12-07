@@ -47,8 +47,6 @@ static const byte BRM_VERSION_NARROW = 108;
 static const unsigned int BRM_MAGIC = ( 'B' << 24 ) | ( 'R' << 16 ) | ( 'M' << 8 ) | BRM_VERSION;
 static const unsigned int BRM_MAGIC_NARROW = ( 'B' << 24 ) | ( 'R' << 16 ) | ( 'M' << 8 ) | BRM_VERSION_NARROW;
 
-static_assert( sizeof( silEdge_t ) == 4 * sizeof( triIndex_t ), "silEdge_t is read as four indexes" );
-
 // Indexes of a binary model; those of the game's own files are 16 bits wide (narrow).
 void R_ReadModelIndexes( idFile * file, triIndex_t * indexes, int count, bool narrow ) {
 	if ( !narrow ) {
@@ -165,19 +163,15 @@ void idRenderModelStatic::List() const {
 
 	totalBytes = Memory();
 
-	char	closed = 'C';
 	for ( int j = 0; j < NumSurfaces(); j++ ) {
 		const modelSurface_t	*surf = Surface( j );
 		if ( !surf->geometry ) {
 			continue;
 		}
-		if ( !surf->geometry->perfectHull ) {
-			closed = ' ';
-		}
 		totalTris += surf->geometry->numIndexes / 3;
 		totalVerts += surf->geometry->numVerts;
 	}
-	common->Printf( "%c%4ik %3i %4i %4i %s", closed, totalBytes/1024, NumSurfaces(), totalVerts, totalTris, Name() );
+	common->Printf( " %4ik %3i %4i %4i %s", totalBytes/1024, NumSurfaces(), totalVerts, totalTris, Name() );
 
 	if ( IsDynamicModel() == DM_CACHED ) {
 		common->Printf( " (DM_CACHED)" );
@@ -358,6 +352,7 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 	int numSurfaces;
 	file->ReadBig( numSurfaces );
 	surfaces.SetNum( numSurfaces );
+	idList<int> shadowVolumes;
 	for ( int i = 0; i < surfaces.Num(); i++ ) {
 		file->ReadBig( surfaces[i].id );
 		idStr materialName;
@@ -386,7 +381,7 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 			file->ReadBig( ambientViewCount );
 			file->ReadBig( tri.generateNormals );
 			file->ReadBig( tri.tangentsCalculated );
-			file->ReadBig( tri.perfectHull );
+			file->ReadBig( temp );	// perfectHull, of the stencil shadows
 			file->ReadBig( tri.referencedIndexes );
 
 			file->ReadBig( tri.numVerts );
@@ -406,15 +401,15 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 				}
 			}
 
+			// a prelight model's shadow volume: the surface is dropped below
 			file->ReadBig( numInFile );
-			if ( numInFile == 0 ) {
-				tri.preLightShadowVertexes = NULL;
-			} else {
-				R_AllocStaticTriSurfPreLightShadowVerts( &tri, numInFile );
-				for ( int j = 0; j < numInFile; j++ ) {
-					file->ReadVec4( tri.preLightShadowVertexes[ j ].xyzw );
-				}
-			} 
+			if ( numInFile > 0 ) {
+				shadowVolumes.Append( i );
+			}
+			for ( int j = 0; j < numInFile; j++ ) {
+				idVec4 shadowVert;
+				file->ReadVec4( shadowVert );
+			}
 
 			file->ReadBig( tri.numIndexes );
 			tri.indexes = NULL;
@@ -443,12 +438,11 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 				file->ReadBigArray( tri.dupVerts, tri.numDupVerts * 2 );
 			}
 
-			file->ReadBig( tri.numSilEdges );
-			tri.silEdges = NULL;
-			if ( tri.numSilEdges > 0 ) {
-				R_AllocStaticTriSurfSilEdges( &tri, tri.numSilEdges );
-				assert( tri.silEdges != NULL );
-				R_ReadModelIndexes( file, &tri.silEdges[0].p1, tri.numSilEdges * 4, narrow );
+			int numSilEdges = 0;	// the stencil shadows' edges, four indexes each
+			file->ReadBig( numSilEdges );
+			if ( numSilEdges > 0 ) {
+				idTempArray<triIndex_t> silEdges( numSilEdges * 4 );
+				R_ReadModelIndexes( file, silEdges.Ptr(), numSilEdges * 4, narrow );
 			}
 
 			file->ReadBig( temp );
@@ -474,16 +468,18 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 				}
 			}
 
-			file->ReadBig( tri.numShadowIndexesNoFrontCaps );
-			file->ReadBig( tri.numShadowIndexesNoCaps );
-			file->ReadBig( tri.shadowCapPlaneBits );
+			int shadowCounts[3];	// the stencil shadows' index counts and cap bits
+			file->ReadBigArray( shadowCounts, 3 );
 
 			tri.ambientSurface = NULL;
 			tri.nextDeferredFree = NULL;
 			tri.indexCache = 0;
 			tri.ambientCache = 0;
-			tri.shadowCache = 0;
 		}
+	}
+	for ( int i = shadowVolumes.Num() - 1; i >= 0; i-- ) {
+		R_FreeStaticTriSurf( surfaces[shadowVolumes[i]].geometry );
+		surfaces.RemoveIndex( shadowVolumes[i] );
 	}
 
 	file->ReadVec3( bounds[0] );
@@ -545,7 +541,7 @@ void idRenderModelStatic::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp
 			file->WriteBig( ambientViewCount );
 			file->WriteBig( tri.generateNormals );
 			file->WriteBig( tri.tangentsCalculated );
-			file->WriteBig( tri.perfectHull );
+			file->WriteBig( false );	// perfectHull
 			file->WriteBig( tri.referencedIndexes );
 
 			// shadow models use numVerts but have no verts
@@ -567,14 +563,7 @@ void idRenderModelStatic::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp
 				}
 			}
 
-			if ( tri.preLightShadowVertexes != NULL ) {
-				file->WriteBig( tri.numVerts * 2 );
-				for ( int j = 0; j < tri.numVerts * 2; j++ ) {
-					file->WriteVec4( tri.preLightShadowVertexes[ j ].xyzw );
-				}
-			} else {
-				file->WriteBig( ( int ) 0 );
-			}
+			file->WriteBig( ( int ) 0 );	// shadow volume verts
 
 			file->WriteBig( tri.numIndexes );
 
@@ -602,15 +591,7 @@ void idRenderModelStatic::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp
 				file->WriteBigArray( tri.dupVerts, tri.numDupVerts * 2 );
 			}
 
-			file->WriteBig( tri.numSilEdges );
-			if ( tri.numSilEdges > 0 ) {
-				for ( int j = 0; j < tri.numSilEdges; j++ ) {
-					file->WriteBig( tri.silEdges[j].p1 );
-					file->WriteBig( tri.silEdges[j].p2 );
-					file->WriteBig( tri.silEdges[j].v1 );
-					file->WriteBig( tri.silEdges[j].v2 );
-				}
-			}
+			file->WriteBig( ( int ) 0 );	// silhouette edges
 
 			file->WriteBig( tri.dominantTris != NULL );
 			if ( tri.dominantTris != NULL ) {
@@ -623,9 +604,8 @@ void idRenderModelStatic::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp
 				}
 			}
 
-			file->WriteBig( tri.numShadowIndexesNoFrontCaps );
-			file->WriteBig( tri.numShadowIndexesNoCaps );
-			file->WriteBig( tri.shadowCapPlaneBits );
+			const int shadowCounts[3] = {};
+			file->WriteBigArray( shadowCounts, 3 );
 		}
 	}
 
@@ -982,7 +962,7 @@ void idRenderModelStatic::FinishSurfaces() {
 	for ( i = 0; i < surfaces.Num(); i++ ) {
 		const modelSurface_t	*surf = &surfaces[i];
 
-		R_CleanupTriangles( surf->geometry, surf->geometry->generateNormals, true, surf->shader->UseUnsmoothedTangents() );
+		R_CleanupTriangles( surf->geometry, surf->geometry->generateNormals, surf->shader->UseUnsmoothedTangents() );
 		if ( surf->shader->SurfaceCastsShadow() ) {
 			totalVerts += surf->geometry->numVerts;
 			totalIndexes += surf->geometry->numIndexes;

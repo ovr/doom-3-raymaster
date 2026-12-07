@@ -22,7 +22,6 @@
 		"02_monsters":        { "ssimMin": 0.970, "ssimMean": 0.988, "frac8": 0.008, "blob": 64,  "differences": "O1",       "stage": 9 },
 		"03_physics":         { "ssimMin": 0.970, "ssimMean": 0.988, "frac8": 0.008, "blob": 64,  "differences": "O1",       "stage": 9 },
 		"04_lighting":        { "ssimMin": 0.950, "ssimMean": 0.980, "frac8": 0.020, "blob": 256, "differences": "O1 O3",    "stage": 9 },
-		"04b_lighting_zfail": { "ssimMin": 0.950, "ssimMean": 0.980, "frac8": 0.020, "blob": 256, "differences": "O1 O3",    "stage": 9 },
 		"05_weapons":         { "ssimMin": 0.965, "ssimMean": 0.985, "frac8": 0.010, "blob": 128, "differences": "O1 O5",    "stage": 9 },
 		"08_cpuboss":         { "ssimMin": 0.970, "ssimMean": 0.988, "frac8": 0.008, "blob": 64,  "differences": "O1",       "stage": 9 },
 		"_smoke":             { "ssimMin": 0.970, "ssimMean": 0.988, "frac8": 0.008, "blob": 64,  "differences": "O1",       "stage": 9 },

@@ -837,16 +837,15 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, bool auxil
 	// and the next frame's would not follow it.
 	const bool late = !tr.mainViewForecast.MayBeMain( renderView->viewEyeBuffer, this );
 	parms->notMainView = auxiliary || late;
-	if ( parms->notMainView ) {
-		shadow.KeepStencil();
+	if ( late ) {
+		shadow.Untraced();
+	} else if ( auxiliary ) {
+		shadow.TraceHard();
 	}
 	parms->rayTracing.scene = parms->rayTracing.scene && !late;
 	parms->rayTracing.lightClusterDebug = parms->rayTracing.lightClusterDebug && parms->rayTracing.scene;
 	parms->rayTracing.screenLights = parms->rayTracing.screenLights && parms->rayTracing.scene;
 	parms->rayTracing.screenFog = parms->rayTracing.screenFog && parms->rayTracing.scene;
-	// no stencil volumes once the back end has traced this world's main view and nothing asks for a full update:
-	// what it built then still stands (R17)
-	shadow.volumes = shadow.keepVolumes || !( shadow.enabled && gpuScene.TracedSince( tr.tracedScene ) );
 
 	if ( tr.takingScreenshot ) {
 		parms->renderView.forceUpdate = true;

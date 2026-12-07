@@ -15,7 +15,7 @@ same name in two runs show the same game tic and virtual-clock step, so they mus
                                          + the per-demo bars of another run against BASE
   analyze.py RUN --sheets DIR --sheet-prefix 10-   contact sheets DIR/10-<demo>-sheet.png
   analyze.py RUN --video                 an mp4 per demo (ffmpeg on PATH)
-  analyze.py RUN --pair 04_lighting:04b_lighting_zfail   two passes of a scene in one run
+  analyze.py RUN --pair A:B              two passes of a scene in one run
   analyze.py RUN --baseline BASE --offset-tics 1   RUN draws tic T's pose at alpha 0 after tic T+1
   analyze.py RUN --baseline BASE --hold  frames between tics against the baseline frame of their tic
 

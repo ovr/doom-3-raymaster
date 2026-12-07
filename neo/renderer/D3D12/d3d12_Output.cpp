@@ -19,7 +19,7 @@ constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
 // the values the clears of a frame use most, so the driver can clear them fast
 constexpr float CLEAR_COLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 constexpr float CLEAR_DEPTH = 1.0f;
-constexpr UINT8 CLEAR_STENCIL = STENCIL_SHADOW_TEST_VALUE;
+constexpr UINT8 CLEAR_STENCIL = STENCIL_CLEAR_VALUE;
 
 D3D12_RESOURCE_DESC TextureDesc( DXGI_FORMAT format, int width, int height, D3D12_RESOURCE_FLAGS flags ) {
 	D3D12_RESOURCE_DESC desc = {};

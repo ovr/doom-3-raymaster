@@ -33,14 +33,11 @@ If you have questions concerning this license or the applicable additional terms
 
 idCVar r_drawEyeColor( "r_drawEyeColor", "0", CVAR_RENDERER | CVAR_BOOL, "Draw a colored box, red = left eye, blue = right eye, grey = non-stereo" );
 idCVar r_motionBlur( "r_motionBlur", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "1 - 5, log2 of the number of motion blur samples" );
-idCVar r_forceZPassStencilShadows( "r_forceZPassStencilShadows", "0", CVAR_RENDERER | CVAR_BOOL, "force Z-pass rendering for performance testing" );
-idCVar r_useStencilShadowPreload( "r_useStencilShadowPreload", "1", CVAR_RENDERER | CVAR_BOOL, "use stencil shadow preload algorithm instead of Z-fail" );
 idCVar r_skipShaderPasses( "r_skipShaderPasses", "0", CVAR_RENDERER | CVAR_BOOL, "" );
 idCVar r_skipInteractionFastPath( "r_skipInteractionFastPath", "1", CVAR_RENDERER | CVAR_BOOL, "" );
 idCVar r_pbrMaps( "r_pbrMaps", "1", CVAR_RENDERER | CVAR_BOOL, "a material's roughnessmap, metalnessmap, aomap and parallaxmap are drawn; 0: the material as without them" );
 idCVar r_parallax( "r_parallax", "1", CVAR_RENDERER | CVAR_BOOL, "a material's parallaxmap shifts its textures by the height under the pixel" );
 idCVar r_sceneDraw( "r_sceneDraw", "1", CVAR_RENDERER | CVAR_INTEGER, "the HDR main view draws the G-buffer of the GPU scene's surfaces from its tables, after the depth pass; 0: with parms; 2: from the tables with their depth, without the depth pass (frames differ from run to run)", 0, 2 );
-idCVar r_useLightStencilSelect( "r_useLightStencilSelect", "0", CVAR_RENDERER | CVAR_BOOL, "use stencil select pass" );
 
 extern idCVar stereoRender_swapEyes;
 
@@ -201,11 +198,6 @@ void RB_DrawElementsWithCounters( const drawSurf_t *surf, primitive_t topology, 
 	}
 
 	RENDERLOG_PRINTF( "Binding Buffers: %p:%i %p:%i\n", (void *)dc.vertexBuffer, vertOffset, (void *)dc.indexBuffer, dc.indexOffset );
-
-	// the shadow volumes skin in the vertex stage, and draw elsewhere
-	if ( !verify( !renderProgManager.ShaderUsesJoints() ) ) {
-		return;
-	}
 
 	dc.baseVertex = vertOffset / sizeof ( idDrawVert );
 	dc.numIndexes = r_singleTriangle.GetBool() ? 3 : surf->numIndexes;
@@ -1447,7 +1439,7 @@ struct tracedLight_t {
 	bool	hard;		// one ray to the light's centre, the pixel shadowed in place
 };
 
-static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t * vLight, int depthFunc, bool performStencilTest, bool useLightDepthBounds,
+static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t * vLight, int depthFunc, bool useLightDepthBounds,
 	const tracedLight_t * traced = nullptr, bool skipScreenLit = false ) {
 	if ( surfList == NULL ) {
 		return;
@@ -1472,12 +1464,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 	}
 
 	// perform setup here that will be constant for all interactions
-	if ( performStencilTest ) {
-		renderBackend->State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHMASK | depthFunc | GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE ) | GLS_STENCIL_MAKE_MASK( STENCIL_SHADOW_MASK_VALUE ) );
-
-	} else {
-		renderBackend->State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHMASK | depthFunc | GLS_STENCIL_FUNC_ALWAYS );
-	}
+	renderBackend->State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHMASK | depthFunc | GLS_STENCIL_FUNC_ALWAYS );
 
 	// some rare lights have multiple animating stages, loop over them outside the surface list
 	const idMaterial * lightShader = vLight->lightShader;
@@ -1498,20 +1485,6 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 	idStaticList< const drawSurf_t *, MAX_INTERACTIONS_PER_LIGHT > allSurfaces;
 	idStaticList< const drawSurf_t *, MAX_COMPLEX_INTERACTIONS_PER_LIGHT > complexSurfaces;
 	for ( const drawSurf_t * walk = surfList; walk != NULL; walk = walk->nextOnLight ) {
-
-		// make sure the triangle culling is done
-		if ( walk->shadowVolumeState != SHADOWVOLUME_DONE ) {
-			assert( walk->shadowVolumeState == SHADOWVOLUME_UNFINISHED || walk->shadowVolumeState == SHADOWVOLUME_DONE );
-
-			uint64 start = Sys_Microseconds();
-			while ( walk->shadowVolumeState == SHADOWVOLUME_UNFINISHED ) {
-				Sys_Yield();
-			}
-			uint64 end = Sys_Microseconds();
-
-			backEnd.pc.shadowMicroSec += end - start;
-		}
-
 		if ( skipScreenLit && walk->viewSurf != NULL && walk->viewSurf->screenLit ) {
 			continue;
 		}
@@ -1777,282 +1750,6 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 /*
 ==============================================================================================
 
-STENCIL SHADOW RENDERING
-
-==============================================================================================
-*/
-
-/*
-=====================
-RB_StencilShadowPass
-
-The stencil buffer should have been set to 128 on any surfaces that might receive shadows.
-=====================
-*/
-static void RB_StencilShadowPass( const drawSurf_t *drawSurfs, const viewLight_t * vLight ) {
-	if ( r_skipShadows.GetBool() ) {
-		return;
-	}
-
-	if ( drawSurfs == NULL ) {
-		return;
-	}
-
-	RENDERLOG_PRINTF( "---------- RB_StencilShadowPass ----------\n" );
-
-	renderProgManager.BindShader_Shadow();
-
-	uint64 glState = 0;
-
-	// for visualizing the shadows
-	if ( r_showShadows.GetInteger() ) {
-		// set the debug shadow color
-		SetFragmentParm( RENDERPARM_COLOR, colorMagenta.ToFloatPtr() );
-		if ( r_showShadows.GetInteger() == 2 ) {
-			// draw filled in
-			glState = GLS_DEPTHMASK | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_LESS;
-		} else {
-			// draw as lines, filling the depth buffer
-			glState = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO | GLS_POLYMODE_LINE | GLS_DEPTHFUNC_ALWAYS;
-		}
-	} else {
-		// don't write to the color or depth buffer, just the stencil buffer
-		glState = GLS_DEPTHMASK | GLS_COLORMASK | GLS_ALPHAMASK | GLS_DEPTHFUNC_LESS;
-	}
-
-	renderBackend->PolygonOffset( r_shadowPolygonFactor.GetFloat(), -r_shadowPolygonOffset.GetFloat() );
-
-	// The pass starts with one-sided KEEP, KEEP, INCR; the surfaces below set their own two-sided ops.
-	// Z-fail without the preload draws with whatever ops are set, so a shadow preset left by the
-	// pass before is carried on: with state caching that request never reached GL.
-	const uint64 latchedOps = renderBackend->GetStateBits() & GLS_STENCIL_OP_BITS;
-	const bool carryOps = r_useStateCaching.GetBool() && GLS_IsStencilShadowOps( latchedOps );
-	const uint64 passOps = carryOps ? latchedOps : ( GLS_STENCIL_OP_FAIL_KEEP | GLS_STENCIL_OP_ZFAIL_KEEP | GLS_STENCIL_OP_PASS_INCR );
-	const uint64 passBits = glState | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE ) | GLS_STENCIL_MAKE_MASK( STENCIL_SHADOW_MASK_VALUE ) | GLS_POLYGON_OFFSET;
-	renderBackend->State( passBits | passOps );
-
-	// Two Sided Stencil reduces two draw calls to one for slightly faster shadows
-	renderBackend->Cull( CT_TWO_SIDED );
-
-
-	// process the chain of shadows with the current rendering state
-	backEnd.currentSpace = NULL;
-
-	for ( const drawSurf_t * drawSurf = drawSurfs; drawSurf != NULL; drawSurf = drawSurf->nextOnLight ) {
-		if ( drawSurf->scissorRect.IsEmpty() ) {
-			continue;	// !@# FIXME: find out why this is sometimes being hit!
-						// temporarily jump over the scissor and draw so the gl error callback doesn't get hit
-		}
-
-		// make sure the shadow volume is done
-		if ( drawSurf->shadowVolumeState != SHADOWVOLUME_DONE ) {
-			assert( drawSurf->shadowVolumeState == SHADOWVOLUME_UNFINISHED || drawSurf->shadowVolumeState == SHADOWVOLUME_DONE );
-
-			uint64 start = Sys_Microseconds();
-			while ( drawSurf->shadowVolumeState == SHADOWVOLUME_UNFINISHED ) {
-				Sys_Yield();
-			}
-			uint64 end = Sys_Microseconds();
-
-			backEnd.pc.shadowMicroSec += end - start;
-		}
-
-		if ( drawSurf->numIndexes == 0 ) {
-			continue;	// a job may have created an empty shadow volume
-		}
-
-		if ( !backEnd.currentScissor.Equals( drawSurf->scissorRect ) && r_useScissor.GetBool() ) {
-			// change the scissor
-			renderBackend->Scissor( backEnd.viewDef->viewport.x1 + drawSurf->scissorRect.x1,
-						backEnd.viewDef->viewport.y1 + drawSurf->scissorRect.y1,
-						drawSurf->scissorRect.x2 + 1 - drawSurf->scissorRect.x1,
-						drawSurf->scissorRect.y2 + 1 - drawSurf->scissorRect.y1 );
-			backEnd.currentScissor = drawSurf->scissorRect;
-		}
-
-		if ( drawSurf->space != backEnd.currentSpace ) {
-			// change the matrix
-			RB_SetMVP( drawSurf->space->mvp );
-
-			// set the local light position to allow the vertex program to project the shadow volume end cap to infinity
-			idVec4 localLight( 0.0f );
-			R_GlobalPointToLocal( drawSurf->space->modelMatrix, vLight->globalLightOrigin, localLight.ToVec3() );
-			SetVertexParm( RENDERPARM_LOCALLIGHTORIGIN, localLight.ToFloatPtr() );
-
-			backEnd.currentSpace = drawSurf->space;
-		}
-
-		if ( r_showShadows.GetInteger() == 0 ) {
-			if ( drawSurf->jointCache ) {
-				renderProgManager.BindShader_ShadowSkinned();
-			} else {
-				renderProgManager.BindShader_Shadow();
-			}
-		} else {
-			if ( drawSurf->jointCache ) {
-				renderProgManager.BindShader_ShadowDebugSkinned();
-			} else {
-				renderProgManager.BindShader_ShadowDebug();
-			}
-		}
-
-		// set depth bounds per shadow
-		if ( r_useShadowDepthBounds.GetBool() ) {
-			renderBackend->DepthBoundsTest( drawSurf->scissorRect.zmin, drawSurf->scissorRect.zmax );
-		}
-
-		// Determine whether or not the shadow volume needs to be rendered with Z-pass or
-		// Z-fail. It is worthwhile to spend significant resources to reduce the number of
-		// cases where shadow volumes need to be rendered with Z-fail because Z-fail
-		// rendering can be significantly slower even on today's hardware. For instance,
-		// on NVIDIA hardware Z-fail rendering causes the Z-Cull to be used in reverse:
-		// Z-near becomes Z-far (trivial accept becomes trivial reject). Using the Z-Cull
-		// in reverse is far less efficient because the Z-Cull only stores Z-near per 16x16
-		// pixels while the Z-far is stored per 4x2 pixels. (The Z-near coallesce buffer
-		// which has 4x4 granularity is only used when updating the depth which is not the
-		// case for shadow volumes.) Note that it is also important to NOT use a Z-Cull
-		// reconstruct because that would clear the Z-near of the Z-Cull which results in
-		// no trivial rejection for Z-fail stencil shadow rendering.
-
-		const bool renderZPass = ( drawSurf->renderZFail == 0 ) || r_forceZPassStencilShadows.GetBool();
-
-
-		if ( renderZPass ) {
-			// Z-pass
-			renderBackend->State( passBits | GLS_STENCIL_SHADOW_ZPASS );
-		} else if ( r_useStencilShadowPreload.GetBool() ) {
-			// preload + Z-pass
-			renderBackend->State( passBits | GLS_STENCIL_SHADOW_PRELOAD );
-		} else {
-			// Z-fail: the ops the last surface or the start of the pass left
-			renderBackend->State( passBits | ( renderBackend->GetStateBits() & GLS_STENCIL_OP_BITS ) );
-		}
-
-
-		drawCall_t dc = {};
-
-		// get vertex buffer
-		int vertOffset = 0;
-		if ( !vertexCache.ResolveVertex( drawSurf->shadowCache, dc.vertexBuffer, vertOffset ) ) {
-			idLib::Warning( "RB_DrawElementsWithCounters, vertexBuffer == NULL" );
-			continue;
-		}
-
-		// get index buffer
-		if ( !vertexCache.ResolveIndex( drawSurf->indexCache, dc.indexBuffer, dc.indexOffset ) ) {
-			idLib::Warning( "RB_DrawElementsWithCounters, indexBuffer == NULL" );
-			continue;
-		}
-
-		RENDERLOG_PRINTF( "Binding Buffers: %p %p\n", (void *)dc.vertexBuffer, (void *)dc.indexBuffer );
-
-		if ( drawSurf->jointCache ) {
-			assert( renderProgManager.ShaderUsesJoints() );
-
-			if ( !vertexCache.ResolveJoint( drawSurf->jointCache, dc.jointBuffer, dc.jointOffset, dc.numJoints ) ) {
-				idLib::Warning( "RB_DrawElementsWithCounters, jointBuffer == NULL" );
-				continue;
-			}
-			assert( ( dc.jointOffset & ( renderBackend->Caps().uniformBufferOffsetAlignment - 1 ) ) == 0 );
-
-			dc.layout = LAYOUT_DRAW_SHADOW_VERT_SKINNED;
-			dc.baseVertex = vertOffset / sizeof( idShadowVertSkinned );
-		} else {
-			dc.layout = LAYOUT_DRAW_SHADOW_VERT;
-			dc.baseVertex = vertOffset / sizeof( idShadowVert );
-		}
-
-		dc.numIndexes = r_singleTriangle.GetBool() ? 3 : drawSurf->numIndexes;
-		dc.topology = primitive_t::TRIANGLES;
-		dc.parms = renderProgManager.GetRenderParms();
-
-		renderBackend->DrawIndexed( dc );
-
-		backEnd.pc.c_shadowElements++;
-		backEnd.pc.c_shadowIndexes += drawSurf->numIndexes;
-
-		if ( !renderZPass && r_useStencilShadowPreload.GetBool() ) {
-			// render again with Z-pass: only the stencil ops differ
-			renderBackend->State( passBits | GLS_STENCIL_SHADOW_ZPASS );
-
-			dc.reuseParms = true;
-			renderBackend->DrawIndexed( dc );
-		}
-	}
-
-	// cleanup the shadow specific rendering state
-
-	renderBackend->Cull( CT_FRONT_SIDED );
-
-	// reset depth bounds
-	if ( r_useShadowDepthBounds.GetBool() ) {
-		if ( r_useLightDepthBounds.GetBool() ) {
-			renderBackend->DepthBoundsTest( vLight->scissorRect.zmin, vLight->scissorRect.zmax );
-		} else {
-			renderBackend->DepthBoundsTest( 0.0f, 0.0f );
-		}
-	}
-}
-
-/*
-==================
-RB_StencilSelectLight
-
-Deform the zeroOneCubeModel to exactly cover the light volume. Render the deformed cube model to the stencil buffer in
-such a way that only fragments that are directly visible and contained within the volume will be written creating a 
-mask to be used by the following stencil shadow and draw interaction passes.
-==================
-*/
-static void RB_StencilSelectLight( const viewLight_t * vLight ) {
-	renderLog.OpenBlock( "Stencil Select" );
-
-	// enable the light scissor
-	if ( !backEnd.currentScissor.Equals( vLight->scissorRect ) && r_useScissor.GetBool() ) {
-		renderBackend->Scissor( backEnd.viewDef->viewport.x1 + vLight->scissorRect.x1, 
-					backEnd.viewDef->viewport.y1 + vLight->scissorRect.y1,
-					vLight->scissorRect.x2 + 1 - vLight->scissorRect.x1,
-					vLight->scissorRect.y2 + 1 - vLight->scissorRect.y1 );
-		backEnd.currentScissor = vLight->scissorRect;
-	}
-
-	// clear stencil buffer to 0 (not drawable)
-	uint64 glStateMinusStencil = renderBackend->GetStateBits() & ~(GLS_STENCIL_OP_BITS|GLS_STENCIL_FUNC_BITS|GLS_STENCIL_FUNC_REF_BITS|GLS_STENCIL_FUNC_MASK_BITS);
-	renderBackend->State( glStateMinusStencil | GLS_STENCIL_FUNC_ALWAYS | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE ) | GLS_STENCIL_MAKE_MASK( STENCIL_SHADOW_MASK_VALUE ) );	// make sure stencil mask passes for the clear
-	renderBackend->Clear( false, false, true, 0, 0.0f, 0.0f, 0.0f, 0.0f );	// clear to 0 for stencil select
-
-	// set the depthbounds
-	renderBackend->DepthBoundsTest( vLight->scissorRect.zmin, vLight->scissorRect.zmax );
-
-
-	// two-sided stencil test
-	renderBackend->State( GLS_COLORMASK | GLS_ALPHAMASK | GLS_DEPTHMASK | GLS_DEPTHFUNC_LESS | GLS_STENCIL_FUNC_ALWAYS | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE ) | GLS_STENCIL_MAKE_MASK( STENCIL_SHADOW_MASK_VALUE ) | GLS_STENCIL_LIGHT_SELECT );
-	renderBackend->Cull( CT_TWO_SIDED );
-
-	renderProgManager.BindShader_Depth();
-
-	// set the matrix for deforming the 'zeroOneCubeModel' into the frustum to exactly cover the light volume
-	idRenderMatrix invProjectMVPMatrix;
-	idRenderMatrix::Multiply( backEnd.viewDef->worldSpace.mvp, vLight->inverseBaseLightProject, invProjectMVPMatrix );
-	RB_SetMVP( invProjectMVPMatrix );
-
-	RB_DrawElementsWithCounters( &backEnd.zeroOneCubeSurface );
-
-	// reset stencil state
-
-	renderBackend->Cull( CT_FRONT_SIDED );
-
-	renderProgManager.Unbind();
-
-
-	// unset the depthbounds
-	renderBackend->DepthBoundsTest( 0.0f, 0.0f );
-
-	renderLog.CloseBlock();
-}
-
-/*
-==============================================================================================
-
 DRAW INTERACTIONS
 
 ==============================================================================================
@@ -2091,7 +1788,7 @@ static bool RB_DrawScreenLights( const tracedLight_t & traced, int sequence, con
 
 // The traced lights' opaque interactions in one bracket (R16): the scene takes each light whole, the light target
 // what a caster of the GPU scene takes of it (R17), and the resolve takes the second sum out of the first.
-// False: nothing was drawn, the lights draw with their stencil shadows.
+// False: nothing was drawn, the lights draw unshadowed.
 static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 	bool any = false;
 	for ( const viewLight_t * vLight = backEnd.viewDef->viewLights; vLight != nullptr && !any; vLight = vLight->next ) {
@@ -2103,7 +1800,7 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 		return false;
 	}
 	if ( !renderBackend->BeginTracedLights( viewport ) ) {
-		// the lights draw with what volumes they have, and the front end hears of it (rtShadowLatch_t)
+		// the lights draw unshadowed (R17)
 		backEnd.tracedShadows = false;
 		return false;
 	}
@@ -2128,11 +1825,11 @@ static bool RB_DrawTracedLights( const bool useLightDepthBounds ) {
 		// Each light its own points of the disk, by its index in the world: two lights of a pixel share no noise,
 		// and a light that enters or leaves the view's list moves no other light's (a float holds the sum exactly).
 		traced.noise = sequence + 97 * ( vLight->lightIndex & 0xFFFF );
-		// a local surface (MF_NOSELFSHADOW) takes the shadows of the others only, as the stencil order gives it
+		// a local surface (MF_NOSELFSHADOW) takes the shadows of the others only
 		traced.mask = gpuSceneInstance_t::MASK_SHADOW_GLOBAL;
-		RB_RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced, screen );
+		RB_RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, &traced, screen );
 		traced.mask = gpuSceneInstance_t::MASK_SHADOW;
-		RB_RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds, &traced, screen );
+		RB_RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, &traced, screen );
 		renderLog.CloseBlock();
 	}
 	renderLog.CloseBlock();
@@ -2163,10 +1860,11 @@ static void RB_DrawInteractions() {
 	// r_rtDebug 6 shows the traced lights alone: nothing else adds to them
 	const bool tracedAlone = traced && backEnd.viewDef->rayTracing.shadow.show;
 	// R17 in another view of the frame's world: a hard shadow in each opaque interaction, a local surface
-	// (MF_NOSELFSHADOW) taking those of the others only
+	// (MF_NOSELFSHADOW) taking those of the others only; a view with a gather of its own takes the aux casters
 	const float least = backEnd.viewDef->rayTracing.shadow.reference ? 0.0f : rtShadowSettings_t::LEAST_LIGHT;
-	const tracedLight_t hardLocal = { gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0, 0.0f, least, true };
-	const tracedLight_t hardGlobal = { gpuSceneInstance_t::MASK_SHADOW, 0, 0.0f, least, true };
+	const bool aux = backEnd.viewDef->gpuScene != backEnd.frameScene;
+	const tracedLight_t hardLocal = { aux ? gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL : gpuSceneInstance_t::MASK_SHADOW_GLOBAL, 0, 0.0f, least, true };
+	const tracedLight_t hardGlobal = { aux ? gpuSceneInstance_t::MASK_AUX_SHADOW : gpuSceneInstance_t::MASK_SHADOW, 0, 0.0f, least, true };
 
 	//
 	// for each light, perform shadowing and adding
@@ -2185,8 +1883,6 @@ static void RB_DrawInteractions() {
 		const bool hard = backEnd.hardShadows && R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
 		const drawSurf_t * const localInteractions = drawn ? nullptr : vLight->localInteractions;
 		const drawSurf_t * const globalInteractions = drawn ? nullptr : vLight->globalInteractions;
-		const drawSurf_t * const localShadows = ( drawn || hard ) ? nullptr : vLight->localShadows;
-		const drawSurf_t * const globalShadows = ( drawn || hard ) ? nullptr : vLight->globalShadows;
 
 		if ( localInteractions == nullptr && globalInteractions == nullptr && vLight->translucentInteractions == nullptr ) {
 			continue;
@@ -2200,57 +1896,11 @@ static void RB_DrawInteractions() {
 			renderBackend->DepthBoundsTest( vLight->scissorRect.zmin, vLight->scissorRect.zmax );
 		}
 
-		// only need to clear the stencil buffer and perform stencil testing if there are shadows
-		const bool performStencilTest = ( globalShadows != nullptr || localShadows != nullptr );
-
-		// mirror flips the sense of the stencil select, and I don't want to risk accidentally breaking it
-		// in the normal case, so simply disable the stencil select in the mirror case
-		const bool useLightStencilSelect = ( r_useLightStencilSelect.GetBool() && backEnd.viewDef->isMirror == false );
-
-		if ( performStencilTest ) {
-			if ( useLightStencilSelect ) {
-				// write a stencil mask for the visible light bounds to hi-stencil
-				RB_StencilSelectLight( vLight );
-			} else {
-				// always clear whole S-Cull tiles
-				idScreenRect rect;
-				rect.x1 = ( vLight->scissorRect.x1 +  0 ) & ~15;
-				rect.y1 = ( vLight->scissorRect.y1 +  0 ) & ~15;
-				rect.x2 = ( vLight->scissorRect.x2 + 15 ) & ~15;
-				rect.y2 = ( vLight->scissorRect.y2 + 15 ) & ~15;
-
-				if ( !backEnd.currentScissor.Equals( rect ) && r_useScissor.GetBool() ) {
-					renderBackend->Scissor( backEnd.viewDef->viewport.x1 + rect.x1,
-								backEnd.viewDef->viewport.y1 + rect.y1,
-								rect.x2 + 1 - rect.x1,
-								rect.y2 + 1 - rect.y1 );
-					backEnd.currentScissor = rect;
-				}
-				renderBackend->State( GLS_DEFAULT );	// make sure stencil mask passes for the clear
-				renderBackend->Clear( false, false, true, STENCIL_SHADOW_TEST_VALUE, 0.0f, 0.0f, 0.0f, 0.0f );
-			}
-		}
-
-		if ( globalShadows != nullptr ) {
-			renderLog.OpenMainBlock( MRB_STENCIL_SHADOWS );
-			renderLog.OpenBlock( "Global Light Shadows" );
-			RB_StencilShadowPass( globalShadows, vLight );
-			renderLog.CloseBlock();
-			renderLog.CloseMainBlock();
-		}
-
+		// the local surfaces before the others, in the order of the blend the frames were made with
 		if ( localInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Local Light Interactions" );
-			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds, hard ? &hardLocal : nullptr );
-			renderLog.CloseBlock();
-			renderLog.CloseMainBlock();
-		}
-
-		if ( localShadows != nullptr ) {
-			renderLog.OpenMainBlock( MRB_STENCIL_SHADOWS );
-			renderLog.OpenBlock( "Local Light Shadows" );
-			RB_StencilShadowPass( localShadows, vLight );
+			RB_RenderInteractions( localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, hard ? &hardLocal : nullptr );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
@@ -2258,11 +1908,10 @@ static void RB_DrawInteractions() {
 		if ( globalInteractions != nullptr ) {
 			renderLog.OpenMainBlock( MRB_LIGHT_INTERACTIONS );
 			renderLog.OpenBlock( "Global Light Interactions" );
-			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, performStencilTest, useLightDepthBounds, hard ? &hardGlobal : nullptr );
+			RB_RenderInteractions( globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, useLightDepthBounds, hard ? &hardGlobal : nullptr );
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
 		}
-
 
 		if ( vLight->translucentInteractions != nullptr && !r_skipTranslucent.GetBool() ) {
 			renderLog.OpenMainBlock( MRB_TRANSLUCENT_INTERACTIONS );
@@ -2276,13 +1925,8 @@ static void RB_DrawInteractions() {
 
 			// The depth buffer wasn't filled in for translucent surfaces, so they
 			// can never be constrained to perforated surfaces with the depthfunc equal.
-
-			// Translucent surfaces do not receive shadows. This is a case where a
-			// shadow buffer solution would work but stencil shadows do not because
-			// stencil shadows only affect surfaces that contribute to the view depth
-			// buffer and translucent surfaces do not contribute to the view depth buffer.
-
-			RB_RenderInteractions( vLight->translucentInteractions, vLight, GLS_DEPTHFUNC_LESS, false, false );
+			// Translucent surfaces receive no shadow.
+			RB_RenderInteractions( vLight->translucentInteractions, vLight, GLS_DEPTHFUNC_LESS, false );
 
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
@@ -2291,7 +1935,6 @@ static void RB_DrawInteractions() {
 		renderLog.CloseBlock();
 	}
 
-	// disable stencil shadow test
 	renderBackend->State( GLS_DEFAULT );
 
 	// reset depth bounds
@@ -3075,8 +2718,8 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	renderBackend->State( GLS_DEFAULT );
 
 
-	// Clear the depth buffer and clear the stencil to 128 for stencil shadows as well as gui masking
-	renderBackend->Clear( false, true, true, STENCIL_SHADOW_TEST_VALUE, 0.0f, 0.0f, 0.0f, 0.0f );
+	// Clear the depth buffer and clear the stencil to 128 for gui masking
+	renderBackend->Clear( false, true, true, STENCIL_CLEAR_VALUE, 0.0f, 0.0f, 0.0f, 0.0f );
 
 	// normal face culling
 	renderBackend->Cull( CT_FRONT_SIDED );
@@ -3555,16 +3198,15 @@ rtView_t RB_RayTracingView( const viewDef_t & viewDef ) {
 }
 
 // r_rtStats: how the main view's frames of the last second came by their shadows.
-static void RB_TracedShadowStats( bool traced, bool withoutVolumes, bool held ) {
-	static int frames = 0, tracedFrames = 0, bare = 0, heldFrames = 0, lastPrint = 0;
+static void RB_TracedShadowStats( bool traced, bool held ) {
+	static int frames = 0, tracedFrames = 0, heldFrames = 0, lastPrint = 0;
 	frames++;
 	tracedFrames += traced ? 1 : 0;
-	bare += withoutVolumes ? 1 : 0;
 	heldFrames += held ? 1 : 0;
 	if ( Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
-		common->Printf( "rt shadows: %d frames, %d traced, %d without volumes, %d held\n", frames, tracedFrames, bare, heldFrames );
-		frames = tracedFrames = bare = heldFrames = 0;
+		common->Printf( "rt shadows: %d frames, %d traced, %d held\n", frames, tracedFrames, heldFrames );
+		frames = tracedFrames = heldFrames = 0;
 	}
 }
 
@@ -3603,13 +3245,13 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	const bool traceable = hdrMainView && backEnd.frameSceneTraceable;
 	backEnd.sceneApplied = hdrMainView && backEnd.frameSceneApplied;
 
-	// render the scene; a frame that cannot trace every caster draws its stencil shadows. Where the front end made
-	// none, counting on the trace, the lights draw as traced ones and keep the shadows their history holds (R18)
+	// render the scene; a frame that cannot trace every caster draws its lights as traced ones, which keep the
+	// shadows their history holds (R18)
 	const rtShadowSettings_t & shadow = backEnd.viewDef->rayTracing.shadow;
 	const bool shadows = hdrMainView && backEnd.hdrPhase && shadow.enabled;
 	backEnd.gbufferView = hdrMainView && backEnd.hdrPhase && backEnd.viewDef->rayTracing.gbuffer;
-	backEnd.tracedShadows = shadows && ( traceable || shadow.WithoutVolumes() );
-	backEnd.tracedHeld = backEnd.tracedShadows && !traceable;
+	backEnd.tracedShadows = shadows;
+	backEnd.tracedHeld = shadows && !traceable;
 	backEnd.hardShadows = !hdrMainView && backEnd.hdrPhase && shadow.hard && backEnd.frameSceneTraceable
 		&& backEnd.viewDef->renderWorld == backEnd.frameSceneWorld;
 	const bool history = hdrMainView && backEnd.hdrPhase;
@@ -3666,21 +3308,15 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	if ( history ) {
 		RB_EndMainViewHistory( *backEnd.viewDef );
 	}
-	// what the front end's next views go by: the main view that asked for traced shadows got them, and so did
-	// every view that has no volumes
-	if ( ( shadow.enabled || shadow.hard ) && ( hdrMainView || shadow.WithoutVolumes() ) ) {
-		const gpuSceneFrame_t * const scene = hdrMainView ? backEnd.viewDef->gpuScene : backEnd.frameScene;
-		const bool traced = hdrMainView ? ( backEnd.tracedShadows && !backEnd.tracedHeld ) : backEnd.hardShadows;
-		backEnd.shadowLatch.View( ( scene != nullptr ) ? scene->sceneId : 0, ( scene != nullptr ) ? scene->sequence : 0, traced );
-		if ( r_rtStats.GetBool() ) {
-			RB_TracedShadowStats( traced, shadow.WithoutVolumes(), backEnd.tracedHeld );
-			// the frames around a level load, a refused update or a view the back end takes for another: each one
-			if ( !shadow.keepVolumes && ( !traced || !shadow.WithoutVolumes() ) ) {
-				common->Printf( "rt shadows: frame %d, scene %u.%u%s: %s, %s (main view %d, hdr scene %d, traceable %d)\n", backEnd.viewDef->rayTracing.frameCount,
-					( scene != nullptr ) ? scene->sceneId : 0, ( scene != nullptr ) ? scene->sequence : 0, ( scene != nullptr && scene->full ) ? " full" : "",
-					shadow.WithoutVolumes() ? "no volumes" : "volumes", traced ? "traced" : backEnd.tracedHeld ? "held" : "not traced",
-					hdrMainView, shadows, traceable );
-			}
+	if ( r_rtStats.GetBool() && hdrMainView && shadow.enabled ) {
+		const gpuSceneFrame_t * const scene = backEnd.viewDef->gpuScene;
+		const bool traced = backEnd.tracedShadows && !backEnd.tracedHeld;
+		RB_TracedShadowStats( traced, backEnd.tracedHeld );
+		// the frames around a level load, a refused update or a view the back end takes for another: each one
+		if ( !traced ) {
+			common->Printf( "rt shadows: frame %d, scene %u.%u%s: %s (hdr scene %d, traceable %d)\n", backEnd.viewDef->rayTracing.frameCount,
+				( scene != nullptr ) ? scene->sceneId : 0, ( scene != nullptr ) ? scene->sequence : 0, ( scene != nullptr && scene->full ) ? " full" : "",
+				backEnd.tracedHeld ? "held" : "not traced", shadows, traceable );
 		}
 	}
 	backEnd.gbufferView = false;
@@ -3735,7 +3371,7 @@ void RB_CopyRender( const void *data ) {
 	}
 
 	if ( cmd->clearColorAfterCopy ) {
-		renderBackend->Clear( true, false, false, STENCIL_SHADOW_TEST_VALUE, 0, 0, 0, 0 );
+		renderBackend->Clear( true, false, false, STENCIL_CLEAR_VALUE, 0, 0, 0, 0 );
 	}
 
 	renderLog.CloseBlock();

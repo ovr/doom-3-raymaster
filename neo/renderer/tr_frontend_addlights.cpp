@@ -32,9 +32,6 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 
 extern idCVar r_useAreasConnectedForShadowCulling;
-extern idCVar r_useParallelAddShadows;
-extern idCVar r_forceShadowCaps;
-extern idCVar r_useShadowPreciseInsideTest;
 
 idCVar r_useAreasConnectedForShadowCulling( "r_useAreasConnectedForShadowCulling", "2", CVAR_RENDERER | CVAR_INTEGER, "cull entities cut off by doors" );
 idCVar r_useParallelAddLights( "r_useParallelAddLights", "1", CVAR_RENDERER | CVAR_BOOL, "aadd all lights in parallel with jobs" );
@@ -89,15 +86,12 @@ Allocates and fills in vLight->entityInteractionState.
 
 Calc the light shader values, removing any light from the viewLight list
 if it is determined to not have any visible effect due to being flashed off or turned off.
-
-Add any precomputed shadow volumes.
 ===================
 */
 static void R_AddSingleLight( viewLight_t * vLight ) {
 	// until proven otherwise
 	vLight->removeFromList = true;
 	vLight->shadowOnlyViewEntities = NULL;
-	vLight->preLightShadowVolumes = NULL;
 
 	// globals we really should pass in...
 	const viewDef_t * viewDef = tr.viewDef;
@@ -376,78 +370,6 @@ static void R_AddSingleLight( viewLight_t * vLight ) {
 			vLight->shadowOnlyViewEntities = shadEnt;
 		}
 	}
-
-	//--------------------------------------------
-	// add the prelight shadows for the static world geometry;
-	// a view that counts on the trace of this light's shadows makes no volume (rtShadowSettings_t)
-	//--------------------------------------------
-	const bool volumes = !viewDef->rayTracing.shadow.WithoutVolumes() || !R_LightTracesShadows( vLight->castsShadows, *vLight->lightShader );
-	if ( light->parms.prelightModel != NULL && volumes ) {
-		srfTriangles_t * tri = light->parms.prelightModel->Surface( 0 )->geometry;
-
-		// these shadows will have valid bounds, and can be culled normally,
-		// but they will typically cover most of the light's bounds
-		if ( idRenderMatrix::CullBoundsToMVP( viewDef->worldSpace.mvp, tri->bounds ) ) {
-			return;
-		}
-
-		// prelight models should always have static data that never gets purged
-		assert( vertexCache.CacheIsCurrent( tri->shadowCache ) );
-		assert( vertexCache.CacheIsCurrent( tri->indexCache ) );
-
-		drawSurf_t * shadowDrawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *shadowDrawSurf ), FRAME_ALLOC_DRAW_SURFACE );
-
-		shadowDrawSurf->frontEndGeo = tri;
-		shadowDrawSurf->ambientCache = 0;
-		shadowDrawSurf->indexCache = tri->indexCache;
-		shadowDrawSurf->shadowCache = tri->shadowCache;
-		shadowDrawSurf->jointCache = 0;
-		shadowDrawSurf->numIndexes = 0;
-		shadowDrawSurf->space = &viewDef->worldSpace;
-		shadowDrawSurf->material = NULL;
-		shadowDrawSurf->extraGLState = 0;
-		shadowDrawSurf->shaderRegisters = NULL;
-		shadowDrawSurf->scissorRect = vLight->scissorRect;		// default to the light scissor and light depth bounds
-		shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_DONE;	// assume the shadow volume is done in case r_skipPrelightShadows is set
-
-		if ( !r_skipPrelightShadows.GetBool() ) {
-			preLightShadowVolumeParms_t * shadowParms = (preLightShadowVolumeParms_t *)R_FrameAlloc( sizeof( shadowParms[0] ), FRAME_ALLOC_SHADOW_VOLUME_PARMS );
-
-			shadowParms->verts = tri->preLightShadowVertexes;
-			shadowParms->numVerts = tri->numVerts * 2;
-			shadowParms->indexes = tri->indexes;
-			shadowParms->numIndexes = tri->numIndexes;
-			shadowParms->triangleBounds = tri->bounds;
-			shadowParms->triangleMVP = viewDef->worldSpace.mvp;
-			shadowParms->localLightOrigin = vLight->globalLightOrigin;
-			shadowParms->localViewOrigin = viewDef->renderView.vieworg;
-			shadowParms->zNear = r_znear.GetFloat();
-			shadowParms->lightZMin = vLight->scissorRect.zmin;
-			shadowParms->lightZMax = vLight->scissorRect.zmax;
-			shadowParms->forceShadowCaps = r_forceShadowCaps.GetBool();
-			shadowParms->useShadowPreciseInsideTest = r_useShadowPreciseInsideTest.GetBool();
-			shadowParms->useShadowDepthBounds = r_useShadowDepthBounds.GetBool();
-			shadowParms->numShadowIndices = & shadowDrawSurf->numIndexes;
-			shadowParms->renderZFail = & shadowDrawSurf->renderZFail;
-			shadowParms->shadowZMin = & shadowDrawSurf->scissorRect.zmin;
-			shadowParms->shadowZMax = & shadowDrawSurf->scissorRect.zmax;
-			shadowParms->shadowVolumeState = & shadowDrawSurf->shadowVolumeState;
-
-			// the pre-light shadow volume "_prelight_light_3297" in "d3xpdm2" is malformed in that it contains the light origin so the precise inside test always fails
-			if ( tr.primaryWorld->mapName.IcmpPath( "maps/game/mp/d3xpdm2.map" ) == 0 && idStr::Icmp( light->parms.prelightModel->Name(), "_prelight_light_3297" ) == 0 ) {
-				shadowParms->useShadowPreciseInsideTest = false;
-			}
-
-			shadowDrawSurf->shadowVolumeState = SHADOWVOLUME_UNFINISHED;
-
-			shadowParms->next = vLight->preLightShadowVolumes;
-			vLight->preLightShadowVolumes = shadowParms;
-		}
-
-		// actually link it in
-		shadowDrawSurf->nextOnLight = vLight->globalShadows;
-		vLight->globalShadows = shadowDrawSurf;
-	}
 }
 
 REGISTER_PARALLEL_JOB( R_AddSingleLight, "R_AddSingleLight" );
@@ -505,31 +427,6 @@ void R_AddLights() {
 			R_ShowColoredScreenRect( vLight->scissorRect, vLight->lightDef->index );
 		}
 	}
-
-	//-------------------------------------------------
-	// Add jobs to setup pre-light shadow volumes.
-	//-------------------------------------------------
-
-	if ( r_useParallelAddShadows.GetInteger() == 1 ) {
-		for ( viewLight_t * vLight = tr.viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
-			for ( preLightShadowVolumeParms_t * shadowParms = vLight->preLightShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				tr.frontEndJobList->AddJob( (jobRun_t)PreLightShadowVolumeJob, shadowParms );
-			}
-			vLight->preLightShadowVolumes = NULL;
-		}
-	} else {
-		int start = Sys_Microseconds();
-
-		for ( viewLight_t * vLight = tr.viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
-			for ( preLightShadowVolumeParms_t * shadowParms = vLight->preLightShadowVolumes; shadowParms != NULL; shadowParms = shadowParms->next ) {
-				PreLightShadowVolumeJob( shadowParms );
-			}
-			vLight->preLightShadowVolumes = NULL;
-		}
-
-		int end = Sys_Microseconds();
-		backEnd.pc.shadowMicroSec += end - start;
-	}
 }
 
 /*
@@ -542,12 +439,6 @@ void R_OptimizeViewLightsList() {
 	int numViewLights = 0;
 	for ( viewLight_t * vLight = tr.viewDef->viewLights; vLight != NULL; vLight = vLight->next ) {
 		numViewLights++;
-		// If the light didn't have any lit surfaces visible, there is no need to
-		// draw any of the shadows.  We still keep the vLight for debugging draws.
-		if ( !vLight->localInteractions && !vLight->globalInteractions && !vLight->translucentInteractions ) {
-			vLight->localShadows = NULL;
-			vLight->globalShadows = NULL;
-		}
 	}
 
 	if ( r_useShadowSurfaceScissor.GetBool() ) {
@@ -567,17 +458,9 @@ void R_OptimizeViewLightsList() {
 			for ( surf = vLight->globalInteractions; surf != NULL; surf = surf->nextOnLight ) {
 				surfRect.Union( surf->scissorRect );
 			}
-			for ( surf = vLight->localShadows; surf != NULL; surf = surf->nextOnLight ) {
-				surf->scissorRect.Intersect( surfRect );
-			}
-
 			for ( surf = vLight->localInteractions; surf != NULL; surf = surf->nextOnLight ) {
 				surfRect.Union( surf->scissorRect );
 			}
-			for ( surf = vLight->globalShadows; surf != NULL; surf = surf->nextOnLight ) {
-				surf->scissorRect.Intersect( surfRect );
-			}
-
 			for ( surf = vLight->translucentInteractions; surf != NULL; surf = surf->nextOnLight ) {
 				surfRect.Union( surf->scissorRect );
 			}

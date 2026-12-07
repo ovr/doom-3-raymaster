@@ -18,7 +18,6 @@ namespace {
 
 constexpr UINT VERTEX_PARMS = 0; // the root signature's CBVs
 constexpr UINT FRAGMENT_PARMS = 1;
-constexpr UINT JOINTS = 2;
 
 [[nodiscard]] const char * Profile( shaderStageType_t stage ) {
 	switch ( stage ) {
@@ -157,12 +156,12 @@ constexpr UINT JOINTS = 2;
 											   "scene (include/rtDraw.hlsli)",
 				name, vertex ? "VSMain" : "PSMain", bind.Name ) ) );
 		}
-		const bool fits = ( bind.Space == 0 ) && cbuffer && ( bind.BindPoint == own || resources || trace || ( vertex && bind.BindPoint == JOINTS ) );
+		const bool fits = ( bind.Space == 0 ) && cbuffer && ( bind.BindPoint == own || resources || trace );
 		if ( !fits ) {
-			return std::unexpected( idStr( va( "%s: %s binds %s at register %u space %u: the %s stage has b%u%s and b3, and takes textures and "
+			return std::unexpected( idStr( va( "%s: %s binds %s at register %u space %u: the %s stage has b%u and b3, and takes textures and "
 											   "samplers through TEXTURE2D, TEXTURECUBE and SAMPLER (include/bindless.hlsli)",
 				name, vertex ? "VSMain" : "PSMain", bind.Name,
-				bind.BindPoint, bind.Space, vertex ? "vertex" : "pixel", own, vertex ? ", b2" : "" ) ) );
+				bind.BindPoint, bind.Space, vertex ? "vertex" : "pixel", own ) ) );
 		}
 		if ( resources || trace ) {
 			if ( const std::optional<idStr> mismatch = resources ? DrawResourcesMismatch( reflection, bind.Name )

@@ -91,7 +91,6 @@ static constexpr const char * RenderPassName( const renderLogMainBlock_t pass ) 
 		case MRB_FILL_DEPTH_BUFFER:			return "Fill depth buffer";
 		case MRB_GBUFFER:					return "G-buffer";
 		case MRB_DRAW_INTERACTIONS:			return "Interactions";
-		case MRB_STENCIL_SHADOWS:			return "Stencil shadows";
 		case MRB_LIGHT_INTERACTIONS:		return "Light interactions";
 		case MRB_TRANSLUCENT_INTERACTIONS:	return "Translucent interactions";
 		case MRB_RT_SHADOWS:				return "Traced shadows";

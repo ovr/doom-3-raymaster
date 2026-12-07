@@ -513,7 +513,7 @@ void Test_WarpStaticBufferGrows() {
 // only a STAGED one goes through the staging ring.
 void FrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	gpu.buffers.CreateDefaults();
-	Check( gpu.buffers.ZeroJoints() != 0, "the zero joints" );
+	Check( gpu.buffers.ZeroParms() != 0, "the zero parms" );
 	const D3D12_VERTEX_BUFFER_VIEW attribs = gpu.buffers.DefaultAttribs();
 	Check( attribs.BufferLocation != 0 && attribs.SizeInBytes == 16 && attribs.StrideInBytes == 0, "the default attribute: stride 0" );
 
@@ -523,9 +523,9 @@ void FrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		return;
 	}
 	const d3d12Buffer_t & buffer = gpu.buffers.Get( handle );
-	constexpr uint64 BYTES = 1024 + idD3D12BufferStore::JOINT_TAIL;
+	constexpr uint64 BYTES = 1024;
 	const bool staged = ( placement == d3d12BufferPlacement_t::STAGED );
-	Check( buffer.placement == placement && buffer.bytes == BYTES, va( "FRAME in %s, with the joint tail", D3D12_PlacementName( placement ) ) );
+	Check( buffer.placement == placement && buffer.bytes == BYTES, va( "FRAME in %s", D3D12_PlacementName( placement ) ) );
 	Check( gpu.buffers.Bytes( bufferUsage_t::FRAME ) == BYTES && gpu.buffers.MirrorBytes() == ( staged ? 1024u : 0u ), "the byte counts" );
 	Check( staged ? gpu.uploader.BytesThisFrame() == 1024 : ( gpu.uploader.BytesThisFrame() == 0 && gpu.submits == 0 ),
 		"the data is copied only when staged" );
@@ -545,8 +545,6 @@ void FrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	decayed.decays = true;
 	const std::vector<byte> read = gpu.Read( *buffer.resource.Get(), staged ? &decayed : nullptr, 0, BYTES );
 	Check( read.size() == BYTES && std::equal( data.begin(), data.end(), read.begin() ), "the GPU reads what the CPU wrote" );
-	Check( read.size() == BYTES && std::all_of( read.begin() + 1024, read.end(), []( byte b ) { return b == 0; } ),
-		"the tail is zero: committed memory starts cleared" );
 	gpu.buffers.Destroy( handle );
 	Check( gpu.buffers.Bytes( bufferUsage_t::FRAME ) == 0 && gpu.buffers.MirrorBytes() == 0, "Destroy" );
 	CheckNoLayerErrors( gpu );
@@ -1854,7 +1852,7 @@ void Test_HlslSourcesCompile() {
 }
 
 // renderProgInfo.txt against base/shaders: every program has its stages there, with the same parms in the same
-// order, masks, joints and tracing, and the PS reads what the VS writes. id's programs are there as GL reported
+// order, masks and tracing, and the PS reads what the VS writes. id's programs are there as GL reported
 // them on mars_city1 (attribMask a superset of GL's), ours as they were reviewed (attribMask the same).
 void Test_HlslProgramInterfaces() {
 	const std::unique_ptr<idD3D12Library> library = LoadLibraries();
@@ -1886,11 +1884,11 @@ void Test_HlslProgramInterfaces() {
 		}
 		const programInfo_t & info = program->info;
 		const uint16 glAttribs = static_cast<uint16>( strtoul( InfoField( line, "attribMask" ), nullptr, 16 ) );
-		const idStr d3d12 = va( "samplerMask=0x%04x cubeMask=0x%04x usesJoints=%d vsParms=%s fsParms=%s traces=%d", info.samplerMask, info.cubeMask,
-			info.usesJoints ? 1 : 0, ParmList( vertex->info ).c_str(), fragment ? ParmList( fragment->info ).c_str() : "-", program->traces ? 1 : 0 );
+		const idStr d3d12 = va( "samplerMask=0x%04x cubeMask=0x%04x vsParms=%s fsParms=%s traces=%d", info.samplerMask, info.cubeMask,
+			ParmList( vertex->info ).c_str(), fragment ? ParmList( fragment->info ).c_str() : "-", program->traces ? 1 : 0 );
 		const idStr traces = InfoField( line, "traces" );
-		const idStr held = va( "samplerMask=%s cubeMask=%s usesJoints=%s vsParms=%s fsParms=%s traces=%s", InfoField( line, "samplerMask" ).c_str(),
-			InfoField( line, "cubeMask" ).c_str(), InfoField( line, "usesJoints" ).c_str(), InfoField( line, "vsParms" ).c_str(),
+		const idStr held = va( "samplerMask=%s cubeMask=%s vsParms=%s fsParms=%s traces=%s", InfoField( line, "samplerMask" ).c_str(),
+			InfoField( line, "cubeMask" ).c_str(), InfoField( line, "vsParms" ).c_str(),
 			InfoField( line, "fsParms" ).c_str(), traces.IsEmpty() ? "0" : traces.c_str() );
 		Check( d3d12 == held, va( "%s|%s: HLSL %s, the file %s", vertexName.c_str(), fragmentName.c_str(), d3d12.c_str(), held.c_str() ) );
 		const std::optional<renderProgStage_t> row = R_FindRenderProg( fragmentName != "-" ? fragmentName.c_str() : vertexName.c_str() );
@@ -1900,7 +1898,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 47, va( "renderProgInfo.txt has %d programs, 47 expected", programs ) );
+	Check( programs == 43, va( "renderProgInfo.txt has %d programs, 43 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -1911,8 +1909,6 @@ void Test_HlslProgramTable() {
 	Check( skinned && skinned->skinned && idStr::Cmp( skinned->program->name, "gbuffer" ) == 0, "a skinned name, case ignored" );
 	Check( !R_FindRenderProg( "heatHaze_skinned.vfp" ) && !R_FindRenderProg( "interaction_skinned.vfp" ) && !R_FindRenderProg( "ambientLight.vfp" ),
 		"names the table lacks" );
-	Check( R_RenderProgHasStage( "shadow.vp", shaderStageType_t::VERTEX ) && !R_RenderProgHasStage( "shadow.vp", shaderStageType_t::FRAGMENT ),
-		"shadow is vertex only" );
 
 	std::array<int, static_cast<size_t>( renderProgBuiltin_t::COUNT )> builtins = {};
 	for ( const renderProgDef_t & program : R_RenderProgs() ) {
@@ -1936,16 +1932,13 @@ void Test_HlslProgramTable() {
 			for ( const auto & [source, type] : HlslStages( *library, va( "%s.hlsl", program.name ) ) ) {
 				have += va( "%s%s:%s", have.IsEmpty() ? "" : " ", source.name.c_str(), ( type == shaderStageType_t::VERTEX ) ? "VS" : "PS" );
 			}
-			idStr want = va( "%s:VS", program.name );
-			if ( program.fragment ) {
-				want += va( " %s:PS", program.name );
-			}
+			idStr want = va( "%s:VS %s:PS", program.name, program.name );
 			if ( program.skinned != renderProgBuiltin_t::NONE ) {
 				want += va( " %s_skinned:VS", program.name );
 			}
 			// a fragment stage SKINNED does not change is the plain one
 			const idStr skinnedFragment = va( " %s_skinned:PS", program.name );
-			if ( program.skinned != renderProgBuiltin_t::NONE && program.fragment && have.Find( skinnedFragment ) >= 0 ) {
+			if ( program.skinned != renderProgBuiltin_t::NONE && have.Find( skinnedFragment ) >= 0 ) {
 				want += skinnedFragment;
 			}
 			Check( have == want, va( "shaders/%s.hlsl has %s, the table %s", program.name, have.c_str(), want.c_str() ) );
@@ -1974,9 +1967,8 @@ void Test_HlslProgramTable() {
 		held++;
 		const idStr vertex = InfoField( line, "vs" );
 		const idStr fragment = InfoField( line, "fs" );
-		Check( R_RenderProgHasStage( vertex.c_str(), shaderStageType_t::VERTEX ), va( "%s of the file is no vertex stage of the table", vertex.c_str() ) );
-		Check( fragment == "-" || R_RenderProgHasStage( fragment.c_str(), shaderStageType_t::FRAGMENT ),
-			va( "%s of the file is no fragment stage of the table", fragment.c_str() ) );
+		Check( R_FindRenderProg( vertex.c_str() ).has_value(), va( "%s of the file is no vertex stage of the table", vertex.c_str() ) );
+		Check( R_FindRenderProg( fragment.c_str() ).has_value(), va( "%s of the file is no fragment stage of the table", fragment.c_str() ) );
 		if ( const std::optional<renderProgStage_t> row = R_FindRenderProg( vertex.c_str() ) ) {
 			heldRows.insert( R_RenderProgStageName( *row->program, row->skinned ).c_str() );
 		}
@@ -2049,11 +2041,10 @@ void Test_HlslSceneDraw() {
 	struct row_t {
 		const char * name;
 		bool records;
-		bool joints;
 		uint16 samplerMask;
 	};
-	for ( const row_t & row : { row_t{ "gbuffer_scene", true, false, 0 }, row_t{ "gbuffer_scene_skinned", true, false, 0 }, row_t{ "gbuffer", false, false, 0x07 },
-			  row_t{ "gbuffer_pbr_skinned", false, false, 0x7F } } ) {
+	for ( const row_t & row : { row_t{ "gbuffer_scene", true, 0 }, row_t{ "gbuffer_scene_skinned", true, 0 }, row_t{ "gbuffer", false, 0x07 },
+			  row_t{ "gbuffer_pbr_skinned", false, 0x7F } } ) {
 		const auto vertex = RepoStage( compiler, row.name, shaderStageType_t::VERTEX );
 		const auto fragment = RepoStage( compiler, row.name, shaderStageType_t::FRAGMENT );
 		if ( !Check( vertex && fragment, va( "%s builds", row.name ) ) ) {
@@ -2066,8 +2057,8 @@ void Test_HlslSceneDraw() {
 		Check( vertex->reflection.sceneRecords == row.records && fragment->reflection.sceneRecords == row.records && program->sceneRecords == row.records,
 			va( "%s: the vertex stage %s the records, the pixel stage %s", row.name, vertex->reflection.sceneRecords ? "reads" : "does not read",
 				fragment->reflection.sceneRecords ? "does" : "does not" ) );
-		Check( program->info.samplerMask == row.samplerMask && program->info.cubeMask == 0 && program->info.usesJoints == row.joints && !program->traces,
-			va( "%s: samples %04x (not %04x), joints %d", row.name, program->info.samplerMask, row.samplerMask, program->info.usesJoints ? 1 : 0 ) );
+		Check( program->info.samplerMask == row.samplerMask && program->info.cubeMask == 0 && !program->traces,
+			va( "%s: samples %04x (not %04x)", row.name, program->info.samplerMask, row.samplerMask ) );
 	}
 }
 
@@ -2121,7 +2112,7 @@ void Test_HlslBuildAll() {
 		Check( all[i]->code == one->code, va( "%s: the same DXIL", name ) );
 		Check( SameStageInfo( all[i]->info, one->info ), va( "%s: the same parms", name ) );
 		Check( all[i]->reflection.samplerMask == one->reflection.samplerMask && all[i]->reflection.attribMask == one->reflection.attribMask
-				&& all[i]->reflection.usesJoints == one->reflection.usesJoints && all[i]->reflection.outputs.size() == one->reflection.outputs.size(),
+				&& all[i]->reflection.outputs.size() == one->reflection.outputs.size(),
 			va( "%s: the same reflection", name ) );
 	}
 	Check( parallel.Compiled() < serial.Compiled(), va( "one DXC run per distinct text: %d runs for %d stages", parallel.Compiled(), serial.Compiled() ) );
@@ -2146,9 +2137,6 @@ void PrebuiltStages( idTestGpu & gpu ) {
 			}
 			const idStr name = R_RenderProgStageName( program, skinned );
 			for ( const shaderStageType_t type : { shaderStageType_t::VERTEX, shaderStageType_t::FRAGMENT } ) {
-				if ( type == shaderStageType_t::FRAGMENT && !program.fragment ) {
-					continue;
-				}
 				numStages++;
 				shaderStageInfo_t a = {}, b = {};
 				const shaderHandle_t ha = prebuilt.CreateStage( type, name.c_str(), a );
@@ -2429,12 +2417,12 @@ void Test_PipelineStencil() {
 		D3D12_STENCIL_OP back[3];
 	};
 	const separate_t separates[] = {
-		{ "Z-pass", GLS_STENCIL_SHADOW_ZPASS, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT },
-			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_DECR_SAT } },
-		{ "preload", GLS_STENCIL_SHADOW_PRELOAD, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_DECR_SAT, D3D12_STENCIL_OP_DECR_SAT },
-			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT, D3D12_STENCIL_OP_INCR_SAT } },
-		{ "light select", GLS_STENCIL_LIGHT_SELECT, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_REPLACE, D3D12_STENCIL_OP_ZERO },
-			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_ZERO, D3D12_STENCIL_OP_REPLACE } },
+		{ "pass", GLS_SEPARATE_STENCIL | GLS_STENCIL_OP_PASS_INCR | GLS_BackStencilOps( GLS_STENCIL_OP_PASS_DECR ),
+			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT }, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_DECR_SAT } },
+		{ "depth fail", GLS_SEPARATE_STENCIL | GLS_STENCIL_OP_ZFAIL_DECR | GLS_STENCIL_OP_PASS_DECR | GLS_BackStencilOps( GLS_STENCIL_OP_ZFAIL_INCR | GLS_STENCIL_OP_PASS_INCR ),
+			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_DECR_SAT, D3D12_STENCIL_OP_DECR_SAT }, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT, D3D12_STENCIL_OP_INCR_SAT } },
+		{ "replace", GLS_SEPARATE_STENCIL | GLS_STENCIL_OP_ZFAIL_REPLACE | GLS_STENCIL_OP_PASS_ZERO | GLS_BackStencilOps( GLS_STENCIL_OP_ZFAIL_ZERO | GLS_STENCIL_OP_PASS_REPLACE ),
+			{ D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_REPLACE, D3D12_STENCIL_OP_ZERO }, { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_ZERO, D3D12_STENCIL_OP_REPLACE } },
 	};
 	for ( const separate_t & row : separates ) {
 		const D3D12_DEPTH_STENCIL_DESC1 depth = Desc( Key( row.bits | GLS_STENCIL_FUNC_ALWAYS | GLS_STENCIL_MAKE_MASK( 255 ) ) ).depthStencil;
@@ -2537,19 +2525,19 @@ void Test_PipelineInputs() {
 	}
 	Check( Desc( Key( 0 ), static_cast<uint16>( vertexLayouts[LAYOUT_DRAW_VERT].attribMask ) ).numInputs == 6, "all six of a draw vert" );
 
-	const uint16 positionColor = ( 1 << PC_ATTRIB_INDEX_VERTEX ) | ( 1 << PC_ATTRIB_INDEX_COLOR );
-	const d3d12PipelineDesc_t shadow = Desc( Key( 0, 0, LAYOUT_DRAW_SHADOW_VERT ), positionColor );
-	Check( shadow.numInputs == 2 && shadow.defaultAttribs, "a shadow vert lacks the colour" );
-	if ( shadow.numInputs == 2 ) {
-		Check( shadow.inputs[0].Format == DXGI_FORMAT_R32G32B32A32_FLOAT && shadow.inputs[0].InputSlot == 0, "the shadow vert's xyzw" );
-		Check( shadow.inputs[1].InputSlot == 1 && shadow.inputs[1].AlignedByteOffset == 0 && shadow.inputs[1].Format == DXGI_FORMAT_R32G32B32A32_FLOAT,
-			"the missing colour reads (0, 0, 0, 1) from slot 1" );
+	const uint16 positionPrevious = ( 1 << PC_ATTRIB_INDEX_VERTEX ) | ( 1 << PC_ATTRIB_INDEX_PREV );
+	const d3d12PipelineDesc_t unskinned = Desc( Key( 0 ), positionPrevious );
+	Check( unskinned.numInputs == 2 && unskinned.defaultAttribs, "a draw vert lacks the previous position" );
+	if ( unskinned.numInputs == 2 ) {
+		Check( unskinned.inputs[0].Format == DXGI_FORMAT_R32G32B32_FLOAT && unskinned.inputs[0].InputSlot == 0, "the draw vert's xyz" );
+		Check( unskinned.inputs[1].InputSlot == 1 && unskinned.inputs[1].AlignedByteOffset == 0 && unskinned.inputs[1].Format == DXGI_FORMAT_R32G32B32A32_FLOAT,
+			"the missing attribute reads (0, 0, 0, 1) from slot 1" );
 	}
-	const uint16 skinnedAttribs = positionColor | ( 1 << PC_ATTRIB_INDEX_COLOR2 );
-	const d3d12PipelineDesc_t skinned = Desc( Key( 0, 0, LAYOUT_DRAW_SHADOW_VERT_SKINNED ), skinnedAttribs );
+	const uint16 skinnedAttribs = ( 1 << PC_ATTRIB_INDEX_VERTEX ) | ( 1 << PC_ATTRIB_INDEX_COLOR ) | ( 1 << PC_ATTRIB_INDEX_COLOR2 );
+	const d3d12PipelineDesc_t skinned = Desc( Key( 0, 0, LAYOUT_SKINNED_VERT ), skinnedAttribs );
 	Check( skinned.numInputs == 3 && !skinned.defaultAttribs && skinned.inputs[2].SemanticIndex == 1
-			&& skinned.inputs[2].AlignedByteOffset == SHADOWVERTSKINNED_COLOR2_OFFSET,
-		"the skinned shadow vert: COLOR1 at its offset" );
+			&& skinned.inputs[2].AlignedByteOffset == SKINNEDVERT_COLOR2_OFFSET,
+		"the skinned vert: COLOR1 at its offset" );
 }
 
 // What a PSO of the key is: its program, its layout (the IA's stride) and its description.
@@ -2684,34 +2672,34 @@ void Test_PipelineJournal() {
 	d3d12JournalEntry_t b = a;
 	b.bias = d3d12DepthBias_t{ -100, -2.0f };
 	d3d12JournalEntry_t c = a;
-	c.key.layout = LAYOUT_DRAW_SHADOW_VERT;
+	c.key.layout = LAYOUT_SKINNED_VERT;
 	c.key.raster = D3D12_KEY_LINES;
 	c.key.target = d3d12TargetId_t::Of( true ).value;
 	journal.Record( "interaction|interaction", a );
 	journal.Record( "interaction|interaction", b );
-	journal.Record( "shadow|-", c );
+	journal.Record( "depth|-", c );
 	journal.Record( "interaction|interaction", a );
 	Check( journal.Dirty() && journal.NumPrograms() == 2 && journal.NumEntries() == 3, "a known key is ignored" );
 	const std::span<const d3d12JournalEntry_t> entries = journal.EntriesFor( "interaction|interaction" );
 	Check( entries.size() == 2 && entries[0] == a && entries[1] == b, "the keys of a program, in the order drawn" );
 	journal.MarkSaved();
-	journal.Record( "shadow|-", c );
+	journal.Record( "depth|-", c );
 	Check( !journal.Dirty(), "a known key leaves a saved journal clean" );
 
 	const std::vector<byte> file = journal.Write();
 	idD3D12PipelineJournal read;
 	Check( read.Read( file ) && !read.Dirty() && read.NumPrograms() == 2 && read.NumEntries() == 3 && read.Write() == file,
 		"Write, Read and Write again: the same file" );
-	Check( read.EntriesFor( "shadow|-" ).size() == 1 && read.EntriesFor( "shadow|-" )[0] == c, "the keys come back" );
+	Check( read.EntriesFor( "depth|-" ).size() == 1 && read.EntriesFor( "depth|-" )[0] == c, "the keys come back" );
 	idD3D12PipelineJournal reordered;
-	reordered.Record( "shadow|-", c );
+	reordered.Record( "depth|-", c );
 	reordered.Record( "interaction|interaction", a );
 	reordered.Record( "interaction|interaction", b );
 	Check( reordered.Write() == file, "sorted by program: the same keys write the same file" );
 
 	std::vector<byte> stale = file;
 	stale[4] ^= 0xFF;
-	Check( !read.Read( stale ) && read.NumEntries() == 0 && read.EntriesFor( "shadow|-" ).empty(), "another VERSION is not read" );
+	Check( !read.Read( stale ) && read.NumEntries() == 0 && read.EntriesFor( "depth|-" ).empty(), "another VERSION is not read" );
 	Check( !read.Read( std::span( file ).first( file.size() - 1 ) ) && read.NumPrograms() == 0, "a file cut short is not read" );
 	std::vector<byte> longer = file;
 	longer.push_back( 0 );
@@ -2832,25 +2820,25 @@ void Test_PipelineGBufferTargets() {
 		"the scene alone: one target, masked as ever" );
 }
 
-// gui and shadow.vertex alone (no PS), from the repo's base/shaders.
+// gui and depth.vertex alone (no PS), from the repo's base/shaders.
 struct testPrograms_t {
 	d3d12Program_t gui;
-	d3d12Program_t shadow;
+	d3d12Program_t depth;
 };
 
 [[nodiscard]] std::optional<testPrograms_t> LinkTestPrograms( idD3D12HlslCompiler & compiler ) {
 	const auto guiVertex = RepoStage( compiler, "gui.vertex", shaderStageType_t::VERTEX );
 	const auto guiPixel = RepoStage( compiler, "gui.pixel", shaderStageType_t::FRAGMENT );
-	const auto shadowVertex = RepoStage( compiler, "shadow.vertex", shaderStageType_t::VERTEX );
-	if ( !Check( guiVertex && guiPixel && shadowVertex, "the stages compile" ) ) {
+	const auto depthVertex = RepoStage( compiler, "depth.vertex", shaderStageType_t::VERTEX );
+	if ( !Check( guiVertex && guiPixel && depthVertex, "the stages compile" ) ) {
 		return std::nullopt;
 	}
 	auto gui = D3D12_LinkProgram( *guiVertex, &*guiPixel );
-	auto shadow = D3D12_LinkProgram( *shadowVertex, nullptr );
-	if ( !Check( gui && shadow, "the programs link" ) ) {
+	auto depth = D3D12_LinkProgram( *depthVertex, nullptr );
+	if ( !Check( gui && depth, "the programs link" ) ) {
 		return std::nullopt;
 	}
-	return testPrograms_t{ std::move( *gui ), std::move( *shadow ) };
+	return testPrograms_t{ std::move( *gui ), std::move( *depth ) };
 }
 
 // Every family of keys, the line key with the bias of slot, a key of the output and one of the scene with the light target.
@@ -2862,7 +2850,9 @@ struct testPrograms_t {
 		Key( GLS_SRCBLEND_ONE_MINUS_DST_COLOR | GLS_DSTBLEND_SRC_COLOR | GLS_ALPHAMASK | GLS_DEPTHFUNC_EQUAL, 2 ),
 		Key( GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_MASK( 255 ) | GLS_DEPTHFUNC_GREATER, 2 ),
 		Key( GLS_STENCIL_OP_PASS_INCR_WRAP | GLS_STENCIL_OP_FAIL_DECR_WRAP | GLS_STENCIL_OP_ZFAIL_INVERT, 1 ),
-		Key( GLS_STENCIL_SHADOW_ZPASS | GLS_STENCIL_FUNC_ALWAYS | GLS_COLORMASK | GLS_ALPHAMASK | GLS_DEPTHMASK, 0 ),
+		Key( GLS_SEPARATE_STENCIL | GLS_STENCIL_OP_PASS_INCR | GLS_BackStencilOps( GLS_STENCIL_OP_PASS_DECR ) | GLS_STENCIL_FUNC_ALWAYS | GLS_COLORMASK
+				| GLS_ALPHAMASK | GLS_DEPTHMASK,
+			0 ),
 		Key( GLS_POLYMODE_LINE | GLS_POLYGON_OFFSET, 2 ),
 		Key( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE, D3D12_KEY_LINES ),
 	};
@@ -2872,16 +2862,16 @@ struct testPrograms_t {
 	return keys;
 }
 
-// Each key with gui and, on the shadow layout, with shadow; the PSOs drawn with.
+// Each key with gui and, on the skinned layout, with depth; the PSOs drawn with.
 int DrawTestKeys( idD3D12PipelineFactory & factory, testPrograms_t & programs, std::span<const pipelineKey_t> keys ) {
 	int pipelines = 0;
 	for ( pipelineKey_t key : keys ) {
 		key.program = programs.gui.dense;
 		Check( factory.Get( programs.gui, D3D12_NormalizeKey( key ) ) != nullptr, va( "gui: key 0x%016llx raster 0x%02x target %u", key.stateBits, key.raster, key.target ) );
 		pipelines++;
-		pipelineKey_t shadowKey = key;
-		shadowKey.layout = LAYOUT_DRAW_SHADOW_VERT;
-		Check( factory.Get( programs.shadow, D3D12_NormalizeKey( shadowKey ) ) != nullptr, va( "shadow: key 0x%016llx", key.stateBits ) );
+		pipelineKey_t depthKey = key;
+		depthKey.layout = LAYOUT_SKINNED_VERT;
+		Check( factory.Get( programs.depth, D3D12_NormalizeKey( depthKey ) ) != nullptr, va( "depth: key 0x%016llx", key.stateBits ) );
 		pipelines++;
 	}
 	return pipelines;
@@ -2902,7 +2892,7 @@ void Test_WarpPipelines() {
 	idD3D12PipelineFactory factory( gpu->device, root, nullptr, nullptr );
 	const std::vector<pipelineKey_t> keys = TestKeys( factory.Bias().Slot( -2.0f, -100.0f ) );
 	const int pipelines = DrawTestKeys( factory, *programs, keys );
-	Check( factory.CreatedThisFrame() == pipelines && static_cast<int>( programs->gui.pipelines.size() + programs->shadow.pipelines.size() ) == pipelines,
+	Check( factory.CreatedThisFrame() == pipelines && static_cast<int>( programs->gui.pipelines.size() + programs->depth.pipelines.size() ) == pipelines,
 		"one PSO per key" );
 	const pipelineKey_t again = D3D12_NormalizeKey( keys[1] );
 	Check( factory.Get( programs->gui, again ) == programs->gui.pipelines[1].pso.Get() && factory.CreatedThisFrame() == pipelines,
@@ -2953,7 +2943,7 @@ void PipelineWarm( idTestGpu & gpu ) {
 	idD3D12PipelineFactory factory( gpu.device, root, &journal, library ? &*library : nullptr );
 	Check( factory.Bias().Slot( 3.0f, 30.0f ) == 1, "another bias takes slot 1 first" );
 	factory.Warm( programs->gui );
-	factory.Warm( programs->shadow );
+	factory.Warm( programs->depth );
 	const idD3D12PipelineFactory::stats_t warm = factory.TotalStats();
 	Check( warm.warmed == pipelines && warm.drawn == 0 && warm.loaded == ( library ? pipelines : 0 ) && factory.CreatedThisFrame() == 0,
 		va( "the journal's %d keys warmed (%d), %d from the library", pipelines, warm.warmed, warm.loaded ) );
@@ -3154,7 +3144,7 @@ public:
 
 private:
 	static constexpr uint64 UPLOAD_BYTES = 4 << 20;
-	static constexpr uint64 ZERO_BYTES = 8192; // the parms and joints of a stage without any
+	static constexpr uint64 ZERO_BYTES = 8192; // the parms of a stage without any
 	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS Put( const void * data, uint64 bytes );
 	void Target( D3D12_RESOURCE_STATES colorAfter, D3D12_RESOURCE_STATES depthAfter );
 
@@ -3360,7 +3350,6 @@ void idTestRaster::Draw( d3d12Program_t & program, const draw_t & draw, std::spa
 	}
 	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::VERTEX_PARMS ), vertexParms );
 	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), fragmentParms );
-	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::JOINTS ), upload->GetGPUVirtualAddress() );
 	const d3d12DrawResources_t resources;
 	list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, resources.indices.data(), 0 );
 	list.IASetVertexBuffers( 0, 1, &vertexView );
@@ -3484,7 +3473,7 @@ void RasterGlRows( idTestGpu & gpu ) {
 }
 
 // R_PipelineCull and FrontCounterClockwise FALSE against GL's API_Cull: its front faces wind counter-clockwise in its window,
-// a mirror swaps the culled face, and the two-sided stencil ops of a shadow volume go to GL's faces.
+// a mirror swaps the culled face, and separate stencil ops go to GL's faces.
 void RasterCull( idTestGpu & gpu ) {
 	idTestRaster raster( gpu );
 	d3d12Program_t * program = raster.Ready() ? raster.Program( "color.vertex", "color.pixel" ) : nullptr;
@@ -3522,12 +3511,13 @@ void RasterCull( idTestGpu & gpu ) {
 	}
 
 	raster.Clear( idVec4( 0.0f, 0.0f, 0.0f, 0.0f ), 1.0f, 128 );
-	const idTestRaster::draw_t volume = { .stateBits = GLS_STENCIL_SHADOW_ZPASS | GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK | GLS_COLORMASK | GLS_ALPHAMASK };
+	const idTestRaster::draw_t volume = { .stateBits = GLS_SEPARATE_STENCIL | GLS_STENCIL_OP_PASS_INCR | GLS_BackStencilOps( GLS_STENCIL_OP_PASS_DECR )
+			| GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK | GLS_COLORMASK | GLS_ALPHAMASK };
 	raster.Draw( *program, volume, left, QUAD_CCW );
 	raster.Draw( *program, volume, right, QUAD_CW );
 	const idTestRaster::pixels_t pixels = raster.Read();
 	if ( !pixels.stencil.empty() ) {
-		Check( pixels.stencil[leftPixel] == 129 && pixels.stencil[rightPixel] == 127, va( "shadow volume: front face %d (GL 129), back face %d (GL 127)", pixels.stencil[leftPixel], pixels.stencil[rightPixel] ) );
+		Check( pixels.stencil[leftPixel] == 129 && pixels.stencil[rightPixel] == 127, va( "separate ops: front face %d (GL 129), back face %d (GL 127)", pixels.stencil[leftPixel], pixels.stencil[rightPixel] ) );
 	}
 	CheckNoLayerErrors( gpu );
 }
@@ -4504,7 +4494,7 @@ idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t frameP
 	buffers.CreateDefaults();
 	scene.Create( SIZE, SIZE );
 	passes.CreateDefaults();
-	ready = Check( scene.Color().resource && scene.Depth().resource && buffers.ZeroJoints() != 0, "the scene target and the zero joints" );
+	ready = Check( scene.Color().resource && scene.Depth().resource && buffers.ZeroParms() != 0, "the scene target and the zero parms" );
 }
 
 idTestRecorder::~idTestRecorder() {
@@ -4542,45 +4532,30 @@ std::vector<uint32> idTestRecorder::ReadColor() {
 	return ReadTexels( gpu, *color.resource.Get(), color.state );
 }
 
-// A skinned quad per list from a FRAME set (vertices, indexes, joints) in one placement, by shadowDebug_skinned in
-// black. A STAGED buffer decays to COMMON with every list, so it transitions again in the next one, before the root
-// CBV of its joints is set (the layer's #527 otherwise). Joint set 0 moves the quad left, set 1 right; joints read
-// as zeros would draw nothing.
+// A quad per list from a FRAME set (vertices, indexes) in one placement, by color in black. A STAGED buffer decays
+// to COMMON with every list, so it transitions again in the next one before the draw reads it.
 void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr float HALF_WIDTH = 0.45f;
 	constexpr float HALF_HEIGHT = 0.9f;
 	constexpr std::array<float, 2> SHIFT = { -0.5f, 0.5f };
-	constexpr int SET_BYTES = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT; // jointOffset steps
-	constexpr int SET_VECTORS = SET_BYTES / static_cast<int>( sizeof( idVec4 ) );
 
 	idTestRecorder fixture( gpu, placement );
 	if ( !fixture.Ready() ) {
 		return;
 	}
-	const programHandle_t program = fixture.Program( "shadowDebug_skinned" );
-	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
-	if ( !Check( linked != nullptr && linked->info.usesJoints, "shadowDebug_skinned reads joints" ) ) {
+	const programHandle_t program = fixture.Program( "color" );
+	if ( !Check( fixture.shaders.FindProgram( program ) != nullptr, "color links" ) ) {
 		return;
 	}
 
-	std::array<idShadowVertSkinned, 4> verts;
+	std::array<idDrawVert, 8> verts;
 	constexpr float CORNERS[4][2] = { { -HALF_WIDTH, -HALF_HEIGHT }, { HALF_WIDTH, -HALF_HEIGHT }, { HALF_WIDTH, HALF_HEIGHT }, { -HALF_WIDTH, HALF_HEIGHT } };
 	for ( size_t i = 0; i < verts.size(); i++ ) {
-		memset( &verts[i], 0, sizeof( verts[i] ) );					   // Clear leaves the joints
-		verts[i].xyzw.Set( CORNERS[i][0], CORNERS[i][1], 0.0f, 1.0f ); // w 1: not extruded
-		verts[i].color2[0] = 255;									   // joint 0 (color) with weight 1
+		verts[i].Clear();
+		verts[i].xyz.Set( SHIFT[i / 4] + CORNERS[i % 4][0], CORNERS[i % 4][1], 0.0f );
 	}
-	constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
-	// idVec4's constructor leaves it uninitialized, so "= {}" would zero nothing
-	std::array<idVec4, 2 * SET_VECTORS> joints; // one 3 x 4 joint per set: rows X, Y, Z
-	joints.fill( vec4_zero );
-	for ( size_t set = 0; set < SHIFT.size(); set++ ) {
-		idVec4 * rows = &joints[set * SET_VECTORS];
-		rows[0].Set( 1.0f, 0.0f, 0.0f, SHIFT[set] );
-		rows[1].Set( 0.0f, 1.0f, 0.0f, 0.0f );
-		rows[2].Set( 0.0f, 0.0f, 1.0f, 0.0f );
-	}
+	constexpr std::array<triIndex_t, 12> INDEXES = { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
 
 	fixture.NewList();
 	const auto create = [&]( bufferType_t type, std::span<const std::byte> data ) {
@@ -4588,18 +4563,17 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	};
 	const bufferHandle_t vertexBuffer = create( bufferType_t::VERTEX, std::as_bytes( std::span( verts ) ) );
 	const bufferHandle_t indexBuffer = create( bufferType_t::INDEX, std::as_bytes( std::span( INDEXES ) ) );
-	const bufferHandle_t jointBuffer = create( bufferType_t::JOINT, std::as_bytes( std::span( joints ) ) );
-	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && jointBuffer != bufferHandle_t::NONE, "the FRAME set" ) ) {
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE, "the FRAME set" ) ) {
 		return;
 	}
-	Check( fixture.buffers.Get( jointBuffer ).placement == placement, va( "the joints in %s", D3D12_PlacementName( placement ) ) );
+	Check( fixture.buffers.Get( vertexBuffer ).placement == placement, va( "the vertices in %s", D3D12_PlacementName( placement ) ) );
 
 	std::array<idVec4, MAX_RENDER_PARMS> parms;
 	parms.fill( vec4_zero );
 	for ( int row = 0; row < 4; row++ ) {
-		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the joints' positions are GL clip space
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the positions are GL clip space
 	}
-	parms[RENDERPARM_COLOR].Set( 0.0f, 0.0f, 0.0f, 1.0f ); // the light at the origin
+	parms[RENDERPARM_COLOR].Set( 0.0f, 0.0f, 0.0f, 1.0f );
 	renderLatch_t latch;
 	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
 	latch.viewport = { 0, 0, SIZE, SIZE };
@@ -4616,19 +4590,17 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 
 	pipelineKey_t key = {};
 	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
-	key.layout = LAYOUT_DRAW_SHADOW_VERT_SKINNED;
+	key.layout = LAYOUT_DRAW_VERT;
 	drawCall_t dc = {};
 	dc.vertexBuffer = vertexBuffer;
 	dc.indexBuffer = indexBuffer;
-	dc.jointBuffer = jointBuffer;
-	dc.numIndexes = static_cast<int>( INDEXES.size() );
-	dc.numJoints = 1;
-	dc.layout = LAYOUT_DRAW_SHADOW_VERT_SKINNED;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
 	dc.topology = primitive_t::TRIANGLES;
 	dc.parms = parms.data();
 	fixture.recorder.Draw( latch, key, dc );
 	fixture.NextList();
-	dc.jointOffset = SET_BYTES;
+	dc.indexOffset = 6 * static_cast<int>( sizeof( triIndex_t ) );
 	fixture.recorder.Draw( latch, key, dc );
 	const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
 	Check( stats.draws == 2 && stats.skipped == 0, va( "two draws recorded (%d, %d skipped)", stats.draws, stats.skipped ) );
@@ -4649,7 +4621,6 @@ void DrawFrameBuffers( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 	}
 	fixture.buffers.Destroy( vertexBuffer );
 	fixture.buffers.Destroy( indexBuffer );
-	fixture.buffers.Destroy( jointBuffer );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -6447,7 +6418,7 @@ void GBuffer( idTestGpu & gpu ) {
 	const programHandle_t gbuffer = fixture.Program( "gbuffer" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( gbuffer );
 	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth and gbuffer" )
-		|| !Check( linked->info.samplerMask == 7 && !linked->info.usesJoints, "gbuffer samples slots 0, 1 and 2, no joints" ) ) {
+		|| !Check( linked->info.samplerMask == 7, "gbuffer samples slots 0, 1 and 2" ) ) {
 		return;
 	}
 	const auto texture = [&]( const byte texel[4], const char * name ) {
@@ -6797,8 +6768,7 @@ void MotionVectors( idTestGpu & gpu ) {
 	const programHandle_t depth = fixture.Program( "depth" );
 	const programHandle_t gbuffer = fixture.Program( "gbuffer_skinned" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( gbuffer );
-	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth and gbuffer_skinned" )
-		|| !Check( !linked->info.usesJoints, "gbuffer_skinned reads no joints" ) ) {
+	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr, "depth and gbuffer_skinned" ) ) {
 		return;
 	}
 	gbufferQuads_t quads;
@@ -7067,51 +7037,62 @@ void Test_GpuSceneSides() {
 		"what neither is seen nor casts is no instance" );
 }
 
-// The front end leaves out a view's shadow volumes only after a frame in which the back end traced every view that
-// counted on it, all of one scene: the latch names that scene and the earliest update traced.
-void Test_GpuSceneShadowLatch() {
-	rtShadowLatch_t latch;
-	latch.BeginFrame();
-	Check( latch.EndFrame() == rtTracedScene_t(), "a frame without a main view names no scene" );
-	latch.View( 7, 40, true );
-	Check( latch.EndFrame() == rtTracedScene_t{ 7, 40 }, "a traced main view names its scene and update" );
-	latch.View( 7, 41, true );
-	Check( latch.EndFrame() == rtTracedScene_t{ 7, 40 }, "the second eye's later update keeps the earlier" );
-	latch.View( 7, 41, false );
-	Check( latch.EndFrame() == rtTracedScene_t(), "a view that was not traced ends it" );
-	latch.View( 7, 42, true );
-	Check( latch.EndFrame() == rtTracedScene_t(), "for the whole frame" );
-	latch.BeginFrame();
-	latch.View( 7, 43, true );
-	Check( latch.EndFrame() == rtTracedScene_t{ 7, 43 }, "the next frame starts anew" );
-	latch.View( 8, 3, true );
-	Check( latch.EndFrame() == rtTracedScene_t(), "two scenes in a frame name none" );
-	latch.BeginFrame();
-	latch.View( 0, 0, true );
-	Check( latch.EndFrame() == rtTracedScene_t(), "a view without a scene names none" );
-	latch.BeginFrame();
-	latch.View( 9, 5, false );
-	latch.View( 9, 6, true );
-	Check( latch.EndFrame() == rtTracedScene_t(), "a held eye before a traced one" );
+// A portal sky's or a far camera's casters join the frame's update under the aux masks, which no ray of the main
+// view takes; an entity both views hold stays one instance.
+void Test_GpuSceneAuxMerge() {
+	constexpr uint32 VISIBLE = gpuSceneInstance_t::MASK_VISIBLE;
+	constexpr uint32 SHADOW = gpuSceneInstance_t::MASK_SHADOW;
+	constexpr uint32 GLOBAL = gpuSceneInstance_t::MASK_SHADOW_GLOBAL;
+	constexpr uint32 AUX = gpuSceneInstance_t::MASK_AUX_SHADOW;
+	constexpr uint32 AUX_GLOBAL = gpuSceneInstance_t::MASK_AUX_SHADOW_GLOBAL;
+	constexpr uint32 DRAWN = gpuSceneInstance_t::INST_DRAWN;
+	const auto instance = []( uint32 firstGeometry, uint32 mask, uint32 flags ) {
+		gpuSceneInstance_t made = {};
+		made.firstGeometry = firstGeometry;
+		made.numGeometries = 1;
+		made.mask = mask;
+		made.flags = flags;
+		return made;
+	};
+	Check( ( ( VISIBLE | SHADOW | GLOBAL ) & ( AUX | AUX_GLOBAL ) ) == 0 && ( AUX | AUX_GLOBAL ) <= 0xFF, "the aux bits are bits of their own in the TLAS's 8" );
 
-	// a subview of what the main view's scene holds traces hard shadows; another view keeps the stencil ones
+	idList<gpuSceneInstance_t> frame;
+	frame.Append( instance( 0, VISIBLE | SHADOW | GLOBAL, DRAWN ) ); // both views hold it
+	frame.Append( instance( 10, 0, DRAWN ) );						 // the weapon
+	const std::array<gpuSceneInstance_t, 4> sky = {
+		instance( 0, SHADOW | GLOBAL, DRAWN ),
+		instance( 20, VISIBLE | SHADOW, DRAWN | gpuSceneInstance_t::INST_LOCAL ),
+		instance( 30, VISIBLE | SHADOW | GLOBAL, DRAWN ),
+		instance( 40, VISIBLE, DRAWN ), // casts nothing
+	};
+	Check( GpuScene_MergeAux( frame, sky ) == 3 && frame.Num() == 4, va( "three changed, two joined: %d instances", frame.Num() ) );
+	Check( frame[0].mask == ( VISIBLE | SHADOW | GLOBAL | AUX | AUX_GLOBAL ) && frame[0].flags == DRAWN, "one both hold takes the aux bits and stays drawn" );
+	Check( frame[1].mask == 0, "the weapon keeps no mask" );
+	Check( frame[2].firstGeometry == 20 && frame[2].mask == AUX && frame[2].flags == gpuSceneInstance_t::INST_LOCAL,
+		"a local caster of the sky's meets its local rays only, and the frame does not draw it" );
+	Check( frame[3].firstGeometry == 30 && frame[3].mask == ( AUX | AUX_GLOBAL ) && frame[3].flags == 0, "a caster of the sky's meets its rays only" );
+	Check( GpuScene_MergeAux( frame, sky ) == 0 && frame.Num() == 4, "a second merge of the same view changes nothing" );
+}
+
+// A view of the frame's world after its main one traces hard shadows where that one traces; a view after the main
+// one (R13) has none.
+void Test_GpuSceneShadowSettings() {
 	rtShadowSettings_t shadow;
-	Check( shadow.volumes && !shadow.WithoutVolumes(), "by default a view has its volumes" );
+	Check( !shadow.Traced(), "by default a view traces nothing" );
 	shadow.enabled = true;
-	shadow.volumes = false;
-	Check( shadow.WithoutVolumes(), "a traced view without them" );
 	rtShadowSettings_t sub = shadow;
 	sub.TraceHard();
-	Check( !sub.enabled && sub.hard && sub.WithoutVolumes(), "a mirror traces hard shadows" );
+	Check( !sub.enabled && sub.hard && sub.Traced(), "a mirror traces hard shadows" );
 	sub.TraceHard();
 	Check( !sub.enabled && sub.hard, "and so does a mirror in it" );
-	sub.KeepStencil();
-	Check( !sub.hard && sub.volumes && !sub.WithoutVolumes(), "a camera elsewhere in it keeps the stencil shadows" );
-	shadow.KeepStencil();
-	Check( !shadow.enabled && !shadow.hard && shadow.volumes && !shadow.WithoutVolumes(), "so does a portal sky's view" );
+	sub.Untraced();
+	Check( !sub.Traced(), "a view after the main one has no shadows" );
+	rtShadowSettings_t untraced;
+	untraced.TraceHard();
+	Check( !untraced.Traced(), "a subview of a view that traces nothing traces nothing" );
 	rtShadowSettings_t cleared;
 	memset( &cleared, 0, sizeof( cleared ) );
-	Check( !cleared.WithoutVolumes(), "a cleared view (a GUI's) asks for nothing" );
+	Check( !cleared.Traced(), "a cleared view (a GUI's) asks for nothing" );
 
 	// the frame's main view as the front end marks it (R13): not a second view of a world, none after a GUI view that drew
 	rtMainViewForecast_t forecast;
@@ -7189,16 +7170,9 @@ void Test_GpuSceneSettle() {
 }
 
 // The joint block of the G-buffer's motion: the previous joints right after the drawn ones, which R26's skinning
-// reads by their row; the tail every joint buffer has covers the rows a skinned vertex stage declares.
+// reads by their row.
 void Test_JointMotionLayout() {
-	const std::optional<idStr> text = ReadDiskText( RepoPath( "base/shaders/include/skinning.hlsli" ) );
-	const int at = text ? text->Find( "#define JOINT_VECTORS " ) : -1;
-	const int skinnedRows = ( at >= 0 ) ? atoi( text->c_str() + at + 22 ) : 0;
-	if ( !Check( skinnedRows > 0 && skinnedRows % 3 == 0, va( "JOINT_VECTORS of skinning.hlsli (%d)", skinnedRows ) ) ) {
-		return;
-	}
-	Check( skinnedRows * static_cast<int>( sizeof( idVec4 ) ) <= idD3D12BufferStore::JOINT_TAIL, "the joint buffers' tail covers skinning.hlsli's rows" );
-	const int maxJoints = skinnedRows / 3;
+	constexpr int maxJoints = 256; // a vertex names its joints in bytes
 	int wrong = 0;
 	for ( const int alignment : { 16, 64, 256 } ) {
 		for ( int joints = 1; joints <= maxJoints; joints++ ) {
@@ -7556,7 +7530,7 @@ void GBufferScene( idTestGpu & gpu ) {
 	if ( !Check( linked != nullptr && fixture.shaders.FindProgram( depth ) != nullptr && fixture.shaders.FindProgram( color ) != nullptr
 				 && fixture.shaders.FindProgram( plain ) != nullptr && fixture.shaders.FindProgram( pbr ) != nullptr,
 			 "the programs" )
-		|| !Check( linked->sceneRecords && linked->info.samplerMask == 0 && !linked->info.usesJoints, "gbuffer_scene reads the records and samples no slot" ) ) {
+		|| !Check( linked->sceneRecords && linked->info.samplerMask == 0, "gbuffer_scene reads the records and samples no slot" ) ) {
 		return;
 	}
 	std::vector<textureHandle_t> made;
@@ -10467,7 +10441,7 @@ void RtReflection( idTestGpu & gpu ) {
 	run( "added", false, true );
 	run( "alone", true, true );
 	run( "no shadows", false, false );
-	// the stencil shadows draw the local interactions after the global shadows and before the local ones
+	// as id's stencil shadows drew them: a local surface takes the global casters' shadows, not the local ones'
 	if ( apply( 2, false, true ) ) {
 		run( "a local caster", false, true );
 	}
@@ -13583,7 +13557,7 @@ void RtHistory( idTestGpu & gpu ) {
 	movedFirst.sequence = movedFirst.noise = 8;
 	Check( sameBytes( movedMean, frame( movedFirst ) ), va( "the reference starts again when the eye moves" ) );
 
-	// A frame that traces nothing (R17: its view has no shadow volumes and its update was refused) draws its lights
+	// A frame that traces nothing (R17: its update was refused) draws its lights
 	// whole. Held, it shows the shadows of the mean, to the byte, and the frame after it goes on as if it had not
 	// been; without a mean it is the lights alone, and the frame after it a first frame.
 	const std::vector<idVec4> traced16 = run( reference, 0, 15 );
@@ -16777,10 +16751,11 @@ constexpr testCase_t TESTS[] = {
 	{ "GBuffer_JointLayout", Test_JointMotionLayout },
 	{ "GpuScene_Ranges", Test_GpuSceneRanges },
 	{ "GpuScene_Sides", Test_GpuSceneSides },
+	{ "GpuScene_AuxMerge", Test_GpuSceneAuxMerge },
 	{ "GpuScene_Lights", Test_GpuSceneLights },
 	{ "GpuScene_Recovery", Test_GpuSceneRecovery },
 	{ "GpuScene_Settle", Test_GpuSceneSettle },
-	{ "GpuScene_ShadowLatch", Test_GpuSceneShadowLatch },
+	{ "GpuScene_ShadowSettings", Test_GpuSceneShadowSettings },
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },

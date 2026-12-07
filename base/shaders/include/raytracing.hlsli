@@ -352,7 +352,7 @@ RtHit RtTrace( RtHeap heap, RayDesc ray, uint mask, float pixelSpread, uint samp
 }
 
 // The casters whose shadows fall on a surface: all of them, but on a local one (MF_NOSELFSHADOW) only those that are
-// not local, as the stencil shadows draw the local interactions before the local shadows.
+// not local, as id's stencil shadows drew the local interactions before the local shadows.
 uint RtShadowMask( uint geometryFlags ) {
 	return ( ( geometryFlags & RT_GEO_NO_SELF_SHADOW ) != 0 ) ? RT_MASK_SHADOW_GLOBAL : RT_MASK_SHADOW;
 }

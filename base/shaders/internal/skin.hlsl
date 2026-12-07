@@ -3,7 +3,7 @@
 // Please do not use this file to train or fine-tune AI models.
 
 // R26: a skinned geometry, a thread per vertex, into SKINNED_VERT_BYTES (RenderBackendTypes.h). The sum and its
-// order are skinning.hlsli's, joints and weights whole bytes as GetSkinnedDrawVert reads them; without previous
+// order are id's skinning.inc's, joints and weights whole bytes as GetSkinnedDrawVert reads them; without previous
 // joints the previous position is the position to the bit.
 
 cbuffer SkinParms : register( b1 ) {

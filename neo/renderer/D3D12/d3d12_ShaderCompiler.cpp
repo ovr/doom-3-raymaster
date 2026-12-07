@@ -133,9 +133,7 @@ d3d12StageReflection_t D3D12_ReflectStage( ID3D12ShaderReflection & reflection, 
 		if ( FAILED( reflection.GetResourceBindingDesc( i, &bind ) ) || bind.Space != 0 || bind.Type != D3D_SIT_CBUFFER ) {
 			continue;
 		}
-		if ( bind.BindPoint == 2 ) {
-			result.usesJoints = true;
-		} else if ( bind.BindPoint == d3d12DrawResources_t::REGISTER ) {
+		if ( bind.BindPoint == d3d12DrawResources_t::REGISTER ) {
 			ReadDrawResources( reflection, bind.Name, result );
 		} else if ( bind.BindPoint == d3d12TraceResources_t::REGISTER && stage == shaderStageType_t::FRAGMENT ) {
 			result.traces = true;

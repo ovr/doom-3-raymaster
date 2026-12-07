@@ -37,10 +37,10 @@ If you have questions concerning this license or the applicable additional terms
 #include "RenderBackendTypes.h"
 
 /*
-	The render programs the engine draws with. A program <name> has a vertex stage and, unless it only
-	writes depth, a fragment stage; shared code names both "<name>.vfp" (".vp" without a fragment
-	stage), and "<name>_skinned.vfp" is its skinned variant. The backend loads a stage by that name
-	from base/shaders/<name>.hlsl, VSMain and PSMain; the skinned variant with SKINNED=1.
+	The render programs the engine draws with. A program <name> has a vertex and a fragment stage;
+	shared code names both "<name>.vfp", and "<name>_skinned.vfp" is its skinned variant. The backend
+	loads a stage by that name from base/shaders/<name>.hlsl, VSMain and PSMain; the skinned variant
+	with SKINNED=1.
 
 	Materials name programs too ("heatHaze.vfp"), case ignored. A name the table lacks, or a stage it
 	does not list, is a stage without a shader, and its program fails to link as it did in GL.
@@ -60,10 +60,6 @@ enum class renderProgBuiltin_t : uint8 {
 	BUMPY_ENVIRONMENT,
 
 	DEPTH,
-	SHADOW,
-	SHADOW_SKINNED,
-	SHADOW_DEBUG,
-	SHADOW_DEBUG_SKINNED,
 
 	BLENDLIGHT,
 	FOG,
@@ -97,8 +93,6 @@ struct renderProgDef_t {
 	const char *		name;										// "interaction": the file stem
 	renderProgBuiltin_t	builtin = renderProgBuiltin_t::NONE;		// NONE: a program only materials name
 	renderProgBuiltin_t	skinned = renderProgBuiltin_t::NONE;		// <name>_skinned, for skinned surfaces; NONE: no such variant
-	bool				skinsInVertexStage = false;					// _skinned skins from the joints (b2); else it draws R26's vertices
-	bool				fragment = true;							// false: vertex only (shadow volumes)
 	bool				own = false;								// ours, made last: the game data has no such program
 	bool				traces = false;								// its pixel stage reads the GPU scene (R15) through b4
 };
@@ -112,10 +106,8 @@ struct renderProgStage_t {
 [[nodiscard]] std::span<const renderProgDef_t>	R_RenderProgs();
 // "interaction_skinned.vfp" -> interaction, skinned; nullopt: not a program of the table
 [[nodiscard]] std::optional<renderProgStage_t>	R_FindRenderProg( std::string_view stageName );
-// "interaction.vfp", "shadow_skinned.vp"
+// "interaction.vfp", "gbuffer_skinned.vfp"
 [[nodiscard]] idStr								R_RenderProgStageName( const renderProgDef_t & program, bool skinned );
-// whether the table lists this stage of the program a stage name belongs to
-[[nodiscard]] bool								R_RenderProgHasStage( std::string_view stageName, shaderStageType_t stage );
 
 // A VS_IN semantic of the render programs and the PC attribute it reads.
 struct renderProgVertexInput_t {

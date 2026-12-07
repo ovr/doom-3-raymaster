@@ -50,8 +50,7 @@ static void RB_ViewportAndScissor( int x, int y, int w, int h ) {
 }
 
 // R26: every skinned geometry the frame's views draw or trace, skinned once before the first draw. The traced
-// instances' go first, so each instance's geometries stay in a row as R15 builds them; the stencil shadow volumes
-// skin their own vertices.
+// instances' go first, so each instance's geometries stay in a row as R15 builds them.
 static void RB_SkinFrame( const emptyCommand_t * cmds ) {
 	static idList<skinJob_t> jobs;
 	jobs.SetNum( 0 );
@@ -246,7 +245,6 @@ static void RB_EndHdrScene() {
 
 // the debug tools that draw last, then the end of the frame (mono and stereo)
 static void RB_EndFrame() {
-	backEnd.tracedScene = backEnd.shadowLatch.EndFrame();
 	RB_EndHdrScene();
 	RB_DrawFlickerBox();
 	RB_DrawTestClearPattern();
@@ -557,10 +555,6 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	int c_draw2d = 0;
 	int c_setBuffers = 0;
 	int c_copyRenders = 0;
-
-	// a frame that traces no main view's shadows ends the front end's count on them (rtShadowLatch_t)
-	backEnd.shadowLatch.BeginFrame();
-	backEnd.tracedScene = {};
 
 	// nothing to draw: no frame is opened
 	if ( cmds->commandId == RC_NOP && !cmds->next ) {

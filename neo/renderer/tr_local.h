@@ -106,19 +106,16 @@ struct drawSurf_t {
 	int						numIndexes;
 	vertCacheHandle_t		indexCache;			// triIndex_t
 	vertCacheHandle_t		ambientCache;		// idDrawVert
-	vertCacheHandle_t		shadowCache;		// idShadowVert / idShadowVertSkinned
 	vertCacheHandle_t		jointCache;			// idJointMat
 	int						prevJointRow;		// with jointCache: the float4 row of the previous frame's joints (0: none kept)
 	const viewEntity_t *	space;
-	const idMaterial *		material;			// may be NULL for shadow volumes
+	const idMaterial *		material;
 	uint64					extraGLState;		// Extra GL state |'d with material->stage[].drawStateBits
 	float					sort;				// material->sort, modified by gui / entity sort offsets
 	const float	 *			shaderRegisters;	// evaluated and adjusted for referenceShaders
 	drawSurf_t *			nextOnLight;		// viewLight chains
 	drawSurf_t **			linkChain;			// defer linking to lights to a serial section to avoid a mutex
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
-	int						renderZFail;
-	volatile shadowVolumeState_t shadowVolumeState;
 	const drawSurf_t *		viewSurf;			// of a light's opaque interaction: the view's draw surface of the same triangles
 	bool					screenLit;			// of a view's draw surface, set by the back end: R23 lights it
 	bool					screenFogged;		// of a view's draw surface, set by the back end: R24 takes it
@@ -365,18 +362,13 @@ struct viewLight_t {
 	bool					fillLight;					// R_FillLight: it stands in for bounced light
 	int						lightIndex;				// the lightDef's index: its traced shadow's noise, whatever else the view lists
 
-	drawSurf_t *			globalShadows;				// shadow everything
 	drawSurf_t *			localInteractions;			// don't get local shadows
-	drawSurf_t *			localShadows;				// don't shadow local surfaces
 	drawSurf_t *			globalInteractions;			// get shadows from everything
 	drawSurf_t *			translucentInteractions;	// translucent interactions don't get shadows
-
-	// R_AddSingleLight will build a chain of parameters here to setup shadow volumes
-	preLightShadowVolumeParms_t *	preLightShadowVolumes;
 };
 
 // Whether a view that traces its shadows (R17) traces this light's: it casts some, and its interactions are
-// interaction.vfp's. A view without volumes (rtShadowSettings_t) makes none for such a light.
+// interaction.vfp's. Any other light is unshadowed.
 [[nodiscard]] inline bool R_LightTracesShadows( bool castsShadows, const idMaterial & lightShader ) {
 	return castsShadows && !lightShader.IsAmbientLight() && !lightShader.IsFogLight() && !lightShader.IsBlendLight();
 }
@@ -416,10 +408,6 @@ struct viewEntity_t {
 	// parallelAddModels will build a chain of surfaces here that will need to
 	// be linked to the lights or added to the drawsurf list in a serial code section
 	drawSurf_t *			drawSurfs;
-
-	// R_AddSingleModel will build a chain of parameters here to setup shadow volumes
-	staticShadowVolumeParms_t *		staticShadowVolumes;
-	dynamicShadowVolumeParms_t *	dynamicShadowVolumes;
 };
 
 
@@ -648,7 +636,6 @@ struct performanceCounters_t {
 	int		c_box_cull_in;
 	int		c_box_cull_out;
 	int		c_createInteractions;	// number of calls to idInteraction::CreateInteraction
-	int		c_createShadowVolumes;
 	int		c_generateMd5;
 	int		c_entityDefCallbacks;
 	int		c_alloc;			// counts for R_StaticAllc/R_StaticFree
@@ -676,13 +663,9 @@ struct backEndCounters_t {
 	int		c_drawElements;
 	int		c_drawIndexes;
 
-	int		c_shadowElements;
-	int		c_shadowIndexes;
-
 	int		c_copyFrameBuffer;
 
 	int		totalMicroSec;			// total microseconds for backend run
-	int		shadowMicroSec;
 };
 
 // debug lines, text or polygons of one frame in the frame set of the vertex cache, as idDrawVert
@@ -747,14 +730,12 @@ struct backEndState_t {
 	bool				sceneDepth;				// r_sceneDraw 2: the depth pass left sceneDraws' surfaces to the G-buffer pass
 	const gpuSceneDraw_t *	sceneDraws;			// R21, of the view being drawn: by drawSurfs index, the surfaces the G-buffer pass draws from the tables with their depth
 	bool				tracedShadows;			// it is the HDR main view and its lights trace their shadows (R16, R17)
-	bool				tracedHeld;				// they have no volumes and the frame cannot trace: the history's shadows stand (R18)
+	bool				tracedHeld;				// and the frame cannot trace: the history's shadows stand (R18)
 	bool				hardShadows;			// a subview of what the frame's scene holds: its lights trace hard shadows (R17)
 	bool				frameSceneApplied;		// RB_UpdateFrameScene: the main view's update was applied
 	bool				frameSceneTraceable;	// and the frame may trace it
 	const gpuSceneFrame_t *		frameScene;		// that update, nullptr without one
 	const idRenderWorldLocal *	frameSceneWorld;	// its world, compared, never read
-	rtShadowLatch_t		shadowLatch;			// of the frame being drawn
-	rtTracedScene_t		tracedScene;			// its result, of the last frame drawn: idRenderSystemLocal's copy is the front end's
 	bool				viewFollows;			// the HDR main view follows its eye's gbufferLast: the frame before, the same view
 	uint32				viewEpoch;				// rtView_t's epoch and sequence of the HDR main view being drawn
 	uint32				viewSequence;
@@ -890,9 +871,6 @@ public:
 	bool					discardFrame = false;	// the next Present shows nothing (ReadLastFrame)
 
 	int						frameCount;		// incremented every frame
-	// the scene whose main view the back end traced the shadows of, as of the last swap of the command buffers
-	// (rtShadowLatch_t): the same value whatever the threads' timing
-	rtTracedScene_t			tracedScene;
 	rtMainViewForecast_t	mainViewForecast;	// of the frame being built
 	int						viewCount;		// incremented every view (twice a scene if subviewed)
 											// and every R_MarkFragments call
@@ -1016,7 +994,6 @@ extern idCVar r_useLightPortalCulling;		// 0 = none, 1 = box, 2 = exact clip of 
 extern idCVar r_useLightAreaCulling;		// 0 = off, 1 = on
 extern idCVar r_useLightScissors;			// 1 = use custom scissor rectangle for each light
 extern idCVar r_useEntityPortalCulling;		// 0 = none, 1 = box
-extern idCVar r_skipPrelightShadows;		// 1 = skip the dmap generated static shadow volumes
 extern idCVar r_useCachedDynamicModels;		// 1 = cache snapshots of dynamic models
 extern idCVar r_useScissor;					// 1 = scissor clip as portals and lights are processed
 extern idCVar r_usePortals;					// 1 = use portals to perform area culling, otherwise draw everything
@@ -1024,7 +1001,6 @@ extern idCVar r_useStateCaching;			// 0 = every State() changes every bit
 extern idCVar r_useEntityCallbacks;			// if 0, issue the callback immediately at update time, rather than defering
 extern idCVar r_lightAllBackFaces;			// light all the back faces, even when they would be shadowed
 extern idCVar r_useLightDepthBounds;		// use depth bounds test on lights to reduce both shadow and interaction fill
-extern idCVar r_useShadowDepthBounds;		// use depth bounds test on individual shadows to reduce shadow fill
 
 extern idCVar r_skipPostProcess;			// skip all post-process renderings
 extern idCVar r_skipSuppress;				// ignore the per-view suppressions
@@ -1049,7 +1025,6 @@ extern idCVar r_skipSpecular;				// use black for specular
 extern idCVar r_skipDiffuse;				// use black for diffuse
 extern idCVar r_skipDecals;					// skip decal surfaces
 extern idCVar r_skipOverlays;				// skip overlay surfaces
-extern idCVar r_skipShadows;				// disable shadows
 
 extern idCVar r_screenFraction;				// for testing fill rate, the resolution of the entire screen can be changed
 extern idCVar r_showUpdates;				// report entity and light updates and ref counts
@@ -1061,7 +1036,6 @@ extern idCVar r_showNormals;				// draws wireframe normals
 extern idCVar r_showViewEntitys;			// displays the bounding boxes of all view models and optionally the index
 extern idCVar r_showLights;					// 1 = print light info, 2 = also draw volumes
 extern idCVar r_showLightCount;				// colors surfaces based on light count
-extern idCVar r_showShadows;				// visualize the stencil shadow volumes
 extern idCVar r_showLightScissors;			// show light scissor rectangles
 extern idCVar r_showMemory;					// print frame memory utilization
 extern idCVar r_showCull;					// report sphere and box culling stats
@@ -1077,8 +1051,6 @@ extern idCVar r_singleLight;				// suppress all but one light
 extern idCVar r_singleEntity;				// suppress all but one entity
 extern idCVar r_singleArea;					// only draw the portal area the view is actually in
 extern idCVar r_singleSurface;				// suppress all but one surface on each entity
-extern idCVar r_shadowPolygonOffset;		// bias value added to depth test for stencil shadow drawing
-extern idCVar r_shadowPolygonFactor;		// scale value for stencil shadow drawing
 
 extern idCVar r_jitter;						// randomly subpixel jitter the projection matrix
 
@@ -1307,10 +1279,8 @@ TR_TRISURF
 srfTriangles_t *	R_AllocStaticTriSurf();
 void				R_AllocStaticTriSurfVerts( srfTriangles_t *tri, int numVerts );
 void				R_AllocStaticTriSurfIndexes( srfTriangles_t *tri, int numIndexes );
-void				R_AllocStaticTriSurfPreLightShadowVerts( srfTriangles_t *tri, int numVerts );
 void				R_AllocStaticTriSurfSilIndexes( srfTriangles_t *tri, int numIndexes );
 void				R_AllocStaticTriSurfDominantTris( srfTriangles_t *tri, int numVerts );
-void				R_AllocStaticTriSurfSilEdges( srfTriangles_t *tri, int numSilEdges );
 void				R_AllocStaticTriSurfMirroredVerts( srfTriangles_t *tri, int numMirroredVerts );
 void				R_AllocStaticTriSurfDupVerts( srfTriangles_t *tri, int numDupVerts );
 
@@ -1334,7 +1304,7 @@ void				R_RemoveDegenerateTriangles( srfTriangles_t *tri );
 void				R_RemoveUnusedVerts( srfTriangles_t *tri );
 void				R_RangeCheckIndexes( const srfTriangles_t *tri );
 void				R_CreateVertexNormals( srfTriangles_t *tri );		// also called by dmap
-void				R_CleanupTriangles( srfTriangles_t *tri, bool createNormals, bool identifySilEdges, bool useUnsmoothedTangents );
+void				R_CleanupTriangles( srfTriangles_t *tri, bool createNormals, bool useUnsmoothedTangents );
 void				R_ReverseTriangles( srfTriangles_t *tri );
 
 // Only deals with vertexes and indexes, not silhouettes, planes, etc.
@@ -1349,7 +1319,7 @@ void				R_DeriveTangents( srfTriangles_t *tri );
 // copy data from a front-end srfTriangles_t to a back-end drawSurf_t
 void				R_InitDrawSurfFromTri( drawSurf_t & ds, srfTriangles_t & tri );
 
-// For static surfaces, the indexes, ambient, and shadow buffers can be pre-created at load
+// For static surfaces, the index and ambient buffers can be pre-created at load
 // time, rather than being re-created each frame in the frame temporary buffers.
 void				R_CreateStaticBuffersForTri( srfTriangles_t & tri );
 
@@ -1375,12 +1345,8 @@ struct deformInfo_t {
 	int					numDupVerts;			// number of duplicate vertexes
 	int *				dupVerts;				// pairs of the number of the first vertex and the number of the duplicate vertex
 
-	int					numSilEdges;			// number of silhouette edges
-	silEdge_t *			silEdges;				// silhouette edges
-
 	vertCacheHandle_t	staticIndexCache;		// triIndex_t
 	vertCacheHandle_t	staticAmbientCache;		// idDrawVert
-	vertCacheHandle_t	staticShadowCache;		// idShadowCacheSkinned
 };
 
 
@@ -1493,10 +1459,6 @@ void R_AddViewDebugTools( const viewDef_t * viewDef );
 
 #include "ResolutionScale.h"
 #include "RenderLog.h"
-#include "jobs/ShadowShared.h"
-#include "jobs/prelightshadowvolume/PreLightShadowVolume.h"
-#include "jobs/staticshadowvolume/StaticShadowVolume.h"
-#include "jobs/dynamicshadowvolume/DynamicShadowVolume.h"
 #include "GLMatrix.h"
 
 

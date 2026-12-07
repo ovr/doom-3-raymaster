@@ -203,15 +203,13 @@ If you have questions concerning this license or the applicable additional terms
 	R17	A program whose table row traces (renderProgDef_t::traces) reads, in its pixel stage, what the last
 		applied UpdateGpuScene built, and a noise texture. While nothing may be traced (no update yet, a
 		refused one, a lost device) the draw still runs and is told so: it sends nothing to the light target.
-		Shared code draws the traced lights of a view without stencil shadows. Once a frame has traced a
-		world's main view, the front end makes no shadow volume for the lights that view traces
-		(rtShadowSettings_t::volumes, rtShadowLatch_t), in the one view of a frame it leaves unmarked as
-		the main one (viewDef_t::notMainView): a frame that then cannot trace has no shadow of its own
-		(rtView_t::held, R18), says so, and the views two frames on have their volumes again. Shared code
-		sends the main view's update before the frame's first view, and its subviews of what that scene
-		holds (a mirror, a camera the view's areas reach) draw their lights' opaque interactions with
-		interaction_rt_hard: one ray to the light's centre, the pixel shadowed in place, without the light
-		target (rtShadowSettings_t::hard).
+		No shadow is drawn but these: the main view's (the one view of a frame left unmarked,
+		viewDef_t::notMainView) are traced, and a frame that then cannot trace has none of its own
+		(rtView_t::held, R18) and says so. Shared code sends the main view's update before the frame's
+		first view; its subviews and the views drawn for it (a mirror, a camera, the portal sky) draw their
+		lights' opaque interactions with interaction_rt_hard: one ray to the light's centre, the pixel
+		shadowed in place, without the light target (rtShadowSettings_t::hard). What only such a view
+		gathered joins the update under the aux masks (gpuSceneInstance_t::MASK_AUX_SHADOW).
 	R18	A ray traced pass may keep a history per eye for the next frame: that of its filter, NVIDIA NRD
 		(rtDenoiser_t::NRD, with caps.nrd), or with settings.reference the plain mean of its rays while the
 		eye stands still (it starts again when the eye moves). It reads only what the frame before of the
@@ -233,7 +231,7 @@ If you have questions concerning this license or the applicable additional terms
 		the lights write, so they may overlap them; without a trace the draw adds nothing): a ray per
 		texel of a grid of settings.stride pixels of the main view gathers the light of one bounce (the hit lit
 		by one light of the update's, picked by what it adds, with a shadow ray also for a light that casts no
-		stencil shadow, only not for an ambient one, plus what the hit emits), kept as its amount and
+		shadow, only not for an ambient one, plus what the hit emits), kept as its amount and
 		direction, filtered (R18) over the frames and the neighbours of the same surface. Every pixel
 		takes it by its own normal, times its albedo, added to the scene (settings.alone: as a white surface
 		takes it, in the scene's place). While the scene is refused the frame takes what the history holds,
@@ -279,8 +277,8 @@ If you have questions concerning this license or the applicable additional terms
 		The commands stand until EndGBuffer.
 	R26	SkinVertices, in a frame before its first draw: every skinned geometry the frame draws or traces
 		(skinJob_t: its idDrawVert vertices, its joint block, the row of the previous joints in it), each
-		skinned once into vertices of the backend's (SKINNED_VERT_BYTES), as skinning.hlsli would in a
-		vertex stage. A draw of layout LAYOUT_SKINNED_VERT names a geometry of the frame's jobs by
+		skinned once into vertices of the backend's (SKINNED_VERT_BYTES) by the sum of id's skinning.
+		A draw of layout LAYOUT_SKINNED_VERT names a geometry of the frame's jobs by
 		vertexBuffer, baseVertex, jointBuffer and jointOffset, and reads its skinned vertices, binding no
 		joints; one the jobs do not hold is skipped. R15's skinned instances are built from them too. The
 		vertices stand until the next SkinVertices; a frame without one draws none.
