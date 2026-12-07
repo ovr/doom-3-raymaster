@@ -265,7 +265,7 @@ If you have questions concerning this license or the applicable additional terms
 		names a record without bits 24 and 25, the lights of the table that cast shadows, are not
 		ambient and have no spectrum, as the traced interactions would (R17): whole into the scene,
 		what a caster takes into the light target. Shared code then draws those lights' interactions
-		for the other surfaces only.
+		for the other surfaces only. A table without lights adds nothing, and every interaction draws.
 	R24	DrawScreenFog, in the gamma phase of a frame whose G-buffer is filled: a fog light, or a stage
 		of a blend light, over the depth of rect, for every pixel whose id (R14) names a record without
 		bit 26 and whose point lies in the light's volume (screenFog_t) give or take a world unit, as
@@ -436,7 +436,7 @@ public:
 	[[nodiscard]] virtual bool	UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) { return false; }
 	// R21, after an applied UpdateGpuScene of the view. Ends the pass of a pipeline backend.
 	[[nodiscard]] virtual bool	SetGpuSceneSpaces( const gpuSceneSpace_t * spaces, int numSpaces ) { return false; }
-	// R23, between BeginTracedLights and EndTracedLights. False: nothing was added.
+	// R23, between BeginTracedLights and EndTracedLights. False: nothing was added; true: the clusters stand too.
 	[[nodiscard]] virtual bool	DrawScreenLights( const screenLightSettings_t & settings, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R25, between BeginGBuffer and EndGBuffer. Ends the pass of a pipeline backend. False: none taken.
 	[[nodiscard]] virtual bool	BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) { return false; }
@@ -449,7 +449,7 @@ public:
 	[[nodiscard]] virtual bool	DrawScreenFog( const screenFog_t & fog, const rtView_t & view, const renderRect_t & viewport ) { return false; }
 	// R22, in a frame. Ends the pass of a pipeline backend. False: there are no clusters.
 	[[nodiscard]] virtual bool	BuildLightClusters( const rtView_t & view, const renderRect_t & viewport ) { return false; }
-	// After the resolve and a BuildLightClusters of the view that returned true: r_lightClusterDebug.
+	// After the resolve and a BuildLightClusters or DrawScreenLights of the view that returned true: r_lightClusterDebug.
 	virtual void			DrawLightClusterDebug( const rtView_t & view, const renderRect_t & viewport ) {}
 	// R15, after the resolve: r_rtDebug's view over the viewport of the output.
 	virtual void			DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport ) {}

@@ -1184,10 +1184,17 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		renderBackend->EndGBuffer();
 		renderLog.CloseMainBlock();
 		if ( backEnd.sceneDepth ) {
-			// no G-buffer this frame: the depth pass draws what it left to this one
+			// no G-buffer this frame: the depth pass draws what it left to this one, and only that
+			drawSurf_t ** left = static_cast<drawSurf_t **>( _alloca( numDrawSurfs * sizeof( drawSurf_t * ) ) );
+			int numLeft = 0;
+			for ( int i = 0; i < numDrawSurfs; i++ ) {
+				if ( backEnd.sceneDraws[i].material != 0 ) {
+					left[numLeft++] = drawSurfs[i];
+				}
+			}
 			backEnd.sceneDepth = false;
 			backEnd.sceneDraws = nullptr;
-			RB_FillDepthBufferFast( drawSurfs, numDrawSurfs );
+			RB_FillDepthBufferFast( left, numLeft );
 		}
 		return;
 	}
@@ -1785,6 +1792,7 @@ static bool RB_DrawScreenLights( const tracedLight_t & traced, int sequence, con
 		renderLog.OpenMainBlock( MRB_SCREEN_LIGHTS );
 		screen = renderBackend->DrawScreenLights( settings, RB_RayTracingView( viewDef ), viewport );
 		renderLog.CloseMainBlock();
+		backEnd.clustersBuilt = screen;
 	}
 	for ( int i = 0; i < viewDef.numDrawSurfs; i++ ) {
 		drawSurf_t & surf = *viewDef.drawSurfs[i];
@@ -3267,6 +3275,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	backEnd.viewFollows = false;
 	backEnd.taaFollows = false;
 	backEnd.gbufferWritten = false;
+	backEnd.clustersBuilt = false;
 	if ( history ) {
 		RB_BeginMainViewHistory( *backEnd.viewDef );
 	}
@@ -3289,7 +3298,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 		if ( backEnd.gbufferView ) {
 			renderBackend->DrawGBufferDebug( backEnd.viewDef->rayTracing.gbufferDebug, viewport );
 		}
-		// nothing reads the clusters but their view yet, so they are built for it alone
+		// the clusters of the view's screen lights, else built for their view alone
 		if ( backEnd.viewDef->rayTracing.lightClusterDebug && backEnd.sceneApplied ) {
 			const rtView_t clusterView = RB_RayTracingView( *backEnd.viewDef );
 			static bool warned = false;
@@ -3297,9 +3306,12 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 				warned = true;
 				common->Warning( "light clusters: %d lights, those past %d are in no cluster", backEnd.viewDef->gpuScene->numLights, lightClusterGrid_t::MAX_LIGHTS );
 			}
-			renderLog.OpenMainBlock( MRB_LIGHT_CLUSTERS );
-			const bool clusters = renderBackend->BuildLightClusters( clusterView, viewport );
-			renderLog.CloseMainBlock();
+			bool clusters = backEnd.clustersBuilt;
+			if ( !clusters ) {
+				renderLog.OpenMainBlock( MRB_LIGHT_CLUSTERS );
+				clusters = renderBackend->BuildLightClusters( clusterView, viewport );
+				renderLog.CloseMainBlock();
+			}
 			if ( clusters ) {
 				renderBackend->DrawLightClusterDebug( clusterView, viewport );
 			}
@@ -3330,6 +3342,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	}
 	backEnd.gbufferView = false;
 	backEnd.gbufferWritten = false;
+	backEnd.clustersBuilt = false;
 	backEnd.sceneApplied = false;
 	backEnd.sceneDraws = nullptr;
 	backEnd.tracedShadows = false;

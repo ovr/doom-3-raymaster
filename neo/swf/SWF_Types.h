@@ -101,14 +101,14 @@ public:
 	swfFillStyle_t style;
 	idList< idVec2, TAG_SWF > startVerts;
 	idList< idVec2, TAG_SWF > endVerts;
-	idList< uint16, TAG_SWF > indices;
+	idList< triIndex_t, TAG_SWF > indices; // 16 bits in a .bswf
 };
 class idSWFShapeDrawLine {
 public:
 	swfLineStyle_t style;
 	idList< idVec2, TAG_SWF > startVerts;
 	idList< idVec2, TAG_SWF > endVerts;
-	idList< uint16, TAG_SWF > indices;
+	idList< triIndex_t, TAG_SWF > indices; // 16 bits in a .bswf
 };
 class idSWFShape {
 public:

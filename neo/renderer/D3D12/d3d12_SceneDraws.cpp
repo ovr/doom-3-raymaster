@@ -111,7 +111,7 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 		memcpy( bytes.data() + i * sizeof( command ), &command, sizeof( command ) );
 		const float bounds[8] = { draw.bounds[0][0], draw.bounds[0][1], draw.bounds[0][2], 0.0f, draw.bounds[1][0], draw.bounds[1][1], draw.bounds[1][2], 0.0f };
 		memcpy( bytes.data() + boundsOffset + i * BOUNDS_BYTES, bounds, sizeof( bounds ) );
-		materials[i] = draw.sceneRecord[1];
+		materials[i] = gpuSceneDraw_t::MaterialOf( draw.sceneRecord[1] );
 	}
 	uploader.BufferRange( *buffer.Get(), state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0, bytes );
 
