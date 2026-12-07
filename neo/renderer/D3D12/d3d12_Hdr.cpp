@@ -488,9 +488,10 @@ void idD3D12HdrPipeline::CreateDefaults() {
 	desc.MipLevels = 1;
 	desc.Format = d3d12TargetId_t::HDR_FORMAT;
 	desc.SampleDesc.Count = 1;
-	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	desc.Flags = D3D12_WrittenTextureFlags( device, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+	const D3D12_RESOURCE_STATES initial = D3D12_WrittenTextureState( device, lutState, D3D12_RESOURCE_STATE_COMMON );
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr,
 							IID_PPV_ARGS( &lut ) ),
 			 "CreateCommittedResource (combine LUT)" ) ) {
 		return;

@@ -1046,14 +1046,15 @@ struct sceneRun_t {
 	bool	reuseParms = false;
 };
 
-// R25: the commands of the G-buffer's draws from the tables, in the order of the draws; one in other buffers than
-// the first, or skinned (R26), draws on its own. False: the backend takes none, and the draws go one by one.
+// R25: the commands of the G-buffer's draws from the tables, in the order of the draws; one outside the static
+// buffers (R27's frame geometry), or skinned (R26), draws on its own. False: the backend takes none, and the draws go
+// one by one.
 static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 	sceneCommands.SetNum( 0 );
 	sceneCommandSurfaces.SetNum( 0 );
 	sceneSurfaceCommands.SetNum( numDrawSurfs );
-	bufferHandle_t vertexBuffer = bufferHandle_t::NONE;
-	bufferHandle_t indexBuffer = bufferHandle_t::NONE;
+	const bufferHandle_t vertexBuffer = vertexCache.StaticVertexBuffer();
+	const bufferHandle_t indexBuffer = vertexCache.StaticIndexBuffer();
 	for ( int i = 0; i < numDrawSurfs; i++ ) {
 		sceneSurfaceCommands[i] = -1;
 		const drawSurf_t * surf = drawSurfs[i];
@@ -1069,10 +1070,7 @@ static bool RB_BeginSceneDraws( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 		if ( !vertexCache.ResolveVertex( surf->ambientCache, vertices, vertexOffset ) || !vertexCache.ResolveIndex( surf->indexCache, indexes, draw.indexOffset ) ) {
 			continue;
 		}
-		if ( sceneCommands.Num() == 0 ) {
-			vertexBuffer = vertices;
-			indexBuffer = indexes;
-		} else if ( vertices != vertexBuffer || indexes != indexBuffer ) {
+		if ( vertices != vertexBuffer || indexes != indexBuffer ) {
 			continue;
 		}
 		draw.sceneRecord[0] = record.space;

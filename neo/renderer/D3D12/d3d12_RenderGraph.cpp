@@ -22,7 +22,7 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	return wide;
 }
 
-[[nodiscard]] D3D12_RESOURCE_DESC ResourceDesc( const d3d12PoolDesc_t & desc ) {
+[[nodiscard]] D3D12_RESOURCE_DESC ResourceDesc( const idD3D12Device & device, const d3d12PoolDesc_t & desc ) {
 	D3D12_RESOURCE_DESC resource = {};
 	resource.Width = desc.width;
 	resource.Height = desc.height;
@@ -35,10 +35,12 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	switch ( desc.kind ) {
 		case d3d12PoolDesc_t::kind_t::TEXTURE_2D:
 			resource.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+			resource.Flags = D3D12_WrittenTextureFlags( device, resource.Flags );
 			break;
 		case d3d12PoolDesc_t::kind_t::TEXTURE_3D:
 			resource.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
 			resource.DepthOrArraySize = desc.depth;
+			resource.Flags = D3D12_WrittenTextureFlags( device, resource.Flags );
 			break;
 		case d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE:
 			resource.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -180,7 +182,7 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	assert( !desc.renderTarget || desc.kind == d3d12PoolDesc_t::kind_t::TEXTURE_2D );
 	auto pooled = std::make_unique<d3d12PooledResource_t>();
 	pooled->desc = desc;
-	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( desc );
+	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( device, desc );
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	const D3D12_RESOURCE_STATES initial = structure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial, nullptr,
@@ -191,8 +193,11 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	pooled->bytes = device.Get().GetResourceAllocationInfo( 0, 1, &resourceDesc ).SizeInBytes;
 	pooled->states.resize( desc.mips );
 	pooled->states[0].current = initial;
-	// buffers go back to COMMON after every list, as the runtime puts them
-	pooled->states[0].decays = ( desc.kind == d3d12PoolDesc_t::kind_t::BUFFER );
+	// buffers go back to COMMON after every list, as the runtime puts them, and so do simultaneous access textures
+	const bool decays = ( desc.kind == d3d12PoolDesc_t::kind_t::BUFFER ) || ( resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS ) != 0;
+	for ( d3d12ResourceState_t & state : pooled->states ) {
+		state.decays = decays;
+	}
 	CreateViews( *pooled );
 	bytes += pooled->bytes;
 	return pooled;

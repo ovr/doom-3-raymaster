@@ -319,11 +319,11 @@ bool idD3D12Nrd::CreateTexture( texture_t & texture, DXGI_FORMAT format, uint32 
 	desc.MipLevels = 1;
 	desc.Format = format;
 	desc.SampleDesc.Count = 1;
-	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	desc.Flags = D3D12_WrittenTextureFlags( device, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	texture.state = {};
-	texture.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, texture.state.current, nullptr,
+	const D3D12_RESOURCE_STATES initial = D3D12_WrittenTextureState( device, texture.state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS );
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr,
 							IID_PPV_ARGS( &texture.resource ) ),
 			 "CreateCommittedResource (nrd)" ) ) {
 		return false;

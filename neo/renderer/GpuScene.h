@@ -272,7 +272,7 @@ static_assert( sizeof( gpuSceneSpace_t ) == 176 );
 struct gpuSceneDraw_t {
 	static constexpr uint32 MATERIAL_BITS = 20;	   // of the constant a draw sends: the material records it can name
 	static constexpr uint32 ID_RECORD_BITS = 24;   // of the id: the geometry record + 1
-	static constexpr uint32 ID_FORWARD = 1u << 25; // lit by the interactions only: MAT_FORWARD, a spectrum, a depth hack, no interactions
+	static constexpr uint32 ID_FORWARD = 1u << 25; // lit by the interactions only: MAT_FORWARD, a spectrum, a depth hack, no interactions, no lighting
 	static constexpr uint32 ID_NO_FOG = 1u << 26;  // fogged by draws only: no lighting, a spectrum, the weapon, a depth hack, no interactions
 	uint32 space;
 	uint32 material;
