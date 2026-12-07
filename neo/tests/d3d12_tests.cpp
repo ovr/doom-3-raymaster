@@ -6191,6 +6191,313 @@ void RenderGraphDepth( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// Per pixel of the targets test: the colour, the second target's x, the depth and the stencil.
+constexpr const char * GRAPH_TARGETS_COMPUTE =
+	"cbuffer Parms : register( b0 ) { uint color; uint second; uint depth; uint stencil; uint results; uint width; };\n"
+	"[numthreads( 8, 8, 1 )]\n"
+	"void CSMain( uint3 id : SV_DispatchThreadID ) {\n"
+	"	if ( any( id.xy >= width ) ) { return; }\n"
+	"	Texture2D<float4> colors = ResourceDescriptorHeap[color];\n"
+	"	Texture2D<float4> seconds = ResourceDescriptorHeap[second];\n"
+	"	Texture2D<float> depths = ResourceDescriptorHeap[depth];\n"
+	"	Texture2D<uint2> stencils = ResourceDescriptorHeap[stencil];\n"
+	"	RWByteAddressBuffer output = ResourceDescriptorHeap[results];\n"
+	"	const uint at = ( id.y * width + id.x ) * 32;\n"
+	"	output.Store4( at, asuint( colors.Load( int3( id.xy, 0 ) ) ) );\n"
+	"	output.Store4( at + 16, uint4( asuint( seconds.Load( int3( id.xy, 0 ) ).x ), asuint( depths.Load( int3( id.xy, 0 ) ) ),\n"
+	"		stencils.Load( int3( id.xy, 0 ) ).y, 0 ) );\n"
+	"}\n";
+
+constexpr uint32 TARGETS_SIZE = 8;
+
+/*
+	Raster passes into declared targets, built twice as two frames would build them:
+
+	  clear     colour CLEAR ( 1, 2, 3, 4 ), depth CLEAR 0.25 and stencil 9    records nothing
+	  blend     colour LOAD, + ( 0.5, 2, 1, 0.25 )                           the load keeps clear
+	  unused    other DONT_CARE                                              culled: nothing reads other
+	  read      second CLEAR ( 5, 6, 7, 8 ), the depth read-only             its views beside the read-only DSV
+	  resolve   colour, second.x, depth and stencil into results             compute, DEPTH_READ
+	  lone      clear a transient, then load it in a pass never culled      only the load keeps the clear
+*/
+void RenderGraphTargets( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool, &fixture.dsvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	d3d12HlslSource_t source;
+	source.name = "test_graphtargets";
+	source.path = "shaders/test_graphtargets.hlsl";
+	source.text = GRAPH_TARGETS_COMPUTE;
+	const auto built = fixture.hlslCompiler.Build( source, shaderStageType_t::COMPUTE, hlslParms_t::ANY );
+	const auto factor = fixture.hlslCompiler.Build( GraphSource( GRAPH_PIXEL, "FACTOR" ), shaderStageType_t::FRAGMENT, hlslParms_t::ANY );
+	if ( !Check( built.has_value(), built ? "" : built.error().c_str() ) || !Check( factor.has_value(), factor ? "" : factor.error().c_str() ) ) {
+		return;
+	}
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	constexpr uint32 STRIDE = 32;
+	constexpr uint32 BYTES = TARGETS_SIZE * TARGETS_SIZE * STRIDE;
+	const d3d12ComputePipeline_t resolve = D3D12_CreateComputePipeline( gpu.device, computeRoot, built->code, built->reflection, L"test graph targets" );
+	const idComPtr<ID3D12PipelineState> addPso = fixture.passes.CreatePipeline( factor->code, FLOAT4, static_cast<uint8>( D3D12_COLOR_WRITE_ENABLE_ALL ),
+		L"test graph targets add", d3d12PassBlend_t::ADD );
+	const idComPtr<ID3D12Resource> results = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, BYTES, D3D12_RESOURCE_STATE_COMMON,
+		L"test graph targets results", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
+	if ( !Check( computeRoot.Get() && resolve && addPso && results, "the pipelines and the results" ) ) {
+		return;
+	}
+	d3d12ResourceState_t resultsState;
+	resultsState.decays = true;
+	const d3d12Descriptor_t resultsUav = gpu.srvPool.Allocate();
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+	uavDesc.Buffer.NumElements = BYTES / 4;
+	uavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+	gpu.srvPool.CreateUav( resultsUav, *results.Get(), uavDesc );
+
+	bool unusedRecorded = false;
+	bool distinctViews = false;
+	bool loneCleared = false;
+	for ( int frame = 1; frame <= 2; frame++ ) {
+		constexpr d3d12PoolDesc_t TARGET = { .format = FLOAT4, .width = TARGETS_SIZE, .height = TARGETS_SIZE, .renderTarget = true };
+		constexpr d3d12PoolDesc_t DEPTH = { .format = DXGI_FORMAT_R24G8_TYPELESS, .width = TARGETS_SIZE, .height = TARGETS_SIZE, .depthStencil = true };
+		using access = d3d12GraphAccess_t;
+		using load = d3d12GraphLoad_t;
+		fixture.Bind();
+		const d3d12GraphResource_t color = graph.Create( "test color", TARGET );
+		const d3d12GraphResource_t second = graph.Create( "test second", TARGET );
+		const d3d12GraphResource_t other = graph.Create( "test other", TARGET );
+		const d3d12GraphResource_t depth = graph.Create( "test depth", DEPTH );
+		const d3d12GraphResource_t lone = graph.Create( "test lone", TARGET );
+		const d3d12GraphResource_t output = graph.Import( "test targets results", { results.Get(), &resultsState, {}, resultsUav, {}, BYTES, 1 } );
+
+		d3d12GraphTargets_t cleared;
+		cleared.color[0] = { color, 0, false, load::CLEAR, { 1.0f, 2.0f, 3.0f, 4.0f } };
+		cleared.numColor = 1;
+		cleared.depth = { depth, true, load::CLEAR, 0.25f, 9 };
+		graph.AddPass( "clear", cleared, {}, []( idD3D12GraphContext & ) {} );
+		d3d12GraphTargets_t blended;
+		blended.color[0] = { color };
+		blended.numColor = 1;
+		graph.AddPass( "blend", blended, {}, [&addPso]( idD3D12GraphContext & context ) {
+			const d3d12UploadSpan_t span = context.Parms( std::array<uint32, 2>{} );
+			context.Draw( *addPso.Get(), { 0, 0, TARGETS_SIZE, TARGETS_SIZE }, span );
+		} );
+		d3d12GraphTargets_t unused;
+		unused.color[0] = { other, 0, false, load::DONT_CARE };
+		unused.numColor = 1;
+		graph.AddPass( "unused", unused, {}, [&unusedRecorded]( idD3D12GraphContext & ) {
+			unusedRecorded = true;
+		} );
+		d3d12GraphTargets_t read;
+		read.color[0] = { second, 0, false, load::CLEAR, { 5.0f, 6.0f, 7.0f, 8.0f } };
+		read.numColor = 1;
+		read.depth = { depth, false };
+		graph.AddPass( "read", read, {}, [&distinctViews, depth]( idD3D12GraphContext & context ) {
+			distinctViews = ( context.Srv( depth ) != context.StencilSrv( depth ) );
+		} );
+		graph.AddPass( "resolve", d3d12GraphPass_t::COMPUTE,
+			{ { color, access::SRV }, { second, access::SRV }, { depth, access::DEPTH_READ }, { output, access::UAV } },
+			[&resolve, color, second, depth, output]( idD3D12GraphContext & context ) {
+				const std::array<uint32, 8> parms = { context.Srv( color ), context.Srv( second ), context.Srv( depth ), context.StencilSrv( depth ),
+					context.Uav( output ), TARGETS_SIZE, 0, 0 };
+				const d3d12UploadSpan_t span = context.Parms( parms );
+				context.Dispatch( resolve, &span, TARGETS_SIZE, TARGETS_SIZE );
+			} );
+		d3d12GraphTargets_t loneClear;
+		loneClear.color[0] = { lone, 0, false, load::CLEAR };
+		loneClear.numColor = 1;
+		loneCleared = false;
+		graph.AddPass( "lone clear", loneClear, {}, [&loneCleared]( idD3D12GraphContext & ) {
+			loneCleared = true;
+		} );
+		d3d12GraphTargets_t loneLoad;
+		loneLoad.color[0] = { lone };
+		loneLoad.numColor = 1;
+		graph.AddPass( "lone load", loneLoad, {}, []( idD3D12GraphContext & ) {}, true );
+		graph.Execute();
+
+		// lone takes the resource colour had: its first pass comes after colour's last
+		const idD3D12RenderGraph::stats_t & stats = graph.LastStats();
+		Check( stats.passes == 6 && stats.culled == 1 && stats.transients == 4 && stats.clears == 4,
+			va( "frame %d: %d passes, %d culled, %d transients, %d clears: not 6, 1, 4, 4", frame, stats.passes, stats.culled, stats.transients, stats.clears ) );
+		Check( !unusedRecorded && distinctViews && loneCleared,
+			va( "frame %d: the culled pass was not recorded, the depth and stencil views differ, the loaded target was cleared", frame ) );
+		Check( pool.CreatedThisFrame() == ( frame == 1 ? 3 : 0 ) && pool.Num() == 3,
+			va( "frame %d: %d pooled resources, %d created", frame, pool.Num(), pool.CreatedThisFrame() ) );
+		const std::vector<byte> resolved = gpu.Read( *results.Get(), &resultsState, 0, BYTES );
+		if ( Check( resolved.size() == BYTES, va( "frame %d: the results are read", frame ) ) ) {
+			constexpr double MAX24 = 16777215.0; // the depth is 24-bit unorm
+			const float depthExpected = static_cast<float>( std::round( 0.25 * MAX24 ) / MAX24 );
+			const idVec4 colorExpected( 1.5f, 4.0f, 4.0f, 4.25f );
+			int wrong = 0;
+			idStr first;
+			for ( uint32 pixel = 0; pixel < TARGETS_SIZE * TARGETS_SIZE; pixel++ ) {
+				idVec4 got;
+				float secondX = 0.0f;
+				float depthGot = 0.0f;
+				uint32 stencilGot = 0;
+				memcpy( got.ToFloatPtr(), &resolved[pixel * STRIDE], sizeof( float ) * 4 );
+				memcpy( &secondX, &resolved[pixel * STRIDE + 16], sizeof( float ) );
+				memcpy( &depthGot, &resolved[pixel * STRIDE + 20], sizeof( float ) );
+				memcpy( &stencilGot, &resolved[pixel * STRIDE + 24], sizeof( uint32 ) );
+				const bool right = got == colorExpected && secondX == 5.0f && idMath::Fabs( depthGot - depthExpected ) <= 1e-7f && stencilGot == 9;
+				if ( !right && wrong++ == 0 ) {
+					first = va( "%u: %s, %g, %.9g, %u", pixel, got.ToString(), secondX, depthGot, stencilGot );
+				}
+			}
+			Check( wrong == 0, va( "frame %d: %d of %u pixels wrong, the first %s", frame, wrong, TARGETS_SIZE * TARGETS_SIZE, first.c_str() ) );
+		}
+		pool.EndFrame();
+	}
+	const idD3D12RenderGraph::stats_t framed = graph.TakeFrameStats();
+	Check( framed.executes == 2 && framed.passes == 12 && framed.culled == 2 && framed.clears == 8,
+		va( "the frames' stats: %d executes, %d passes, %d culled, %d clears", framed.executes, framed.passes, framed.culled, framed.clears ) );
+	Check( graph.TakeFrameStats().executes == 0, "a take empties the frame's stats" );
+
+	for ( uint64 frame = 0; frame <= idD3D12ResourcePool::UNUSED_FRAMES; frame++ ) {
+		pool.EndFrame();
+	}
+	Check( pool.Num() == 0 && pool.Bytes() == 0, va( "%d pooled resources after the unused frames, the depth's views with them", pool.Num() ) );
+	gpu.WaitIdle(); // the graves of the DSVs go back into the fixture's pool while it lives
+	gpu.srvPool.Free( resultsUav );
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	The frame's graph across its Executes, in both modes:
+
+	  batch 1   held = fill                       held: its writer stays, it outlives the Execute
+	  batch 2   output = held + 1                 its last use: back to the pool, the handle gone
+	  batch 3   other = fill, output = other + 1  other takes held's pooled resource
+	  unused    a transient nobody reads          culled, but recorded in immediate mode
+
+	Then the imports: one node per resource while the views agree, and the dump of a frame.
+*/
+void RenderGraphFrame( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	constexpr uint32 SIZE = 16;
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = SIZE;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const idComPtr<ID3D12Resource> output = GraphTarget( gpu, textureDesc );
+	if ( !Check( computeRoot.Get() && fill && add && output, "the pipelines and the output" ) ) {
+		return;
+	}
+	d3d12ResourceState_t outputState;
+	const d3d12Descriptor_t outputUav = gpu.srvPool.Allocate();
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = FLOAT4;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	gpu.srvPool.CreateUav( outputUav, *output.Get(), uavDesc );
+
+	constexpr d3d12PoolDesc_t PLAIN = { .format = FLOAT4, .width = SIZE, .height = SIZE, .unorderedAccess = true };
+	const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source ) {
+		return [&pipeline, target, source]( idD3D12GraphContext & context ) {
+			const std::array<uint32, 4> parms = { context.Uav( target ), source ? context.Srv( *source ) : 0, SIZE, SIZE };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, SIZE, SIZE );
+		};
+	};
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+
+	std::array<std::vector<idVec4>, 2> outputs;
+	for ( const bool immediate : { false, true } ) {
+		const char * mode = immediate ? "immediate" : "deferred";
+		bool unusedRecorded = false;
+		graph.BeginFrame( { immediate, false, nullptr } );
+		const uint64 generation = graph.Generation();
+		fixture.Bind();
+		const d3d12GraphResource_t held = graph.Create( "test held", PLAIN );
+		const d3d12GraphResource_t unused = graph.Create( "test unused", PLAIN );
+		graph.AddPass( "fill held", pass::COMPUTE, { { held, access::UAV } }, dispatch( fill, held, std::nullopt ) );
+		graph.AddPass( "unused", pass::COMPUTE, { { unused, access::UAV } }, [&unusedRecorded]( idD3D12GraphContext & ) {
+			unusedRecorded = true;
+		} );
+		graph.Hold( held );
+		graph.Execute();
+		Check( graph.LastStats().passes == ( immediate ? 2 : 1 ) && graph.LastStats().culled == ( immediate ? 0 : 1 ) && unusedRecorded == immediate,
+			va( "%s, batch 1: %d passes, %d culled; the unread pass %s", mode, graph.LastStats().passes, graph.LastStats().culled,
+				unusedRecorded ? "recorded" : "not recorded" ) );
+
+		const d3d12GraphResource_t outputs1 = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
+		graph.AddPass( "add", pass::COMPUTE, { { held, access::SRV }, { outputs1, access::UAV } }, dispatch( add, outputs1, held ) );
+		graph.Execute();
+		Check( graph.LastStats().passes == 1 && graph.Generation() == generation,
+			va( "%s, batch 2: the held one read, %d passes, the same frame", mode, graph.LastStats().passes ) );
+		outputs[immediate ? 1 : 0] = ReadTexels<idVec4>( gpu, *output.Get(), outputState );
+
+		fixture.Bind();
+		const d3d12GraphResource_t other = graph.Create( "test other", PLAIN );
+		const d3d12GraphResource_t outputs3 = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
+		graph.AddPass( "fill other", pass::COMPUTE, { { other, access::UAV } }, dispatch( fill, other, std::nullopt ) );
+		graph.AddPass( "add other", pass::COMPUTE, { { other, access::SRV }, { outputs3, access::UAV } }, dispatch( add, outputs3, other ) );
+		graph.Execute();
+		Check( outputs3 == outputs1, va( "%s: an import of the frame's resource gives its node", mode ) );
+		// immediate: the unread pass ran, and its transient took a resource of its own
+		Check( pool.Num() == ( immediate ? 2 : 1 ), va( "%s: %d pooled resources", mode, pool.Num() ) );
+		graph.EndFrame();
+		Check( graph.Generation() == generation + 1, va( "%s: EndFrame ends the generation", mode ) );
+		pool.EndFrame();
+	}
+	int wrong = 0;
+	for ( uint32 y = 0; y < SIZE; y++ ) {
+		for ( uint32 x = 0; x < SIZE; x++ ) {
+			const idVec4 expected( x + 1.0f, y + 1.0f, 2.5f, 2.0f );
+			wrong += ( outputs[0].size() != SIZE * SIZE || outputs[0][y * SIZE + x] != expected ) ? 1 : 0;
+		}
+	}
+	Check( wrong == 0 && outputs[0] == outputs[1], va( "%d of 256 texels of batch 2 wrong; immediate gives the same bytes: %s", wrong, ( outputs[0] == outputs[1] ) ? "yes" : "no" ) );
+
+	// one node per resource while the views agree: a missing view is taken, another state or view makes a new one
+	d3d12ResourceState_t otherState;
+	const D3D12_CPU_DESCRIPTOR_HANDLE someRtv = { 0x1000 }; // never bound
+	graph.BeginFrame( { false, true, nullptr } );
+	const d3d12GraphResource_t first = graph.Import( "test first", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
+	const d3d12GraphResource_t withSrv = graph.Import( "test with srv", { output.Get(), &outputState, d3d12Descriptor_t{ 7 }, {}, {}, SIZE, SIZE } );
+	const d3d12GraphResource_t withRtv = graph.Import( "test with rtv", { output.Get(), &outputState, {}, outputUav, someRtv, SIZE, SIZE } );
+	const d3d12GraphResource_t otherSrv = graph.Import( "test other srv", { output.Get(), &outputState, d3d12Descriptor_t{ 8 }, {}, {}, SIZE, SIZE } );
+	const d3d12GraphResource_t moved = graph.Import( "test moved", { output.Get(), &otherState, {}, outputUav, {}, SIZE, SIZE } );
+	const d3d12GraphResource_t latest = graph.Import( "test latest", { output.Get(), &otherState, {}, {}, {}, SIZE, SIZE } );
+	Check( withSrv == first && withRtv == first, "a view the node lacks joins it" );
+	Check( otherSrv != first && moved != otherSrv && latest == moved, "another view or state makes a node, the latest one is matched" );
+	fixture.Bind();
+	const d3d12GraphResource_t dumped = graph.Create( "test dumped", PLAIN );
+	graph.AddPass( "dump fill", pass::COMPUTE, { { dumped, access::UAV } }, dispatch( fill, dumped, std::nullopt ) );
+	graph.AddPass( "dump add", pass::COMPUTE, { { dumped, access::SRV }, { first, access::UAV } }, dispatch( add, first, dumped ) );
+	graph.Execute();
+	graph.EndFrame();
+	const idStr & dump = graph.FrameDump();
+	Check( dump.Find( "\"name\": \"dump fill\"" ) >= 0 && dump.Find( "\"name\": \"test dumped\"" ) >= 0 && dump.Find( "\"DEPTH" ) < 0
+			&& dump.Find( "\"batch\": 0" ) >= 0 && dump[0] == '{' && dump[dump.Length() - 2] == '}',
+		va( "the dump of the frame, %d bytes", dump.Length() ) );
+
+	for ( uint64 frame = 0; frame <= idD3D12ResourcePool::UNUSED_FRAMES; frame++ ) {
+		pool.EndFrame();
+	}
+	gpu.WaitIdle();
+	gpu.srvPool.Free( outputUav );
+	CheckNoLayerErrors( gpu );
+}
+
 /*
 	Draws into the HDR scene with preExposure 0.5, four stripes of 16 columns, cleared to 0:
 
@@ -16886,6 +17193,10 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RenderGraphAs", OnWarp<RenderGraphAs> },
 	{ "Gpu_RenderGraphAs", OnGpu<RenderGraphAs> },
 	{ "Warp_RenderGraphDepth", OnWarp<RenderGraphDepth> },
+	{ "Warp_GraphTargets", OnWarp<RenderGraphTargets> },
+	{ "Gpu_GraphTargets", OnGpu<RenderGraphTargets> },
+	{ "Warp_GraphFrame", OnWarp<RenderGraphFrame> },
+	{ "Gpu_GraphFrame", OnGpu<RenderGraphFrame> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },

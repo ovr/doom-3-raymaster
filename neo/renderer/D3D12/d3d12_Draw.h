@@ -60,6 +60,10 @@ struct d3d12FrameStats_t {
 	int colorCopies = 0;		// CopyOutputToTexture
 	int depthCopies = 0;		// CopyDepthToTexture
 	int copySurfaces = 0;		// copy targets created for a new size
+	int graphExecutes = 0;		// of the render graph
+	int graphPasses = 0;		// kept
+	int graphCulled = 0;
+	int graphTransients = 0;
 };
 
 // R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.

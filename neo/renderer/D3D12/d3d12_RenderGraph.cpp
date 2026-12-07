@@ -13,6 +13,10 @@
 namespace {
 
 constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+constexpr DXGI_FORMAT DEPTH_RESOURCE = DXGI_FORMAT_R24G8_TYPELESS;
+constexpr DXGI_FORMAT DEPTH_VIEW = DXGI_FORMAT_D24_UNORM_S8_UINT;
+constexpr DXGI_FORMAT DEPTH_SHADER_VIEW = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
 
 [[nodiscard]] std::wstring DebugName( const char * name ) {
 	std::wstring wide = L"doom3 ";
@@ -31,11 +35,14 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	resource.Format = desc.format;
 	resource.SampleDesc.Count = 1;
 	resource.Flags = ( desc.renderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE )
-		| ( desc.unorderedAccess ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE );
+		| ( desc.unorderedAccess ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE )
+		| ( desc.depthStencil ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE );
 	switch ( desc.kind ) {
 		case d3d12PoolDesc_t::kind_t::TEXTURE_2D:
 			resource.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-			resource.Flags = D3D12_WrittenTextureFlags( device, resource.Flags );
+			if ( !desc.depthStencil ) { // a depth never has simultaneous access
+				resource.Flags = D3D12_WrittenTextureFlags( device, resource.Flags );
+			}
 			break;
 		case d3d12PoolDesc_t::kind_t::TEXTURE_3D:
 			resource.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
@@ -116,17 +123,19 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 		case d3d12GraphAccess_t::COPY_SOURCE: return D3D12_RESOURCE_STATE_COPY_SOURCE;
 		case d3d12GraphAccess_t::COPY_DEST:	  return D3D12_RESOURCE_STATE_COPY_DEST;
 		case d3d12GraphAccess_t::DEPTH_READ:  return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::DEPTH_WRITE: return D3D12_RESOURCE_STATE_DEPTH_WRITE;
 		default:							  return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 	}
 }
 
 [[nodiscard]] constexpr bool Writes( d3d12GraphAccess_t access ) {
 	return access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::RTV || access == d3d12GraphAccess_t::COPY_DEST
-		|| access == d3d12GraphAccess_t::AS_WRITE;
+		|| access == d3d12GraphAccess_t::AS_WRITE || access == d3d12GraphAccess_t::DEPTH_WRITE;
 }
 
-[[nodiscard]] constexpr bool Reads( d3d12GraphAccess_t access ) {
-	return access == d3d12GraphAccess_t::SRV || access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::COPY_SOURCE
+[[nodiscard]] constexpr bool Reads( const d3d12GraphUse_t & use ) {
+	const d3d12GraphAccess_t access = use.access;
+	return use.loads || access == d3d12GraphAccess_t::SRV || access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::COPY_SOURCE
 		|| access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::DEPTH_READ;
 }
 
@@ -143,10 +152,11 @@ constexpr uint64 PARM_ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 // ---- the pool ----------------------------------------------------------------------------------------------
 
 idD3D12ResourcePool::idD3D12ResourcePool( const idD3D12Device & owner, idD3D12Graveyard & graves, idD3D12DescriptorPool & srvs,
-	idD3D12DescriptorPool & rtvs ) : device( owner ),
-									 graveyard( graves ),
-									 srvPool( srvs ),
-									 rtvPool( rtvs ) {
+	idD3D12DescriptorPool & rtvs, idD3D12DescriptorPool * dsvs ) : device( owner ),
+																   graveyard( graves ),
+																   srvPool( srvs ),
+																   rtvPool( rtvs ),
+																   dsvPool( dsvs ) {
 }
 
 // The first free match in creation order, so two runs hand out the same resources.
@@ -180,13 +190,16 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	assert( desc.mips >= 1 && ( desc.kind != d3d12PoolDesc_t::kind_t::BUFFER || ( desc.mips == 1 && desc.width % 4 == 0 ) ) );
 	assert( !structure || ( desc.mips == 1 && desc.width % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT == 0 ) );
 	assert( !desc.renderTarget || desc.kind == d3d12PoolDesc_t::kind_t::TEXTURE_2D );
+	assert( !desc.depthStencil || ( desc.kind == d3d12PoolDesc_t::kind_t::TEXTURE_2D && desc.format == DEPTH_RESOURCE && desc.mips == 1 && !desc.renderTarget && !desc.unorderedAccess && dsvPool != nullptr ) );
 	auto pooled = std::make_unique<d3d12PooledResource_t>();
 	pooled->desc = desc;
 	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( device, desc );
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	const D3D12_RESOURCE_STATES initial = structure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial, nullptr,
-							IID_PPV_ARGS( &pooled->resource ) ),
+	D3D12_CLEAR_VALUE depthClear = { DEPTH_VIEW };
+	depthClear.DepthStencil = { 1.0f, 0 };
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial,
+							desc.depthStencil ? &depthClear : nullptr, IID_PPV_ARGS( &pooled->resource ) ),
 			 "CreateCommittedResource (render graph)" ) ) {
 		return nullptr;
 	}
@@ -209,6 +222,24 @@ void idD3D12ResourcePool::CreateViews( d3d12PooledResource_t & pooled ) {
 	pooled.srv = srvPool.Allocate();
 	if ( desc.kind == d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE ) {
 		srvPool.CreateAccelerationStructureSrv( pooled.srv, resource.GetGPUVirtualAddress() );
+		return;
+	}
+	if ( desc.depthStencil ) {
+		D3D12_SHADER_RESOURCE_VIEW_DESC view = ShaderView( desc, d3d12GraphUse_t::ALL_MIPS );
+		view.Format = DEPTH_SHADER_VIEW;
+		srvPool.CreateSrv( pooled.srv, resource, view );
+		view.Format = STENCIL_SHADER_VIEW;
+		view.Texture2D.PlaneSlice = 1;
+		pooled.stencilSrv = srvPool.Allocate();
+		srvPool.CreateSrv( pooled.stencilSrv, resource, view );
+		D3D12_DEPTH_STENCIL_VIEW_DESC depthView = {};
+		depthView.Format = DEPTH_VIEW;
+		depthView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+		pooled.dsv = dsvPool->Allocate();
+		device.Get().CreateDepthStencilView( &resource, &depthView, dsvPool->Cpu( pooled.dsv ) );
+		depthView.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+		pooled.dsvReadOnly = dsvPool->Allocate();
+		device.Get().CreateDepthStencilView( &resource, &depthView, dsvPool->Cpu( pooled.dsvReadOnly ) );
 		return;
 	}
 	srvPool.CreateSrv( pooled.srv, resource, ShaderView( desc, d3d12GraphUse_t::ALL_MIPS ) );
@@ -271,6 +302,11 @@ void idD3D12ResourcePool::Free( d3d12PooledResource_t & pooled ) {
 	for ( const d3d12Descriptor_t slot : pooled.rtvs ) {
 		graveyard.Bury( rtvPool, slot );
 	}
+	if ( pooled.desc.depthStencil ) {
+		graveyard.Bury( srvPool, pooled.stencilSrv );
+		graveyard.Bury( *dsvPool, pooled.dsv );
+		graveyard.Bury( *dsvPool, pooled.dsvReadOnly );
+	}
 }
 
 // ---- the context of a pass ---------------------------------------------------------------------------------
@@ -302,6 +338,12 @@ uint32 idD3D12GraphContext::Srv( d3d12GraphResource_t resource, uint16 mip ) con
 	}
 	const d3d12PooledResource_t & pooled = *made.pooled;
 	return ( mip == d3d12GraphUse_t::ALL_MIPS || pooled.mipSrvs.empty() ) ? pooled.srv.index : pooled.mipSrvs[mip].index;
+}
+
+uint32 idD3D12GraphContext::StencilSrv( d3d12GraphResource_t resource ) const {
+	CheckUse( resource, { d3d12GraphAccess_t::DEPTH_READ } );
+	const idD3D12RenderGraph::resource_t & made = graph.resources[resource.index];
+	return made.imported ? made.import.stencilSrv.index : made.pooled->stencilSrv.index;
 }
 
 uint32 idD3D12GraphContext::Uav( d3d12GraphResource_t resource, uint16 mip ) const {
@@ -376,6 +418,17 @@ void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, std::span<const d3d12
 		rtvs[i] = Rtv( targets[i], mip );
 	}
 	list.OMSetRenderTargets( static_cast<UINT>( targets.size() ), rtvs.data(), FALSE, nullptr );
+	DrawTriangle( pso, viewport, parms );
+}
+
+void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, const renderRect_t & viewport, const d3d12UploadSpan_t & parms ) {
+	assert( graph.passes[pass].targets >= 0 );
+	graph.barriers.Flush();
+	DrawTriangle( pso, viewport, parms );
+}
+
+void idD3D12GraphContext::DrawTriangle( ID3D12PipelineState & pso, const renderRect_t & viewport, const d3d12UploadSpan_t & parms ) {
+	ID3D12GraphicsCommandList4 & list = List();
 	const D3D12_VIEWPORT view = { static_cast<float>( viewport.x ), static_cast<float>( viewport.y ),
 		static_cast<float>( viewport.width ), static_cast<float>( viewport.height ), 0.0f, 1.0f };
 	const D3D12_RECT scissor = { viewport.x, viewport.y, viewport.x + viewport.width, viewport.y + viewport.height };
@@ -440,8 +493,72 @@ d3d12GraphResource_t idD3D12RenderGraph::Create( const char * name, const d3d12P
 	return { static_cast<uint16>( resources.size() - 1 ) };
 }
 
+// A frame that never got to EndFrame (no Present) leaves its nodes to the next one's.
+void idD3D12RenderGraph::BeginFrame( const frameOptions_t & frame ) {
+	assert( passes.empty() );
+	options = frame;
+	batchDump.Clear();
+}
+
+void idD3D12RenderGraph::EndFrame() {
+	if ( options.dump ) {
+		frameDump = va( "{\n\"frame\": %llu,\n\"immediate\": %s,\n\"batches\": [\n", static_cast<unsigned long long>( generation ),
+			options.immediate ? "true" : "false" );
+		frameDump += batchDump;
+		frameDump += "],\n\"resources\": [\n";
+		for ( size_t i = 0; i < resources.size(); i++ ) {
+			const resource_t & made = resources[i];
+			const d3d12PoolDesc_t & desc = made.desc;
+			frameDump += made.imported
+				? va( "{ \"id\": %zu, \"name\": \"%s\", \"imported\": true, \"width\": %u, \"height\": %u }", i, made.name, made.import.width, made.import.height )
+				: va( "{ \"id\": %zu, \"name\": \"%s\", \"kind\": %d, \"format\": %d, \"width\": %u, \"height\": %u, \"depth\": %u, \"mips\": %u, "
+					  "\"renderTarget\": %d, \"unorderedAccess\": %d, \"depthStencil\": %d }",
+					  i, made.name, static_cast<int>( desc.kind ), static_cast<int>( desc.format ), desc.width, desc.height, desc.depth, desc.mips,
+					  desc.renderTarget ? 1 : 0, desc.unorderedAccess ? 1 : 0, desc.depthStencil ? 1 : 0 );
+			frameDump += ( i + 1 < resources.size() ) ? ",\n" : "\n";
+		}
+		frameDump += "]\n}\n";
+		batchDump.Clear();
+	}
+	Clear();
+}
+
+// Views the import lacks or has the same of: true when it may take the other's.
+[[nodiscard]] static bool MergeViews( d3d12GraphImport_t & into, const d3d12GraphImport_t & from ) {
+	const auto fits = []( auto & a, const auto & b, auto empty ) { return empty( a ) || empty( b ) || memcmp( &a, &b, sizeof( a ) ) == 0; };
+	const auto noSlot = []( const d3d12Descriptor_t & slot ) { return !slot.IsValid(); };
+	const auto noHandle = []( const D3D12_CPU_DESCRIPTOR_HANDLE & handle ) { return handle.ptr == 0; };
+	if ( into.state != from.state || into.width != from.width || into.height != from.height || !fits( into.srv, from.srv, noSlot )
+		|| !fits( into.uav, from.uav, noSlot ) || !fits( into.stencilSrv, from.stencilSrv, noSlot ) || !fits( into.rtv, from.rtv, noHandle )
+		|| !fits( into.rtvSrgb, from.rtvSrgb, noHandle ) || !fits( into.dsv, from.dsv, noHandle ) || !fits( into.dsvReadOnly, from.dsvReadOnly, noHandle ) ) {
+		return false;
+	}
+	const auto take = []( auto & a, const auto & b, auto empty ) {
+		if ( empty( a ) ) {
+			a = b;
+		}
+	};
+	take( into.srv, from.srv, noSlot );
+	take( into.uav, from.uav, noSlot );
+	take( into.stencilSrv, from.stencilSrv, noSlot );
+	take( into.rtv, from.rtv, noHandle );
+	take( into.rtvSrgb, from.rtvSrgb, noHandle );
+	take( into.dsv, from.dsv, noHandle );
+	take( into.dsvReadOnly, from.dsvReadOnly, noHandle );
+	return true;
+}
+
 d3d12GraphResource_t idD3D12RenderGraph::Import( const char * name, const d3d12GraphImport_t & import ) {
 	assert( resources.size() < UINT16_MAX && import.resource != nullptr && import.state != nullptr );
+	// the latest node of the resource: one made earlier may have its state from before a swap
+	for ( size_t i = resources.size(); i-- > 0; ) {
+		if ( resources[i].imported && resources[i].import.resource == import.resource ) {
+			if ( MergeViews( resources[i].import, import ) ) {
+				return { static_cast<uint16>( i ) };
+			}
+			break;
+		}
+	}
 	resource_t & made = resources.emplace_back();
 	made.name = name;
 	made.import = import;
@@ -451,6 +568,14 @@ d3d12GraphResource_t idD3D12RenderGraph::Import( const char * name, const d3d12G
 
 void idD3D12RenderGraph::AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> passUses,
 	std::function<void( idD3D12GraphContext & )> record, bool neverCull ) {
+	AppendPass( name, type, passUses, std::move( record ), neverCull );
+	if ( options.immediate ) {
+		RunImmediate( static_cast<int>( passes.size() ) - 1 );
+	}
+}
+
+void idD3D12RenderGraph::AppendPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> passUses,
+	std::function<void( idD3D12GraphContext & )> record, bool neverCull ) {
 	pass_t & pass = passes.emplace_back();
 	pass.name = name;
 	pass.type = type;
@@ -459,9 +584,35 @@ void idD3D12RenderGraph::AddPass( const char * name, d3d12GraphPass_t type, std:
 	pass.record = std::move( record );
 	pass.neverCull = neverCull;
 	for ( const d3d12GraphUse_t & use : passUses ) {
-		assert( use.resource.index < resources.size() );
+		assert( use.resource.index < resources.size() && !resources[use.resource.index].released );
 		assert( use.mip == d3d12GraphUse_t::ALL_MIPS || resources[use.resource.index].imported || use.mip < resources[use.resource.index].desc.mips );
 		uses.push_back( use );
+	}
+}
+
+void idD3D12RenderGraph::AddPass( const char * name, const d3d12GraphTargets_t & declared, std::span<const d3d12GraphUse_t> passUses,
+	std::function<void( idD3D12GraphContext & )> record, bool neverCull ) {
+	assert( declared.numColor <= d3d12GraphTargets_t::MAX_COLOR && ( declared.numColor > 0 || declared.depth.resource.IsValid() ) );
+	AppendPass( name, d3d12GraphPass_t::RASTER, passUses, std::move( record ), neverCull );
+	pass_t & pass = passes.back();
+	for ( int i = 0; i < declared.numColor; i++ ) {
+		const d3d12GraphTarget_t & target = declared.color[i];
+		assert( target.resource.index < resources.size() && !resources[target.resource.index].released );
+		assert( !target.srgb || resources[target.resource.index].imported );
+		uses.push_back( { target.resource, d3d12GraphAccess_t::RTV, target.mip, target.load == d3d12GraphLoad_t::LOAD } );
+	}
+	const d3d12GraphDepthTarget_t & depth = declared.depth;
+	if ( depth.resource.IsValid() ) {
+		assert( depth.resource.index < resources.size() && !resources[depth.resource.index].released );
+		assert( depth.write || depth.load == d3d12GraphLoad_t::LOAD ); // a read-only DSV clears nothing
+		const d3d12GraphAccess_t access = depth.write ? d3d12GraphAccess_t::DEPTH_WRITE : d3d12GraphAccess_t::DEPTH_READ;
+		uses.push_back( { depth.resource, access, d3d12GraphUse_t::ALL_MIPS, depth.load == d3d12GraphLoad_t::LOAD } );
+	}
+	pass.numUses = static_cast<uint32>( uses.size() ) - pass.firstUse;
+	pass.targets = static_cast<int>( passTargets.size() );
+	passTargets.push_back( declared );
+	if ( options.immediate ) {
+		RunImmediate( static_cast<int>( passes.size() ) - 1 );
 	}
 }
 
@@ -482,7 +633,7 @@ void idD3D12RenderGraph::Cull() {
 		}
 		stats.passes++;
 		for ( const d3d12GraphUse_t & use : Uses( pass ) ) {
-			if ( Reads( use.access ) ) {
+			if ( Reads( use ) ) {
 				needed[use.resource.index] = true;
 			}
 		}
@@ -504,7 +655,8 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 		made.lastStructureAccess = use.access;
 		return;
 	}
-	assert( use.access != d3d12GraphAccess_t::DEPTH_READ || made.imported );
+	assert( ( use.access != d3d12GraphAccess_t::DEPTH_READ && use.access != d3d12GraphAccess_t::DEPTH_WRITE ) || made.imported
+		|| made.desc.depthStencil );
 	const D3D12_RESOURCE_STATES after = StateFor( use.access );
 	const bool uav = ( use.access == d3d12GraphAccess_t::UAV );
 	if ( made.imported ) {
@@ -533,6 +685,38 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	}
 }
 
+// After the pass's transitions: a clear needs RENDER_TARGET or DEPTH_WRITE.
+void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound ) {
+	ID3D12GraphicsCommandList4 & list = submitter.List();
+	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12GraphTargets_t::MAX_COLOR> rtvs = {};
+	for ( int i = 0; i < bound.numColor; i++ ) {
+		const d3d12GraphTarget_t & target = bound.color[i];
+		const resource_t & made = resources[target.resource.index];
+		rtvs[i] = made.imported ? ( target.srgb ? made.import.rtvSrgb : made.import.rtv ) : rtvPool.Cpu( made.pooled->rtvs[target.mip] );
+		assert( rtvs[i].ptr != 0 );
+		if ( target.load == d3d12GraphLoad_t::CLEAR ) {
+			list.ClearRenderTargetView( rtvs[i], target.clear.data(), 0, nullptr );
+			stats.clears++;
+		}
+	}
+	const d3d12GraphDepthTarget_t & depth = bound.depth;
+	D3D12_CPU_DESCRIPTOR_HANDLE dsv = {};
+	if ( depth.resource.IsValid() ) {
+		const resource_t & made = resources[depth.resource.index];
+		if ( made.imported ) {
+			dsv = depth.write ? made.import.dsv : made.import.dsvReadOnly;
+		} else {
+			dsv = pool.Dsv( depth.write ? made.pooled->dsv : made.pooled->dsvReadOnly );
+		}
+		assert( dsv.ptr != 0 );
+		if ( depth.load == d3d12GraphLoad_t::CLEAR ) {
+			list.ClearDepthStencilView( dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, depth.depth, depth.stencil, 0, nullptr );
+			stats.clears++;
+		}
+	}
+	list.OMSetRenderTargets( bound.numColor, rtvs.data(), FALSE, depth.resource.IsValid() ? &dsv : nullptr );
+}
+
 void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
 	if ( !resource.IsValid() ) {
 		return;
@@ -542,15 +726,19 @@ void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
 }
 
 void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
-	stats = {};
 	if ( device.IsLost() ) {
 		Clear();
 		return;
 	}
-	for ( resource_t & made : resources ) {
-		made.first = -1;
-		made.last = -1;
-		made.lastStructureAccess.reset();
+	if ( options.immediate ) {
+		// the passes ran as they were added: what the batch used goes back now unless held
+		for ( resource_t & made : resources ) {
+			if ( made.first >= 0 && made.heldIn != batch ) {
+				Release( made );
+			}
+		}
+		FinishBatch();
+		return;
 	}
 	Cull();
 	for ( size_t p = 0; p < passes.size(); p++ ) {
@@ -563,52 +751,103 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			made.last = static_cast<int>( p );
 		}
 	}
-	for ( const resource_t & made : resources ) {
-		stats.transients += ( !made.imported && made.first >= 0 ) ? 1 : 0;
-	}
-
-	for ( size_t p = 0; p < passes.size(); p++ ) {
-		pass_t & pass = passes[p];
-		if ( !pass.kept ) {
+	acquires.clear();
+	releases.clear();
+	for ( size_t i = 0; i < resources.size(); i++ ) {
+		const resource_t & made = resources[i];
+		if ( made.first < 0 ) {
 			continue;
 		}
-		for ( resource_t & made : resources ) {
-			if ( made.first == static_cast<int>( p ) && !made.imported && made.pooled == nullptr
-				&& ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+		if ( !made.imported && made.pooled == nullptr ) {
+			acquires.push_back( static_cast<uint16>( i ) );
+		}
+		releases.push_back( static_cast<uint16>( i ) );
+	}
+	std::ranges::stable_sort( acquires, {}, [this]( uint16 i ) { return resources[i].first; } );
+	std::ranges::stable_sort( releases, {}, [this]( uint16 i ) { return resources[i].last; } );
+
+	size_t nextAcquire = 0;
+	size_t nextRelease = 0;
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		if ( !passes[p].kept ) {
+			continue;
+		}
+		for ( ; nextAcquire < acquires.size() && resources[acquires[nextAcquire]].first == static_cast<int>( p ); nextAcquire++ ) {
+			resource_t & made = resources[acquires[nextAcquire]];
+			if ( ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
 				Clear(); // a lost device: nothing more is recorded
 				return;
 			}
 		}
-		for ( const d3d12GraphUse_t & use : Uses( pass ) ) {
-			Transition( use );
-		}
-		const bool timed = passTimer != nullptr && passTimer->Enabled();
-		if ( timed ) {
-			passTimer->Begin( submitter.List(), pass.name );
-		}
-		if ( groups != nullptr ) {
-			groups->Push( submitter.List(), pass.name );
-		}
-		barriers.Flush();
-		context.pass = static_cast<int>( p );
-		pass.record( context );
-		context.pass = -1;
-		if ( groups != nullptr ) {
-			groups->Pop( &submitter.List() );
-		}
-		if ( timed ) {
-			passTimer->End( submitter.List() );
-		}
-		for ( resource_t & made : resources ) {
-			if ( made.last == static_cast<int>( p ) && made.heldIn != batch ) {
-				if ( made.pooled != nullptr ) {
-					pool.Release( *made.pooled );
-					made.pooled = nullptr;
-				}
-				made.heldIn = -1;
+		Record( static_cast<int>( p ), groups );
+		for ( ; nextRelease < releases.size() && resources[releases[nextRelease]].last == static_cast<int>( p ); nextRelease++ ) {
+			resource_t & made = resources[releases[nextRelease]];
+			if ( made.heldIn != batch ) {
+				Release( made );
 			}
 		}
 	}
+	FinishBatch();
+}
+
+// After its last use: the transient's handle is gone; an import only stops being held.
+void idD3D12RenderGraph::Release( resource_t & made ) {
+	if ( made.pooled != nullptr ) {
+		pool.Release( *made.pooled );
+		made.pooled = nullptr;
+		made.released = true;
+	}
+	made.heldIn = -1;
+}
+
+void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
+	pass_t & pass = passes[p];
+	for ( const d3d12GraphUse_t & use : Uses( pass ) ) {
+		Transition( use );
+	}
+	const bool timed = passTimer != nullptr && passTimer->Enabled();
+	if ( timed ) {
+		passTimer->Begin( submitter.List(), pass.name );
+	}
+	if ( groups != nullptr ) {
+		groups->Push( submitter.List(), pass.name );
+	}
+	barriers.Flush();
+	if ( pass.targets >= 0 ) {
+		BindTargets( passTargets[pass.targets] );
+	}
+	context.pass = p;
+	pass.record( context );
+	context.pass = -1;
+	if ( groups != nullptr ) {
+		groups->Pop( &submitter.List() );
+	}
+	if ( timed ) {
+		passTimer->End( submitter.List() );
+	}
+}
+
+// Nothing is culled: what a later pass reads is not known yet. A lost device leaves the pass to Execute.
+void idD3D12RenderGraph::RunImmediate( int p ) {
+	pass_t & pass = passes[p];
+	if ( device.IsLost() ) {
+		return;
+	}
+	pass.kept = true;
+	stats.passes++;
+	for ( const d3d12GraphUse_t & use : Uses( pass ) ) {
+		resource_t & made = resources[use.resource.index];
+		made.first = ( made.first < 0 ) ? p : made.first;
+		made.last = p;
+		if ( !made.imported && made.pooled == nullptr && ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+			return;
+		}
+	}
+	idD3D12DebugGroups * groups = options.groups;
+	Record( p, ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+}
+
+void idD3D12RenderGraph::FinishBatch() {
 	// a later graph of the same list may read what this one built
 	for ( const resource_t & made : resources ) {
 		if ( made.imported && made.lastStructureAccess == d3d12GraphAccess_t::AS_WRITE ) {
@@ -617,17 +856,63 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 		}
 	}
 	barriers.Flush();
-	lastStats = stats;
-	if ( std::ranges::none_of( resources, []( const resource_t & made ) { return made.heldIn >= 0; } ) ) {
-		Clear();
-		return;
+	for ( const resource_t & made : resources ) {
+		stats.transients += ( !made.imported && made.first >= 0 ) ? 1 : 0;
 	}
+	if ( options.dump ) {
+		DumpBatch();
+	}
+	for ( resource_t & made : resources ) {
+		made.first = -1;
+		made.last = -1;
+		made.lastStructureAccess.reset();
+	}
+	lastStats = stats;
+	frameStats.passes += stats.passes;
+	frameStats.culled += stats.culled;
+	frameStats.transients += stats.transients;
+	frameStats.barriers += stats.barriers;
+	frameStats.clears += stats.clears;
+	frameStats.executes++;
+	stats = {};
 	passes.clear();
 	uses.clear();
+	passTargets.clear();
 	batch++;
 }
 
-// Resources still held (an abandoned Execute) go back to the pool.
+void idD3D12RenderGraph::DumpBatch() {
+	static constexpr const char * PASS_TYPES[] = { "RASTER", "COMPUTE", "COPY", "AS_BUILD" };
+	static constexpr const char * ACCESSES[] = { "SRV", "UAV", "RTV", "COPY_SOURCE", "COPY_DEST", "AS_READ", "AS_WRITE", "DEPTH_READ", "DEPTH_WRITE" };
+	if ( !batchDump.IsEmpty() ) {
+		batchDump += ",\n";
+	}
+	batchDump += va( "{ \"batch\": %d, \"passes\": [\n", batch );
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		const pass_t & pass = passes[p];
+		batchDump += va( "  { \"name\": \"%s\", \"type\": \"%s\", \"kept\": %s, \"targets\": %s, \"uses\": [", pass.name,
+			PASS_TYPES[static_cast<int>( pass.type )], pass.kept ? "true" : "false", ( pass.targets >= 0 ) ? "true" : "false" );
+		const std::span<const d3d12GraphUse_t> passUses = Uses( pass );
+		for ( size_t u = 0; u < passUses.size(); u++ ) {
+			const d3d12GraphUse_t & use = passUses[u];
+			batchDump += va( "%s[ %u, \"%s\", %d, %s ]", ( u > 0 ) ? ", " : " ", use.resource.index, ACCESSES[static_cast<int>( use.access )],
+				( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? -1 : static_cast<int>( use.mip ), use.loads ? "true" : "false" );
+		}
+		batchDump += ( p + 1 < passes.size() ) ? " ] },\n" : " ] }\n";
+	}
+	batchDump += "], \"lifetimes\": [";
+	bool any = false;
+	for ( size_t i = 0; i < resources.size(); i++ ) {
+		const resource_t & made = resources[i];
+		if ( made.first >= 0 ) {
+			batchDump += va( "%s[ %zu, %d, %d, %s ]", any ? ", " : " ", i, made.first, made.last, ( made.heldIn == batch ) ? "true" : "false" );
+			any = true;
+		}
+	}
+	batchDump += va( " ], \"passesKept\": %d, \"culled\": %d, \"barriers\": %d }", stats.passes, stats.culled, stats.barriers );
+}
+
+// Resources still held (one no later batch used, a lost device) go back to the pool.
 void idD3D12RenderGraph::Clear() {
 	for ( resource_t & made : resources ) {
 		if ( made.pooled != nullptr ) {
@@ -637,6 +922,8 @@ void idD3D12RenderGraph::Clear() {
 	resources.clear();
 	passes.clear();
 	uses.clear();
+	passTargets.clear();
+	stats = {};
 	batch = 0;
 	generation++;
 }

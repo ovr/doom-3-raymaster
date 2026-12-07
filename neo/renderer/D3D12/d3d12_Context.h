@@ -250,8 +250,9 @@ private:
 	d3d12FrameStats_t lastFrame;
 	uint64 shownFence = 0; // the last Present's frame: the next Present waits for it
 	HWND outputWindow = nullptr;
-	outputSettings_t shown; // R28: the last SetOutputMode, with the mode the swap chain took
-	bool hdrScene = false;	// between BeginHdrScene and its resolve or end
+	outputSettings_t shown;	   // R28: the last SetOutputMode, with the mode the swap chain took
+	bool hdrScene = false;	   // between BeginHdrScene and its resolve or end
+	bool graphDumping = false; // r_d3d12GraphDump when the frame began
 	float preExposure = 1.0f;
 	renderRect_t gammaViewport = {}; // of the last SetHdrSceneGamma
 	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the

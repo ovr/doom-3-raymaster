@@ -5,15 +5,17 @@
 #pragma once
 
 /*
-	The render graph of the post-process chain. Passes declare what they read
-	and write; the graph culls the passes nothing needs, takes transient resources from the pool for the
-	passes that use them and transitions every subresource before the pass that needs it.
+	The frame's render graph. Passes declare what they read and write; the graph culls the passes nothing needs,
+	takes transient resources from the pool for the passes that use them and transitions every subresource before
+	the pass that needs it.
 
-	  Create / Import     a transient resource (pooled by its description) / one the frame owns (SceneColor, the output)
-	  AddPass             name, type, uses (resource, access, mip), the recording
-	  Execute             cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
-	  Hold                a resource outlives its batch (one Execute), its writers kept, until its last use in a
-	                      later one: while one is held the graph keeps its resources and handles
+	  BeginFrame          the options: immediate (each pass recorded as it is added, for debugging), dump
+	  Create / Import     a transient resource (pooled by its description) / one the frame owns (SceneColor, the
+	                      output); an import of a resource the frame has imported gives its node
+	  AddPass             name, type, uses (resource, access, mip) or declared targets, the recording
+	  Execute             a flush point: cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
+	  Hold                a transient outlives its batch (one Execute), its writers kept, until its last use in a later one
+	  EndFrame            what is held back to the pool; the frame's nodes and handles are gone
 
 	A pass is kept when it writes an imported resource, or something a kept pass after it reads (a UAV counts as
 	read and written). A transient lives from the first to the last kept pass that uses it, and its contents
@@ -21,14 +23,19 @@
 
 	An acceleration structure never leaves RAYTRACING_ACCELERATION_STRUCTURE: an AS_READ or AS_WRITE after an
 	AS_WRITE of it, and an AS_WRITE after an AS_READ, get a UAV barrier instead; an imported one the graph wrote
-	last gets one at the end, so a later graph of the same list reads it built. DEPTH_READ: an imported depth as
-	depth and SRV.
+	last gets one at the end, so a later graph of the same list reads it built. DEPTH_READ: a depth as depth
+	and SRV; DEPTH_WRITE: as the depth a raster pass tests and writes.
+
+	A raster pass may declare its targets (d3d12GraphTargets_t): the graph binds them with the depth before the
+	pass records, and clears those whose load is CLEAR. A target the pass loads counts as read, so its writers stay.
 	Not yet: async compute, aliasing of placed resources, the scene's passes (the draw recorder records them).
 */
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <span>
+#include <utility>
 
 #include "d3d12_Descriptors.h"
 #include "d3d12_Memory.h"
@@ -52,6 +59,7 @@ struct d3d12PoolDesc_t {
 	uint16 mips = 1;
 	bool renderTarget = false; // TEXTURE_2D only
 	bool unorderedAccess = false;
+	bool depthStencil = false; // TEXTURE_2D of DXGI_FORMAT_R24G8_TYPELESS, one mip: a DSV, its read-only twin, depth and stencil SRVs
 	constexpr bool operator==( const d3d12PoolDesc_t & ) const = default;
 	[[nodiscard]] constexpr uint32 MipWidth( int mip ) const { return std::max( 1u, width >> mip ); }
 	[[nodiscard]] constexpr uint32 MipHeight( int mip ) const { return std::max( 1u, height >> mip ); }
@@ -66,6 +74,8 @@ struct d3d12PooledResource_t {
 	std::vector<d3d12Descriptor_t> mipSrvs;	  // one mip each, with more than one mip
 	std::vector<d3d12Descriptor_t> uavs;	  // per mip, unorderedAccess
 	std::vector<d3d12Descriptor_t> rtvs;	  // per mip, renderTarget
+	d3d12Descriptor_t dsv, dsvReadOnly;		  // depthStencil
+	d3d12Descriptor_t stencilSrv;			  // depthStencil
 	uint64 bytes = 0;
 	uint64 lastUsed = 0; // the pool's frame of the last Release
 	bool inUse = false;
@@ -79,8 +89,9 @@ class idD3D12ResourcePool {
 public:
 	static constexpr uint64 UNUSED_FRAMES = 30;
 
+	// dsvPool: nullptr when no description asks for depthStencil.
 	idD3D12ResourcePool( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
-		idD3D12DescriptorPool & rtvPool );
+		idD3D12DescriptorPool & rtvPool, idD3D12DescriptorPool * dsvPool = nullptr );
 	~idD3D12ResourcePool() { FreeAll(); }
 	idD3D12ResourcePool( const idD3D12ResourcePool & ) = delete;
 	idD3D12ResourcePool & operator=( const idD3D12ResourcePool & ) = delete;
@@ -93,6 +104,7 @@ public:
 	[[nodiscard]] int Num() const { return static_cast<int>( entries.size() ); }
 	[[nodiscard]] uint64 Bytes() const { return bytes; }
 	[[nodiscard]] int CreatedThisFrame() const { return created; }
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Dsv( d3d12Descriptor_t slot ) const { return dsvPool->Cpu( slot ); }
 
 private:
 	[[nodiscard]] std::unique_ptr<d3d12PooledResource_t> Create( const d3d12PoolDesc_t & desc );
@@ -103,6 +115,7 @@ private:
 	idD3D12Graveyard & graveyard;
 	idD3D12DescriptorPool & srvPool;
 	idD3D12DescriptorPool & rtvPool;
+	idD3D12DescriptorPool * dsvPool;
 	std::vector<std::unique_ptr<d3d12PooledResource_t>> entries; // pointers stay valid while the graph holds them
 	uint64 frame = 1;
 	uint64 bytes = 0;
@@ -125,7 +138,8 @@ enum class d3d12GraphAccess_t : uint8 {
 	COPY_DEST,
 	AS_READ,
 	AS_WRITE,
-	DEPTH_READ
+	DEPTH_READ,
+	DEPTH_WRITE
 };
 enum class d3d12GraphPass_t : uint8 {
 	RASTER,
@@ -139,17 +153,53 @@ struct d3d12GraphUse_t {
 	d3d12GraphResource_t resource;
 	d3d12GraphAccess_t access = d3d12GraphAccess_t::SRV;
 	uint16 mip = ALL_MIPS;
+	bool loads = false; // an RTV or DEPTH_WRITE that keeps what is there (blends, tests): a read as well
 };
 
 // A resource the frame owns: the graph transitions it through its state, the views stay the owner's.
 struct d3d12GraphImport_t {
 	ID3D12Resource * resource = nullptr;
 	d3d12ResourceState_t * state = nullptr; // of the whole resource; a structure's is RAYTRACING_ACCELERATION_STRUCTURE
-	d3d12Descriptor_t srv;
+	d3d12Descriptor_t srv;					// a depth's: of the depth plane
 	d3d12Descriptor_t uav;
 	D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
 	uint32 width = 0;
 	uint32 height = 0;
+	D3D12_CPU_DESCRIPTOR_HANDLE rtvSrgb = {}; // the sRGB view, for a target declared srgb
+	D3D12_CPU_DESCRIPTOR_HANDLE dsv = {};
+	D3D12_CPU_DESCRIPTOR_HANDLE dsvReadOnly = {}; // READ_ONLY_DEPTH | READ_ONLY_STENCIL, for a depth declared read
+	d3d12Descriptor_t stencilSrv;
+};
+
+// What a raster pass does with a declared target before it records. DONT_CARE: the pass writes all of it.
+enum class d3d12GraphLoad_t : uint8 {
+	LOAD,
+	CLEAR,
+	DONT_CARE
+};
+
+struct d3d12GraphTarget_t {
+	d3d12GraphResource_t resource;
+	uint16 mip = 0;
+	bool srgb = false; // the import's rtvSrgb
+	d3d12GraphLoad_t load = d3d12GraphLoad_t::LOAD;
+	std::array<float, 4> clear = {};
+};
+
+// write: DEPTH_WRITE; else DEPTH_READ with the read-only DSV, so the pass may also sample it.
+struct d3d12GraphDepthTarget_t {
+	d3d12GraphResource_t resource; // invalid: none
+	bool write = true;
+	d3d12GraphLoad_t load = d3d12GraphLoad_t::LOAD;
+	float depth = 1.0f;
+	uint8 stencil = 0;
+};
+
+struct d3d12GraphTargets_t {
+	static constexpr int MAX_COLOR = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
+	std::array<d3d12GraphTarget_t, MAX_COLOR> color = {};
+	uint8 numColor = 0;
+	d3d12GraphDepthTarget_t depth;
 };
 
 class idD3D12RenderGraph;
@@ -160,8 +210,9 @@ public:
 	[[nodiscard]] ID3D12GraphicsCommandList4 & List();
 	[[nodiscard]] ID3D12Resource & Resource( d3d12GraphResource_t resource ) const;
 	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS Address( d3d12GraphResource_t resource ) const { return Resource( resource ).GetGPUVirtualAddress(); }
-	// Heap indices for ResourceDescriptorHeap; Srv also of an AS_READ or a DEPTH_READ use.
+	// Heap indices for ResourceDescriptorHeap; Srv also of an AS_READ or a DEPTH_READ use, StencilSrv of a DEPTH_READ one.
 	[[nodiscard]] uint32 Srv( d3d12GraphResource_t resource, uint16 mip = d3d12GraphUse_t::ALL_MIPS ) const;
+	[[nodiscard]] uint32 StencilSrv( d3d12GraphResource_t resource ) const;
 	[[nodiscard]] uint32 Uav( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Rtv( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] uint32 Width( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
@@ -183,6 +234,8 @@ public:
 	// The same into several targets at once, SV_Target0 the first.
 	void Draw( ID3D12PipelineState & pso, std::span<const d3d12GraphResource_t> targets, uint16 mip, const renderRect_t & viewport,
 		const d3d12UploadSpan_t & parms );
+	// The same into the targets the pass declared, which the graph has bound.
+	void Draw( ID3D12PipelineState & pso, const renderRect_t & viewport, const d3d12UploadSpan_t & parms );
 	// Between two dispatches of one pass that write and then read the same UAV.
 	void UavBarrier( d3d12GraphResource_t resource );
 	// Groups of compiled shaders that bind registers (NRD's) under a root signature of their own: parms the root
@@ -198,6 +251,7 @@ private:
 	friend class idD3D12RenderGraph;
 	explicit idD3D12GraphContext( idD3D12RenderGraph & owner ) : graph( owner ) {}
 	void CheckUse( d3d12GraphResource_t resource, std::initializer_list<d3d12GraphAccess_t> accesses ) const;
+	void DrawTriangle( ID3D12PipelineState & pso, const renderRect_t & viewport, const d3d12UploadSpan_t & parms );
 
 	idD3D12RenderGraph & graph;
 	int pass = -1;
@@ -211,6 +265,8 @@ public:
 		int culled = 0;
 		int transients = 0;
 		int barriers = 0; // transitions and UAV barriers asked for
+		int clears = 0;	  // of declared targets
+		int executes = 0; // of a frame's stats
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -219,8 +275,19 @@ public:
 	idD3D12RenderGraph( const idD3D12RenderGraph & ) = delete;
 	idD3D12RenderGraph & operator=( const idD3D12RenderGraph & ) = delete;
 
+	struct frameOptions_t {
+		bool immediate = false;				   // each pass recorded as it is added, none culled; transients kept to the Execute
+		bool dump = false;					   // the frame's batches into FrameDump at EndFrame
+		idD3D12DebugGroups * groups = nullptr; // the immediate passes' groups, while one is open (r_pix)
+	};
+
+	// Without it a graph runs with the default options. With no pass waiting for an Execute.
+	void BeginFrame( const frameOptions_t & options );
+	// Every held resource back to the pool: the frame's handles are gone.
+	void EndFrame();
 	// Names are literals: the graph keeps the pointers.
 	[[nodiscard]] d3d12GraphResource_t Create( const char * name, const d3d12PoolDesc_t & desc );
+	// The frame's node of the resource when the latest one has the same state, size and no other view; else a new one.
 	[[nodiscard]] d3d12GraphResource_t Import( const char * name, const d3d12GraphImport_t & import );
 	void AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses,
 		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false );
@@ -228,16 +295,25 @@ public:
 		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false ) {
 		AddPass( name, type, std::span( passUses.begin(), passUses.size() ), std::move( record ), neverCull );
 	}
-	// Records the kept passes into the open list and empties the graph; imports stay in their last state.
-	// groups: a debug group per pass (r_pix 2), nullptr for none. While a resource is held only the passes go:
-	// the next Execute's passes may use the handles of this one's.
+	// A RASTER pass into declared targets, which become its RTV and depth uses; uses: what else it reads or writes.
+	void AddPass( const char * name, const d3d12GraphTargets_t & targets, std::span<const d3d12GraphUse_t> uses,
+		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false );
+	void AddPass( const char * name, const d3d12GraphTargets_t & declared, std::initializer_list<d3d12GraphUse_t> passUses,
+		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false ) {
+		AddPass( name, declared, std::span( passUses.begin(), passUses.size() ), std::move( record ), neverCull );
+	}
+	// A flush point: records the kept passes added since the last one into the open list. Imports stay in their last
+	// state; a transient goes back to the pool after its last use here unless held, and its handle is gone.
+	// groups: a debug group per pass (r_pix 2), nullptr for none.
 	void Execute( idD3D12DebugGroups * groups = nullptr );
 	// Before Execute: resource stays past it (a transient acquired) and its writers are kept, until the last use
 	// of a later Execute that does not hold it again. Invalid: nothing.
 	void Hold( d3d12GraphResource_t resource );
-	void Reset() { Clear(); }									   // every held resource back to the pool: a frame's end
-	[[nodiscard]] uint64 Generation() const { return generation; } // a handle of another is gone
+	[[nodiscard]] uint64 Generation() const { return generation; } // a frame's: a handle of another is gone
 	[[nodiscard]] const stats_t & LastStats() const { return lastStats; }
+	[[nodiscard]] stats_t TakeFrameStats() { return std::exchange( frameStats, {} ); } // the Executes since the last take
+	// JSON of the last frame begun with dump: its batches (passes, uses, lifetimes) and nodes.
+	[[nodiscard]] const idStr & FrameDump() const { return frameDump; }
 	// r_pix 4: every kept pass is timed, with the barriers before it; nullptr for none.
 	void SetPassTimer( idD3D12PassTimer * timer ) { passTimer = timer; }
 	// What every list of the submitter starts with (the heaps, the graphics root signature), set again after External.
@@ -255,6 +331,7 @@ private:
 		int last = -1;
 		int heldIn = -1;									   // the batch (Execute) that holds it past its end, -1 for none
 		std::optional<d3d12GraphAccess_t> lastStructureAccess; // AS_READ or AS_WRITE, in Execute
+		bool released = false;								   // a transient back in the pool: no pass may use it again
 	};
 	struct pass_t {
 		const char * name = nullptr;
@@ -262,12 +339,21 @@ private:
 		uint32 firstUse = 0;
 		uint32 numUses = 0;
 		std::function<void( idD3D12GraphContext & )> record;
+		int targets = -1; // into passTargets
 		bool neverCull = false;
 		bool kept = false;
 	};
 
+	void AppendPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses,
+		std::function<void( idD3D12GraphContext & )> record, bool neverCull );
 	void Cull();
+	void Release( resource_t & made );
 	void Transition( const d3d12GraphUse_t & use );
+	void BindTargets( const d3d12GraphTargets_t & bound );
+	void Record( int pass, idD3D12DebugGroups * groups );
+	void RunImmediate( int pass );
+	void FinishBatch();
+	void DumpBatch();
 	void Clear();
 	[[nodiscard]] std::span<const d3d12GraphUse_t> Uses( const pass_t & pass ) const { return std::span( uses ).subspan( pass.firstUse, pass.numUses ); }
 
@@ -285,8 +371,15 @@ private:
 	std::vector<resource_t> resources;
 	std::vector<pass_t> passes;
 	std::vector<d3d12GraphUse_t> uses;
-	int batch = 0;		   // Executes since the graph was empty
-	uint64 generation = 0; // Clears
+	std::vector<d3d12GraphTargets_t> passTargets;
+	std::vector<uint16> acquires; // in Execute: transients by their first kept pass, then by index
+	std::vector<uint16> releases; // resources by their last kept pass
+	int batch = 0;				  // Executes since the graph was empty
+	uint64 generation = 0;		  // Clears
+	frameOptions_t options;
 	stats_t stats;
 	stats_t lastStats;
+	stats_t frameStats;
+	idStr batchDump; // the frame's batches, with dump
+	idStr frameDump;
 };
