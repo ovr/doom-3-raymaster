@@ -22,6 +22,10 @@ idCVar r_d3d12FrameBuffers( "r_d3d12FrameBuffers", "0", CVAR_RENDERER | CVAR_INT
 	"where Direct3D 12 keeps the vertex cache's per-frame buffers: 0 = UPLOAD heaps the GPU reads in place, 1 = DEFAULT heaps "
 	"with a copy per frame, 2 = GPU_UPLOAD heaps (video memory the CPU writes; needs Resizable BAR)",
 	0, 2 );
+idCVar r_d3d12UncompressedTargets( "r_d3d12UncompressedTargets", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
+	"1 = the textures the GPU writes (the scene's targets, the histories, the graph's) allow simultaneous access, which keeps "
+	"them uncompressed: the same frames to the bit, and two runs repeat on AMD (the visual gate), for some 10 % more GPU time at "
+	"3840x2160" );
 // at most VERTCACHE_NUM_FRAMES - 1: the vertex cache maps the set the frame before the one in flight read
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
@@ -102,6 +106,7 @@ std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( co
 	if ( !created ) {
 		return std::unexpected( created.error() );
 	}
+	created->SetUncompressedTargets( r_d3d12UncompressedTargets.GetBool() );
 	std::unique_ptr<idD3D12Context> context( new idD3D12Context( std::move( *loaded ), std::move( *created ) ) );
 	if ( auto output = context->CreateOutput( static_cast<HWND>( init.nativeWindow ), init.width, init.height ); !output ) {
 		return std::unexpected( output.error() );

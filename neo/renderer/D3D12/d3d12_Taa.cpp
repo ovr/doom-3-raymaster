@@ -182,7 +182,7 @@ bool idD3D12TaaHistory::CreateTexture( texture_t & texture, DXGI_FORMAT format, 
 	desc.MipLevels = 1;
 	desc.Format = format;
 	desc.SampleDesc.Count = 1;
-	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	desc.Flags = D3D12_WrittenTextureFlags( device, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS );
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
 	srv.Format = format;
@@ -192,8 +192,8 @@ bool idD3D12TaaHistory::CreateTexture( texture_t & texture, DXGI_FORMAT format, 
 	D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
 	uav.Format = format;
 	uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-	texture.state.current = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, texture.state.current, nullptr,
+	const D3D12_RESOURCE_STATES initial = D3D12_WrittenTextureState( device, texture.state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS );
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr,
 							IID_PPV_ARGS( &texture.resource ) ),
 			 "CreateCommittedResource (taa history)" ) ) {
 		return false;

@@ -42,8 +42,14 @@ struct d3d12ResourceState_t {
 	D3D12_RESOURCE_STATES current = D3D12_RESOURCE_STATE_COMMON; // what it is in once the batch is flushed
 	uint64 listSerial = 0;										 // decaying resources: the list in which current holds
 	int16 pending = -1;											 // this resource's entry in the batch
-	bool decays = false;										 // buffers: the runtime puts them back in COMMON after every list
+	bool decays = false;										 // buffers, simultaneous access: back in COMMON after every list
 };
+
+// A texture the GPU writes (a render target or UAV). Compressed, on AMD a quad now and then takes its contribution twice
+// and two runs differ; with UncompressedTargets it allows simultaneous access, which keeps it uncompressed, and its
+// state starts in COMMON and decays to it after every list. The state returned is the one to create it in.
+[[nodiscard]] D3D12_RESOURCE_FLAGS D3D12_WrittenTextureFlags( const idD3D12Device & device, D3D12_RESOURCE_FLAGS flags );
+D3D12_RESOURCE_STATES D3D12_WrittenTextureState( const idD3D12Device & device, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES initial );
 
 // Legacy transitions batched until the next draw, clear, copy, resolve or submit; a reversed pending pair cancels out.
 // A state tracks the whole resource, or one subresource when it is given: never both for one resource.

@@ -36,6 +36,16 @@ idComPtr<ID3D12Resource> D3D12_CreateBuffer( const idD3D12Device & device, D3D12
 	return buffer;
 }
 
+D3D12_RESOURCE_FLAGS D3D12_WrittenTextureFlags( const idD3D12Device & device, D3D12_RESOURCE_FLAGS flags ) {
+	return device.UncompressedTargets() ? ( flags | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS ) : flags;
+}
+
+D3D12_RESOURCE_STATES D3D12_WrittenTextureState( const idD3D12Device & device, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES initial ) {
+	state.decays = device.UncompressedTargets();
+	state.current = state.decays ? D3D12_RESOURCE_STATE_COMMON : initial;
+	return state.current;
+}
+
 idD3D12UploadRing::idD3D12UploadRing( const idD3D12Device & device, uint64 size, const wchar_t * name ) : buffer( D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ, name ) ),
 																										  ring( size ) {
 	const D3D12_RANGE nothingRead = { 0, 0 };

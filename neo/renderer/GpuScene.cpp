@@ -815,9 +815,10 @@ void idGpuScene::MapDraws( viewDef_t & view ) {
 		}
 		draws[i].space = static_cast<uint32>( index );
 		draws[i].material = static_cast<uint32>( material + 1 );
-		// the interactions light it, not the screen (R23): a spectrum, a squeezed depth, an entity no light reaches
+		// the interactions light it, not the screen (R23): a spectrum, a squeezed depth, an entity no light reaches, a
+		// material that takes none
 		const bool forward = ( materials[material].held.record.flags & gpuSceneMaterial_t::MAT_FORWARD ) != 0 || shader->Spectrum() != 0
-			|| space->modelDepthHack != 0.0f || space->entityDef->parms.noDynamicInteractions;
+			|| space->modelDepthHack != 0.0f || space->entityDef->parms.noDynamicInteractions || !shader->ReceivesLighting();
 		// no fog or blend light from the screen (R24) where RB_FogAllLights draws none, or not at the depth's point
 		const bool noFog = !shader->ReceivesLighting() || shader->Spectrum() != 0 || space->weaponDepthHack || space->modelDepthHack != 0.0f
 			|| space->entityDef->parms.noDynamicInteractions;

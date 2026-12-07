@@ -25,6 +25,9 @@ which picks its defaults when they are not given. The OpenGL backend is gone: re
 holds its last frames, and research\vdemo\gl-ref-clear those of _x4_gui with +set r_clear 2 (give
 the same -ExtraArgs).
 
+Every run gets "+set r_d3d12UncompressedTargets 1": the same frames to the bit, but compressed textures
+the GPU writes make two runs on AMD differ now and then.
+
 The runs get "+set r_hdr 0": OpenGL had no HDR scene, so only those frames can be held to its bars.
 -Hdr keeps the HDR scene and holds the frames to research\vdemo\d3d12-hdr-ref instead (made by an
 earlier -Hdr gate).
@@ -75,6 +78,7 @@ $runVdemos = Join-Path $PSScriptRoot 'run-vdemos.ps1'
 $cmpFrames = Join-Path $PSScriptRoot 'cmp-frames.py'
 $analyze = Join-Path $PSScriptRoot 'analyze.py'
 $prefix = Join-Path $OutRoot "d3d12-$Stage"
+$ExtraArgs = @( '+set', 'r_d3d12UncompressedTargets', '1' ) + $ExtraArgs
 if ( -not $Hdr ) {
 	$ExtraArgs = @( '+set', 'r_hdr', '0' ) + $ExtraArgs
 }

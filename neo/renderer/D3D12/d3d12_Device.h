@@ -81,6 +81,9 @@ public:
 	[[nodiscard]] IDXGIFactory6 & Factory() const { return *factory.Get(); }
 	[[nodiscard]] const d3d12Features_t & Features() const { return features; }
 	[[nodiscard]] int DebugLevel() const { return debugLevel; }
+	// r_d3d12UncompressedTargets, before anything is made: see D3D12_WrittenTextureFlags
+	void SetUncompressedTargets( bool on ) { uncompressedTargets = on; }
+	[[nodiscard]] bool UncompressedTargets() const { return uncompressedTargets; }
 
 	// In a frame: false and the lost flag on removal or reset; FatalError on every other failure.
 	bool Check( HRESULT hr, const char * what ) const;
@@ -113,6 +116,7 @@ private:
 	idComPtr<IDXGIInfoQueue> dxgiInfoQueue; // r_debugContext >= 1, when the DXGI debug layer is installed
 	d3d12Features_t features;
 	int debugLevel = 0;
+	bool uncompressedTargets = false;
 	mutable bool lost = false;
 	mutable bool lossReported = false;
 	mutable idD3D12EventLog eventLog;

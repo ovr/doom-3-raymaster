@@ -4063,6 +4063,45 @@ void CopyColorBoxes( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// r_d3d12UncompressedTargets: every colour surface allows simultaneous access and begins each list in COMMON; the
+// copies above and the clears of the HDR scene, the G-buffer and the light target keep the layer silent.
+void UncompressedTargets( idTestGpu & gpu ) {
+	gpu.device.SetUncompressedTargets( true );
+	CopyColorBoxes( gpu );
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	idD3D12SceneTarget & scene = fixture.scene;
+	scene.EnsureHdr( gpu.barriers, gpu );
+	if ( !Check( scene.EnsureGBuffer() && scene.EnsureLights(), "the G-buffer and the light target" ) ) {
+		return;
+	}
+	const D3D12_RECT rect = { 0, 0, scene.Width(), scene.Height() };
+	scene.ClearGBuffer( gpu.barriers, gpu.List(), rect );
+	scene.ClearLights( gpu.barriers, gpu.List(), rect );
+	gpu.SubmitChunk();
+	std::vector<idD3D12SceneTarget::surface_t *> surfaces = { &scene.Color(), &scene.Color( true ), &scene.Lights() };
+	for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
+		surfaces.push_back( &scene.GBuffer( i ) );
+	}
+	size_t shared = 0;
+	for ( const idD3D12SceneTarget::surface_t * surface : surfaces ) {
+		const bool simultaneous = ( surface->resource->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS ) != 0;
+		shared += ( simultaneous && surface->state.decays ) ? 1 : 0;
+	}
+	Check( shared == surfaces.size(), va( "%zu of %zu colour surfaces allow simultaneous access and decay", shared, surfaces.size() ) );
+	idD3D12SceneTarget::surface_t & albedo = scene.GBuffer( 3 );
+	const std::vector<uint32> texels = fixture.Read( *albedo.resource.Get(), albedo.state );
+	size_t lit = 0;
+	for ( const uint32 texel : texels ) {
+		lit += ( texel != 0 ) ? 1 : 0;
+	}
+	Check( !texels.empty() && lit == 0, va( "the albedo keeps its clear into the next list: %zu texels not zero", lit ) );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 // The depth-copy pass: texel (c, r) holds the depth of scene pixel (x + c, y + r) as the float of its 24 bits,
 // 0 off the scene; the 24 bits are read back as well.
 void CopyDepthBoxes( idTestGpu & gpu ) {
@@ -16699,6 +16738,13 @@ void OnGpu() {
 	}
 }
 
+// The rule with every texture the GPU writes uncompressed (r_d3d12UncompressedTargets): decaying states, same results.
+template<void ( *RULE )( idTestGpu & )>
+void Uncompressed( idTestGpu & gpu ) {
+	gpu.device.SetUncompressedTargets( true );
+	RULE( gpu );
+}
+
 struct testCase_t {
 	const char * name;
 	void ( *run )();
@@ -16791,6 +16837,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_CopyColor", OnGpu<CopyColorBoxes> },
 	{ "Warp_OutputFloatTarget", OnWarp<OutputFloatTarget> },
 	{ "Gpu_OutputFloatTarget", OnGpu<OutputFloatTarget> },
+	{ "Warp_UncompressedTargets", OnWarp<UncompressedTargets> },
+	{ "Gpu_UncompressedTargets", OnGpu<UncompressedTargets> },
 	{ "Warp_CopyDepth", OnWarp<CopyDepthBoxes> },
 	{ "Gpu_CopyDepth", OnGpu<CopyDepthBoxes> },
 	{ "Warp_DeviceLoss", Test_DeviceLoss },
@@ -16809,6 +16857,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_RenderGraph", OnWarp<RenderGraph> },
 	{ "Warp_GraphExternal", OnWarp<RenderGraphExternal> },
 	{ "Gpu_GraphExternal", OnGpu<RenderGraphExternal> },
+	{ "Warp_GraphExternalUncompressed", OnWarp<Uncompressed<RenderGraphExternal>> },
+	{ "Gpu_GraphExternalUncompressed", OnGpu<Uncompressed<RenderGraphExternal>> },
 #if defined( USE_FSR )
 	{ "Warp_FsrVersions", OnWarp<FsrVersions> },
 	{ "Gpu_FsrVersions", OnGpu<FsrVersions> },
@@ -16871,9 +16921,12 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RtShadows", OnGpu<RtShadows> },
 	{ "Warp_RtHistory", OnWarp<RtHistory> },
 	{ "Gpu_RtHistory", OnGpu<RtHistory> },
+	{ "Gpu_RtHistoryUncompressed", OnGpu<Uncompressed<RtHistory>> },
 	{ "Gpu_HdrScene", OnGpu<HdrScene> },
+	{ "Gpu_HdrSceneUncompressed", OnGpu<Uncompressed<HdrScene>> },
 	{ "Warp_HdrCopies", OnWarp<HdrCopies> },
 	{ "Warp_CombineLut", OnWarp<CombineLut> },
+	{ "Warp_CombineLutUncompressed", OnWarp<Uncompressed<CombineLut>> },
 	{ "Warp_CombineLutHdr", OnWarp<CombineLutHdr> },
 	{ "Warp_HdrEncode", OnWarp<HdrEncode> },
 	{ "Gpu_HdrEncode", OnGpu<HdrEncode> },
@@ -16885,6 +16938,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_LocalExposure", OnGpu<LocalExposure> },
 	{ "Warp_Taa", OnWarp<Taa> },
 	{ "Gpu_Taa", OnGpu<Taa> },
+	{ "Warp_TaaUncompressed", OnWarp<Uncompressed<Taa>> },
+	{ "Gpu_TaaUncompressed", OnGpu<Uncompressed<Taa>> },
 	{ "Warp_TaaSharpen", OnWarp<TaaSharpen> },
 	{ "Gpu_TaaSharpen", OnGpu<TaaSharpen> },
 #if defined( USE_FSR )

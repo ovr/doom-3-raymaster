@@ -240,12 +240,12 @@ void idD3D12SceneTarget::ClearLights( idD3D12Barriers & barriers, ID3D12Graphics
 // A render target: the scene's colour, the HDR scene's surfaces, a target of the G-buffer or the light target.
 void idD3D12SceneTarget::CreateColor( surface_t & surface, DXGI_FORMAT format, const wchar_t * name ) {
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
-	const D3D12_RESOURCE_DESC desc = TextureDesc( format, width, height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET );
+	const D3D12_RESOURCE_DESC desc = TextureDesc( format, width, height, D3D12_WrittenTextureFlags( device, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ) );
 	const DXGI_FORMAT viewFormat = ( format == COLOR_RESOURCE ) ? COLOR_UNORM : format;
 	D3D12_CLEAR_VALUE clear = { viewFormat };
 	memcpy( clear.Color, CLEAR_COLOR, sizeof( clear.Color ) );
-	surface.state.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
-	if ( device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, surface.state.current, &clear,
+	const D3D12_RESOURCE_STATES initial = D3D12_WrittenTextureState( device, surface.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	if ( device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, &clear,
 						   IID_PPV_ARGS( &surface.resource ) ),
 			 "CreateCommittedResource (scene colour)" ) ) {
 		surface.resource->SetName( name );
