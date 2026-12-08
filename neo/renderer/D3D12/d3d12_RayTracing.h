@@ -258,8 +258,9 @@ private:
 	// the frame's work, kept until the next build: the graph records it in Execute
 	std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs;
 	std::vector<build_t> blasBuilds;
-	std::vector<blas_t *> built; // the static BLAS of blasBuilds
-	bool skinnedBuilds = false;	 // of the frame's blasBuilds
+	std::vector<blas_t *> built;			  // the static BLAS of blasBuilds
+	bool skinnedBuilds = false;				  // of the frame's blasBuilds
+	std::vector<d3d12GraphRead_t> inputReads; // the STAGED geometry the builds read
 	std::vector<compaction_t> compactions;
 	std::vector<blas_t *> asking; // by size slot
 	std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instanceDescs;

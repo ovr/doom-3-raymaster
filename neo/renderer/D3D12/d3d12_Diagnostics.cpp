@@ -139,6 +139,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	sum.draw.unboundSlots += last.draw.unboundSlots;
 	sum.draw.incompleteBinds += last.draw.incompleteBinds;
 	sum.draw.chunkSubmits += last.draw.chunkSubmits;
+	sum.draw.unnamedPasses += last.draw.unnamedPasses;
 	sum.draw.parmBytes += last.draw.parmBytes;
 	sum.psoCreated += last.psoCreated;
 	sum.nearestBiases += last.nearestBiases;
@@ -178,7 +179,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 					"%.1f submits (%.1f after their draws), %.1f waits, "
 					"%.1f barriers, %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
 					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
-					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled), %.1f transients, "
+					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled, %.1f unnamed), %.1f transients, "
 					"pool %d: %.1f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
 					"%d PSOs created by draws in these frames, %d warmed since Init\n",
 		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.sceneDraws * perFrame,
@@ -191,7 +192,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ), Megabytes( buffers.MirrorBytes() ),
 		context.textures.Num(), Megabytes( context.textures.Bytes() ), Megabytes( maxStagingPeak ), Megabytes( context.staging.Size() ),
 		context.staging.Pages(), Megabytes( maxConstantsPeak ), Megabytes( context.constants.Size() ), context.constants.Pages(), sum.pagesAdded, sum.graphExecutes * perFrame, sum.graphPasses * perFrame,
-		sum.graphCulled * perFrame, sum.graphTransients * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
+		sum.graphCulled * perFrame, draw.unnamedPasses * perFrame, sum.graphTransients * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
 		Milliseconds( sum.gpuMicroseconds ) * perFrame, Milliseconds( maxGpuMicroseconds ), sum.timestamps * perFrame, sum.psoCreated,
 		context.pipelines.TotalStats().warmed );
 	idStr::snPrintf( overlay, sizeof( overlay ), "draws %.0f  pso %.0f  F %.1f  S %.1f  up %.2f MB", draw.draws * perFrame, draw.psoBinds * perFrame,

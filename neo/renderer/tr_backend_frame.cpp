@@ -121,11 +121,13 @@ static void RB_DrawFlickerBox() {
 		return;
 	}
 	renderBackend->Scissor( 0, 0, 256, 256 );
+	renderBackend->BeginScenePass( "flicker box" );
 	if ( tr.frameCount & 1 ) {
 		renderBackend->Clear( true, false, false, 0, 1.0f, 0.0f, 0.0f, 1.0f );
 	} else {
 		renderBackend->Clear( true, false, false, 0, 0.0f, 1.0f, 0.0f, 1.0f );
 	}
+	renderBackend->EndScenePass();
 }
 
 // r_testClearPattern: tools/vdemo/check-pattern.py rebuilds the frame from these rectangles, in GL
@@ -142,6 +144,7 @@ static void RB_DrawTestClearPattern() {
 	const int height = tr.GetHeight();
 	renderBackend->State( 0 );
 	renderBackend->Scissor( 0, 0, width, height );
+	renderBackend->BeginScenePass( "test clear pattern" );
 	renderBackend->Clear( true, true, true, 0, 32 / 255.0f, 64 / 255.0f, 96 / 255.0f, 1.0f );
 	clearRect( 0, 0, 64, 32, 255, 0, 0 );
 	clearRect( width - 64, 0, 64, 32, 0, 255, 0 );
@@ -150,6 +153,7 @@ static void RB_DrawTestClearPattern() {
 	clearRect( 100, 50, 1, 1, 255, 255, 0 );
 	renderBackend->State( GLS_GREENMASK | GLS_BLUEMASK | GLS_ALPHAMASK );
 	clearRect( width / 2 - 64, height / 2 - 32, 128, 64, 255, 255, 255 );
+	renderBackend->EndScenePass();
 }
 
 // R13: the 3D view the HDR scene resolves at: the last drawing one of a world that the front end did not mark
@@ -271,7 +275,9 @@ static void RB_SetBuffer( bool stereoEye ) {
 		// a partial parse has written c.x ("2" gives red): r_clear 2 is black, anything else the debug purple
 		c = r_clear.GetInteger() == 2 ? idVec3( 0.0f, 0.0f, 0.0f ) : idVec3( 0.4f, 0.0f, 0.25f );
 	}
+	renderBackend->BeginScenePass( "clear" );
 	renderBackend->Clear( true, false, false, 0, c.x, c.y, c.z, 1.0f );
+	renderBackend->EndScenePass();
 }
 
 /*
@@ -421,6 +427,7 @@ void RB_StereoRenderExecuteBackEndCommands( const emptyCommand_t * const allCmds
 	renderProgManager.BindShader_Texture();
 	RB_SetColor( 1, 1, 1, 1 );
 
+	renderBackend->BeginScenePass( "stereo composite" );
 	switch( renderSystem->GetStereo3DMode() ) {
 	case STEREO3D_HDMI_720:
 		// HDMI 720P 3D
@@ -531,6 +538,7 @@ void RB_StereoRenderExecuteBackEndCommands( const emptyCommand_t * const allCmds
 
 		break;
 	}
+	renderBackend->EndScenePass();
 
 	RB_EndFrame();
 

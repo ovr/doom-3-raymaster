@@ -7,11 +7,26 @@
 
 #include "../tr_local.h"
 #include "d3d12_Memory.h"
+#include "d3d12_RenderGraph.h"
 
 namespace {
 
 // CopyBufferRegion needs no alignment; the vertex cache's 16 keeps the copies of its ranges aligned.
 constexpr uint64 BUFFER_COPY_ALIGN = 16;
+
+void CopyTexture( ID3D12GraphicsCommandList4 & list, ID3D12Resource & texture, UINT subresource, const d3d12UploadSpan_t & span,
+	const D3D12_SUBRESOURCE_FOOTPRINT & footprint ) {
+	D3D12_TEXTURE_COPY_LOCATION destination = {};
+	destination.pResource = &texture;
+	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	destination.SubresourceIndex = subresource;
+	D3D12_TEXTURE_COPY_LOCATION source = {};
+	source.pResource = span.buffer;
+	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	source.PlacedFootprint.Offset = span.offset;
+	source.PlacedFootprint.Footprint = footprint;
+	list.CopyTextureRegion( &destination, 0, 0, 0, &source, nullptr );
+}
 
 } // namespace
 
@@ -292,9 +307,17 @@ void idD3D12Uploader::Pace( uint64 bytes ) {
 	}
 }
 
+bool idD3D12Uploader::InGraph() const {
+	return graph != nullptr && !graph->Recording();
+}
+
 // A new list after a submit finds the buffer back in COMMON, so each piece transitions again.
 void idD3D12Uploader::BufferRange( ID3D12Resource & buffer, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES useState,
 	uint64 offset, std::span<const byte> bytes ) {
+	if ( InGraph() ) {
+		GraphBufferRange( buffer, state, useState, offset, bytes );
+		return;
+	}
 	for ( size_t done = 0; done < bytes.size(); ) {
 		const size_t piece = Min( bytes.size() - done, static_cast<size_t>( PIECE ) );
 		const std::optional<d3d12UploadSpan_t> span = Stage( piece, BUFFER_COPY_ALIGN );
@@ -313,20 +336,43 @@ void idD3D12Uploader::BufferRange( ID3D12Resource & buffer, d3d12ResourceState_t
 	}
 }
 
+// The pieces are staged now; the pass copies them and leaves the buffer in useState.
+void idD3D12Uploader::GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES useState,
+	uint64 offset, std::span<const byte> bytes ) {
+	std::vector<std::pair<d3d12UploadSpan_t, uint64>> pieces;
+	for ( size_t done = 0; done < bytes.size(); ) {
+		const size_t piece = Min( bytes.size() - done, static_cast<size_t>( PIECE ) );
+		const std::optional<d3d12UploadSpan_t> span = Stage( piece, BUFFER_COPY_ALIGN );
+		if ( !span ) {
+			return;
+		}
+		memcpy( span->cpu, bytes.data() + done, piece );
+		pieces.emplace_back( *span, piece );
+		done += piece;
+	}
+	const d3d12GraphResource_t target = graph->Import( "upload", { &buffer, &state } );
+	graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [this, &buffer, &state, useState, offset, pieces = std::move( pieces )]( idD3D12GraphContext & context ) {
+			uint64 at = offset;
+			for ( const auto & [span, piece] : pieces ) {
+				context.List().CopyBufferRegion( &buffer, at, span.buffer, span.offset, piece );
+				at += piece;
+			}
+			barriers.Transition( buffer, state, useState ); }, true );
+	graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+	Pace( bytes.size() );
+}
+
 // Consecutive copies into a texture need no barrier between them: it stays in COPY_DEST until a bind.
 void idD3D12Uploader::TextureRegion( ID3D12Resource & texture, d3d12ResourceState_t & state, UINT subresource, const d3d12UploadSpan_t & span,
 	const D3D12_SUBRESOURCE_FOOTPRINT & footprint, UINT rows ) {
-	barriers.Transition( texture, state, D3D12_RESOURCE_STATE_COPY_DEST );
-	barriers.Flush();
-	D3D12_TEXTURE_COPY_LOCATION destination = {};
-	destination.pResource = &texture;
-	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	destination.SubresourceIndex = subresource;
-	D3D12_TEXTURE_COPY_LOCATION source = {};
-	source.pResource = span.buffer;
-	source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	source.PlacedFootprint.Offset = span.offset;
-	source.PlacedFootprint.Footprint = footprint;
-	submitter.List().CopyTextureRegion( &destination, 0, 0, 0, &source, nullptr );
+	if ( InGraph() ) {
+		const d3d12GraphResource_t target = graph->Import( "upload", { &texture, &state } );
+		graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [&texture, subresource, span, footprint]( idD3D12GraphContext & context ) { CopyTexture( context.List(), texture, subresource, span, footprint ); }, true );
+		graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+	} else {
+		barriers.Transition( texture, state, D3D12_RESOURCE_STATE_COPY_DEST );
+		barriers.Flush();
+		CopyTexture( submitter.List(), texture, subresource, span, footprint );
+	}
 	Pace( static_cast<uint64>( footprint.RowPitch ) * rows );
 }

@@ -6593,9 +6593,10 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		fixture.recorder.EndScenePass();
 		if ( frameGraph != nullptr ) {
 			const idD3D12RenderGraph::stats_t frame = frameGraph->TakeFrameStats();
-			Check( frame.passes == 2 && frame.executes == 2, va( "%s: %d passes in %d executes, the masked clear between", immediate ? "immediate" : "deferred", frame.passes, frame.executes ) );
+			Check( frame.passes == 3 && frame.executes == 3, va( "%s: %d passes in %d executes, the masked clear a pass between", immediate ? "immediate" : "deferred", frame.passes, frame.executes ) );
 			frameGraph->EndFrame();
 			const idStr & dump = frameGraph->FrameDump();
+			Check( dump.Find( "\"name\": \"masked clear\"" ) >= 0, "the masked clear's pass" );
 			const int first = dump.Find( "\"name\": \"test scene pass\"" );
 			Check( first >= 0 && dump.Find( "\"name\": \"test scene pass\"", true, first + 1 ) > first, "both passes have the scene pass's name" );
 			const bool reads = dump.Find( "\"name\": \"staged vertices\"" ) >= 0 && dump.Find( "\"name\": \"staged indexes\"" ) >= 0;
@@ -6759,6 +6760,130 @@ void FrameMemory( idTestGpu & gpu ) {
 	for ( uint64 frames = 0; frames <= idD3D12ResourcePool::UNUSED_FRAMES; frames++ ) {
 		pool.EndFrame();
 	}
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	RG2b-1: in a frame with a graph an upload is a COPY pass, executed at once:
+	  buffer   a STAGED buffer's data and an unmapped range, each one pass, left in the buffer's read state
+	  texture  a level's rows, one pass; sampled after
+	  record   what a pass uploads while it records goes into the list, no pass of its own
+*/
+void GraphUploads( idTestGpu & gpu ) {
+	idTestSampler sampler( gpu );
+	if ( !sampler.Ready() ) {
+		return;
+	}
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	graph.BeginFrame( { false, false, nullptr } );
+	gpu.uploader.SetInFrame( true, &graph, nullptr );
+
+	constexpr int BYTES = 4096;
+	std::vector<byte> data = Pattern( BYTES, 31 );
+	const bufferHandle_t handle = gpu.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::STATIC, BYTES, data.data() );
+	const idD3D12RenderGraph::stats_t created = graph.TakeFrameStats();
+	gpu.barriers.Flush();
+	const d3d12Buffer_t & buffer = gpu.buffers.Get( handle );
+	Check( created.passes == 1 && created.executes == 1 && buffer.state.current == ( D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE ),
+		va( "Create: %d passes in %d executes, state %x", created.passes, created.executes, static_cast<uint32>( buffer.state.current ) ) );
+	byte * mapped = static_cast<byte *>( gpu.buffers.Map( handle ) );
+	for ( int i = 100; i < 300; i++ ) {
+		data[i] = mapped[i] = static_cast<byte>( 255 - i );
+	}
+	gpu.buffers.Unmap( handle, 100, 200 );
+	Check( graph.TakeFrameStats().passes == 1, "Unmap: one pass" );
+	mapped[0] = data[0] = 7;
+	graph.AddPass( "uploads", d3d12GraphPass_t::COPY, {}, [&gpu, handle]( idD3D12GraphContext & ) { gpu.buffers.Unmap( handle, 0, 1 ); }, true );
+	graph.Execute();
+	Check( graph.TakeFrameStats().passes == 1, "an upload while a pass records: no pass of its own" );
+
+	const textureHandle_t texture = gpu.textures.Create( Opts( FMT_RGBA8, 4, 4, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test graph upload" );
+	const std::vector<byte> texels = TexelData( FMT_RGBA8, 16, 33 );
+	gpu.textures.Upload( texture, 0, 0, 4, 4, texels.data(), 0 );
+	Check( graph.TakeFrameStats().passes == 1, "a texture level: one pass" );
+	gpu.uploader.SetInFrame( false );
+	graph.EndFrame();
+
+	gpu.textures.MakeReadable( texture );
+	const std::vector<idVec4> points = TexelCentres4x4();
+	const std::vector<idVec4> sampled = sampler.Sample( gpu.textures.SampledView( texture, textureKind_t::TEX_2D ), textureKind_t::TEX_2D,
+		SamplerOf( samplerFilter_t::NEAREST, samplerAddress_t::CLAMP ), points );
+	int wrong = 0;
+	for ( size_t i = 0; i < sampled.size(); i++ ) {
+		wrong += Near( sampled[i], GlTexel( FMT_RGBA8, texels.data() + i * 4 ), 0.5f / 255.0f ) ? 0 : 1;
+	}
+	Check( sampled.size() == 16 && wrong == 0, va( "the texture: %d of 16 texels wrong", wrong ) );
+	gpu.WaitIdle();
+	d3d12ResourceState_t state;
+	state.decays = true;
+	Check( gpu.Read( *buffer.resource.Get(), &state, 0, BYTES ) == data, "the buffer holds the data and both updates" );
+	gpu.textures.Destroy( texture );
+	gpu.buffers.Destroy( handle );
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	RG2c: markers (debug groups, timestamps) keep their place among the passes.
+
+	  nothing waits    a marker records at once
+	  passes wait      it records at Execute after the passes added before it, a culled one too
+	  immediate        at once, as the passes
+	  groups           a pass inside an open group gets its own; one opened after it does not cover it
+*/
+void GraphMarkers( idTestGpu & gpu ) {
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	idD3D12DebugGroups groups;
+	idD3D12EventLog log;
+	groups.SetLog( &log );
+	std::vector<std::string> trace;
+	const auto pass = [&graph, &trace]( const char * name, bool neverCull = true ) {
+		graph.AddPass( name, d3d12GraphPass_t::COPY, {}, [&trace, name]( idD3D12GraphContext & ) { trace.emplace_back( name ); }, neverCull );
+	};
+	const auto marker = [&graph, &trace]( const char * name ) { graph.AddMarker( [&trace, name] { trace.emplace_back( name ); } ); };
+
+	graph.BeginFrame( { false, false, &groups } );
+	marker( "m0" );
+	Check( trace == std::vector<std::string>{ "m0" }, "nothing waits: at once" );
+	pass( "a" );
+	marker( "m1" );
+	pass( "culled", false );
+	marker( "m2" );
+	pass( "b" );
+	marker( "m3" );
+	Check( trace.size() == 1, "passes wait: so do the markers" );
+	graph.Execute();
+	Check( trace == std::vector<std::string>{ "m0", "a", "m1", "m2", "b", "m3" }, "in the order they were added, around a culled pass" );
+	graph.EndFrame();
+
+	trace.clear();
+	graph.BeginFrame( { true, false, &groups } );
+	pass( "a" );
+	marker( "m" );
+	Check( trace == std::vector<std::string>{ "a", "m" }, "immediate: at once" );
+	graph.Execute();
+	graph.EndFrame();
+
+	trace.clear();
+	log.NewList();
+	graph.BeginFrame( { false, false, &groups } );
+	pass( "before" );
+	graph.AddMarker( [&gpu, &groups] { groups.Push( gpu.List(), "scope" ); } );
+	pass( "inside" );
+	graph.AddMarker( [&gpu, &groups] { groups.Pop( &gpu.List() ); } );
+	pass( "after" );
+	Check( groups.Depth() == 0, "the group waits with the passes" );
+	graph.Execute( &groups );
+	graph.EndFrame();
+	const std::vector<std::string> * events = log.Find( 2 );
+	Check( events != nullptr && *events == std::vector<std::string>{ "scope", "inside" } && groups.Depth() == 0,
+		"one group around the pass inside it, and that pass's own" );
+	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
 
@@ -10665,10 +10790,6 @@ void RtHit( idTestGpu & gpu ) {
 	// the rays against the last build's TLAS, executed and read back
 	const auto trace = [&]() {
 		scene.rays.fixture.Bind();
-		static_cast<void>( gpu.buffers.Use( scene.vertexBuffer ) );
-		static_cast<void>( gpu.buffers.Use( scene.indexBuffer ) );
-		static_cast<void>( gpu.buffers.Use( scene.frameVertexBuffer ) );
-		static_cast<void>( gpu.buffers.Use( scene.frameIndexBuffer ) );
 		idD3D12RenderGraph & graph = scene.rays.graph;
 		const d3d12GraphResource_t output = graph.Import( "results", { results.Get(), &resultsState, {}, resultsUav, {}, bytes, 1 } );
 		const d3d12GraphResource_t records = graph.Import( "records", { scene.gpuScene.Buffer(), &scene.gpuScene.BufferState(), scene.gpuScene.BufferSrv(), {}, {}, 0, 0 } );
@@ -10678,7 +10799,15 @@ void RtHit( idTestGpu & gpu ) {
 		const d3d12GraphResource_t skinned = graph.Import( "skinned", { scene.rt.SkinnedVertices(), &scene.rt.SkinnedVerticesState(), scene.rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
 		const std::array<uint32, 6> fixed = { scene.rt.TlasSrv().index, scene.rt.StaticVerticesSrv().index, scene.rt.StaticIndexesSrv().index, linearSampler,
 			scene.rt.FrameVerticesSrv().index, scene.rt.FrameIndexesSrv().index };
-		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { materials, d3d12GraphAccess_t::SRV }, { instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } }, [&, fixed, output, records, materials, instances, skinned]( idD3D12GraphContext & context ) {
+		std::vector<d3d12GraphUse_t> uses = { { output, d3d12GraphAccess_t::UAV }, { records, d3d12GraphAccess_t::SRV }, { materials, d3d12GraphAccess_t::SRV },
+			{ instances, d3d12GraphAccess_t::SRV }, { skinned, d3d12GraphAccess_t::SRV } };
+		for ( const auto & [handle, access] : { std::pair( scene.vertexBuffer, d3d12GraphAccess_t::VERTEX ), std::pair( scene.indexBuffer, d3d12GraphAccess_t::INDEX ),
+				  std::pair( scene.frameVertexBuffer, d3d12GraphAccess_t::VERTEX ), std::pair( scene.frameIndexBuffer, d3d12GraphAccess_t::INDEX ) } ) {
+			if ( d3d12Buffer_t * staged = gpu.buffers.Staged( handle ) ) {
+				uses.push_back( { graph.Import( "geometry", { staged->resource.Get(), &staged->state } ), access } );
+			}
+		}
+		graph.AddPass( "rt hit", d3d12GraphPass_t::COMPUTE, uses, [&, fixed, output, records, materials, instances, skinned]( idD3D12GraphContext & context ) {
 			const std::array<uint32, 12> parms = { context.Uav( output ), fixed[0], context.Srv( records ), context.Srv( instances ), fixed[1], fixed[2],
 				context.Srv( skinned ), fixed[3], DUMP_RECORD, context.Srv( materials ), fixed[4], fixed[5] };
 			const d3d12UploadSpan_t span = context.Parms( parms );
@@ -17464,6 +17593,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_DrawCommands", OnWarp<DrawCommands> },
 	{ "Gpu_DrawCommands", OnGpu<DrawCommands> },
 	{ "Warp_FrameMemory", OnWarp<FrameMemory> },
+	{ "Warp_GraphUploads", OnWarp<GraphUploads> },
+	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },

@@ -182,7 +182,8 @@ public:
 	void DrawRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	d3d12TextureCheckResult_t CheckTextures(); // d3d12_checkImages: between frames, waits
 	void PrintInfo() const;
-	void PushGroup( const char * name ); // r_pix 2, in a frame
+	void PushGroup( const char * name );	   // r_pix 2, in a frame
+	void WriteTimestamp( int set, int index ); // r_pix 1, in a frame
 	void PopGroup();
 	// The frame before the last Present.
 	[[nodiscard]] const d3d12FrameStats_t & LastFrameStats() const { return lastFrame; }
@@ -248,6 +249,17 @@ private:
 	void EndFrameStats();								// at Present: the counters of the frame into lastFrame
 	void SavePipelines( bool withLibrary );				// the journal when it changed; the library too
 	void BindList( ID3D12GraphicsCommandList4 & list ); // the heaps, then the graphics root signature
+	// What an entry point records itself: a pass of the frame's graph, executed at once (D3D12_RecordPass).
+	void RecordPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses, std::function<void()> record ) {
+		D3D12_RecordPass( &graph, &groups, name, type, uses, std::move( record ) );
+	}
+	void RecordPass( const char * name, d3d12GraphPass_t type, std::initializer_list<d3d12GraphUse_t> uses, std::function<void()> record ) {
+		D3D12_RecordPass( &graph, &groups, name, type, uses, std::move( record ) );
+	}
+	// A surface of the scene as the recorder's passes import it, so the frame keeps one node of it.
+	[[nodiscard]] d3d12GraphResource_t SceneImport( const char * name, idD3D12SceneTarget::surface_t & surface ) {
+		return graph.Import( name, { surface.resource.Get(), &surface.state, surface.srv, {}, {}, static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
+	}
 
 	d3d12FrameStats_t frame;
 	d3d12FrameStats_t lastFrame;

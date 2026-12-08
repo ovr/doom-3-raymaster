@@ -5,6 +5,7 @@
 #pragma once
 
 #include "d3d12_InternalPasses.h"
+#include "d3d12_RenderGraph.h"
 #include "d3d12_Textures.h"
 
 /*
@@ -38,13 +39,23 @@ public:
 	// An internal pass: the caller invalidates the recorder. Leaves the scene depth in DEPTH_READ | PIXEL_SHADER_RESOURCE.
 	void Depth( textureHandle_t texture, int x, int y, int width, int height );
 	[[nodiscard]] stats_t TakeStats(); // the frame's, and zero again
+	// The frame's graph: each copy is a pass of it. Without one (a test) it goes into the list.
+	void SetGraph( idD3D12RenderGraph * frameGraph, idD3D12DebugGroups * passGroups ) {
+		graph = frameGraph;
+		groups = passGroups;
+	}
 
 private:
+	[[nodiscard]] d3d12GraphResource_t Import( const char * name, idD3D12SceneTarget::surface_t & surface );
+	[[nodiscard]] d3d12GraphResource_t Import( d3d12TextureSurface_t & target ) { return graph->Import( "copy target", { target.resource.Get(), &target.state } ); }
+
 	idD3D12Submitter & submitter;
 	idD3D12Barriers & barriers;
 	idD3D12SceneTarget & scene;
 	idD3D12TextureStore & textures;
 	idD3D12InternalPasses & passes;
 	idD3D12DescriptorPool & rtvPool;
+	idD3D12RenderGraph * graph = nullptr;
+	idD3D12DebugGroups * groups = nullptr;
 	stats_t stats;
 };

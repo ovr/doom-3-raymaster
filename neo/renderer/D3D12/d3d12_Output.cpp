@@ -136,17 +136,28 @@ void idD3D12SceneTarget::Create( int newWidth, int newHeight, bool floatOutput )
 
 // Its contents are radiance times PreExposure; r_clear 0 never clears it, so it starts black.
 void idD3D12SceneTarget::EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter ) {
-	if ( hdrColor.resource ) {
+	if ( !CreateHdr() ) {
 		return;
+	}
+	barriers.Transition( *hdrColor.resource.Get(), hdrColor.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	barriers.Flush();
+	ClearHdr( submitter.List() );
+}
+
+bool idD3D12SceneTarget::CreateHdr() {
+	if ( hdrColor.resource ) {
+		return false;
 	}
 	CreateColor( hdrColor, d3d12TargetId_t::HDR_FORMAT, L"doom3 HDR scene colour" );
 	if ( !hdrColor.resource ) {
-		return;
+		return false;
 	}
 	CreateHdrRtv( hdrColor, Rtv( false, true ) );
-	barriers.Transition( *hdrColor.resource.Get(), hdrColor.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	barriers.Flush();
-	submitter.List().ClearRenderTargetView( Rtv( false, true ), CLEAR_COLOR, 0, nullptr );
+	return true;
+}
+
+void idD3D12SceneTarget::ClearHdr( ID3D12GraphicsCommandList4 & list ) const {
+	list.ClearRenderTargetView( Rtv( false, true ), CLEAR_COLOR, 0, nullptr );
 }
 
 void idD3D12SceneTarget::CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv ) {

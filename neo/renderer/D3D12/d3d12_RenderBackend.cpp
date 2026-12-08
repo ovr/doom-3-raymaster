@@ -410,10 +410,7 @@ void idRenderBackendD3D12::DestroyProgram( programHandle_t program ) {
 
 void idRenderBackendD3D12::WriteTimestamp( int set, int index ) {
 	assert( inFrame );
-	context->recorder.EndPass(); // after the draws before it
-	if ( !context->device.IsLost() ) {
-		context->timers.Write( context->List(), set, index );
-	}
+	context->WriteTimestamp( set, index );
 }
 
 bool idRenderBackendD3D12::TimestampReady( int set, int index ) {

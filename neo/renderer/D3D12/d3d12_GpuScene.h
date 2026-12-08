@@ -71,6 +71,11 @@ public:
 	// R21: the view entities a view's draws name, whole; false when the table cannot hold them.
 	[[nodiscard]] bool WriteSpaces( std::span<const gpuSceneSpace_t> spaces );
 	[[nodiscard]] table_t & SpaceTable() { return spaceTable; }
+	// The frame's graph: a grown table's copy is a COPY pass of it. Without one the copy goes into the list.
+	void SetGraph( idD3D12RenderGraph * frameGraph, idD3D12DebugGroups * passGroups ) {
+		graph = frameGraph;
+		groups = passGroups;
+	}
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
 	// Before such a draw reads a material's textures: their transitions, queued.
@@ -116,6 +121,8 @@ private:
 	idD3D12Uploader & uploader;
 	idD3D12TextureStore & textures;
 	idD3D12SamplerHeap & samplers;
+	idD3D12RenderGraph * graph = nullptr;
+	idD3D12DebugGroups * groups = nullptr;
 
 	table_t geometryTable;
 	std::vector<gpuSceneGeometry_t> mirror;

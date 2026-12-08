@@ -333,12 +333,16 @@ public:
 	}
 	// A flush point: records the kept passes added since the last one into the open list. Imports stay in their last
 	// state; a transient goes back to the pool after its last use here unless held, and its handle is gone.
-	// groups: a debug group per pass (r_pix 2), nullptr for none.
+	// groups: a debug group per pass recorded inside an open one (r_pix 2), nullptr for none.
 	void Execute( idD3D12DebugGroups * groups = nullptr );
+	// What goes into the list between passes, in their order: a debug group's begin or end, a timestamp. At once
+	// when no pass waits for an Execute (or immediate), else after the passes added before it, culled or not.
+	void AddMarker( std::function<void()> record );
 	// Before Execute: resource stays past it (a transient acquired) and its writers are kept, until the last use
 	// of a later Execute that does not hold it again. Invalid: nothing.
 	void Hold( d3d12GraphResource_t resource );
-	[[nodiscard]] uint64 Generation() const { return generation; } // a frame's: a handle of another is gone
+	[[nodiscard]] uint64 Generation() const { return generation; }	   // a frame's: a handle of another is gone
+	[[nodiscard]] bool Recording() const { return context.pass >= 0; } // a pass records: what it calls writes the list
 	[[nodiscard]] const stats_t & LastStats() const { return lastStats; }
 	[[nodiscard]] stats_t TakeFrameStats() { return std::exchange( frameStats, {} ); } // the Executes since the last take
 	// JSON of the last frame begun with dump: its batches (passes, uses, lifetimes) and nodes.
@@ -373,8 +377,14 @@ private:
 		bool kept = false;
 	};
 
+	struct marker_t {
+		size_t before = 0; // the passes of the batch added before it
+		std::function<void()> record;
+	};
+
 	void AppendPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> uses,
 		std::function<void( idD3D12GraphContext & )> record, bool neverCull );
+	void RecordMarkers( size_t before );
 	void Cull();
 	void Release( resource_t & made );
 	void Transition( const d3d12GraphUse_t & use );
@@ -401,6 +411,8 @@ private:
 	std::vector<pass_t> passes;
 	std::vector<d3d12GraphUse_t> uses;
 	std::vector<d3d12GraphTargets_t> passTargets;
+	std::vector<marker_t> markers;
+	size_t nextMarker = 0;		  // in Execute
 	std::vector<uint16> acquires; // in Execute: transients by their first kept pass, then by index
 	std::vector<uint16> releases; // resources by their last kept pass
 	int batch = 0;				  // Executes since the graph was empty
@@ -412,3 +424,12 @@ private:
 	idStr batchDump; // the frame's batches, with dump
 	idStr frameDump;
 };
+
+// What a caller records now, as a pass of graph added and executed at once, so the list keeps the order of the calls
+// (RG2b); a debug group per pass under an open one. Without a graph, or inside a pass that records, straight.
+void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,
+	std::span<const d3d12GraphUse_t> uses, std::function<void()> record );
+inline void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,
+	std::initializer_list<d3d12GraphUse_t> uses, std::function<void()> record ) {
+	D3D12_RecordPass( graph, groups, name, type, std::span( uses.begin(), uses.size() ), std::move( record ) );
+}
