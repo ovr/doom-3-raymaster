@@ -121,6 +121,17 @@ bool D3D12_BarrierFreeAfterList( D3D12_RESOURCE_STATES after ) {
 	return after != D3D12_RESOURCE_STATE_COMMON && ( after & ~FREE ) == 0;
 }
 
+// RG6: a compute queue syncs on no graphics stage; the shading of a state there is compute shading.
+D3D12_BARRIER_SYNC D3D12_ComputeSync( D3D12_BARRIER_SYNC sync ) {
+	constexpr uint32 COMPUTE = D3D12_BARRIER_SYNC_ALL | D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_RAYTRACING | D3D12_BARRIER_SYNC_COPY
+		| D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW
+		| D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE
+		| D3D12_BARRIER_SYNC_SPLIT;
+	const uint32 bits = static_cast<uint32>( sync );
+	const uint32 graphics = bits & ~COMPUTE;
+	return static_cast<D3D12_BARRIER_SYNC>( ( bits & COMPUTE ) | ( ( graphics != 0 ) ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : 0u ) );
+}
+
 D3D12_GLOBAL_BARRIER D3D12_EnhancedUavBarrier() {
 	return { D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL,
 		D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
@@ -503,6 +514,16 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		// NumMipLevels 0: IndexOrFirstMipLevel is a subresource index, all of them when it is 0xffffffff
 		texture.Subresources.IndexOrFirstMipLevel = transition.Subresource;
 	}
+	if ( compute ) {
+		for ( D3D12_TEXTURE_BARRIER & texture : std::span( textures.data(), numTextures ) ) {
+			texture.SyncBefore = D3D12_ComputeSync( texture.SyncBefore );
+			texture.SyncAfter = D3D12_ComputeSync( texture.SyncAfter );
+		}
+		for ( D3D12_BUFFER_BARRIER & buffer : std::span( buffers.data(), numBuffers ) ) {
+			buffer.SyncBefore = D3D12_ComputeSync( buffer.SyncBefore );
+			buffer.SyncAfter = D3D12_ComputeSync( buffer.SyncAfter );
+		}
+	}
 	std::array<D3D12_BARRIER_GROUP, 3> groups;
 	UINT numGroups = 0;
 	if ( numTextures > 0 ) {
@@ -526,6 +547,61 @@ void idD3D12Barriers::Discard() {
 		open.state->split = -1;
 	}
 	numSplits = 0;
+}
+
+idD3D12ComputeQueue::idD3D12ComputeQueue( const idD3D12Device & owner, idD3D12Queue & directQueue ) : direct( directQueue ),
+																									  queue( owner, D3D12_COMMAND_LIST_TYPE_COMPUTE ),
+																									  stream( owner, queue, &directQueue ),
+																									  barriers( *this ) {
+	barriers.SetCompute( true );
+}
+
+ID3D12GraphicsCommandList4 & idD3D12ComputeQueue::List() {
+	if ( stream.IsOpen() ) {
+		return stream.List();
+	}
+	ID3D12GraphicsCommandList4 & list = stream.Open();
+	if ( bindings ) {
+		bindings( list );
+	}
+	return list;
+}
+
+uint64 idD3D12ComputeQueue::SubmitChunk() {
+	assert( false );
+	return Submit();
+}
+
+void idD3D12ComputeQueue::WaitFor( uint64 fence ) {
+	assert( false );
+	direct.Wait( fence );
+}
+
+void idD3D12ComputeQueue::WaitIdle() {
+	assert( false );
+	queue.Wait( Submit() );
+}
+
+uint64 idD3D12ComputeQueue::Submit() {
+	if ( !stream.IsOpen() ) {
+		return 0;
+	}
+	barriers.EndSplits();
+	barriers.Flush();
+	queue.WaitOn( direct, forkFence );
+	lists++;
+	return stream.CloseAndExecute();
+}
+
+void idD3D12ComputeQueue::Join( uint64 value ) {
+	if ( value > 0 ) {
+		direct.WaitOn( queue, value );
+	}
+}
+
+void idD3D12ComputeQueue::Abandon() {
+	barriers.Discard();
+	stream.Abandon();
 }
 
 idD3D12Uploader::idD3D12Uploader( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12UploadPages & pages, idD3D12Barriers & batch,

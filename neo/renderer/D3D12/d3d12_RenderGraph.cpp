@@ -134,6 +134,21 @@ constexpr UINT8 POISON_STENCIL = 0x5a;
 	return access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::AS_WRITE;
 }
 
+// RG6: what a compute list may take a resource to for an access: no pixel shader resource, no depth.
+[[nodiscard]] constexpr D3D12_RESOURCE_STATES ComputeQueueState( D3D12_RESOURCE_STATES state ) {
+	constexpr D3D12_RESOURCE_STATES GRAPHICS = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ
+		| D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER;
+	return ( ( state & GRAPHICS ) != 0 ) ? ( ( state & ~GRAPHICS ) | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE ) : state;
+}
+
+// RG6: a read state that holds every bit of another read: the resource is read there with no barrier.
+[[nodiscard]] constexpr bool Covers( D3D12_RESOURCE_STATES current, D3D12_RESOURCE_STATES wanted ) {
+	constexpr D3D12_RESOURCE_STATES READS = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ
+		| D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER
+		| D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+	return current != D3D12_RESOURCE_STATE_COMMON && ( current & ~READS ) == 0 && ( wanted & ~READS ) == 0 && ( current & wanted ) == wanted;
+}
+
 [[nodiscard]] constexpr uint32 Groups( uint32 threads, uint32 groupSize ) {
 	return ( groupSize == 0 ) ? 0 : ( threads + groupSize - 1 ) / groupSize;
 }
@@ -507,7 +522,7 @@ void idD3D12ResourcePool::Free( d3d12PooledResource_t & pooled ) {
 // ---- the context of a pass ---------------------------------------------------------------------------------
 
 ID3D12GraphicsCommandList4 & idD3D12GraphContext::List() {
-	return graph.submitter.List();
+	return graph.submitter->List();
 }
 
 void idD3D12GraphContext::CheckUse( [[maybe_unused]] d3d12GraphResource_t resource,
@@ -577,10 +592,10 @@ void idD3D12GraphContext::Dispatch( const d3d12ComputePipeline_t & pipeline, con
 	uint32 threadsZ, std::span<const uint32> values ) {
 	assert( pipeline && values.size() <= d3d12ComputeConstants_t::COUNT );
 	ID3D12GraphicsCommandList4 & list = List();
-	graph.barriers.Flush();
-	if ( computeRootList != graph.submitter.ListSerial() ) {
+	graph.barriers->Flush();
+	if ( computeRootList != graph.submitter->ListSerial() ) {
 		list.SetComputeRootSignature( graph.computeRoot.Get() );
-		computeRootList = graph.submitter.ListSerial();
+		computeRootList = graph.submitter->ListSerial();
 	}
 	list.SetPipelineState( pipeline.pso.Get() );
 	if ( parms != nullptr ) {
@@ -600,7 +615,7 @@ void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, d3d12GraphResource_t 
 void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, std::span<const d3d12GraphResource_t> targets, uint16 mip, const renderRect_t & viewport,
 	const d3d12UploadSpan_t & parms ) {
 	ID3D12GraphicsCommandList4 & list = List();
-	graph.barriers.Flush();
+	graph.barriers->Flush();
 	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs = {};
 	assert( !targets.empty() && targets.size() <= rtvs.size() );
 	for ( size_t i = 0; i < targets.size(); i++ ) {
@@ -612,7 +627,7 @@ void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, std::span<const d3d12
 
 void idD3D12GraphContext::Draw( ID3D12PipelineState & pso, const renderRect_t & viewport, const d3d12UploadSpan_t & parms ) {
 	assert( graph.passes[pass].targets >= 0 );
-	graph.barriers.Flush();
+	graph.barriers->Flush();
 	DrawTriangle( pso, viewport, parms );
 }
 
@@ -632,7 +647,7 @@ void idD3D12GraphContext::DrawTriangle( ID3D12PipelineState & pso, const renderR
 void idD3D12GraphContext::DispatchTable( ID3D12RootSignature & root, ID3D12PipelineState & pso, const d3d12UploadSpan_t * parms,
 	D3D12_GPU_DESCRIPTOR_HANDLE table, uint32 groupsX, uint32 groupsY ) {
 	ID3D12GraphicsCommandList4 & list = List();
-	graph.barriers.Flush();
+	graph.barriers->Flush();
 	list.SetComputeRootSignature( &root );
 	computeRootList = 0;
 	list.SetPipelineState( &pso );
@@ -645,13 +660,14 @@ void idD3D12GraphContext::DispatchTable( ID3D12RootSignature & root, ID3D12Pipel
 
 void idD3D12GraphContext::External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record ) {
 	assert( graph.listBindings );
+	assert( !graph.recordingAsync ); // a library's lists are direct ones
 	ID3D12GraphicsCommandList4 & list = List();
-	if ( graph.barriers.Enhanced() ) {
+	if ( graph.barriers->Enhanced() ) {
 		for ( const d3d12GraphUse_t & use : graph.Uses( graph.passes[pass] ) ) {
 			graph.ToCommon( use );
 		}
 	}
-	graph.barriers.Flush();
+	graph.barriers->Flush();
 	record( list );
 	if ( graph.listBindings ) {
 		graph.listBindings( list );
@@ -662,23 +678,23 @@ void idD3D12GraphContext::External( const std::function<void( ID3D12GraphicsComm
 void idD3D12GraphContext::SubmitList() {
 	assert( pass >= 0 );
 	idD3D12RenderGraph::pass_t & recorded = graph.passes[pass];
-	graph.submitter.SubmitChunk(); // no Execute: the graph records
+	graph.submitter->SubmitChunk(); // no Execute: the graph records
 	for ( const d3d12GraphUse_t & use : graph.Uses( recorded ) ) {
 		if ( !IsStructureAccess( use.access ) ) {
 			graph.Transition( use ); // a decaying resource is back in COMMON
 		}
 	}
-	graph.barriers.Flush();
+	graph.barriers->Flush();
 	if ( recorded.targets >= 0 ) {
 		graph.BindTargets( graph.passTargets[recorded.targets], false );
-		graph.boundList = graph.submitter.ListSerial();
+		graph.boundList = graph.submitter->ListSerial();
 	}
 	computeRootList = 0;
 }
 
 void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 	CheckUse( resource, { d3d12GraphAccess_t::UAV } );
-	graph.barriers.Uav( Resource( resource ) );
+	graph.barriers->Uav( Resource( resource ) );
 	graph.stats.barriers++;
 }
 
@@ -686,8 +702,10 @@ void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 
 idD3D12RenderGraph::idD3D12RenderGraph( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12ResourcePool & resourcePool,
 	idD3D12DescriptorPool & srvs, idD3D12DescriptorPool & rtvs, idD3D12UploadPages & constantPages, const idD3D12ComputeRootSignature & root ) : device( owner ),
-																																				 submitter( submit ),
-																																				 barriers( batch ),
+																																				 directSubmitter( submit ),
+																																				 directBarriers( batch ),
+																																				 submitter( &submit ),
+																																				 barriers( &batch ),
 																																				 pool( resourcePool ),
 																																				 srvPool( srvs ),
 																																				 rtvPool( rtvs ),
@@ -884,7 +902,7 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 		const bool hazard = ( made.lastStructureAccess == d3d12GraphAccess_t::AS_WRITE )
 			|| ( use.access == d3d12GraphAccess_t::AS_WRITE && made.lastStructureAccess.has_value() );
 		if ( hazard ) {
-			barriers.Uav( made.imported ? *made.import.resource : *made.pooled->resource.Get() );
+			barriers->Uav( made.imported ? *made.import.resource : *made.pooled->resource.Get() );
 			stats.barriers++;
 		}
 		made.lastStructureAccess = use.access;
@@ -892,15 +910,20 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	}
 	assert( ( use.access != d3d12GraphAccess_t::DEPTH_READ && use.access != d3d12GraphAccess_t::DEPTH_WRITE ) || made.imported
 		|| made.desc.depthStencil );
-	const D3D12_RESOURCE_STATES after = D3D12_GraphState( use.access );
+	const D3D12_RESOURCE_STATES after = recordingAsync ? ComputeQueueState( D3D12_GraphState( use.access ) ) : D3D12_GraphState( use.access );
 	const bool uav = ( use.access == d3d12GraphAccess_t::UAV );
+	// RG6: read on the compute queue in a state that holds the read, or read by both queues: no barrier
+	const bool coverable = recordingAsync || ( !placed.empty() && sharedRead[use.resource.index] );
 	if ( made.imported ) {
-		if ( uav && barriers.Current( *made.import.state ) == D3D12_RESOURCE_STATE_UNORDERED_ACCESS ) {
-			barriers.Uav( *made.import.resource );
+		if ( coverable && Covers( barriers->Current( *made.import.state ), after ) ) {
+			return;
+		}
+		if ( uav && barriers->Current( *made.import.state ) == D3D12_RESOURCE_STATE_UNORDERED_ACCESS ) {
+			barriers->Uav( *made.import.resource );
 			stats.barriers++;
 		}
-		stats.barriers += ( barriers.Current( *made.import.state ) != after ) ? 1 : 0;
-		barriers.Transition( *made.import.resource, *made.import.state, after );
+		stats.barriers += ( barriers->Current( *made.import.state ) != after ) ? 1 : 0;
+		barriers->Transition( *made.import.resource, *made.import.state, after );
 		return;
 	}
 	d3d12PooledResource_t & pooled = *made.pooled;
@@ -908,21 +931,24 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	const int last = ( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? static_cast<int>( pooled.states.size() ) - 1 : use.mip;
 	bool waitForWrites = false;
 	for ( int mip = first; mip <= last; mip++ ) {
-		waitForWrites |= uav && barriers.Current( pooled.states[mip] ) == D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		waitForWrites |= uav && barriers->Current( pooled.states[mip] ) == D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	}
 	if ( waitForWrites ) {
-		barriers.Uav( *pooled.resource.Get() );
+		barriers->Uav( *pooled.resource.Get() );
 		stats.barriers++;
 	}
 	for ( int mip = first; mip <= last; mip++ ) {
-		stats.barriers += ( barriers.Current( pooled.states[mip] ) != after ) ? 1 : 0;
-		barriers.Transition( *pooled.resource.Get(), pooled.states[mip], after, pooled.Subresource( mip ) );
+		if ( coverable && Covers( barriers->Current( pooled.states[mip] ), after ) ) {
+			continue;
+		}
+		stats.barriers += ( barriers->Current( pooled.states[mip] ) != after ) ? 1 : 0;
+		barriers->Transition( *pooled.resource.Get(), pooled.states[mip], after, pooled.Subresource( mip ) );
 	}
 }
 
 // After the pass's transitions: a clear needs RENDER_TARGET or DEPTH_WRITE.
 void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound, bool clear ) {
-	ID3D12GraphicsCommandList4 & list = submitter.List();
+	ID3D12GraphicsCommandList4 & list = submitter->List();
 	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12GraphTargets_t::MAX_COLOR> rtvs = {};
 	for ( int i = 0; i < bound.numColor; i++ ) {
 		const d3d12GraphTarget_t & target = bound.color[i];
@@ -969,7 +995,7 @@ void idD3D12RenderGraph::RecordMarkers( size_t before ) {
 
 // RG3: the pass after one with the same targets, all loaded, in the same list, records into them as they are bound.
 bool idD3D12RenderGraph::KeepsTargets( const d3d12GraphTargets_t & declared ) const {
-	if ( !boundTargets || boundList != submitter.ListSerial() || options.immediate || declared.numColor != boundTargets->numColor ) {
+	if ( !boundTargets || boundList != submitter->ListSerial() || options.immediate || declared.numColor != boundTargets->numColor ) {
 		return false;
 	}
 	for ( uint8 i = 0; i < declared.numColor; i++ ) {
@@ -1038,6 +1064,10 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 		}
 		releases.push_back( static_cast<uint16>( i ) );
 	}
+	if ( PlanAsync() ) {
+		ExecuteAsync( groups );
+		return;
+	}
 	std::ranges::stable_sort( acquires, {}, [this]( uint16 i ) { return resources[i].first; } );
 	std::ranges::stable_sort( releases, {}, [this]( uint16 i ) { return resources[i].last; } );
 	PlanSplits();
@@ -1083,27 +1113,27 @@ void idD3D12RenderGraph::Prepare( d3d12PooledResource_t & pooled ) {
 		stats.activations++;
 		for ( d3d12PooledResource_t * before : pooled.aliasedFrom ) {
 			for ( size_t mip = 0; mip < before->states.size(); mip++ ) {
-				barriers.Deactivate( *before->resource.Get(), before->states[mip], before->Subresource( static_cast<int>( mip ) ) );
+				barriers->Deactivate( *before->resource.Get(), before->states[mip], before->Subresource( static_cast<int>( mip ) ) );
 			}
 		}
-		barriers.Aliasing( ( pooled.aliasedFrom.size() == 1 ) ? pooled.aliasedFrom[0]->resource.Get() : nullptr, resource );
+		barriers->Aliasing( ( pooled.aliasedFrom.size() == 1 ) ? pooled.aliasedFrom[0]->resource.Get() : nullptr, resource );
 		for ( d3d12ResourceState_t & state : pooled.states ) {
 			if ( pooled.desc.kind != d3d12PoolDesc_t::kind_t::BUFFER ) {
-				barriers.Undefined( state );
+				barriers->Undefined( state );
 			}
 		}
 	}
 	const bool target = pooled.desc.renderTarget || pooled.desc.depthStencil;
-	const bool discard = activated && target && !barriers.Enhanced();
+	const bool discard = activated && target && !barriers->Enhanced();
 	if ( !target || ( !discard && !options.poison ) ) {
 		return;
 	}
 	const D3D12_RESOURCE_STATES writable = pooled.desc.depthStencil ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
 	for ( size_t mip = 0; mip < pooled.states.size(); mip++ ) {
-		barriers.Transition( resource, pooled.states[mip], writable, pooled.Subresource( static_cast<int>( mip ) ) );
+		barriers->Transition( resource, pooled.states[mip], writable, pooled.Subresource( static_cast<int>( mip ) ) );
 	}
-	barriers.Flush();
-	ID3D12GraphicsCommandList4 & list = submitter.List();
+	barriers->Flush();
+	ID3D12GraphicsCommandList4 & list = submitter->List();
 	if ( discard ) {
 		list.DiscardResource( &resource, nullptr );
 	}
@@ -1136,14 +1166,14 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 	}
 	const bool timed = passTimer != nullptr && passTimer->Enabled();
 	if ( timed ) {
-		passTimer->Begin( submitter.List(), pass.name );
+		passTimer->Begin( submitter->List(), pass.name );
 	}
 	// the open groups are those of the markers recorded before it
 	const bool grouped = groups != nullptr && groups->Depth() > 0;
 	if ( grouped ) {
-		groups->Push( submitter.List(), pass.name );
+		groups->Push( submitter->List(), pass.name );
 	}
-	barriers.Flush();
+	barriers->Flush();
 	if ( pass.targets >= 0 ) {
 		const d3d12GraphTargets_t & declared = passTargets[pass.targets];
 		if ( KeepsTargets( declared ) ) {
@@ -1152,7 +1182,7 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 			BindTargets( declared );
 		}
 		boundTargets = declared;
-		boundList = submitter.ListSerial();
+		boundList = submitter->ListSerial();
 	} else {
 		boundTargets.reset(); // its own targets, a copy or a dispatch
 	}
@@ -1160,10 +1190,10 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 	pass.record( context );
 	context.pass = -1;
 	if ( grouped ) {
-		groups->Pop( &submitter.List() );
+		groups->Pop( &submitter->List() );
 	}
 	if ( timed ) {
-		passTimer->End( submitter.List() );
+		passTimer->End( submitter->List() );
 	}
 }
 
@@ -1230,14 +1260,14 @@ void idD3D12RenderGraph::ToCommon( const d3d12GraphUse_t & use ) {
 		return;
 	}
 	if ( made.imported ) {
-		barriers.Transition( *made.import.resource, *made.import.state, D3D12_RESOURCE_STATE_COMMON );
+		barriers->Transition( *made.import.resource, *made.import.state, D3D12_RESOURCE_STATE_COMMON );
 		return;
 	}
 	d3d12PooledResource_t & pooled = *made.pooled;
 	const int first = ( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? 0 : use.mip;
 	const int last = ( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? static_cast<int>( pooled.states.size() ) - 1 : use.mip;
 	for ( int mip = first; mip <= last; mip++ ) {
-		barriers.Transition( *pooled.resource.Get(), pooled.states[mip], D3D12_RESOURCE_STATE_COMMON, pooled.Subresource( mip ) );
+		barriers->Transition( *pooled.resource.Get(), pooled.states[mip], D3D12_RESOURCE_STATE_COMMON, pooled.Subresource( mip ) );
 	}
 }
 
@@ -1245,7 +1275,7 @@ void idD3D12RenderGraph::BeginSplit( const d3d12GraphUse_t & from, const d3d12Gr
 	resource_t & made = resources[to.resource.index];
 	const D3D12_RESOURCE_STATES after = D3D12_GraphState( to.access );
 	if ( made.imported ) {
-		stats.splits += barriers.BeginSplit( *made.import.resource, *made.import.state, after ) ? 1 : 0;
+		stats.splits += barriers->BeginSplit( *made.import.resource, *made.import.state, after ) ? 1 : 0;
 		return;
 	}
 	if ( made.pooled == nullptr ) {
@@ -1255,20 +1285,302 @@ void idD3D12RenderGraph::BeginSplit( const d3d12GraphUse_t & from, const d3d12Gr
 	const int first = ( from.mip == d3d12GraphUse_t::ALL_MIPS ) ? 0 : from.mip;
 	const int last = ( from.mip == d3d12GraphUse_t::ALL_MIPS ) ? static_cast<int>( pooled.states.size() ) - 1 : from.mip;
 	for ( int mip = first; mip <= last; mip++ ) {
-		stats.splits += barriers.BeginSplit( *pooled.resource.Get(), pooled.states[mip], after, pooled.Subresource( mip ) ) ? 1 : 0;
+		stats.splits += barriers->BeginSplit( *pooled.resource.Get(), pooled.states[mip], after, pooled.Subresource( mip ) ) ? 1 : 0;
 	}
+}
+
+bool idD3D12RenderGraph::AsyncCompute() const {
+	return computeQueue != nullptr && options.asyncCompute && !options.immediate && ( passTimer == nullptr || !passTimer->Enabled() );
+}
+
+// A resource both use, one writing it; a depth both use counts too (its read layout is the direct queue's).
+bool idD3D12RenderGraph::Conflict( const pass_t & a, const pass_t & b ) const {
+	const auto depth = []( d3d12GraphAccess_t access ) { return access == d3d12GraphAccess_t::DEPTH_READ || access == d3d12GraphAccess_t::DEPTH_WRITE; };
+	for ( const d3d12GraphUse_t & x : Uses( a ) ) {
+		for ( const d3d12GraphUse_t & y : Uses( b ) ) {
+			if ( x.resource == y.resource && ( Writes( x.access ) || Writes( y.access ) || depth( x.access ) || depth( y.access ) ) ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// RG6: where the kept passes record (see the overview). False, and all of them direct, without a concurrent pass:
+// the compute queue would only wait for the direct one and the direct one for it.
+bool idD3D12RenderGraph::PlanAsync() {
+	placed.clear();
+	if ( !AsyncCompute() ) {
+		return false;
+	}
+	const auto firstAsync = std::ranges::find_if( passes, []( const pass_t & pass ) { return pass.kept && pass.type == d3d12GraphPass_t::ASYNC_COMPUTE; } );
+	if ( firstAsync == passes.end() ) {
+		return false;
+	}
+	placed.assign( passes.size(), place_t::BEFORE );
+	std::vector<int> async;
+	std::vector<int> concurrent;
+	bool joined = false;
+	for ( size_t p = static_cast<size_t>( firstAsync - passes.begin() ); p < passes.size(); p++ ) {
+		const pass_t & pass = passes[p];
+		if ( !pass.kept || joined ) {
+			placed[p] = place_t::AFTER;
+			continue;
+		}
+		if ( pass.type == d3d12GraphPass_t::ASYNC_COMPUTE ) {
+			// the concurrent passes it needs go before the fork, and those of them before these that these need
+			std::vector<int> hoisted;
+			for ( const int c : concurrent ) {
+				if ( placed[c] == place_t::CONCURRENT && Conflict( passes[c], pass ) ) {
+					hoisted.push_back( c );
+				}
+			}
+			for ( size_t h = 0; h < hoisted.size(); h++ ) {
+				for ( const int c : concurrent ) {
+					if ( c < hoisted[h] && placed[c] == place_t::CONCURRENT && Conflict( passes[c], passes[hoisted[h]] )
+						&& std::ranges::find( hoisted, c ) == hoisted.end() ) {
+						hoisted.push_back( c );
+					}
+				}
+			}
+			for ( const int h : hoisted ) {
+				placed[h] = place_t::HOISTED;
+			}
+			placed[p] = place_t::ASYNC;
+			async.push_back( static_cast<int>( p ) );
+			continue;
+		}
+		if ( std::ranges::any_of( async, [this, &pass]( int a ) { return Conflict( passes[a], pass ); } ) ) {
+			joined = true; // the join: it and every pass after it on the direct queue
+			placed[p] = place_t::AFTER;
+			continue;
+		}
+		placed[p] = place_t::CONCURRENT;
+		concurrent.push_back( static_cast<int>( p ) );
+	}
+	if ( std::ranges::none_of( concurrent, [this]( int c ) { return placed[c] == place_t::CONCURRENT; } ) ) {
+		placed.clear();
+		return false;
+	}
+	usedAsync.assign( resources.size(), false );
+	sharedRead.assign( resources.size(), false );
+	std::vector<bool> usedConcurrent( resources.size(), false );
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		if ( placed[p] == place_t::ASYNC || placed[p] == place_t::CONCURRENT ) {
+			std::vector<bool> & used = ( placed[p] == place_t::ASYNC ) ? usedAsync : usedConcurrent;
+			for ( const d3d12GraphUse_t & use : Uses( passes[p] ) ) {
+				used[use.resource.index] = true;
+			}
+		}
+	}
+	for ( size_t r = 0; r < resources.size(); r++ ) {
+		sharedRead[r] = usedAsync[r] && usedConcurrent[r];
+	}
+	return true;
+}
+
+// RG6, before the fork: every subresource an async pass uses goes to the state of its first async use as the
+// compute queue has it; one a concurrent pass reads too goes to all the read states of both, which neither changes.
+void idD3D12RenderGraph::HandOff() {
+	std::vector<D3D12_RESOURCE_STATES> reads( resources.size(), D3D12_RESOURCE_STATE_COMMON );
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		if ( placed[p] == place_t::ASYNC || placed[p] == place_t::CONCURRENT ) {
+			for ( const d3d12GraphUse_t & use : Uses( passes[p] ) ) {
+				if ( sharedRead[use.resource.index] && !IsStructureAccess( use.access ) ) {
+					reads[use.resource.index] |= D3D12_GraphState( use.access );
+				}
+			}
+		}
+	}
+	std::vector<uint64> handed( resources.size(), 0 ); // mips, bit 0 for an import's one state
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		if ( placed[p] != place_t::ASYNC ) {
+			continue;
+		}
+		for ( const d3d12GraphUse_t & use : Uses( passes[p] ) ) {
+			resource_t & made = resources[use.resource.index];
+			if ( IsStructureAccess( use.access ) ) {
+				continue;
+			}
+			const D3D12_RESOURCE_STATES state = sharedRead[use.resource.index] ? reads[use.resource.index] : ComputeQueueState( D3D12_GraphState( use.access ) );
+			uint64 & done = handed[use.resource.index];
+			if ( made.imported ) {
+				if ( ( done & 1 ) == 0 ) {
+					done |= 1;
+					barriers->Transition( *made.import.resource, *made.import.state, state );
+				}
+				continue;
+			}
+			d3d12PooledResource_t & pooled = *made.pooled;
+			const bool all = sharedRead[use.resource.index] || use.mip == d3d12GraphUse_t::ALL_MIPS;
+			const int first = all ? 0 : use.mip;
+			const int last = all ? static_cast<int>( pooled.states.size() ) - 1 : use.mip;
+			for ( int mip = first; mip <= last; mip++ ) {
+				if ( ( done & ( 1ull << mip ) ) == 0 ) {
+					done |= 1ull << mip;
+					barriers->Transition( *pooled.resource.Get(), pooled.states[mip], state, pooled.Subresource( mip ) );
+				}
+			}
+		}
+	}
+}
+
+// RG6: Execute with an async section: before the fork (the hoisted passes after the ones before the first async
+// pass), the async passes into the compute list, the concurrent ones into unsignaled direct lists, the join, the rest.
+void idD3D12RenderGraph::ExecuteAsync( idD3D12DebugGroups * groups ) {
+	std::vector<int> order;
+	for ( const place_t where : { place_t::BEFORE, place_t::HOISTED, place_t::ASYNC, place_t::CONCURRENT, place_t::AFTER } ) {
+		for ( size_t p = 0; p < passes.size(); p++ ) {
+			if ( passes[p].kept && placed[p] == where ) {
+				order.push_back( static_cast<int>( p ) );
+			}
+		}
+	}
+	const auto count = [this]( std::initializer_list<place_t> where ) {
+		return static_cast<size_t>( std::ranges::count_if( placed, [where]( place_t at ) { return std::ranges::find( where, at ) != where.end(); } ) );
+	};
+	const size_t forkAt = static_cast<size_t>( std::ranges::count_if( order, [this]( int p ) { return placed[p] == place_t::BEFORE || placed[p] == place_t::HOISTED; } ) );
+	const size_t asyncEnd = forkAt + count( { place_t::ASYNC } );
+	const size_t joinAt = asyncEnd + count( { place_t::CONCURRENT } );
+
+	// a transient an async pass uses is acquired before the fork and goes back at the join, so no concurrent
+	// pass takes its memory while the compute queue may use it
+	std::vector<int> acquireAt( resources.size(), -1 );
+	std::vector<int> releaseAt( resources.size(), -1 );
+	std::vector<int> positionOf( passes.size(), -1 );
+	for ( size_t i = 0; i < order.size(); i++ ) {
+		positionOf[order[i]] = static_cast<int>( i );
+		for ( const d3d12GraphUse_t & use : Uses( passes[order[i]] ) ) {
+			const uint16 r = use.resource.index;
+			acquireAt[r] = ( acquireAt[r] < 0 ) ? static_cast<int>( i ) : acquireAt[r];
+			releaseAt[r] = static_cast<int>( i );
+		}
+	}
+	std::vector<uint16> handedOff; // acquired before the fork
+	std::vector<uint16> joined;	   // released at the join
+	for ( size_t r = 0; r < resources.size(); r++ ) {
+		if ( !usedAsync[r] ) {
+			continue;
+		}
+		if ( !resources[r].imported && resources[r].pooled == nullptr && acquireAt[r] >= static_cast<int>( forkAt ) ) {
+			handedOff.push_back( static_cast<uint16>( r ) );
+			acquireAt[r] = -1;
+		}
+		if ( releaseAt[r] < static_cast<int>( joinAt ) ) {
+			joined.push_back( static_cast<uint16>( r ) );
+			releaseAt[r] = -1;
+		}
+	}
+	std::ranges::stable_sort( handedOff, {}, [this]( uint16 r ) { return resources[r].first; } );
+
+	// no split crosses the queues or the new order
+	PlanSplits();
+	std::vector<int> useOwner( uses.size(), -1 );
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		for ( uint32 u = passes[p].firstUse; u < passes[p].firstUse + passes[p].numUses; u++ ) {
+			useOwner[u] = static_cast<int>( p );
+		}
+	}
+	std::erase_if( plannedSplits, [&]( const split_t & split ) {
+		return usedAsync[uses[split.to].resource.index] || positionOf[split.pass] >= positionOf[useOwner[split.to]];
+	} );
+	std::ranges::stable_sort( plannedSplits, {}, [&positionOf]( const split_t & split ) { return positionOf[split.pass]; } );
+
+	size_t nextSplit = 0;
+	nextMarker = 0;
+	const auto acquire = [this]( resource_t & made ) {
+		if ( ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+			return false;
+		}
+		Prepare( *made.pooled );
+		return true;
+	};
+	const auto record = [&]( size_t i ) {
+		const int p = order[i];
+		if ( placed[p] == place_t::BEFORE || placed[p] == place_t::AFTER ) {
+			RecordMarkers( static_cast<size_t>( p ) );
+		}
+		for ( size_t r = 0; r < resources.size(); r++ ) {
+			if ( acquireAt[r] == static_cast<int>( i ) && !resources[r].imported && resources[r].pooled == nullptr && !acquire( resources[r] ) ) {
+				return false;
+			}
+		}
+		Record( p, groups );
+		for ( ; nextSplit < plannedSplits.size() && positionOf[plannedSplits[nextSplit].pass] == static_cast<int>( i ); nextSplit++ ) {
+			BeginSplit( uses[plannedSplits[nextSplit].from], uses[plannedSplits[nextSplit].to] );
+		}
+		for ( size_t r = 0; r < resources.size(); r++ ) {
+			if ( releaseAt[r] == static_cast<int>( i ) && resources[r].heldIn != batch ) {
+				Release( resources[r] );
+			}
+		}
+		return true;
+	};
+
+	for ( size_t i = 0; i < forkAt; i++ ) {
+		if ( !record( i ) ) {
+			Clear();
+			return;
+		}
+	}
+	for ( const uint16 r : handedOff ) {
+		if ( !acquire( resources[r] ) ) {
+			Clear();
+			return;
+		}
+	}
+	HandOff();
+	forking = true;
+	const uint64 forkFence = directSubmitter.SubmitChunk();
+	forking = false;
+	computeQueue->Fork( forkFence );
+	submitter = computeQueue;
+	barriers = &computeQueue->Barriers();
+	recordingAsync = true;
+	for ( size_t i = forkAt; i < asyncEnd; i++ ) {
+		record( i );
+	}
+	recordingAsync = false;
+	const uint64 joinValue = computeQueue->Submit();
+	submitter = &directSubmitter;
+	barriers = &directBarriers;
+	directSubmitter.SetUnsignaled( true );
+	for ( size_t i = asyncEnd; i < joinAt; i++ ) {
+		record( i );
+	}
+	forking = true;
+	directSubmitter.SubmitChunk();
+	forking = false;
+	directSubmitter.SetUnsignaled( false );
+	computeQueue->Join( joinValue );
+	for ( const uint16 r : joined ) {
+		if ( resources[r].heldIn != batch ) {
+			Release( resources[r] );
+		}
+	}
+	for ( size_t i = joinAt; i < order.size(); i++ ) {
+		if ( !record( i ) ) {
+			Clear();
+			return;
+		}
+	}
+	RecordMarkers( passes.size() );
+	stats.forks++;
+	stats.asyncPasses += static_cast<int>( asyncEnd - forkAt );
+	stats.concurrent += static_cast<int>( joinAt - asyncEnd );
+	FinishBatch();
 }
 
 void idD3D12RenderGraph::FinishBatch() {
 	// a later graph of the same list may read what this one built
 	for ( const resource_t & made : resources ) {
 		if ( made.imported && made.lastStructureAccess == d3d12GraphAccess_t::AS_WRITE ) {
-			barriers.Uav( *made.import.resource );
+			barriers->Uav( *made.import.resource );
 			stats.barriers++;
 		}
 	}
-	barriers.EndSplits(); // what writes the list between two Executes may use the resources
-	barriers.Flush();
+	barriers->EndSplits(); // what writes the list between two Executes may use the resources
+	barriers->Flush();
 	for ( const resource_t & made : resources ) {
 		stats.transients += ( !made.imported && made.first >= 0 ) ? 1 : 0;
 	}
@@ -1288,6 +1600,9 @@ void idD3D12RenderGraph::FinishBatch() {
 	frameStats.clears += stats.clears;
 	frameStats.splits += stats.splits;
 	frameStats.activations += stats.activations;
+	frameStats.forks += stats.forks;
+	frameStats.asyncPasses += stats.asyncPasses;
+	frameStats.concurrent += stats.concurrent;
 	frameStats.merged += stats.merged;
 	frameStats.executes++;
 	stats = {};
@@ -1296,21 +1611,27 @@ void idD3D12RenderGraph::FinishBatch() {
 	passTargets.clear();
 	markers.clear();
 	boundTargets.reset(); // what writes the list between two Executes may bind others
+	placed.clear();
 	batch++;
 }
 
 void idD3D12RenderGraph::DumpBatch() {
-	static constexpr const char * PASS_TYPES[] = { "RASTER", "COMPUTE", "COPY", "AS_BUILD" };
+	static constexpr const char * PASS_TYPES[] = { "RASTER", "COMPUTE", "COPY", "AS_BUILD", "ASYNC_COMPUTE" };
 	static constexpr const char * ACCESSES[] = { "SRV", "UAV", "RTV", "COPY_SOURCE", "COPY_DEST", "AS_READ", "AS_WRITE", "DEPTH_READ", "DEPTH_WRITE", "VERTEX",
 		"INDEX", "INDIRECT" };
+	static constexpr const char * PLACES[] = { "before", "hoisted", "async", "concurrent", "after" };
 	if ( !batchDump.IsEmpty() ) {
 		batchDump += ",\n";
 	}
 	batchDump += va( "{ \"batch\": %d, \"passes\": [\n", batch );
 	for ( size_t p = 0; p < passes.size(); p++ ) {
 		const pass_t & pass = passes[p];
-		batchDump += va( "  { \"name\": \"%s\", \"type\": \"%s\", \"kept\": %s, \"targets\": %s, \"uses\": [", pass.name,
-			PASS_TYPES[static_cast<int>( pass.type )], pass.kept ? "true" : "false", ( pass.targets >= 0 ) ? "true" : "false" );
+		batchDump += va( "  { \"name\": \"%s\", \"type\": \"%s\", \"kept\": %s, \"targets\": %s, ", pass.name, PASS_TYPES[static_cast<int>( pass.type )],
+			pass.kept ? "true" : "false", ( pass.targets >= 0 ) ? "true" : "false" );
+		if ( !placed.empty() ) {
+			batchDump += va( "\"placed\": \"%s\", ", PLACES[static_cast<int>( placed[p] )] );
+		}
+		batchDump += "\"uses\": [";
 		const std::span<const d3d12GraphUse_t> passUses = Uses( pass );
 		for ( size_t u = 0; u < passUses.size(); u++ ) {
 			const d3d12GraphUse_t & use = passUses[u];
@@ -1343,6 +1664,10 @@ void idD3D12RenderGraph::Clear() {
 	uses.clear();
 	passTargets.clear();
 	markers.clear();
+	placed.clear();
+	submitter = &directSubmitter;
+	barriers = &directBarriers;
+	recordingAsync = false;
 	stats = {};
 	batch = 0;
 	generation++;

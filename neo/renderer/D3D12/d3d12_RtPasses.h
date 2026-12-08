@@ -140,6 +140,13 @@ private:
 		d3d12GraphResource_t spread;
 		guideUses_t guides;
 	};
+	// RG6: how the traces read the depth; with async compute an R32F copy, made once per batch, which the compute
+	// queue can read.
+	struct traceDepth_t {
+		d3d12GraphResource_t resource;
+		d3d12GraphAccess_t access = d3d12GraphAccess_t::DEPTH_READ;
+	};
+	[[nodiscard]] traceDepth_t TraceDepth( idD3D12RenderGraph & graph, d3d12GraphResource_t depth, uint32 width, uint32 height );
 	// Adds rt guides over rect of the scene, a texel per stride pixels a side. nullopt without a G-buffer.
 	[[nodiscard]] std::optional<guideUses_t> AddGuides( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, const rtView_t & view,
 		const renderRect_t & viewport, const renderRect_t & rect, uint32 stride );
@@ -179,10 +186,17 @@ private:
 	idComPtr<ID3D12PipelineState> screenLight; // into the scene and the light target
 	d3d12ComputePipeline_t indirect;
 	d3d12ComputePipeline_t accumulate;
+	d3d12ComputePipeline_t depthCopy;
 	std::array<idComPtr<ID3D12PipelineState>, 2> upsample; // by add
 	uint32 linearSampler = 0;
 	uint32 clampSampler = 0;
 	idD3D12Nrd * nrd = nullptr;
 	std::optional<reflectionTrace_t> reflectionTrace;
 	std::optional<indirectTrace_t> indirectTrace;
+	struct depthCopied_t {
+		uint64 generation = 0;
+		int batch = 0;
+		d3d12GraphResource_t copy;
+	};
+	std::optional<depthCopied_t> depthCopied;
 };

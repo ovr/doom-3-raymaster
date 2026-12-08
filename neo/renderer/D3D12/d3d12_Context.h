@@ -18,6 +18,7 @@
 	      ├── idD3D12Queue                    ID3D12CommandQueue, ID3D12Fence; Waited() = the last explicit wait
 	      ├── idD3D12Graveyard                GPU objects that die after the fence of their last list
 	      ├── idD3D12CommandStream            ID3D12GraphicsCommandList4 + allocators reused by fence
+	      ├── idD3D12ComputeQueue             RG6: the graph's async passes; the direct queue waits for them at the join
 	      ├── idD3D12DebugGroups              r_pix 2: the group stack, ended at a submit and begun again in the next list
 	      ├── idD3D12GpuTimers                r_pix 1 and the frame's GPU time: a TIMESTAMP query heap resolved in EndFrame
 	      ├── idD3D12PassTimer                r_pix 4: every render graph pass by name, a query heap of its own
@@ -112,6 +113,7 @@ public:
 	// The list that commands recorded now land in, also before it is opened.
 	uint64 ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
 	uint64 WaitedFence() const override { return queue.Waited(); }
+	void SetUnsignaled( bool on ) override { unsignaled = on; }
 
 	void BeginFrame( int width, int height );									   // follows a window resized on its own, starts the frame timer
 	void EndFrame();															   // ends the pass, resolves the timers, submits; no wait
@@ -196,6 +198,7 @@ public:
 	idD3D12Queue queue;
 	idD3D12Graveyard graveyard;
 	idD3D12CommandStream commands;
+	idD3D12ComputeQueue computeQueue; // RG6
 	idD3D12DebugGroups groups;
 	idD3D12GpuTimers timers;
 	idD3D12PassTimer passTimer;
@@ -270,6 +273,7 @@ private:
 	outputSettings_t shown;	   // R28: the last SetOutputMode, with the mode the swap chain took
 	bool hdrScene = false;	   // between BeginHdrScene and its resolve or end
 	bool graphDumping = false; // r_d3d12GraphDump when the frame began
+	bool unsignaled = false;   // RG6: between a fork and its join, SubmitChunk executes with no signal
 	float preExposure = 1.0f;
 	renderRect_t gammaViewport = {}; // of the last SetHdrSceneGamma
 	// the other HDR surface holds the scene as BeginTaaResponsive found it, which TAA's responsive mask weighs the

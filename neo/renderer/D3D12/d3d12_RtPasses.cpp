@@ -174,6 +174,14 @@ struct rtAccumulateParms_t {
 };
 static_assert( sizeof( rtAccumulateParms_t ) == 32 );
 
+// b0 of internal/rtDepth.hlsl.
+struct rtDepthParms_t {
+	uint32 size[2];
+	uint32 depthSrv;
+	uint32 outputUav;
+};
+static_assert( sizeof( rtDepthParms_t ) == 16 );
+
 // b0 of internal/rtIndirect.hlsl.
 struct rtIndirectParms_t {
 	float clipToWorld[4][4];
@@ -664,7 +672,8 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	d3d12GraphResource_t ray;
 	if ( trace ) {
 		ray = graph.Create( "rt reflection", desc );
-		std::vector<d3d12GraphUse_t> uses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { normalUse, d3d12GraphAccess_t::SRV },
+		const traceDepth_t depthRead = TraceDepth( graph, depthUse, sceneWidth, sceneHeight );
+		std::vector<d3d12GraphUse_t> uses = { { depthRead.resource, depthRead.access }, { normalUse, d3d12GraphAccess_t::SRV },
 			{ materialUse, d3d12GraphAccess_t::SRV }, { idUse, d3d12GraphAccess_t::SRV }, { ray, d3d12GraphAccess_t::UAV, 0 } };
 		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 		d3d12GraphResource_t lights;
@@ -707,7 +716,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		base.flags = checkerboard ? 1u : 0u;
 		base.phase = ( height - 1 + view.sequence ) & 1u;
 		const uint32 threadsX = checkerboard ? ( width + 1 ) / 2 : width;
-		graph.AddPass( "rt reflect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, normalUse, materialUse, idUse, ray, imports, lights, threadsX]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt reflect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, normalUse, materialUse, idUse, ray, imports, lights, threadsX]( idD3D12GraphContext & context ) {
 			rtReflectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
@@ -715,7 +724,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 			parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 			parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 			parms.lightsSrv = lights.IsValid() ? context.Srv( lights ) : 0;
-			parms.depthSrv = context.Srv( depthUse );
+			parms.depthSrv = context.Srv( depth );
 			parms.normalSrv = context.Srv( normalUse );
 			parms.materialSrv = context.Srv( materialUse );
 			parms.idSrv = context.Srv( idUse );
@@ -876,6 +885,38 @@ std::optional<idD3D12RtPasses::guideUses_t> idD3D12RtPasses::AddGuides( idD3D12R
 	return made;
 }
 
+idD3D12RtPasses::traceDepth_t idD3D12RtPasses::TraceDepth( idD3D12RenderGraph & graph, d3d12GraphResource_t depth, uint32 width, uint32 height ) {
+	if ( !graph.AsyncCompute() ) {
+		return { depth, d3d12GraphAccess_t::DEPTH_READ };
+	}
+	if ( depthCopied && depthCopied->generation == graph.Generation() && depthCopied->batch == graph.Batch() ) {
+		return { depthCopied->copy, d3d12GraphAccess_t::SRV };
+	}
+	const d3d12ComputePipeline_t * pipeline = ComputePipeline( depthCopy, "internal_rtDepth", L"doom3 rt depth" );
+	if ( pipeline == nullptr ) {
+		return { depth, d3d12GraphAccess_t::DEPTH_READ };
+	}
+	d3d12PoolDesc_t desc;
+	desc.format = DXGI_FORMAT_R32_FLOAT;
+	desc.width = width;
+	desc.height = height;
+	desc.unorderedAccess = true;
+	const d3d12GraphResource_t copy = graph.Create( "rt depth", desc );
+	rtDepthParms_t base = {};
+	base.size[0] = width;
+	base.size[1] = height;
+	graph.AddPass( "rt depth", d3d12GraphPass_t::COMPUTE, { { depth, d3d12GraphAccess_t::DEPTH_READ }, { copy, d3d12GraphAccess_t::UAV, 0 } },
+		[pipeline, base, depth, copy]( idD3D12GraphContext & context ) {
+			rtDepthParms_t parms = base;
+			parms.depthSrv = context.Srv( depth );
+			parms.outputUav = context.Uav( copy );
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( *pipeline, &span, parms.size[0], parms.size[1] );
+		} );
+	depthCopied = depthCopied_t{ graph.Generation(), graph.Batch(), copy };
+	return { copy, d3d12GraphAccess_t::SRV };
+}
+
 // The mean is read from the frame before and written for the next one; a screenshot's (view.store false) lives for
 // the graph only, and the eye's mean stays as it was.
 d3d12GraphResource_t idD3D12RtPasses::Accumulate( idD3D12RenderGraph & graph, idD3D12RtHistory & history, const rtView_t & view,
@@ -914,7 +955,8 @@ d3d12GraphResource_t idD3D12RtPasses::Accumulate( idD3D12RenderGraph & graph, id
 	base.size[1] = height;
 	base.weight = 1.0f / static_cast<float>( Max( frames, 1u ) );
 	base.flags = ( read ? 1u : 0u ) | ( signal.IsValid() ? 0u : 2u );
-	graph.AddPass( MEAN_NAMES[index], d3d12GraphPass_t::COMPUTE, uses, [pipeline, base, signal, before, mean]( idD3D12GraphContext & context ) {
+	const d3d12GraphPass_t type = ( slot == rtHistorySlot_t::SHADOW ) ? d3d12GraphPass_t::COMPUTE : d3d12GraphPass_t::ASYNC_COMPUTE;
+	graph.AddPass( MEAN_NAMES[index], type, uses, [pipeline, base, signal, before, mean]( idD3D12GraphContext & context ) {
 		rtAccumulateParms_t parms = base;
 		parms.signalSrv = signal.IsValid() ? context.Srv( signal ) : 0;
 		parms.meanSrv = before.IsValid() ? context.Srv( before ) : 0;
@@ -1060,7 +1102,8 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	if ( trace ) {
 		ray = graph.Create( "rt indirect ray", desc );
 		rayChroma = graph.Create( "rt indirect ray chroma", desc );
-		std::vector<d3d12GraphUse_t> uses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { albedoUse, d3d12GraphAccess_t::SRV },
+		const traceDepth_t depthRead = TraceDepth( graph, depthUse, sceneWidth, sceneHeight );
+		std::vector<d3d12GraphUse_t> uses = { { depthRead.resource, depthRead.access }, { albedoUse, d3d12GraphAccess_t::SRV },
 			{ ray, d3d12GraphAccess_t::UAV, 0 }, { rayChroma, d3d12GraphAccess_t::UAV, 0 } };
 		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 		d3d12GraphResource_t lights;
@@ -1097,7 +1140,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		base.size[0] = width;
 		base.size[1] = height;
 		base.stride = stride;
-		graph.AddPass( "rt indirect", d3d12GraphPass_t::COMPUTE, uses, [tracePipeline, base, depthUse, albedoUse, ray, rayChroma, imports, lights]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt indirect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, albedoUse, ray, rayChroma, imports, lights]( idD3D12GraphContext & context ) {
 			rtIndirectParms_t parms = base;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
@@ -1105,7 +1148,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 			parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 			parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 			parms.lightsSrv = lights.IsValid() ? context.Srv( lights ) : 0;
-			parms.depthSrv = context.Srv( depthUse );
+			parms.depthSrv = context.Srv( depth );
 			parms.albedoSrv = context.Srv( albedoUse );
 			parms.amountUav = context.Uav( ray );
 			parms.chromaUav = context.Uav( rayChroma );

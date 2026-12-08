@@ -37,7 +37,22 @@
 	A resource whose next kept use wants another state, with kept passes between, begins that transition after
 	the pass before them and ends it at the use (a split, RG4). With resource heap tier 2 the transients are placed
 	in heaps and share memory when their lifetimes do not overlap (RG5): one taken where another was is aliased in
-	before its first pass, and its contents are undefined. Not yet: async compute.
+	before its first pass, and its contents are undefined.
+
+	Async compute (RG6, frameOptions_t::asyncCompute with a compute queue): from the first kept ASYNC_COMPUTE pass of
+	a batch, the async passes go to the compute queue while the direct passes that share nothing written with them
+	run beside them (concurrent). A direct pass that an async pass needs is hoisted before the fork, with the
+	direct passes it needs; the first direct pass that needs what an async pass does is the join, and the passes
+	from it on run on the direct queue in their order, async ones too.
+
+	  before the fork     the direct passes up to the first async one, the hoisted ones, the async transients
+	                      acquired, every resource an async pass uses in a state the compute queue may use (read
+	                      by both queues: in all their read states, which neither changes)
+	  fork                the direct list goes out with a signal; the compute list waits for it on the GPU
+	  async / concurrent  the compute list records the async passes; the direct lists after it go unsignaled
+	  join                the direct queue waits for the compute list; the async transients go back to the pool
+
+	The markers between the first async pass and the join are recorded after the join.
 */
 
 #include <algorithm>
@@ -221,11 +236,13 @@ enum class d3d12GraphAccess_t : uint8 {
 		default:							  return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 	}
 }
+// ASYNC_COMPUTE: a compute pass the compute queue may run beside the direct one (RG6); COMPUTE when it does not.
 enum class d3d12GraphPass_t : uint8 {
 	RASTER,
 	COMPUTE,
 	COPY,
-	AS_BUILD
+	AS_BUILD,
+	ASYNC_COMPUTE
 };
 
 struct d3d12GraphUse_t {
@@ -360,6 +377,9 @@ public:
 		int merged = 0;		 // raster passes that kept the targets the one before them bound
 		int splits = 0;		 // transitions begun after a pass, ended at the next use of the resource (RG4)
 		int activations = 0; // placed resources aliased in (RG5)
+		int forks = 0;		 // async sections (RG6)
+		int asyncPasses = 0; // passes recorded on the compute queue
+		int concurrent = 0;	 // direct passes between a fork and its join
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -374,6 +394,7 @@ public:
 		idD3D12DebugGroups * groups = nullptr; // the passes' groups, while one is open (r_pix)
 		bool flushPoints = true;			   // FlushPoint executes: each entry point's passes at its end
 		bool poison = false;				   // a target or depth taken from the pool is filled with garbage (RG5)
+		bool asyncCompute = false;			   // RG6: ASYNC_COMPUTE passes on the compute queue (SetComputeQueue)
 	};
 
 	// Without it a graph runs with the default options. With no pass waiting for an Execute.
@@ -416,8 +437,13 @@ public:
 	void Hold( d3d12GraphResource_t resource );
 	// The last pass that needs it is added: a Hold of this batch no longer keeps it past its last use here.
 	void Unhold( d3d12GraphResource_t resource );
-	[[nodiscard]] uint64 Generation() const { return generation; }	   // a frame's: a handle of another is gone
-	[[nodiscard]] bool Recording() const { return context.pass >= 0; } // a pass records: what it calls writes the list
+	[[nodiscard]] int Batch() const { return batch; }							  // the batch passes added now go to
+	[[nodiscard]] uint64 Generation() const { return generation; }				  // a frame's: a handle of another is gone
+	[[nodiscard]] bool Recording() const { return context.pass >= 0 || forking; } // a pass records: what it calls writes the list
+	// RG6: the queue for ASYNC_COMPUTE passes; nullptr (the default) runs them on the direct queue.
+	void SetComputeQueue( idD3D12ComputeQueue * queue ) { computeQueue = queue; }
+	// Whether this frame's ASYNC_COMPUTE passes may go to the compute queue: not immediate, not timed (r_pix 4).
+	[[nodiscard]] bool AsyncCompute() const;
 	[[nodiscard]] const stats_t & LastStats() const { return lastStats; }
 	[[nodiscard]] stats_t TakeFrameStats() { return std::exchange( frameStats, {} ); } // the Executes since the last take
 	// JSON of the last frame begun with dump: its batches (passes, uses, lifetimes) and nodes.
@@ -471,14 +497,20 @@ private:
 	void ToCommon( const d3d12GraphUse_t & use );
 	void BeginSplit( const d3d12GraphUse_t & from, const d3d12GraphUse_t & to );
 	void RunImmediate( int pass );
+	[[nodiscard]] bool PlanAsync();
+	void ExecuteAsync( idD3D12DebugGroups * groups );
+	void HandOff();
+	[[nodiscard]] bool Conflict( const pass_t & a, const pass_t & b ) const;
 	void FinishBatch();
 	void DumpBatch();
 	void Clear();
 	[[nodiscard]] std::span<const d3d12GraphUse_t> Uses( const pass_t & pass ) const { return std::span( uses ).subspan( pass.firstUse, pass.numUses ); }
 
 	const idD3D12Device & device;
-	idD3D12Submitter & submitter;
-	idD3D12Barriers & barriers;
+	idD3D12Submitter & directSubmitter;
+	idD3D12Barriers & directBarriers;
+	idD3D12Submitter * submitter; // RG6: the compute queue's while the async passes record
+	idD3D12Barriers * barriers;
 	idD3D12ResourcePool & pool;
 	idD3D12DescriptorPool & srvPool;
 	idD3D12DescriptorPool & rtvPool;
@@ -503,9 +535,24 @@ private:
 	std::vector<split_t> plannedSplits; // in Execute, by pass
 	std::vector<uint16> acquires;		// in Execute: transients by their first kept pass, then by index
 	std::vector<uint16> releases;		// resources by their last kept pass
-	int batch = 0;						// Executes since the graph was empty
-	bool inFrame = false;				// between BeginFrame and EndFrame
-	uint64 generation = 0;				// Clears
+	// RG6, in Execute: where each pass of the batch records, and per resource whether an async pass uses it and
+	// whether a concurrent one does too (then both only read it)
+	enum class place_t : uint8 {
+		BEFORE,
+		HOISTED,
+		ASYNC,
+		CONCURRENT,
+		AFTER
+	};
+	std::vector<place_t> placed;
+	std::vector<bool> usedAsync;
+	std::vector<bool> sharedRead;
+	idD3D12ComputeQueue * computeQueue = nullptr;
+	bool forking = false; // submitting for a fork or a join: what the submit calls must not execute the graph
+	bool recordingAsync = false;
+	int batch = 0;		   // Executes since the graph was empty
+	bool inFrame = false;  // between BeginFrame and EndFrame
+	uint64 generation = 0; // Clears
 	frameOptions_t options;
 	stats_t stats;
 	stats_t lastStats;

@@ -36,6 +36,9 @@ idCVar r_d3d12GraphAliasing( "r_d3d12GraphAliasing", "1", CVAR_RENDERER | CVAR_B
 idCVar r_d3d12GraphPoison( "r_d3d12GraphPoison", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = a render target or depth the render graph takes from its pool is filled with garbage first: a pass that reads what "
 	"no pass wrote shows it" );
+idCVar r_d3d12AsyncCompute( "r_d3d12AsyncCompute", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = the ray traced reflections and indirect light, with their denoisers, run on a compute queue beside the "
+	"direct one (not with r_pix 4 or r_d3d12GraphImmediate 1); 0 = on the direct queue; the same frames" );
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
@@ -145,6 +148,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									queue( device ),
 																									graveyard( queue ),
 																									commands( device, queue ),
+																									computeQueue( device, queue ),
 																									timers( device, queue ),
 																									passTimer( device, queue ),
 																									barriers( *this ),
@@ -195,6 +199,12 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	graph.SetPassTimer( &passTimer );
 	barriers.SetEnhanced( device.EnhancedBarriers() );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
+	computeQueue.Barriers().SetEnhanced( device.EnhancedBarriers() );
+	computeQueue.SetBindings( [this]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { srvPool.ShaderVisibleHeap(), samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+	} );
+	graph.SetComputeQueue( &computeQueue );
 	rtPasses.SetNrd( &nrd );
 	groups.SetLog( device.EventLog() );
 }
@@ -202,6 +212,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 // Safe after a mid-frame error: the open list is closed without running. The library is written while
 // its PSOs live. The members then die in reverse order, the DLLs last.
 idD3D12Context::~idD3D12Context() {
+	computeQueue.Abandon();
 	commands.Abandon();
 	barriers.Discard();
 	if ( !device.IsLost() ) {
@@ -331,7 +342,7 @@ uint64 idD3D12Context::SubmitChunk() {
 	barriers.EndSplits();
 	barriers.Flush();
 	groups.CloseAll( commands.List() );
-	const uint64 fence = commands.CloseAndExecute();
+	const uint64 fence = commands.CloseAndExecute( !unsignaled );
 	constants.CloseChunk( fence );
 	staging.CloseChunk( fence );
 	frame.submits++;
@@ -369,7 +380,8 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
-	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool(), r_d3d12GraphPoison.GetBool() } );
+	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool(), r_d3d12GraphPoison.GetBool(),
+		r_d3d12AsyncCompute.GetBool() } );
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
@@ -451,6 +463,8 @@ void idD3D12Context::EndFrameStats() {
 	frame.graphMerged = graphed.merged;
 	frame.graphSplits = graphed.splits;
 	frame.graphActivations = graphed.activations;
+	frame.graphForks = graphed.forks;
+	frame.graphAsyncPasses = graphed.asyncPasses;
 	lastFrame = frame;
 	frame = {};
 	textures.ResetFrameCounters();

@@ -95,6 +95,7 @@ constexpr d3d12InternalStage_t INTERNAL_STAGES[] = {
 	{ "rtShadowApply", shaderStageType_t::FRAGMENT, "internal_rtShadowApply", nullptr },
 	{ "rtGuides", shaderStageType_t::COMPUTE, "internal_rtGuides", nullptr },
 	{ "rtAccumulate", shaderStageType_t::COMPUTE, "internal_rtAccumulate", nullptr },
+	{ "rtDepth", shaderStageType_t::COMPUTE, "internal_rtDepth", nullptr },
 	{ "rtIndirect", shaderStageType_t::COMPUTE, "internal_rtIndirect", nullptr },
 	{ "rtIndirect", shaderStageType_t::COMPUTE, "internal_rtIndirect_pbr", "RT_PBR=1" },
 	{ "rtUpsample", shaderStageType_t::FRAGMENT, "internal_rtUpsample", nullptr },

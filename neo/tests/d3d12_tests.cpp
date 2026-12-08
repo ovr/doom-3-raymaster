@@ -296,6 +296,7 @@ public:
 																																			  queue( device ),
 																																			  graveyard( queue ),
 																																			  commands( device, queue ),
+																																			  computeQueue( device, queue ),
 																																			  barriers( *this ),
 																																			  srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
 																																			  rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
@@ -332,7 +333,7 @@ public:
 		}
 		barriers.EndSplits();
 		barriers.Flush();
-		const uint64 fence = commands.CloseAndExecute();
+		const uint64 fence = commands.CloseAndExecute( !unsignaled );
 		staging.CloseChunk( fence );
 		submits++;
 		return fence;
@@ -350,6 +351,7 @@ public:
 	uint64 PendingFence() const override { return queue.LastSignaled() + 1; }
 	uint64 ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
 	uint64 WaitedFence() const override { return queue.Waited(); }
+	void SetUnsignaled( bool on ) override { unsignaled = on; }
 
 	// bytes of resource at offset through a READBACK buffer; state nullptr = an UPLOAD buffer, GENERIC_READ for good.
 	[[nodiscard]] std::vector<byte> Read( ID3D12Resource & resource, d3d12ResourceState_t * state, uint64 offset, uint64 bytes );
@@ -362,6 +364,7 @@ public:
 	idD3D12Queue queue;
 	idD3D12Graveyard graveyard;
 	idD3D12CommandStream commands;
+	idD3D12ComputeQueue computeQueue;
 	idD3D12Barriers barriers;
 	static constexpr uint32 SHADER_VISIBLE_SRVS = 4096;
 	idD3D12DescriptorPool srvPool;
@@ -373,6 +376,8 @@ public:
 	idD3D12TextureStore textures;
 	int submits = 0;
 	int waits = 0;
+	bool unsignaled = false;
+	bool asyncCompute = false; // the ray scenes' graphs put their ASYNC_COMPUTE passes on computeQueue
 	std::function<void( ID3D12GraphicsCommandList4 & )> opened;
 };
 
@@ -5815,6 +5820,9 @@ public:
 	void AddTrace( std::function<uint32( idD3D12GraphContext & )> scene, std::initializer_list<d3d12GraphUse_t> reads );
 	void CheckResults( const char * label );
 	[[nodiscard]] int Hits(); // of the last trace; -1 when the results cannot be read
+	// The traces, then their composite. With async compute one batch, as the game's frame has them, and between them a
+	// direct pass, as its lighting is, for the compute queue to run beside.
+	void TraceAndComposite( const std::function<void()> & trace, const std::function<void()> & composite );
 
 	idTestGpu & gpu;
 	idTestCopies fixture;
@@ -5828,6 +5836,7 @@ public:
 	d3d12ResourceState_t resultsState;
 	d3d12Descriptor_t resultsUav;
 	D3D12_RAYTRACING_GEOMETRY_DESC geometry = {};
+	d3d12ComputePipeline_t beside; // fills the direct pass's target
 
 private:
 	bool ready = false;
@@ -5873,6 +5882,25 @@ idTestRayScene::idTestRayScene( idTestGpu & owner ) : gpu( owner ),
 	geometry.Triangles.VertexCount = static_cast<UINT>( vertices.size() );
 	geometry.Triangles.IndexBuffer = indexBuffer->GetGPUVirtualAddress();
 	geometry.Triangles.VertexBuffer = { vertexBuffer->GetGPUVirtualAddress() + DRAWVERT_XYZ_OFFSET, sizeof( idDrawVert ) };
+	if ( gpu.asyncCompute ) {
+		// one frame to the end: the direct lists after a fork are new ones, bound as fixture.Bind binds a list
+		gpu.opened = [this]( ID3D12GraphicsCommandList4 & list ) {
+			ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+			list.SetDescriptorHeaps( 2, heaps );
+			list.SetGraphicsRootSignature( fixture.root.Get() );
+		};
+		gpu.computeQueue.Barriers().SetEnhanced( gpu.barriers.Enhanced() );
+		gpu.computeQueue.SetBindings( [this]( ID3D12GraphicsCommandList4 & list ) {
+			ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+			list.SetDescriptorHeaps( 2, heaps );
+		} );
+		graph.SetComputeQueue( &gpu.computeQueue );
+		graph.BeginFrame( { .asyncCompute = true } );
+		beside = GraphCompute( fixture, computeRoot, "FILL" );
+		if ( !Check( static_cast<bool>( beside ), "the pass beside the traces" ) ) {
+			return;
+		}
+	}
 
 	resultsState.decays = true;
 	resultsUav = gpu.srvPool.Allocate();
@@ -5889,9 +5917,38 @@ idTestRayScene::~idTestRayScene() {
 	if ( !gpu.device.IsLost() ) {
 		gpu.WaitIdle();
 	}
+	if ( gpu.asyncCompute ) {
+		const idD3D12RenderGraph::stats_t stats = graph.TakeFrameStats();
+		const char * forks = va( "%d async passes in %d forks, %d direct beside them", stats.asyncPasses, stats.forks, stats.concurrent );
+		printf( "  %s\n", forks );
+		Check( stats.forks > 0, forks );
+		graph.EndFrame();
+		gpu.opened = nullptr;
+	}
 	if ( resultsUav.IsValid() ) {
 		gpu.srvPool.Free( resultsUav );
 	}
+}
+
+void idTestRayScene::TraceAndComposite( const std::function<void()> & trace, const std::function<void()> & composite ) {
+	if ( !gpu.asyncCompute ) {
+		trace();
+		composite();
+		return;
+	}
+	graph.EndFrame();
+	graph.BeginFrame( { .flushPoints = false, .asyncCompute = true } );
+	trace();
+	constexpr uint32 SIZE = 16;
+	const d3d12GraphResource_t target = graph.Create( "test beside", { .format = DXGI_FORMAT_R32G32B32A32_FLOAT, .width = SIZE, .height = SIZE, .unorderedAccess = true } );
+	graph.AddPass( "test beside", d3d12GraphPass_t::COMPUTE, { { target, d3d12GraphAccess_t::UAV } }, [this, target]( idD3D12GraphContext & context ) {
+			const std::array<uint32, 4> parms = { context.Uav( target ), 0, SIZE, SIZE };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( beside, &span, SIZE, SIZE ); }, true );
+	composite();
+	graph.Execute();
+	graph.EndFrame();
+	graph.BeginFrame( { .asyncCompute = true } );
 }
 
 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS idTestRayScene::BottomInputs() const {
@@ -6621,6 +6678,140 @@ void BarrierSplits( idTestGpu & gpu ) {
 	barriers.Transition( *buffer.Get(), decaying, D3D12_RESOURCE_STATE_COPY_SOURCE );
 	barriers.Flush();
 	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	RG6: async passes on the compute queue beside the direct one, against the same graph on the direct queue alone:
+
+	  fill a     a = fill                  direct, before the fork
+	  async b    b = a + 1                 the first async pass; a goes to a state the compute queue reads
+	  copy c     c = a + 1 (imported)      concurrent: reads a with the async pass, which neither changes
+	  fill e     e = fill                  hoisted before the fork: async g reads it
+	  async f    f = b + 1
+	  async g    g = e + 1
+	  join       out = f + 1 (imported)    the first direct pass that reads what an async one wrote
+	  after      out2 = g + 1 (imported)   after the join, on the direct queue
+*/
+void RenderGraphAsync( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	// the direct lists after the fork are new ones, bound as the context binds every list
+	const auto bind = [&gpu]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+	};
+	gpu.opened = bind;
+	gpu.computeQueue.Barriers().SetEnhanced( gpu.barriers.Enhanced() );
+	gpu.computeQueue.SetBindings( bind );
+	graph.SetComputeQueue( &gpu.computeQueue );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	constexpr uint32 SIZE = 16;
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = SIZE;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	struct output_t {
+		idComPtr<ID3D12Resource> resource;
+		d3d12ResourceState_t state;
+		d3d12Descriptor_t uav;
+	};
+	std::array<output_t, 3> outputs; // c, out, out2
+	for ( output_t & output : outputs ) {
+		output.resource = GraphTarget( gpu, textureDesc );
+		if ( !output.resource ) {
+			break;
+		}
+		output.uav = gpu.srvPool.Allocate();
+		D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+		uavDesc.Format = FLOAT4;
+		uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		gpu.srvPool.CreateUav( output.uav, *output.resource.Get(), uavDesc );
+	}
+	if ( !Check( computeRoot.Get() && fill && add && outputs[2].resource, "the pipelines and the outputs" ) ) {
+		gpu.opened = nullptr;
+		return;
+	}
+	constexpr d3d12PoolDesc_t PLAIN = { .format = FLOAT4, .width = SIZE, .height = SIZE, .unorderedAccess = true };
+	const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source ) {
+		return [&pipeline, target, source]( idD3D12GraphContext & context ) {
+			const std::array<uint32, 4> parms = { context.Uav( target ), source ? context.Srv( *source ) : 0, SIZE, SIZE };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, SIZE, SIZE );
+		};
+	};
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+
+	std::array<std::array<std::vector<idVec4>, 3>, 2> read;
+	for ( const bool async : { false, true } ) {
+		const char * mode = async ? "async" : "direct";
+		graph.BeginFrame( { false, async, nullptr, false, false, async } );
+		gpu.computeQueue.ResetFrameCounters();
+		fixture.Bind();
+		std::array<d3d12GraphResource_t, 3> imported;
+		for ( size_t i = 0; i < outputs.size(); i++ ) {
+			imported[i] = graph.Import( "test output", { outputs[i].resource.Get(), &outputs[i].state, {}, outputs[i].uav, {}, SIZE, SIZE } );
+		}
+		const d3d12GraphResource_t a = graph.Create( "test a", PLAIN );
+		const d3d12GraphResource_t b = graph.Create( "test b", PLAIN );
+		const d3d12GraphResource_t e = graph.Create( "test e", PLAIN );
+		const d3d12GraphResource_t f = graph.Create( "test f", PLAIN );
+		const d3d12GraphResource_t g = graph.Create( "test g", PLAIN );
+		graph.AddPass( "fill a", pass::COMPUTE, { { a, access::UAV } }, dispatch( fill, a, std::nullopt ) );
+		graph.AddPass( "async b", pass::ASYNC_COMPUTE, { { a, access::SRV }, { b, access::UAV } }, dispatch( add, b, a ) );
+		graph.AddPass( "copy c", pass::COMPUTE, { { a, access::SRV }, { imported[0], access::UAV } }, dispatch( add, imported[0], a ) );
+		graph.AddPass( "fill e", pass::COMPUTE, { { e, access::UAV } }, dispatch( fill, e, std::nullopt ) );
+		graph.AddPass( "async f", pass::ASYNC_COMPUTE, { { b, access::SRV }, { f, access::UAV } }, dispatch( add, f, b ) );
+		graph.AddPass( "async g", pass::ASYNC_COMPUTE, { { e, access::SRV }, { g, access::UAV } }, dispatch( add, g, e ) );
+		graph.AddPass( "join", pass::COMPUTE, { { f, access::SRV }, { imported[1], access::UAV } }, dispatch( add, imported[1], f ) );
+		graph.AddPass( "after", pass::COMPUTE, { { g, access::SRV }, { imported[2], access::UAV } }, dispatch( add, imported[2], g ) );
+		graph.Execute();
+		const idD3D12RenderGraph::stats_t stats = graph.LastStats();
+		Check( stats.passes == 8 && stats.forks == ( async ? 1 : 0 ) && stats.asyncPasses == ( async ? 3 : 0 ) && stats.concurrent == ( async ? 1 : 0 )
+				&& gpu.computeQueue.ListsThisFrame() == ( async ? 1 : 0 ),
+			va( "%s: %d passes, %d forks, %d async, %d concurrent, %d compute lists", mode, stats.passes, stats.forks, stats.asyncPasses, stats.concurrent,
+				gpu.computeQueue.ListsThisFrame() ) );
+		graph.EndFrame();
+		if ( async ) {
+			const idStr & dump = graph.FrameDump();
+			const auto placed = [&dump]( const char * name, const char * where ) {
+				const int at = dump.Find( va( "\"name\": \"%s\"", name ) );
+				return at >= 0 && idStr( dump.c_str() + at ).Find( va( "\"placed\": \"%s\"", where ) ) == idStr( dump.c_str() + at ).Find( "\"placed\"" );
+			};
+			Check( placed( "fill a", "before" ) && placed( "async b", "async" ) && placed( "copy c", "concurrent" ) && placed( "fill e", "hoisted" )
+					&& placed( "join", "after" ),
+				"the dump says where each pass ran" );
+		}
+		pool.EndFrame();
+		for ( size_t i = 0; i < outputs.size(); i++ ) {
+			read[async ? 1 : 0][i] = ReadTexels<idVec4>( gpu, *outputs[i].resource.Get(), outputs[i].state );
+		}
+	}
+	constexpr float ADDED[] = { 1.0f, 3.0f, 2.0f }; // c, out, out2 over the fill
+	int wrong = 0;
+	for ( size_t i = 0; i < outputs.size(); i++ ) {
+		for ( uint32 y = 0; y < SIZE; y++ ) {
+			for ( uint32 x = 0; x < SIZE; x++ ) {
+				const idVec4 expected( x + ADDED[i], y + ADDED[i], 1.5f + ADDED[i], 1.0f + ADDED[i] );
+				wrong += ( read[0][i].size() != SIZE * SIZE || read[0][i][y * SIZE + x] != expected ) ? 1 : 0;
+			}
+		}
+	}
+	Check( wrong == 0 && read[0] == read[1], va( "%d of 768 texels wrong; the compute queue gives the same bytes: %s", wrong, ( read[0] == read[1] ) ? "yes" : "no" ) );
+	gpu.WaitIdle();
+	gpu.opened = nullptr;
 	CheckNoLayerErrors( gpu );
 }
 
@@ -11518,7 +11709,9 @@ void RtReflection( idTestGpu & gpu ) {
 		settings.alone = alone;
 		settings.shadows = shadows;
 		settings.glossy = false;
-		rtPasses.Reflections( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings, view, { 0, 0, SIZE, SIZE }, PRE_EXPOSURE, nullptr );
+		scene.rays.TraceAndComposite(
+			[&]() { rtPasses.TraceReflections( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings, view, { 0, 0, SIZE, SIZE }, nullptr ); },
+			[&]() { rtPasses.CompositeReflections( scene.rays.graph, target, settings, view, { 0, 0, SIZE, SIZE }, PRE_EXPOSURE, nullptr ); } );
 		idD3D12SceneTarget::surface_t & color = target.Color( true );
 		std::vector<idVec4> texels;
 		for ( uint64 texel : ReadTexels<uint64>( gpu, *color.resource.Get(), color.state ) ) {
@@ -11815,8 +12008,10 @@ void RtIndirect( idTestGpu & gpu ) {
 	uint32 epoch = 0;
 	const auto run = [&]( const rtIndirectSettings_t & settings, uint32 sequence, const idVec4 & color, bool store = true ) {
 		prepare( color );
-		rtPasses.Indirect( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings, viewOf( epoch, sequence, store ), { 0, 0, SIZE, SIZE },
-			PRE_EXPOSURE, nullptr );
+		const rtView_t view = viewOf( epoch, sequence, store );
+		scene.rays.TraceAndComposite(
+			[&]() { rtPasses.TraceIndirect( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings, view, { 0, 0, SIZE, SIZE }, PRE_EXPOSURE, nullptr ); },
+			[&]() { rtPasses.CompositeIndirect( scene.rays.graph, target, settings, view, { 0, 0, SIZE, SIZE }, PRE_EXPOSURE, nullptr ); } );
 		std::vector<idVec4> texels = ReadFloatSurface( gpu, target.Color( true ) );
 		// the read waited for the GPU: what the frame took of the ring (NRD's dispatches, a kilobyte each) is free again
 		fixture.constants.CloseChunk( gpu.WaitedFence() );
@@ -12439,8 +12634,11 @@ void RtGlossy( idTestGpu & gpu ) {
 	const auto run = [&]( const rtReflectionSettings_t & settings, const shot_t & shot ) {
 		// the floor was where the eye was not: GL's motion, this frame's pixel less the one before's
 		prepare( shot.color, shot.bands, shot.rows, shot.before - shot.shift );
-		rtPasses.Reflections( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings,
-			viewOf( shot.shift, shot.before, epoch, shot.sequence, shot.store ), { 0, 0, shot.width, SIZE }, PRE_EXPOSURE, nullptr );
+		const rtView_t view = viewOf( shot.shift, shot.before, epoch, shot.sequence, shot.store );
+		const renderRect_t rect = { 0, 0, shot.width, SIZE };
+		scene.rays.TraceAndComposite(
+			[&]() { rtPasses.TraceReflections( scene.rays.graph, target, history, scene.rt, scene.gpuScene, settings, view, rect, nullptr ); },
+			[&]() { rtPasses.CompositeReflections( scene.rays.graph, target, settings, view, rect, PRE_EXPOSURE, nullptr ); } );
 		std::vector<idVec4> texels = ReadFloatSurface( gpu, target.Color( true ) );
 		// the read waited for the GPU: what the frame took of the ring is free again
 		fixture.constants.CloseChunk( gpu.WaitedFence() );
@@ -17829,6 +18027,13 @@ void Aliased( idTestGpu & gpu ) {
 	RULE( gpu );
 }
 
+// The rule with the ray scenes' ASYNC_COMPUTE passes on the compute queue (r_d3d12AsyncCompute): the same results.
+template<void ( *RULE )( idTestGpu & )>
+void Async( idTestGpu & gpu ) {
+	gpu.asyncCompute = true;
+	RULE( gpu );
+}
+
 // The rule with every texture the GPU writes uncompressed (r_d3d12UncompressedTargets): decaying states, same results.
 template<void ( *RULE )( idTestGpu & )>
 void Uncompressed( idTestGpu & gpu ) {
@@ -17965,6 +18170,12 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphTargets", OnWarp<RenderGraphTargets> },
 	{ "Gpu_GraphTargets", OnGpu<RenderGraphTargets> },
 	{ "Warp_GraphFrame", OnWarp<RenderGraphFrame> },
+	{ "Warp_GraphAsync", OnWarp<RenderGraphAsync> },
+	{ "Warp_GraphAsyncEnhanced", OnWarp<Enhanced<RenderGraphAsync>> },
+	{ "Warp_GraphAsyncAliased", OnWarp<Aliased<RenderGraphAsync>> },
+	{ "Warp_GraphAsyncUncompressed", OnWarp<Uncompressed<RenderGraphAsync>> },
+	{ "Gpu_GraphAsync", OnGpu<RenderGraphAsync> },
+	{ "Gpu_GraphAsyncEnhanced", OnGpu<Enhanced<RenderGraphAsync>> },
 	{ "Gpu_GraphFrame", OnGpu<RenderGraphFrame> },
 	{ "Warp_DrawCommands", OnWarp<DrawCommands> },
 	{ "Gpu_DrawCommands", OnGpu<DrawCommands> },
@@ -18042,10 +18253,17 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_RtHit", OnGpu<RtHit> },
 	{ "Warp_RtReflection", OnWarp<RtReflection> },
 	{ "Gpu_RtReflection", OnGpu<RtReflection> },
+	{ "Warp_RtReflectionAsync", OnWarp<Async<RtReflection>> },
+	{ "Gpu_RtReflectionAsync", OnGpu<Async<RtReflection>> },
 	{ "Warp_RtIndirect", OnWarp<RtIndirect> },
 	{ "Gpu_RtIndirect", OnGpu<RtIndirect> },
+	{ "Warp_RtIndirectAsync", OnWarp<Async<RtIndirect>> },
+	{ "Gpu_RtIndirectAsync", OnGpu<Async<RtIndirect>> },
+	{ "Gpu_RtIndirectAsyncEnhanced", OnGpu<Enhanced<Async<RtIndirect>>> },
 	{ "Warp_RtGlossy", OnWarp<RtGlossy> },
 	{ "Gpu_RtGlossy", OnGpu<RtGlossy> },
+	{ "Warp_RtGlossyAsync", OnWarp<Async<RtGlossy>> },
+	{ "Gpu_RtGlossyAsync", OnGpu<Async<RtGlossy>> },
 	{ "Warp_RtDraw", OnWarp<RtDraw> },
 	{ "Gpu_RtDraw", OnGpu<RtDraw> },
 	{ "Warp_ScreenLights", OnWarp<ScreenLights> },
