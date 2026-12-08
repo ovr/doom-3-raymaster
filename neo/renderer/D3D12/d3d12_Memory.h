@@ -4,6 +4,9 @@
 
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include "d3d12_Device.h"
 #include "d3d12_RingAllocator.h"
 
@@ -19,22 +22,49 @@ struct d3d12UploadSpan_t {
 	uint64 offset; // of cpu inside buffer
 };
 
-// A persistently mapped UPLOAD buffer used as a fence-tagged ring. It never submits: a full ring is the caller's problem.
-class idD3D12UploadRing {
+/*
+	Persistently mapped UPLOAD memory in pages, each a fence-tagged ring. Allocate never waits: when no page has room
+	it adds one, of the span's size if that is bigger. A page is free again when the explicit wait for its lists
+	retires them (R3); one that stays empty for IDLE_FRAMES frames is released, the first stays.
+*/
+class idD3D12UploadPages {
 public:
-	idD3D12UploadRing( const idD3D12Device & device, uint64 size, const wchar_t * name );
-	[[nodiscard]] std::optional<d3d12UploadSpan_t> TryAllocate( uint64 bytes, uint64 align );
-	void CloseChunk( uint64 fence ) { ring.CloseChunk( fence ); }
-	void Retire( uint64 waitedFence ) { ring.Retire( waitedFence ); }
-	[[nodiscard]] uint64 OldestFence() const { return ring.OldestFence(); }
-	[[nodiscard]] uint64 Size() const { return ring.Size(); }
-	[[nodiscard]] uint64 Used() const { return ring.Used(); }
+	static constexpr int IDLE_FRAMES = 120;
+
+	idD3D12UploadPages( const idD3D12Device & device, uint64 pageSize, const wchar_t * name );
+	// nullopt only on a lost device that never made the first page; a lost one reuses its pages.
+	[[nodiscard]] std::optional<d3d12UploadSpan_t> Allocate( uint64 bytes, uint64 align );
+	[[nodiscard]] std::optional<d3d12UploadSpan_t> TryAllocate( uint64 bytes, uint64 align ); // without a new page
+	void CloseChunk( uint64 fence );
+	void Retire( uint64 waitedFence );
+	void EndFrame();						  // releases the idle pages, starts the next frame's peak
+	[[nodiscard]] uint64 OldestFence() const; // 0 when no page has a closed chunk
+	[[nodiscard]] uint64 PageSize() const { return pageSize; }
+	[[nodiscard]] int Pages() const { return static_cast<int>( pages.size() ); }
+	[[nodiscard]] uint64 Size() const; // of every page
+	[[nodiscard]] uint64 Used() const;
+	[[nodiscard]] uint64 PeakThisFrame() const { return peak; } // the most in use at once
+	[[nodiscard]] int AddedThisFrame() const { return added; }
 
 private:
-	idComPtr<ID3D12Resource> buffer;
-	byte * mapped = nullptr;
-	D3D12_GPU_VIRTUAL_ADDRESS gpuBase = 0;
-	idD3D12RingAllocator ring;
+	struct page_t {
+		explicit page_t( uint64 size ) : ring( size ) {}
+		idComPtr<ID3D12Resource> buffer;
+		byte * mapped = nullptr;
+		D3D12_GPU_VIRTUAL_ADDRESS gpu = 0;
+		idD3D12RingAllocator ring;
+		int idleFrames = 0;
+	};
+	[[nodiscard]] std::optional<d3d12UploadSpan_t> From( page_t & page, uint64 bytes, uint64 align );
+	[[nodiscard]] page_t * AddPage( uint64 size ); // nullptr on a lost device
+
+	const idD3D12Device & device;
+	uint64 pageSize;
+	const wchar_t * name;
+	std::vector<std::unique_ptr<page_t>> pages;
+	size_t current = 0; // the page that took the last span
+	uint64 peak = 0;
+	int added = 0;
 };
 
 // The state of one tracked resource, kept in its owner's record from creation on.
@@ -79,14 +109,16 @@ private:
 };
 
 // CPU data → GPU resources through "staging", recorded in the open list, so GPU order gives R4: draws recorded
-// before a copy read the old bytes. It runs between the calls of the contract, so it may submit and wait.
+// before a copy read the old bytes. It runs between the calls of the contract, so it may submit. Between frames a
+// full staging waits for its oldest list, so a level load stays in the pages there are; in a frame it adds a page.
 class idD3D12Uploader {
 public:
-	static constexpr uint64 PIECE = 16 << 20; // the most one copy takes from the ring, and the submit pace
+	static constexpr uint64 PIECE = 16 << 20; // the most one copy takes from a page, and the submit pace
 
-	idD3D12Uploader( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12UploadRing & staging,
+	idD3D12Uploader( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12UploadPages & staging,
 		idD3D12Barriers & barriers, idD3D12Graveyard & graveyard );
-	// Memory for one copy source: ring room up to PIECE, else a temporary UPLOAD buffer that dies with the open
+	void SetInFrame( bool frame ) { inFrame = frame; }
+	// Memory for one copy source: page room up to PIECE, else a temporary UPLOAD buffer that dies with the open
 	// list. Record the copy before anything submits. nullopt only on a lost device.
 	[[nodiscard]] std::optional<d3d12UploadSpan_t> Stage( uint64 bytes, uint64 align );
 	// bytes → buffer at offset, in copies of at most PIECE; leaves the buffer in useState.
@@ -100,14 +132,15 @@ public:
 	void ResetFrameCounters() { bytesThisFrame = 0; }
 
 private:
-	[[nodiscard]] d3d12UploadSpan_t Room( uint64 bytes, uint64 align ); // a full ring: SubmitChunk, WaitFor( oldest chunk ), again
-	void Pace( uint64 bytes );											// submits after every PIECE copied into one list: the GPU copies while a level loads
+	[[nodiscard]] std::optional<d3d12UploadSpan_t> Room( uint64 bytes, uint64 align );
+	void Pace( uint64 bytes ); // submits after every PIECE copied into one list: the GPU copies while a level loads
 
 	const idD3D12Device & device;
 	idD3D12Submitter & submitter;
-	idD3D12UploadRing & staging;
+	idD3D12UploadPages & staging;
 	idD3D12Barriers & barriers;
 	idD3D12Graveyard & graveyard;
+	bool inFrame = false;
 	uint64 paceList = 0; // the list bytesInList counts for
 	uint64 bytesInList = 0;
 	uint64 bytesThisFrame = 0;

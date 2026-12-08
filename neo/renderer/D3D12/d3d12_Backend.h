@@ -39,6 +39,8 @@ public:
 private:
 	d3d12FrameStats_t sum;
 	uint64 maxUploadBytes = 0;
+	uint64 maxConstantsPeak = 0;
+	uint64 maxStagingPeak = 0;
 	uint64 maxGpuMicroseconds = 0;
 	int frames = 0;
 	int startMsec = 0;
@@ -81,6 +83,8 @@ public:
 	[[nodiscard]] std::optional<hdrExposure_t> LastHdrExposure() const override;
 	[[nodiscard]] bool BeginGBuffer( const renderRect_t & viewport ) override;
 	void EndGBuffer() override;
+	void BeginScenePass( const char * name ) override;
+	void EndScenePass() override;
 	[[nodiscard]] bool BeginSceneDraws( const sceneDraw_t * draws, int numDraws, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer ) override;
 	[[nodiscard]] bool SkinVertices( const skinJob_t * jobs, int numJobs ) override;
 	[[nodiscard]] bool BeginTracedLights( const renderRect_t & rect ) override;

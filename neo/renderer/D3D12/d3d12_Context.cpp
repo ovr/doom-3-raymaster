@@ -44,9 +44,9 @@ namespace {
 	return static_cast<UINT>( idMath::ClampInt( 1, VERTCACHE_NUM_FRAMES - 1, r_d3d12FramesInFlight.GetInteger() ) );
 }
 
-constexpr uint64 CONSTANTS_RING_SIZE = 16 << 20;
+constexpr uint64 CONSTANTS_PAGE_SIZE = 16 << 20;
 constexpr uint32 SHADER_VISIBLE_SRVS = 1 << 17; // every texture view and scene surface at once; ~4 MB of descriptors
-constexpr uint64 STAGING_RING_SIZE = 64 << 20;	// four uploader pieces: the GPU copies one while the CPU fills the next
+constexpr uint64 STAGING_PAGE_SIZE = 64 << 20;	// four uploader pieces: the GPU copies one while the CPU fills the next
 constexpr const char * JOURNAL_FILE = "renderprogs/dxbc/pipelines.journal";
 constexpr const char * LIBRARY_FILE = "renderprogs/dxbc/pipelines.bin";
 
@@ -135,8 +135,8 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
 																									dsvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
 																									samplers( device, graveyard ),
-																									constants( device, CONSTANTS_RING_SIZE, L"doom3 constants ring" ),
-																									staging( device, STAGING_RING_SIZE, L"doom3 staging ring" ),
+																									constants( device, CONSTANTS_PAGE_SIZE, L"doom3 constants page" ),
+																									staging( device, STAGING_PAGE_SIZE, L"doom3 staging page" ),
 																									uploader( device, *this, staging, barriers, graveyard ),
 																									buffers( device, graveyard, uploader, barriers, FramePlacement( device ) ),
 																									textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ),
@@ -167,9 +167,10 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									taaHistory( device, graveyard, srvPool ),
 																									fsr( device ) {
 	// the recorder is older than what it asks
-	recorder.SetTraceSource( [this] { return rtPasses.DrawResources( rayTracing, gpuScene ); } );
+	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( rayTracing, gpuScene, reads ); } );
 	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
 	recorder.SetSkinning( &skinning );
+	recorder.SetGraph( &graph, &groups );
 	rayTracing.SetSkinning( &skinning );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
@@ -301,6 +302,7 @@ void idD3D12Context::BindList( ID3D12GraphicsCommandList4 & list ) {
 }
 
 uint64 idD3D12Context::SubmitChunk() {
+	recorder.EndPass(); // what writes the list before a submit ends the pass first; this keeps the order if one did not
 	if ( !commands.IsOpen() ) {
 		return queue.LastSignaled();
 	}
@@ -341,6 +343,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame();
+	uploader.SetInFrame( true );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
 	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups } );
@@ -353,6 +356,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 // The resolves go into the list submitted here, so the Present that follows waits for them too.
 void idD3D12Context::EndFrame() {
 	recorder.EndPass();
+	uploader.SetInFrame( false );
 	if ( !device.IsLost() ) {
 		timers.EndFrame( List() );
 		passTimer.EndFrame( List() );
@@ -404,6 +408,9 @@ void idD3D12Context::EndFrameStats() {
 	frame.nearestBiases = pipelines.Bias().NearestThisFrame();
 	frame.barriers = barriers.IssuedThisFrame();
 	frame.uploadBytes = uploader.BytesThisFrame();
+	frame.constantsPeak = constants.PeakThisFrame();
+	frame.stagingPeak = staging.PeakThisFrame();
+	frame.pagesAdded = constants.AddedThisFrame() + staging.AddedThisFrame();
 	frame.inPlaceBytes = buffers.InPlaceBytesThisFrame();
 	frame.samplersMade = samplers.BuiltThisFrame();
 	frame.debugGroups = groups.PushedThisFrame();
@@ -424,6 +431,8 @@ void idD3D12Context::EndFrameStats() {
 	pipelines.ResetFrameCounters();
 	barriers.ResetFrameCounters();
 	uploader.ResetFrameCounters();
+	constants.EndFrame();
+	staging.EndFrame();
 	buffers.ResetFrameCounters();
 	samplers.ResetFrameCounters();
 	groups.ResetFrameCounters();
@@ -440,11 +449,14 @@ void idD3D12Context::EndFrameStats() {
 	}
 }
 
+// A group holds the passes recorded inside it.
 void idD3D12Context::PushGroup( const char * name ) {
+	recorder.EndPass();
 	groups.Push( List(), name );
 }
 
 void idD3D12Context::PopGroup() {
+	recorder.EndPass();
 	groups.Pop( commands.IsOpen() ? &commands.List() : nullptr );
 }
 
@@ -595,14 +607,28 @@ bool idD3D12Context::BeginGBuffer( const renderRect_t & viewport ) {
 		return false;
 	}
 	scene.ClearGBuffer( barriers, List(), *rect );
-	recorder.SetGBuffer( true );
+	recorder.BeginScenePass( "gbuffer", d3d12PassTarget_t::GBUFFER );
 	return true;
 }
 
 void idD3D12Context::EndGBuffer() {
 	sceneDraws.End();
 	if ( recorder.GBuffer() ) {
-		recorder.SetGBuffer( false );
+		recorder.EndScenePass();
+	}
+}
+
+// R29: the G-buffer and the light target have their own; one of them open, the draws stay there.
+void idD3D12Context::BeginScenePass( const char * name ) {
+	if ( recorder.Target() == d3d12PassTarget_t::COLOR ) {
+		recorder.EndScenePass();
+		recorder.BeginScenePass( name, d3d12PassTarget_t::COLOR );
+	}
+}
+
+void idD3D12Context::EndScenePass() {
+	if ( recorder.Target() == d3d12PassTarget_t::COLOR ) {
+		recorder.EndScenePass();
 	}
 }
 
@@ -643,13 +669,13 @@ bool idD3D12Context::BeginTracedLights( const renderRect_t & rect ) {
 		return false;
 	}
 	scene.ClearLights( barriers, List(), *clear );
-	recorder.SetLights( true );
+	recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 	return true;
 }
 
 void idD3D12Context::EndTracedLights() {
 	if ( recorder.Lights() ) {
-		recorder.SetLights( false );
+		recorder.EndScenePass();
 	}
 }
 
@@ -695,7 +721,7 @@ bool idD3D12Context::SetGpuSceneSpaces( std::span<const gpuSceneSpace_t> spaces 
 	const bool written = gpuScene.WriteSpaces( spaces );
 	recorder.Invalidate();
 	if ( written ) {
-		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
+		recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index, gpuScene.TableReads() } );
 	}
 	return written;
 }
@@ -848,6 +874,7 @@ void idD3D12Context::SetSrgb( bool enable ) {
 }
 
 void idD3D12Context::SetGamma( const d3d12GammaRamp_t & ramp ) {
+	recorder.EndPass();
 	if ( !device.IsLost() ) {
 		passes.SetGamma( ramp );
 	}
@@ -910,12 +937,12 @@ void idD3D12Context::PrintInfo() const {
 		common->Printf( "D3D12 swap chain: %d x %d, %u flip-discard buffers, %s\n", swapChain->Width(), swapChain->Height(), idD3D12SwapChain::BUFFERS,
 			swapChain->Hdr10() ? "10-bit ST 2084 over Rec.2020" : "8-bit sRGB" );
 	}
-	common->Printf( "D3D12 scene target: %d x %d, %s + D24S8, %s writes, gamma %s; constants ring %llu MB, staging ring %llu MB\n",
+	common->Printf( "D3D12 scene target: %d x %d, %s + D24S8, %s writes, gamma %s; constants %llu MB in %d pages, staging %llu MB in %d pages\n",
 		scene.Width(), scene.Height(), scene.OutputFloat() ? "RGBA16F" : "RGBA8",
 		scene.OutputFloat() ? "float" : recorder.Srgb() ? "sRGB"
 														: "UNORM",
 		passes.GammaIsIdentity() ? "identity" : "through the LUT",
-		static_cast<unsigned long long>( constants.Size() >> 20 ), static_cast<unsigned long long>( staging.Size() >> 20 ) );
+		static_cast<unsigned long long>( constants.Size() >> 20 ), constants.Pages(), static_cast<unsigned long long>( staging.Size() >> 20 ), staging.Pages() );
 	common->Printf( "D3D12 buffers: %d, FRAME %.1f MB in %s, STATIC %.1f MB in DEFAULT heaps; %.1f MB CPU mirrors\n", buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),
 		Megabytes( buffers.MirrorBytes() ) );

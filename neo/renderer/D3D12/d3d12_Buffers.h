@@ -52,6 +52,11 @@ public:
 	// to COMMON in every list, so it transitions (batched) into its one read state; the mapped ones are read where
 	// they lie. nullptr for a dead handle.
 	const d3d12Buffer_t * Use( bufferHandle_t buffer );
+	// A STAGED buffer, for a pass that reads it to transition; nullptr for the others and a dead handle.
+	[[nodiscard]] d3d12Buffer_t * Staged( bufferHandle_t buffer ) {
+		d3d12Buffer_t * found = table.Find( buffer );
+		return ( found != nullptr && found->placement == d3d12BufferPlacement_t::STAGED ) ? found : nullptr;
+	}
 	// What a stage without parms has at b0 or b1: ZERO_PARM_BYTES zero bytes.
 	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS ZeroParms() const;
 	// Stride 0, (0,0,0,1) as four floats: GL's current value of an attribute the layout lacks.

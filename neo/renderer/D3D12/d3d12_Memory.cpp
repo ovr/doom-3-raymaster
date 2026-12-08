@@ -46,20 +46,114 @@ D3D12_RESOURCE_STATES D3D12_WrittenTextureState( const idD3D12Device & device, d
 	return state.current;
 }
 
-idD3D12UploadRing::idD3D12UploadRing( const idD3D12Device & device, uint64 size, const wchar_t * name ) : buffer( D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ, name ) ),
-																										  ring( size ) {
+idD3D12UploadPages::idD3D12UploadPages( const idD3D12Device & owner, uint64 size, const wchar_t * pageName ) : device( owner ),
+																											   pageSize( size ),
+																											   name( pageName ) {
+	static_cast<void>( AddPage( pageSize ) );
+}
+
+idD3D12UploadPages::page_t * idD3D12UploadPages::AddPage( uint64 size ) {
+	auto page = std::make_unique<page_t>( size );
+	page->buffer = D3D12_CreateBuffer( device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ, name );
 	const D3D12_RANGE nothingRead = { 0, 0 };
-	if ( buffer && device.Check( buffer->Map( 0, &nothingRead, reinterpret_cast<void **>( &mapped ) ), "Map (upload ring)" ) ) {
-		gpuBase = buffer->GetGPUVirtualAddress();
+	if ( !page->buffer || !device.Check( page->buffer->Map( 0, &nothingRead, reinterpret_cast<void **>( &page->mapped ) ), "Map (upload page)" ) ) {
+		return nullptr;
+	}
+	page->gpu = page->buffer->GetGPUVirtualAddress();
+	pages.push_back( std::move( page ) );
+	return pages.back().get();
+}
+
+std::optional<d3d12UploadSpan_t> idD3D12UploadPages::From( page_t & page, uint64 bytes, uint64 align ) {
+	const std::optional<uint64> offset = page.ring.TryAllocate( bytes, align );
+	if ( !offset ) {
+		return std::nullopt;
+	}
+	peak = Max( peak, Used() );
+	return d3d12UploadSpan_t{ page.mapped + *offset, page.gpu + *offset, page.buffer.Get(), *offset };
+}
+
+// The page of the last span first: the spans of a list stay together.
+std::optional<d3d12UploadSpan_t> idD3D12UploadPages::TryAllocate( uint64 bytes, uint64 align ) {
+	for ( size_t tried = 0; tried < pages.size(); tried++ ) {
+		const size_t index = ( current + tried ) % pages.size();
+		if ( const std::optional<d3d12UploadSpan_t> span = From( *pages[index], bytes, align ) ) {
+			current = index;
+			return span;
+		}
+	}
+	return std::nullopt;
+}
+
+std::optional<d3d12UploadSpan_t> idD3D12UploadPages::Allocate( uint64 bytes, uint64 align ) {
+	if ( const std::optional<d3d12UploadSpan_t> span = TryAllocate( bytes, align ) ) {
+		return span;
+	}
+	if ( page_t * page = AddPage( Max( pageSize, bytes ) ) ) { // an empty ring starts at 0, aligned for any span
+		added++;
+		current = pages.size() - 1;
+		return From( *page, bytes, align );
+	}
+	if ( !device.IsLost() ) {
+		return std::nullopt;
+	}
+	// a lost device runs nothing more: every page is free
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		page->ring.CloseChunk( UINT64_MAX );
+		page->ring.Retire( UINT64_MAX );
+	}
+	return TryAllocate( bytes, align );
+}
+
+void idD3D12UploadPages::CloseChunk( uint64 fence ) {
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		page->ring.CloseChunk( fence );
 	}
 }
 
-std::optional<d3d12UploadSpan_t> idD3D12UploadRing::TryAllocate( uint64 bytes, uint64 align ) {
-	const std::optional<uint64> offset = ring.TryAllocate( bytes, align );
-	if ( !offset || mapped == nullptr ) {
-		return std::nullopt;
+void idD3D12UploadPages::Retire( uint64 waitedFence ) {
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		page->ring.Retire( waitedFence );
 	}
-	return d3d12UploadSpan_t{ mapped + *offset, gpuBase + *offset, buffer.Get(), *offset };
+}
+
+// An empty page has no list left that reads it.
+void idD3D12UploadPages::EndFrame() {
+	for ( size_t index = pages.size(); index-- > 1; ) {
+		page_t & page = *pages[index];
+		page.idleFrames = ( page.ring.Used() == 0 ) ? page.idleFrames + 1 : 0;
+		if ( page.idleFrames >= IDLE_FRAMES ) {
+			pages.erase( pages.begin() + static_cast<ptrdiff_t>( index ) );
+			current = 0;
+		}
+	}
+	peak = Used();
+	added = 0;
+}
+
+uint64 idD3D12UploadPages::OldestFence() const {
+	uint64 oldest = 0;
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		const uint64 fence = page->ring.OldestFence();
+		oldest = ( fence != 0 && ( oldest == 0 || fence < oldest ) ) ? fence : oldest;
+	}
+	return oldest;
+}
+
+uint64 idD3D12UploadPages::Size() const {
+	uint64 size = 0;
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		size += page->ring.Size();
+	}
+	return size;
+}
+
+uint64 idD3D12UploadPages::Used() const {
+	uint64 used = 0;
+	for ( const std::unique_ptr<page_t> & page : pages ) {
+		used += page->ring.Used();
+	}
+	return used;
 }
 
 // A decaying resource starts every list in COMMON; a pending barrier never outlives its list (SubmitChunk flushes).
@@ -146,13 +240,12 @@ void idD3D12Barriers::Discard() {
 	count = 0;
 }
 
-idD3D12Uploader::idD3D12Uploader( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12UploadRing & ring, idD3D12Barriers & batch,
+idD3D12Uploader::idD3D12Uploader( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12UploadPages & pages, idD3D12Barriers & batch,
 	idD3D12Graveyard & graves ) : device( owner ),
 								  submitter( submit ),
-								  staging( ring ),
+								  staging( pages ),
 								  barriers( batch ),
 								  graveyard( graves ) {
-	assert( staging.Size() >= PIECE );
 }
 
 std::optional<d3d12UploadSpan_t> idD3D12Uploader::Stage( uint64 bytes, uint64 align ) {
@@ -173,18 +266,19 @@ std::optional<d3d12UploadSpan_t> idD3D12Uploader::Stage( uint64 bytes, uint64 al
 	return span;
 }
 
-d3d12UploadSpan_t idD3D12Uploader::Room( uint64 bytes, uint64 align ) {
-	for ( ;; ) {
+std::optional<d3d12UploadSpan_t> idD3D12Uploader::Room( uint64 bytes, uint64 align ) {
+	while ( !inFrame ) {
 		if ( const std::optional<d3d12UploadSpan_t> span = staging.TryAllocate( bytes, align ) ) {
-			return *span;
+			return span;
 		}
 		submitter.SubmitChunk();
 		const uint64 oldest = staging.OldestFence();
 		if ( oldest == 0 ) {
-			common->FatalError( "d3d12: %llu bytes do not fit into the empty staging ring", static_cast<unsigned long long>( bytes ) );
+			break; // nothing to wait for: a span bigger than a page
 		}
 		submitter.WaitFor( oldest );
 	}
+	return staging.Allocate( bytes, align );
 }
 
 void idD3D12Uploader::Pace( uint64 bytes ) {

@@ -164,8 +164,10 @@ textureHandle_t idRenderBackendD3D12::CreateTexture( const idImageOpts & opts, t
 	return context ? context->textures.Create( opts, role, sampler, debugName ) : textureHandle_t::NONE;
 }
 
+// R4: the draws before it read the old contents, so their pass is recorded first.
 void idRenderBackendD3D12::UploadTexture( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels, int pixelPitch ) {
 	if ( context ) {
+		context->recorder.EndPass();
 		context->textures.Upload( texture, mipLevel, face, width, height, pixels, pixelPitch );
 	}
 }
@@ -218,6 +220,15 @@ bool idRenderBackendD3D12::BeginGBuffer( const renderRect_t & viewport ) {
 
 void idRenderBackendD3D12::EndGBuffer() {
 	context->EndGBuffer();
+}
+
+void idRenderBackendD3D12::BeginScenePass( const char * name ) {
+	assert( IsOwnerThread() && inFrame && name != nullptr );
+	context->BeginScenePass( name );
+}
+
+void idRenderBackendD3D12::EndScenePass() {
+	context->EndScenePass();
 }
 
 bool idRenderBackendD3D12::SkinVertices( const skinJob_t * jobs, int numJobs ) {
@@ -314,12 +325,18 @@ void idRenderBackendD3D12::CopyDepthToTexture( textureHandle_t texture, int x, i
 // After Shutdown there is nothing to destroy: every older handle is invalid (contract).
 void idRenderBackendD3D12::API_DestroyTexture( textureHandle_t texture ) {
 	if ( context ) {
+		context->recorder.EndPass(); // the open pass's commands name it
 		context->textures.Destroy( texture );
 	}
 }
 
+// The data of a staged buffer is uploaded through the list.
 bufferHandle_t idRenderBackendD3D12::CreateBuffer( bufferType_t type, bufferUsage_t usage, int size, const void * data, int capacity ) {
-	return context ? context->buffers.Create( type, usage, size, data, capacity ) : bufferHandle_t::NONE;
+	if ( !context ) {
+		return bufferHandle_t::NONE;
+	}
+	context->recorder.EndPass();
+	return context->buffers.Create( type, usage, size, data, capacity );
 }
 
 // The old handle dies here, so the recorder forgets it as for DestroyBuffer.
@@ -327,6 +344,7 @@ bufferHandle_t idRenderBackendD3D12::ResizeBuffer( bufferHandle_t buffer, int ne
 	if ( !context ) {
 		return bufferHandle_t::NONE;
 	}
+	context->recorder.EndPass(); // the copy into the grown one goes into the list
 	const bufferHandle_t grown = context->buffers.Resize( buffer, newSize );
 	if ( grown != bufferHandle_t::NONE ) {
 		context->recorder.ForgetBuffer( buffer );
@@ -347,7 +365,12 @@ void * idRenderBackendD3D12::MapBuffer( bufferHandle_t buffer ) {
 	return context->buffers.Map( buffer );
 }
 
+// A staged buffer copies through the list: R4, as for a texture.
 void idRenderBackendD3D12::UnmapBuffer( bufferHandle_t buffer, int dirtyOffset, int dirtyBytes ) {
+	const d3d12Buffer_t * staged = context->buffers.Find( buffer );
+	if ( staged != nullptr && staged->placement == d3d12BufferPlacement_t::STAGED ) {
+		context->recorder.EndPass();
+	}
 	context->buffers.Unmap( buffer, dirtyOffset, dirtyBytes );
 }
 
@@ -387,6 +410,7 @@ void idRenderBackendD3D12::DestroyProgram( programHandle_t program ) {
 
 void idRenderBackendD3D12::WriteTimestamp( int set, int index ) {
 	assert( inFrame );
+	context->recorder.EndPass(); // after the draws before it
 	if ( !context->device.IsLost() ) {
 		context->timers.Write( context->List(), set, index );
 	}

@@ -47,7 +47,7 @@ enum class d3d12PassBlend_t : uint8 {
 class idD3D12InternalPasses {
 public:
 	idD3D12InternalPasses( const idD3D12Device & device, const idD3D12RootSignature & root, idD3D12HlslCompiler & compiler,
-		idD3D12Submitter & submitter, idD3D12Barriers & barriers, idD3D12Uploader & uploader, idD3D12UploadRing & constants,
+		idD3D12Submitter & submitter, idD3D12Barriers & barriers, idD3D12Uploader & uploader, idD3D12UploadPages & constants,
 		idD3D12SamplerHeap & samplers, idD3D12DescriptorPool & srvPool );
 	// The shaders and the blit PSO: device work, so after construction.
 	void CreateDefaults();
@@ -90,7 +90,7 @@ public:
 		const wchar_t * name, std::span<const d3d12PassBlend_t> blends ) const;
 
 private:
-	// The 256 bytes of root CBV b1. A full ring: submit, wait for the oldest chunk and take again, before anything is recorded.
+	// The 256 bytes of root CBV b1, from "constants", which add a page rather than wait.
 	[[nodiscard]] d3d12UploadSpan_t Parms();
 	void Record( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE target, ID3D12PipelineState & pso,
 		const renderRect_t & viewport, const d3d12UploadSpan_t & parms, const d3d12DrawResources_t * resources );
@@ -105,7 +105,7 @@ private:
 	idD3D12Submitter & submitter;
 	idD3D12Barriers & barriers;
 	idD3D12Uploader & uploader;
-	idD3D12UploadRing & constants;
+	idD3D12UploadPages & constants;
 	idD3D12SamplerHeap & samplers;
 	idD3D12DescriptorPool & srvPool;
 	std::array<uint32, 2> showSamplers = {}; // the heap slots of sampler0 trilinear and sampler1 point, both clamped

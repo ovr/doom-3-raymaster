@@ -7,10 +7,11 @@
 
 #include "../tr_local.h"
 #include "d3d12_Draw.h"
+#include "d3d12_RenderGraph.h"
 #include "d3d12_Skinning.h"
 
 idCVar r_d3d12SubmitDraws( "r_d3d12SubmitDraws", "256", CVAR_RENDERER | CVAR_INTEGER,
-	"Direct3D 12 submits the open list after the first 64 draws of a frame, then after every N more; 0 = only at the end of a frame and on full rings",
+	"Direct3D 12 submits the open list after the first 64 draws of a frame, then after every N more; 0 = only at the end of a frame",
 	0, 65536 );
 
 namespace {
@@ -27,7 +28,7 @@ constexpr int FIRST_CHUNK_DRAWS = 64;
 		&& dest != GLS_DSTBLEND_ONE_MINUS_SRC_COLOR;
 }
 
-// A root CBV reads its cbuffer whole: the parms a stage packs, in 256-byte steps of the ring.
+// A root CBV reads its cbuffer whole: the parms a stage packs, in 256-byte steps of "constants".
 [[nodiscard]] constexpr uint32 ParmBytes( const shaderStageInfo_t & info ) {
 	const uint32 bytes = static_cast<uint32>( info.numParms ) * static_cast<uint32>( sizeof( idVec4 ) );
 	return ( bytes + D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT - 1 ) & ~( D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT - 1 );
@@ -37,24 +38,24 @@ constexpr int FIRST_CHUNK_DRAWS = 64;
 
 idD3D12DrawRecorder::idD3D12DrawRecorder( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch,
 	idD3D12SceneTarget & target, idD3D12InternalPasses & internalPasses, idD3D12PipelineFactory & factory, idD3D12ShaderLibrary & library,
-	idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12UploadRing & constantRing, idD3D12SamplerHeap & samplerHeap ) : device( owner ),
-																																				 submitter( submit ),
-																																				 barriers( batch ),
-																																				 scene( target ),
-																																				 passes( internalPasses ),
-																																				 pipelines( factory ),
-																																				 shaders( library ),
-																																				 buffers( bufferStore ),
-																																				 textures( textureStore ),
-																																				 constants( constantRing ),
-																																				 samplers( samplerHeap ) {
+	idD3D12BufferStore & bufferStore, idD3D12TextureStore & textureStore, idD3D12UploadPages & constantPages, idD3D12SamplerHeap & samplerHeap ) : device( owner ),
+																																				   submitter( submit ),
+																																				   barriers( batch ),
+																																				   scene( target ),
+																																				   passes( internalPasses ),
+																																				   pipelines( factory ),
+																																				   shaders( library ),
+																																				   buffers( bufferStore ),
+																																				   textures( textureStore ),
+																																				   constants( constantPages ),
+																																				   samplers( samplerHeap ) {
 }
 
 void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = scene.Dsv();
-	if ( gbuffer ) {
+	if ( GBuffer() ) {
 		for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
 			idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
 			barriers.Transition( *target.resource.Get(), target.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
@@ -68,7 +69,7 @@ void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
 		std::ranges::copy( gbufferRtvs, rtvs.begin() );
 		rtvs[idD3D12SceneTarget::GBUFFER_TARGETS] = scene.Rtv( false, true );
 		list.OMSetRenderTargets( static_cast<UINT>( rtvs.size() ), rtvs.data(), FALSE, &dsv );
-	} else if ( lights ) {
+	} else if ( Lights() ) {
 		for ( idD3D12SceneTarget::surface_t * target : { &scene.Color( true ), &scene.Lights() } ) {
 			barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		}
@@ -85,16 +86,15 @@ void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
 	bound.passOpen = true;
 }
 
-void idD3D12DrawRecorder::SetGBuffer( bool enable ) {
-	assert( !enable || ( hdr && !lights ) );
+void idD3D12DrawRecorder::BeginScenePass( const char * name, d3d12PassTarget_t target ) {
+	assert( !scenePass && ( target == d3d12PassTarget_t::COLOR || ( hdr && ( target == d3d12PassTarget_t::GBUFFER || !hdrGamma ) ) ) );
 	EndPass();
-	gbuffer = enable;
+	scenePass = { name, target };
 }
 
-void idD3D12DrawRecorder::SetLights( bool enable ) {
-	assert( !enable || ( hdr && !hdrGamma && !gbuffer ) );
+void idD3D12DrawRecorder::EndScenePass() {
 	EndPass();
-	lights = enable;
+	scenePass.reset();
 }
 
 // The target id in the key changes with the view, so the next draw binds a PSO of the other format.
@@ -105,11 +105,14 @@ void idD3D12DrawRecorder::SetSrgb( bool enable ) {
 	}
 }
 
+// The G-buffer and the light target are the HDR scene's: their scene pass ends with it.
 void idD3D12DrawRecorder::SetHdr( bool enable, float scenePreExposure ) {
-	SetGBuffer( false );
+	EndPass();
+	if ( Target() != d3d12PassTarget_t::COLOR ) {
+		scenePass.reset();
+	}
 	hdr = enable;
 	hdrGamma = false;
-	lights = false;
 	taaResponsive = false;
 	preExposure = scenePreExposure;
 }
@@ -122,7 +125,7 @@ void idD3D12DrawRecorder::SetHdrGamma( bool enable ) {
 // The scene is in GL row order, so the rectangle of shared code is used as it is. glClear obeys
 // glDepthMask; the stencil write mask is never changed from 0xFF.
 void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t & clear ) {
-	if ( gbuffer || lights ) {
+	if ( Target() != d3d12PassTarget_t::COLOR ) {
 		assert( false ); // R14, R16: nothing clears between BeginGBuffer and EndGBuffer, BeginTracedLights and EndTracedLights
 		return;
 	}
@@ -150,19 +153,16 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 	}
 
 	if ( mask == 0xF || depthStencil != 0 ) {
-		ID3D12GraphicsCommandList4 & list = submitter.List();
-		if ( !bound.passOpen ) {
-			BeginPass( list );
-		}
-		const D3D12_RECT rect = { x0, y0, x1, y1 };
-		if ( mask == 0xF ) {
-			list.ClearRenderTargetView( scene.Rtv( srgb, hdr ), rgba.data(), 1, &rect );
-		}
-		if ( depthStencil != 0 ) {
-			list.ClearDepthStencilView( scene.Dsv(), depthStencil, 1.0f, clear.stencilValue, 1, &rect );
-		}
+		command_t command;
+		command.clearRect = D3D12_RECT{ x0, y0, x1, y1 };
+		command.clearRtv = ( mask == 0xF ) ? scene.Rtv( srgb, hdr ) : D3D12_CPU_DESCRIPTOR_HANDLE{};
+		command.rgba = rgba;
+		command.depthStencil = depthStencil;
+		command.stencilValue = clear.stencilValue;
+		Emit( command );
 	}
 	if ( mask != 0 && mask != 0xF ) {
+		EndPass(); // an internal pass: after what the open one holds
 		idD3D12SceneTarget::surface_t & color = scene.Color( hdr );
 		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 		passes.MaskedClear( scene.Rtv( srgb, hdr ), ColorTarget(), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
@@ -179,7 +179,7 @@ bool idD3D12DrawRecorder::Drawable( const renderLatch_t & latch, const d3d12Prog
 		return false;
 	}
 	// R21: without the tables there is nothing to read the records from
-	if ( program->sceneRecords && ( !sceneTables || !sceneUse || !gbuffer ) ) {
+	if ( program->sceneRecords && ( !sceneTables || !sceneUse || !GBuffer() ) ) {
 		assert( false );
 		return false;
 	}
@@ -188,6 +188,7 @@ bool idD3D12DrawRecorder::Drawable( const renderLatch_t & latch, const d3d12Prog
 
 void idD3D12DrawRecorder::NextDraw() {
 	if ( drawsInList >= ChunkLimit() ) {
+		EndPass(); // the commands go into the list submitted here
 		submitter.SubmitChunk();
 		firstChunk = false;
 		stats.chunkSubmits++;
@@ -218,8 +219,9 @@ void idD3D12DrawRecorder::Draw( const renderLatch_t & latch, const pipelineKey_t
 		stats.skipped++;
 		return;
 	}
-	const reserved_t reserved = Reserve( *prepared, latch, dc );
-	Record( submitter.List(), *prepared, reserved, latch, dc, *program );
+	command_t command = Command( *prepared, latch, dc, *program );
+	Declare( command, *program );
+	Emit( command );
 	drawsInList++;
 	stats.draws++;
 	stats.sceneDraws += program->sceneRecords ? 1 : 0;
@@ -237,8 +239,10 @@ bool idD3D12DrawRecorder::DrawScene( const renderLatch_t & latch, const pipeline
 	if ( !prepared ) {
 		return false;
 	}
-	const reserved_t reserved = Reserve( *prepared, latch, dc );
-	Record( submitter.List(), *prepared, reserved, latch, dc, *program, &run );
+	command_t command = Command( *prepared, latch, dc, *program );
+	command.run = run;
+	Declare( command, *program );
+	Emit( command );
 	drawsInList++;
 	stats.draws++;
 	stats.indirect++;
@@ -265,8 +269,8 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	prepared_t prepared;
 	pipelineKey_t key = sharedKey;
 	key.program = program.dense;
-	key.target = ( gbuffer ? d3d12TargetId_t::GBuffer() : lights ? d3d12TargetId_t::Lights()
-																 : ColorTarget() )
+	key.target = ( GBuffer() ? d3d12TargetId_t::GBuffer() : Lights() ? d3d12TargetId_t::Lights()
+																	 : ColorTarget() )
 					 .value;
 	if ( ( latch.stateBits & GLS_POLYGON_OFFSET ) != 0 && dc.topology == primitive_t::TRIANGLES ) {
 		key.depthBias = pipelines.Bias().Slot( latch.polyOfsScale, latch.polyOfsBias );
@@ -323,74 +327,247 @@ std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( con
 	return prepared;
 }
 
-std::optional<idD3D12DrawRecorder::reserved_t> idD3D12DrawRecorder::TryReserve( const prepared_t & prepared, const renderLatch_t & latch,
-	const drawCall_t & dc ) {
-	reserved_t reserved;
-	reserved.parms = !dc.reuseParms || !bound.parms || bound.parmsProgram != latch.program;
-	if ( reserved.parms ) {
-		if ( prepared.vertexParmBytes > 0 ) {
-			reserved.vertexParms = constants.TryAllocate( prepared.vertexParmBytes, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
-			if ( !reserved.vertexParms ) {
-				return std::nullopt;
-			}
-		}
-		if ( prepared.fragmentParmBytes > 0 ) {
-			reserved.fragmentParms = constants.TryAllocate( prepared.fragmentParmBytes, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
-			if ( !reserved.fragmentParms ) {
-				return std::nullopt; // what was taken stays unused in the chunk SubmitChunk closes
-			}
-		}
+// "constants" add a page rather than wait, so the pass goes on.
+std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> idD3D12DrawRecorder::Reserve( const prepared_t & prepared, const renderLatch_t & latch,
+	const drawCall_t & dc, const d3d12Program_t & program ) {
+	if ( dc.reuseParms && declaredParms && declaredParmsProgram == latch.program ) {
+		return *declaredParms;
 	}
-	return reserved;
+	std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> parms = { buffers.ZeroParms(), buffers.ZeroParms() };
+	const std::array<std::pair<uint32, const shaderStageInfo_t *>, 2> stages = { { { prepared.vertexParmBytes, &program.vertexInfo },
+		{ prepared.fragmentParmBytes, &program.fragmentInfo } } };
+	for ( size_t stage = 0; stage < stages.size(); stage++ ) {
+		const auto [bytes, info] = stages[stage];
+		if ( bytes == 0 ) {
+			continue;
+		}
+		const std::optional<d3d12UploadSpan_t> span = constants.Allocate( bytes, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
+		if ( !span ) {
+			common->FatalError( "d3d12: no constants for a draw: the device was lost" );
+		}
+		R_PackRenderParms( reinterpret_cast<idVec4 *>( span->cpu ), dc.parms, *info );
+		parms[stage] = span->gpu;
+		stats.parmBytes += bytes;
+	}
+	declaredParms = parms;
+	declaredParmsProgram = latch.program;
+	return parms;
 }
 
-// A full ring: submit, wait for the oldest chunk, and take again in the new list, whose bound state is empty.
-idD3D12DrawRecorder::reserved_t idD3D12DrawRecorder::Reserve( const prepared_t & prepared, const renderLatch_t & latch, const drawCall_t & dc ) {
-	std::optional<reserved_t> reserved = TryReserve( prepared, latch, dc );
-	while ( !reserved ) {
-		submitter.SubmitChunk();
-		const uint64 oldest = constants.OldestFence();
-		if ( oldest == 0 ) {
-			common->FatalError( "d3d12: a draw does not fit into an empty ring" );
+idD3D12DrawRecorder::command_t idD3D12DrawRecorder::Command( const prepared_t & prepared, const renderLatch_t & latch, const drawCall_t & dc,
+	const d3d12Program_t & program ) {
+	command_t command;
+	command.prepared = prepared;
+	command.parms = Reserve( prepared, latch, dc, program );
+	command.dc = dc;
+	command.dc.parms = nullptr;
+	command.program = latch.program;
+	// a program that neither samples nor reads the colour or the scene constants does not read b3
+	if ( program.info.samplerMask != 0 || program.colorConstants || program.sceneRecords ) {
+		command.resources = prepared.resources;
+		if ( program.sceneRecords ) {
+			command.resources->SetScene( sceneTables->spaces, sceneTables->materials, dc.sceneRecord );
 		}
-		submitter.WaitFor( oldest );
-		stats.reserveWaits++;
-		static_cast<void>( submitter.List() );
-		reserved = TryReserve( prepared, latch, dc );
 	}
-	return *reserved;
+	const renderRect_t & v = latch.viewport;
+	command.viewport = { v.x, v.y, v.width, v.height };
+	command.scissor = SceneScissor( latch );
+	// every PSO has the test on, so GL's off, (0, 0), is (0, 1); clamped as glDepthBoundsEXT does: D3D12 rejects
+	// bounds outside [0, 1]
+	if ( latch.depthBoundsMin != 0.0f || latch.depthBoundsMax != 0.0f ) {
+		command.depthBounds = { idMath::ClampFloat( 0.0f, 1.0f, latch.depthBoundsMin ), idMath::ClampFloat( 0.0f, 1.0f, latch.depthBoundsMax ) };
+	}
+	return command;
+}
+
+// After Command, which may end the pass: the reads go into the one the command does.
+void idD3D12DrawRecorder::Declare( command_t & command, const d3d12Program_t & program ) {
+	const drawCall_t & dc = command.dc;
+	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
+		Read( { "skinned vertices", { skinning->Buffer(), &skinning->State(), skinning->Srv() }, d3d12GraphAccess_t::VERTEX } );
+	} else {
+		ReadStaged( dc.vertexBuffer, d3d12GraphAccess_t::VERTEX );
+	}
+	ReadStaged( dc.indexBuffer, d3d12GraphAccess_t::INDEX );
+	if ( program.sceneRecords ) {
+		for ( const d3d12GraphRead_t & read : sceneTables->reads ) {
+			Read( read );
+		}
+	}
+	// after the draw's own buffers: the rays read the static ones too, in the same state
+	if ( program.traces ) {
+		traceReads.clear();
+		command.trace = traceSource ? traceSource( traceReads ) : d3d12TraceResources_t();
+		for ( const d3d12GraphRead_t & read : traceReads ) {
+			Read( read );
+		}
+	}
+	if ( command.run ) {
+		Read( { "scene commands", { command.run->commands, command.run->state }, d3d12GraphAccess_t::INDIRECT } );
+	}
+}
+
+void idD3D12DrawRecorder::Read( const d3d12GraphRead_t & read ) {
+	assert( read.import.resource != nullptr && read.import.state != nullptr );
+	const auto same = [&]( const d3d12GraphRead_t & held ) { return held.import.resource == read.import.resource; };
+	const auto held = std::ranges::find_if( pendingReads, same );
+	if ( held == pendingReads.end() ) {
+		pendingReads.push_back( read );
+	} else {
+		assert( held->access == read.access ); // a pass reads a resource one way
+	}
+}
+
+// A STAGED buffer decays to COMMON with every list; a pass never spans two (the chunk's submit ends it).
+void idD3D12DrawRecorder::ReadStaged( bufferHandle_t handle, d3d12GraphAccess_t access ) {
+	if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
+		Read( { ( access == d3d12GraphAccess_t::INDEX ) ? "staged indexes" : "staged vertices", { buffer->resource.Get(), &buffer->state }, access } );
+	}
+}
+
+void idD3D12DrawRecorder::Emit( const command_t & command ) {
+	if ( graph != nullptr ) {
+		pending.push_back( command );
+		return;
+	}
+	for ( const d3d12GraphRead_t & read : pendingReads ) {
+		barriers.Transition( *read.import.resource, *read.import.state, D3D12_GraphState( read.access ) );
+	}
+	pendingReads.clear();
+	ID3D12GraphicsCommandList4 & list = submitter.List();
+	if ( command.clearRect ) {
+		RecordClear( list, command );
+	} else {
+		Record( list, command );
+	}
+}
+
+void idD3D12DrawRecorder::EndPass() {
+	bound.passOpen = false;
+	if ( graph != nullptr && !pending.empty() ) {
+		AddGraphPass();
+	}
+}
+
+void idD3D12DrawRecorder::Invalidate() {
+	EndPass();
+	bound = {};
+	declaredParms.reset();
+}
+
+void idD3D12DrawRecorder::NewList() {
+	assert( pending.empty() && pendingReads.empty() ); // what writes the list ends the pass first
+	bound = {};
+	declaredParms.reset();
+	drawsInList = 0;
+}
+
+// The pass takes the open commands and is executed at once, so what wrote the list before EndPass stays before it.
+void idD3D12DrawRecorder::AddGraphPass() {
+	std::vector<command_t> commands;
+	commands.swap( pending );
+	std::vector<d3d12GraphUse_t> uses;
+	uses.reserve( pendingReads.size() );
+	for ( const d3d12GraphRead_t & read : pendingReads ) {
+		uses.push_back( { graph->Import( read.name, read.import ), read.access } );
+	}
+	pendingReads.clear();
+	const uint32 width = static_cast<uint32>( scene.Width() );
+	const uint32 height = static_cast<uint32>( scene.Height() );
+	const auto import = [&]( const char * name, idD3D12SceneTarget::surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
+							D3D12_CPU_DESCRIPTOR_HANDLE rtvSrgb ) {
+		d3d12GraphImport_t made = { surface.resource.Get(), &surface.state, surface.srv, {}, rtv, width, height };
+		made.rtvSrgb = rtvSrgb;
+		return graph->Import( name, made );
+	};
+	d3d12GraphTargets_t targets;
+	if ( GBuffer() ) {
+		// R14: the scene last, for the black of the surfaces drawn from the tables (R21)
+		const auto gbufferRtvs = scene.GBufferRtvs();
+		for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
+			targets.color[i].resource = import( "GBuffer", scene.GBuffer( i ), gbufferRtvs[i], {} );
+		}
+		targets.color[idD3D12SceneTarget::GBUFFER_TARGETS].resource = import( "SceneColor", scene.Color( true ), scene.Rtv( false, true ), scene.Rtv( true, true ) );
+		targets.numColor = idD3D12SceneTarget::GBUFFER_TARGETS + 1;
+	} else if ( Lights() ) {
+		targets.color[0].resource = import( "SceneColor", scene.Color( true ), scene.Rtv( false, true ), scene.Rtv( true, true ) );
+		targets.color[1].resource = import( "Light target", scene.Lights(), scene.LightsRtvs()[1], {} );
+		targets.numColor = 2;
+	} else {
+		targets.color[0].resource = hdr ? import( "SceneColor", scene.Color( true ), scene.Rtv( false, true ), scene.Rtv( true, true ) )
+										: import( "Output", scene.Color( false ), scene.Rtv( false ), scene.Rtv( true ) );
+		targets.color[0].srgb = srgb;
+		targets.numColor = 1;
+	}
+	const char * name = scenePass ? scenePass->name : ( hdr ? "scene draws" : "output draws" );
+	idD3D12SceneTarget::surface_t & depth = scene.Depth();
+	d3d12GraphImport_t depthImport = { depth.resource.Get(), &depth.state, depth.srv, {}, {}, width, height };
+	depthImport.dsv = scene.Dsv();
+	targets.depth.resource = graph->Import( "Depth", depthImport );
+	graph->AddPass( name, targets, uses, [this, &commands]( idD3D12GraphContext & ) {
+		ID3D12GraphicsCommandList4 & list = submitter.List();
+		bound = {}; // the graph bound the targets, what came before is not known
+		bound.passOpen = true;
+		for ( const command_t & command : commands ) {
+			if ( command.clearRect ) {
+				RecordClear( list, command );
+			} else {
+				Record( list, command );
+			}
+		}
+		bound.passOpen = false; }, true );
+	graph->Execute( groups );
+}
+
+void idD3D12DrawRecorder::RecordClear( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
+	if ( !bound.passOpen ) {
+		BeginPass( list );
+	}
+	const D3D12_RECT & rect = *command.clearRect;
+	if ( command.clearRtv.ptr != 0 ) {
+		list.ClearRenderTargetView( command.clearRtv, command.rgba.data(), 1, &rect );
+	}
+	if ( command.depthStencil != 0 ) {
+		list.ClearDepthStencilView( scene.Dsv(), command.depthStencil, 1.0f, command.stencilValue, 1, &rect );
+	}
 }
 
 // The draw's barriers go into the list with the pass's, in one batch, before anything is bound.
-void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const reserved_t & reserved,
-	const renderLatch_t & latch, const drawCall_t & dc, const d3d12Program_t & program, const d3d12SceneRun_t * run ) {
-	const used_t used = Use( prepared, dc, program );
+void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
+	const d3d12Program_t * program = shaders.FindProgram( command.program );
+	assert( program != nullptr ); // DestroyProgram ends the pass
+	if ( program == nullptr ) {
+		return;
+	}
+	const used_t used = Use( command, *program );
+	const d3d12SceneRun_t * run = command.run ? &*command.run : nullptr;
 	if ( run != nullptr ) {
 		for ( const uint32 material : run->materials ) {
 			sceneUse( material );
 		}
-		barriers.Transition( *run->commands, *run->state, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT );
 	}
 	if ( !bound.passOpen ) {
 		BeginPass( list );
 	}
 	barriers.Flush();
+	const prepared_t & prepared = command.prepared;
 	if ( bound.key != prepared.key ) {
 		list.SetPipelineState( prepared.pso );
 		bound.key = prepared.key;
 		stats.psoBinds++;
 	}
-	BindDynamicState( list, latch, dc.topology, prepared.stencilRef );
-	BindParms( list, reserved, latch, dc, program );
-	BindResources( list, prepared, dc, program );
-	BindTrace( list, used.trace );
-	BindGeometry( list, prepared, dc, used );
+	BindDynamicState( list, command );
+	BindParms( list, command );
+	BindResources( list, command );
+	BindTrace( list, command.trace );
+	BindGeometry( list, command, used );
 	if ( run != nullptr ) {
 		list.ExecuteIndirect( run->signature, run->count, run->commands, run->offset, nullptr, 0 );
 		// the commands set b3's records
 		bound.resources.reset();
 		return;
 	}
+	const drawCall_t & dc = command.dc;
 	list.DrawIndexedInstanced( static_cast<UINT>( dc.numIndexes ), 1, static_cast<UINT>( dc.indexOffset / static_cast<int>( sizeof( triIndex_t ) ) ),
 		dc.baseVertex, 0 );
 }
@@ -403,79 +580,59 @@ std::array<int, 4> idD3D12DrawRecorder::SceneScissor( const renderLatch_t & latc
 }
 
 // GL's rectangles in GL row order are the scene's; the scissor is cut to the scene, as D3D12 asks.
-void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const renderLatch_t & latch, primitive_t topology, uint8 stencilRef ) {
+void idD3D12DrawRecorder::BindDynamicState( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
+	const primitive_t topology = command.dc.topology;
 	if ( bound.topology != topology ) {
 		list.IASetPrimitiveTopology( ( topology == primitive_t::LINES ) ? D3D_PRIMITIVE_TOPOLOGY_LINELIST : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 		bound.topology = topology;
 	}
-	const renderRect_t & v = latch.viewport;
-	const std::array<int, 4> viewport = { v.x, v.y, v.width, v.height };
-	if ( bound.viewport != viewport ) {
-		const D3D12_VIEWPORT view = { static_cast<float>( v.x ), static_cast<float>( v.y ), static_cast<float>( v.width ), static_cast<float>( v.height ),
-			0.0f, 1.0f };
+	const std::array<int, 4> & v = command.viewport;
+	if ( bound.viewport != v ) {
+		const D3D12_VIEWPORT view = { static_cast<float>( v[0] ), static_cast<float>( v[1] ), static_cast<float>( v[2] ), static_cast<float>( v[3] ), 0.0f, 1.0f };
 		list.RSSetViewports( 1, &view );
-		bound.viewport = viewport;
+		bound.viewport = v;
 	}
-	const std::array<int, 4> scissor = SceneScissor( latch );
+	const std::array<int, 4> & scissor = command.scissor;
 	if ( bound.scissor != scissor ) {
 		const D3D12_RECT rect = { scissor[0], scissor[1], scissor[2], scissor[3] };
 		list.RSSetScissorRects( 1, &rect );
 		bound.scissor = scissor;
 	}
+	const uint8 stencilRef = command.prepared.stencilRef;
 	if ( bound.stencilRef != stencilRef ) {
 		list.OMSetStencilRef( stencilRef );
 		bound.stencilRef = stencilRef;
 	}
-	if ( device.Features().depthBounds ) {
-		// Every PSO has the test on, so GL's off, (0, 0), is (0, 1). Clamped as glDepthBoundsEXT does: D3D12 rejects bounds outside [0, 1].
-		std::pair<float, float> depthBounds( 0.0f, 1.0f );
-		if ( latch.depthBoundsMin != 0.0f || latch.depthBoundsMax != 0.0f ) {
-			depthBounds = { idMath::ClampFloat( 0.0f, 1.0f, latch.depthBoundsMin ), idMath::ClampFloat( 0.0f, 1.0f, latch.depthBoundsMax ) };
-		}
-		if ( bound.depthBounds != depthBounds ) {
-			list.OMSetDepthBounds( depthBounds.first, depthBounds.second );
-			bound.depthBounds = depthBounds;
-		}
+	if ( device.Features().depthBounds && bound.depthBounds != command.depthBounds ) {
+		list.OMSetDepthBounds( command.depthBounds.first, command.depthBounds.second );
+		bound.depthBounds = command.depthBounds;
 	}
 }
 
 // R7: reuseParms keeps the spans of the draw before. A stage without parms reads the zero block.
-void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const reserved_t & reserved, const renderLatch_t & latch,
-	const drawCall_t & dc, const d3d12Program_t & program ) {
-	if ( !reserved.parms ) {
+void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
+	if ( bound.parms == command.parms ) {
 		return;
 	}
-	std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> parms = { buffers.ZeroParms(), buffers.ZeroParms() };
-	if ( reserved.vertexParms ) {
-		R_PackRenderParms( reinterpret_cast<idVec4 *>( reserved.vertexParms->cpu ), dc.parms, program.vertexInfo );
-		parms[0] = reserved.vertexParms->gpu;
-	}
-	if ( reserved.fragmentParms ) {
-		R_PackRenderParms( reinterpret_cast<idVec4 *>( reserved.fragmentParms->cpu ), dc.parms, program.fragmentInfo );
-		parms[1] = reserved.fragmentParms->gpu;
-	}
-	stats.parmBytes += ( reserved.vertexParms ? ParmBytes( program.vertexInfo ) : 0 ) + ( reserved.fragmentParms ? ParmBytes( program.fragmentInfo ) : 0 );
-	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::VERTEX_PARMS ), parms[0] );
-	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), parms[1] );
-	bound.parms = parms;
-	bound.parmsProgram = latch.program;
+	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::VERTEX_PARMS ), command.parms[0] );
+	list.SetGraphicsRootConstantBufferView( D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS ), command.parms[1] );
+	bound.parms = command.parms;
 }
 
-// A STAGED buffer decays to COMMON with every list, so it transitions in each list it is drawn from, also when it
-// stays bound, and an upload may have put a texture back into COPY_DEST.
-idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepared, const drawCall_t & dc, const d3d12Program_t & program ) {
+// An upload may have put a texture back into COPY_DEST; the buffers are the pass's reads.
+idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const command_t & command, const d3d12Program_t & program ) {
+	const drawCall_t & dc = command.dc;
 	used_t used;
 	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
-		barriers.Transition( *skinning->Buffer(), skinning->State(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 		used.vertexView = skinning->VertexView();
 	} else {
-		used.vertex = buffers.Use( dc.vertexBuffer );
+		used.vertex = buffers.Find( dc.vertexBuffer );
 		assert( used.vertex != nullptr );
 		used.vertexView = { used.vertex->gpu, static_cast<UINT>( used.vertex->size ), vertexLayouts[dc.layout].stride };
 	}
-	used.index = buffers.Use( dc.indexBuffer );
+	used.index = buffers.Find( dc.indexBuffer );
 	assert( used.index != nullptr );
-	for ( const textureHandle_t texture : prepared.textures ) {
+	for ( const textureHandle_t texture : command.prepared.textures ) {
 		if ( texture != textureHandle_t::NONE ) {
 			textures.MakeReadable( texture );
 		}
@@ -483,27 +640,14 @@ idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const prepared_t & prepare
 	if ( program.sceneRecords ) {
 		sceneUse( gpuSceneDraw_t::MaterialOf( dc.sceneRecord[1] ) );
 	}
-	// after the draw's own buffers: the rays read the static ones too, in the same state
-	if ( program.traces ) {
-		used.trace = traceSource ? traceSource() : d3d12TraceResources_t();
-	}
 	return used;
 }
 
-// A program that neither samples nor reads the colour or the scene constants does not read b3, so it keeps what
-// the last one set.
-void idD3D12DrawRecorder::BindResources( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc,
-	const d3d12Program_t & program ) {
-	if ( program.info.samplerMask == 0 && !program.colorConstants && !program.sceneRecords ) {
-		return;
-	}
-	d3d12DrawResources_t resources = prepared.resources;
-	if ( program.sceneRecords ) {
-		resources.SetScene( sceneTables->spaces, sceneTables->materials, dc.sceneRecord );
-	}
-	if ( bound.resources != resources ) {
-		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, resources.indices.data(), 0 );
-		bound.resources = resources;
+// A program that does not read b3 keeps what the last one set.
+void idD3D12DrawRecorder::BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
+	if ( command.resources && bound.resources != command.resources ) {
+		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES ), d3d12DrawResources_t::COUNT, command.resources->indices.data(), 0 );
+		bound.resources = command.resources;
 		stats.resourceBinds++;
 	}
 }
@@ -516,7 +660,8 @@ void idD3D12DrawRecorder::BindTrace( ID3D12GraphicsCommandList4 & list, const st
 	}
 }
 
-void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const prepared_t & prepared, const drawCall_t & dc, const used_t & used ) {
+void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used ) {
+	const drawCall_t & dc = command.dc;
 	// the skinned vertices are one buffer whatever the geometry names (R26)
 	const bufferHandle_t named = ( dc.layout == LAYOUT_SKINNED_VERT ) ? bufferHandle_t::NONE : dc.vertexBuffer;
 	const std::pair<bufferHandle_t, uint8> vertexBuffer( named, static_cast<uint8>( dc.layout ) );
@@ -524,7 +669,7 @@ void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const
 		list.IASetVertexBuffers( 0, 1, &used.vertexView );
 		bound.vertexBuffer = vertexBuffer;
 	}
-	if ( prepared.defaultAttribs && !bound.defaultAttribs ) {
+	if ( command.prepared.defaultAttribs && !bound.defaultAttribs ) {
 		const D3D12_VERTEX_BUFFER_VIEW defaults = buffers.DefaultAttribs();
 		list.IASetVertexBuffers( 1, 1, &defaults );
 		bound.defaultAttribs = true;
@@ -536,7 +681,9 @@ void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const
 	}
 }
 
+// Before the buffer dies: the open pass's commands still name it.
 void idD3D12DrawRecorder::ForgetBuffer( bufferHandle_t buffer ) {
+	EndPass();
 	if ( bound.vertexBuffer && bound.vertexBuffer->first == buffer ) {
 		bound.vertexBuffer.reset();
 	}
@@ -546,9 +693,10 @@ void idD3D12DrawRecorder::ForgetBuffer( bufferHandle_t buffer ) {
 }
 
 void idD3D12DrawRecorder::ForgetProgram( programHandle_t program ) {
-	if ( bound.parmsProgram == program ) {
-		bound.parms.reset();
-		bound.parmsProgram = programHandle_t::NONE;
+	EndPass();
+	if ( declaredParmsProgram == program ) {
+		declaredParms.reset();
+		declaredParmsProgram = programHandle_t::NONE;
 	}
 	bound.key.reset();
 }

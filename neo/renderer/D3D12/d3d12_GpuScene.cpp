@@ -120,9 +120,12 @@ bool idD3D12GpuScene::WriteSpaces( std::span<const gpuSceneSpace_t> spaces ) {
 }
 
 // A texture leaves COPY_DEST only when bound, as for a draw that samples it through a slot.
+std::array<d3d12GraphRead_t, 2> idD3D12GpuScene::TableReads() {
+	return { d3d12GraphRead_t{ "gpu scene spaces", { spaceTable.buffer.Get(), &spaceTable.state, spaceTable.srv } },
+		d3d12GraphRead_t{ "gpu scene materials", { materialTable.buffer.Get(), &materialTable.state, materialTable.srv } } };
+}
+
 void idD3D12GpuScene::UseDraw( uint32 material ) {
-	barriers.Transition( *spaceTable.buffer.Get(), spaceTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
-	barriers.Transition( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 	if ( material < recordTextures.size() ) {
 		for ( const textureHandle_t handle : recordTextures[material] ) {
 			if ( handle != textureHandle_t::NONE ) {

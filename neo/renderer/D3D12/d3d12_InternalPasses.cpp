@@ -45,14 +45,14 @@ bool D3D12_GammaIsIdentity( const d3d12GammaRamp_t & ramp ) {
 }
 
 idD3D12InternalPasses::idD3D12InternalPasses( const idD3D12Device & owner, const idD3D12RootSignature & signature, idD3D12HlslCompiler & dxc,
-	idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Uploader & copies, idD3D12UploadRing & constantRing,
+	idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Uploader & copies, idD3D12UploadPages & constantPages,
 	idD3D12SamplerHeap & samplerHeap, idD3D12DescriptorPool & srvs ) : device( owner ),
 																	   root( signature ),
 																	   compiler( dxc ),
 																	   submitter( submit ),
 																	   barriers( batch ),
 																	   uploader( copies ),
-																	   constants( constantRing ),
+																	   constants( constantPages ),
 																	   samplers( samplerHeap ),
 																	   srvPool( srvs ) {
 }
@@ -249,15 +249,9 @@ idComPtr<ID3D12PipelineState> idD3D12InternalPasses::CreatePipeline( const d3d12
 }
 
 d3d12UploadSpan_t idD3D12InternalPasses::Parms() {
-	std::optional<d3d12UploadSpan_t> parms = constants.TryAllocate( PARM_BYTES, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
-	while ( !parms ) {
-		submitter.SubmitChunk();
-		const uint64 oldest = constants.OldestFence();
-		if ( oldest == 0 ) {
-			common->FatalError( "d3d12: an internal pass does not fit into an empty ring" );
-		}
-		submitter.WaitFor( oldest );
-		parms = constants.TryAllocate( PARM_BYTES, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
+	const std::optional<d3d12UploadSpan_t> parms = constants.Allocate( PARM_BYTES, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT );
+	if ( !parms ) {
+		common->FatalError( "d3d12: no constants for an internal pass: the device was lost" );
 	}
 	return *parms;
 }
