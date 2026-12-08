@@ -221,6 +221,7 @@ bool idD3D12GpuScene::Reserve( table_t & table, int records, size_t stride, cons
 			graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 			grownState = table.state;
 		} else if ( keep ) {
+			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 			barriers.Transition( *table.buffer.Get(), table.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
 			barriers.Transition( *grown.Get(), grownState, D3D12_RESOURCE_STATE_COPY_DEST );
 			barriers.Flush();

@@ -48,6 +48,7 @@ idD3D12DrawRecorder::idD3D12DrawRecorder( const idD3D12Device & owner, idD3D12Su
 }
 
 void idD3D12DrawRecorder::BeginPass( ID3D12GraphicsCommandList4 & list ) {
+	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::RECORDER );
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = scene.Dsv();
@@ -121,6 +122,7 @@ void idD3D12DrawRecorder::SetHdrGamma( bool enable ) {
 // The scene is in GL row order, so the rectangle of shared code is used as it is. glClear obeys
 // glDepthMask; the stencil write mask is never changed from 0xFF.
 void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t & clear ) {
+	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::RECORDER );
 	if ( Target() != d3d12PassTarget_t::COLOR ) {
 		assert( false ); // R14, R16: nothing clears between BeginGBuffer and EndGBuffer, BeginTracedLights and EndTracedLights
 		return;
@@ -448,6 +450,7 @@ void idD3D12DrawRecorder::Emit( const command_t & command ) {
 		pending.back().submitBefore = std::exchange( chunkDue, false );
 		return;
 	}
+	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::RECORDER );
 	for ( const d3d12GraphRead_t & read : pendingReads ) {
 		barriers.Transition( *read.import.resource, *read.import.state, D3D12_GraphState( read.access ) );
 	}
@@ -721,6 +724,7 @@ void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const co
 
 // An upload may have put a texture back into COPY_DEST; the buffers are the pass's reads.
 idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const command_t & command, const d3d12Program_t & program ) {
+	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::RECORDER );
 	const drawCall_t & dc = command.dc;
 	used_t used;
 	if ( dc.layout == LAYOUT_SKINNED_VERT ) {

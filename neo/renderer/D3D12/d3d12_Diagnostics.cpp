@@ -150,6 +150,9 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	sum.submits += last.submits;
 	sum.waits += last.waits;
 	sum.barriers += last.barriers;
+	for ( size_t s = 0; s < sum.transitions.size(); s++ ) {
+		sum.transitions[s] += last.transitions[s];
+	}
 	sum.uploadBytes += last.uploadBytes;
 	sum.inPlaceBytes += last.inPlaceBytes;
 	sum.samplersMade += last.samplersMade;
@@ -184,7 +187,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 					"%d depth biases (%.1f draws with the nearest one), "
 					"%.1f resource binds, %.1f KB parms, %.1f debug groups; uploads %.1f KB staged (max %.1f KB) + %.1f KB in place, "
 					"%.1f submits (%.1f after their draws), %.1f waits, "
-					"%.1f barriers, %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
+					"%.1f barriers (transitions queued by the graph %.1f, the recorder %.1f, copies %.1f, the context %.1f), %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
 					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
 					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled, %.1f merged, %.1f unnamed), %.1f transients, %.1f split barriers%s, %.1f aliased in, %.1f async passes in %.1f forks, %.1f lists beside, record %.3f ms, "
 					"pool %d: %.1f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
@@ -195,6 +198,8 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		Kilobytes( draw.parmBytes ) * perFrame, sum.debugGroups * perFrame,
 		Kilobytes( sum.uploadBytes ) * perFrame, Kilobytes( maxUploadBytes ), Kilobytes( sum.inPlaceBytes ) * perFrame,
 		sum.submits * perFrame, draw.chunkSubmits * perFrame, sum.waits * perFrame, sum.barriers * perFrame,
+		sum.transitions[static_cast<size_t>( d3d12BarrierSource_t::GRAPH )] * perFrame, sum.transitions[static_cast<size_t>( d3d12BarrierSource_t::RECORDER )] * perFrame,
+		sum.transitions[static_cast<size_t>( d3d12BarrierSource_t::COPIES )] * perFrame, sum.transitions[static_cast<size_t>( d3d12BarrierSource_t::CONTEXT )] * perFrame,
 		sum.samplersMade * perFrame, sum.colorCopies * perFrame, sum.depthCopies * perFrame, sum.copySurfaces, buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ), Megabytes( buffers.MirrorBytes() ),
 		context.textures.Num(), Megabytes( context.textures.Bytes() ), Megabytes( maxStagingPeak ), Megabytes( context.staging.Size() ),

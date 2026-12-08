@@ -98,6 +98,8 @@ struct d3d12FrameStats_t {
 	int graphAsyncPasses = 0; // passes on the compute queue
 	// RG7: CPU time in its Executes
 	uint64 graphRecordMicroseconds = 0;
+	// RG0: transitions queued, by who asked for them
+	d3d12BarrierSources_t transitions = {};
 };
 
 // R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.

@@ -470,6 +470,7 @@ void idD3D12Context::EndFrameStats() {
 	frame.psoCreated = pipelines.CreatedThisFrame();
 	frame.nearestBiases = pipelines.Bias().NearestThisFrame();
 	frame.barriers = barriers.IssuedThisFrame();
+	frame.transitions = barriers.QueuedThisFrame();
 	frame.uploadBytes = uploader.BytesThisFrame();
 	frame.constantsPeak = constants.PeakThisFrame();
 	frame.stagingPeak = staging.PeakThisFrame();

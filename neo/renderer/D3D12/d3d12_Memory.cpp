@@ -297,6 +297,7 @@ void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_
 	barrier.Transition.Subresource = subresource;
 	barrier.Transition.StateBefore = state.current;
 	barrier.Transition.StateAfter = after;
+	bySource[static_cast<size_t>( source )]++;
 	fresh[count - 1] = decayed;
 	shared[count - 1] = state.decays;
 	undefined[count - 1] = fromUndefined;
@@ -336,6 +337,7 @@ bool idD3D12Barriers::BeginSplit( ID3D12Resource & resource, d3d12ResourceState_
 	state.split = static_cast<int16>( numSplits++ );
 	state.current = after;
 	splitsBegun++;
+	bySource[static_cast<size_t>( source )]++;
 	return true;
 }
 
@@ -674,6 +676,7 @@ void idD3D12Uploader::BufferRange( ID3D12Resource & buffer, d3d12ResourceState_t
 			return;
 		}
 		memcpy( span->cpu, bytes.data() + done, piece );
+		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 		barriers.Transition( buffer, state, D3D12_RESOURCE_STATE_COPY_DEST );
 		barriers.Flush();
 		submitter.List().CopyBufferRegion( &buffer, offset + done, span->buffer, span->offset, piece );
@@ -706,6 +709,7 @@ void idD3D12Uploader::GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceSt
 				context.List().CopyBufferRegion( &buffer, at, span.buffer, span.offset, piece );
 				at += piece;
 			}
+			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 			barriers.Transition( buffer, state, useState ); }, true );
 	graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	Pace( bytes.size() );
@@ -719,6 +723,7 @@ void idD3D12Uploader::TextureRegion( ID3D12Resource & texture, d3d12ResourceStat
 		graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [&texture, subresource, span, footprint]( idD3D12GraphContext & context ) { CopyTexture( context.List(), texture, subresource, span, footprint ); }, true );
 		graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	} else {
+		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 		barriers.Transition( texture, state, D3D12_RESOURCE_STATE_COPY_DEST );
 		barriers.Flush();
 		CopyTexture( submitter.List(), texture, subresource, span, footprint );

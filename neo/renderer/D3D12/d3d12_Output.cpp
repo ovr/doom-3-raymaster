@@ -433,6 +433,7 @@ void idD3D12Readback::Read( ID3D12Resource & source, d3d12ResourceState_t & stat
 
 	// a back buffer counts its rows from the top of the screen
 	const UINT top = static_cast<UINT>( flipRows ? sourceHeight - y1 : y0 );
+	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 	barriers.Transition( source, state, D3D12_RESOURCE_STATE_COPY_SOURCE );
 	barriers.Flush();
 	D3D12_TEXTURE_COPY_LOCATION destination = {};

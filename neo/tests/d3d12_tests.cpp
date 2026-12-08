@@ -6693,6 +6693,68 @@ void BarrierSplits( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// RG0: transitions are counted by the source of the scope that asked for them; one that cancels or merges adds none.
+void BarrierSources( idTestGpu & gpu ) {
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = desc.Height = 16;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	idComPtr<ID3D12Resource> texture;
+	d3d12ResourceState_t state;
+	state.current = D3D12_CreatedTextureState( gpu.device, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	if ( !Check( SUCCEEDED( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, state.current, nullptr, IID_PPV_ARGS( &texture ) ) ),
+			 "the texture" ) ) {
+		return;
+	}
+	constexpr D3D12_RESOURCE_STATES SRV = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	constexpr D3D12_RESOURCE_STATES COPY = D3D12_RESOURCE_STATE_COPY_SOURCE;
+	constexpr D3D12_RESOURCE_STATES TARGET = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	idD3D12Barriers & barriers = gpu.barriers;
+	const auto queued = [&barriers]( d3d12BarrierSource_t source ) { return barriers.QueuedThisFrame()[static_cast<size_t>( source )]; };
+	barriers.Transition( *texture.Get(), state, TARGET ); // enhanced: a texture may be created in COMMON
+	barriers.Flush();
+	barriers.ResetFrameCounters();
+
+	barriers.Transition( *texture.Get(), state, SRV );
+	barriers.Transition( *texture.Get(), state, TARGET );
+	Check( queued( d3d12BarrierSource_t::CONTEXT ) == 1 && state.pending < 0, "a pair that cancels out counts once, for the context" );
+	barriers.Transition( *texture.Get(), state, SRV );
+	barriers.Flush();
+	{
+		const idD3D12BarrierSource graph( barriers, d3d12BarrierSource_t::GRAPH );
+		barriers.Transition( *texture.Get(), state, COPY );
+		barriers.Transition( *texture.Get(), state, TARGET );
+		{
+			const idD3D12BarrierSource recorder( barriers, d3d12BarrierSource_t::RECORDER );
+			barriers.Flush();
+			barriers.Transition( *texture.Get(), state, SRV );
+		}
+		Check( barriers.Source() == d3d12BarrierSource_t::GRAPH, "the inner scope gives the outer one back" );
+		barriers.Flush();
+		Check( barriers.BeginSplit( *texture.Get(), state, COPY ), "a split begun" );
+		barriers.Flush();
+	}
+	Check( barriers.Source() == d3d12BarrierSource_t::CONTEXT, "the context again after the scopes" );
+	{
+		const idD3D12BarrierSource copies( barriers, d3d12BarrierSource_t::COPIES );
+		barriers.Transition( *texture.Get(), state, TARGET ); // ends the split, then a new one
+	}
+	barriers.Flush();
+	Check( queued( d3d12BarrierSource_t::CONTEXT ) == 2 && queued( d3d12BarrierSource_t::GRAPH ) == 2 && queued( d3d12BarrierSource_t::RECORDER ) == 1
+			&& queued( d3d12BarrierSource_t::COPIES ) == 1,
+		"context 2, graph 2 (one merged, one split), recorder 1, copies 1" );
+	barriers.ResetFrameCounters();
+	Check( queued( d3d12BarrierSource_t::CONTEXT ) == 0 && queued( d3d12BarrierSource_t::GRAPH ) == 0, "zero for the next frame" );
+	gpu.SubmitChunk();
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 /*
 	RG6: async passes on the compute queue beside the direct one, against the same graph on the direct queue alone:
 
@@ -18313,6 +18375,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
 	{ "Warp_GraphSyncPoints", OnWarp<GraphSyncPoints> },
 	{ "Warp_BarrierSplits", OnWarp<BarrierSplits> },
+	{ "Warp_BarrierSources", OnWarp<BarrierSources> },
 	{ "Warp_GraphAliasing", OnWarp<GraphAliasing> },
 	{ "Gpu_GraphAliasing", OnGpu<GraphAliasing> },
 	{ "Warp_GraphAliasingEnhanced", OnWarp<Enhanced<GraphAliasing>> },
@@ -18327,6 +18390,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphFrameAliasedEnhanced", OnWarp<Enhanced<Aliased<RenderGraphFrame>>> },
 	{ "Gpu_GraphFrameAliasedEnhanced", OnGpu<Enhanced<Aliased<RenderGraphFrame>>> },
 	{ "Warp_BarrierSplitsEnhanced", OnWarp<Enhanced<BarrierSplits>> },
+	{ "Warp_BarrierSourcesEnhanced", OnWarp<Enhanced<BarrierSources>> },
 	{ "Gpu_BarrierSplitsEnhanced", OnGpu<Enhanced<BarrierSplits>> },
 	{ "Warp_GraphTargetsEnhanced", OnWarp<Enhanced<RenderGraphTargets>> },
 	{ "Gpu_GraphTargetsEnhanced", OnGpu<Enhanced<RenderGraphTargets>> },

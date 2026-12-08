@@ -98,6 +98,17 @@ struct d3d12EnhancedState_t {
 [[nodiscard]] D3D12_GLOBAL_BARRIER D3D12_EnhancedUavBarrier();
 [[nodiscard]] D3D12_BARRIER_SYNC D3D12_ComputeSync( D3D12_BARRIER_SYNC sync ); // RG6: on a compute queue
 
+// Who asks for a transition, counted for r_d3d12Stats (RG0): the graph's own barriers, the draw recorder, copies and
+// uploads, and the context with the bodies of other passes.
+enum class d3d12BarrierSource_t : uint8 {
+	CONTEXT,
+	GRAPH,
+	RECORDER,
+	COPIES,
+	COUNT
+};
+using d3d12BarrierSources_t = std::array<int, static_cast<size_t>( d3d12BarrierSource_t::COUNT )>;
+
 // Legacy transitions batched until the next draw, clear, copy, resolve or submit; a reversed pending pair cancels out.
 // A state tracks the whole resource, or one subresource when it is given: never both for one resource. With
 // enhanced barriers (RG4) a flush translates them into sync, access and layout; a decayed resource used first in a
@@ -133,9 +144,15 @@ public:
 	[[nodiscard]] int OpenSplits() const { return numSplits; }
 	[[nodiscard]] int IssuedThisFrame() const { return issued; }
 	[[nodiscard]] int SplitsThisFrame() const { return splitsBegun; }
+	// Transitions queued this frame, split ones included, by the source set when each was asked for; a later one that
+	// merges into a queued transition or cancels it adds none.
+	[[nodiscard]] const d3d12BarrierSources_t & QueuedThisFrame() const { return bySource; }
+	void SetSource( d3d12BarrierSource_t from ) { source = from; } // see idD3D12BarrierSource
+	[[nodiscard]] d3d12BarrierSource_t Source() const { return source; }
 	void ResetFrameCounters() {
 		issued = 0;
 		splitsBegun = 0;
+		bySource = {};
 	}
 
 private:
@@ -160,6 +177,8 @@ private:
 	std::array<split_t, BATCH> splits = {};
 	int numSplits = 0;
 	int splitsBegun = 0;
+	d3d12BarrierSources_t bySource = {};
+	d3d12BarrierSource_t source = d3d12BarrierSource_t::CONTEXT;
 	std::array<bool, BATCH> fresh = {};		  // a decayed resource: nothing in this list touched it before
 	std::array<bool, BATCH> shared = {};	  // a decaying resource: a texture of it stays in the COMMON layout
 	std::array<bool, BATCH> undefined = {};	  // from UNDEFINED, discarding (RG5)
@@ -168,6 +187,21 @@ private:
 	bool compute = false;
 	ID3D12GraphicsCommandList4 * list7Of = nullptr;
 	idComPtr<ID3D12GraphicsCommandList7> list7;
+};
+
+// The source of the transitions asked for in a scope; the one before comes back at its end.
+class idD3D12BarrierSource {
+public:
+	idD3D12BarrierSource( idD3D12Barriers & barriers, d3d12BarrierSource_t source ) : barriers( barriers ), before( barriers.Source() ) {
+		barriers.SetSource( source );
+	}
+	~idD3D12BarrierSource() { barriers.SetSource( before ); }
+	idD3D12BarrierSource( const idD3D12BarrierSource & ) = delete;
+	idD3D12BarrierSource & operator=( const idD3D12BarrierSource & ) = delete;
+
+private:
+	idD3D12Barriers & barriers;
+	const d3d12BarrierSource_t before;
 };
 
 /*
