@@ -115,14 +115,14 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	desc.Flags = ( format.rtv != DXGI_FORMAT_UNKNOWN ) ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-							IID_PPV_ARGS( &surface.resource ) ),
+	const D3D12_RESOURCE_STATES initial = D3D12_CreatedTextureState( device, D3D12_RESOURCE_STATE_COPY_DEST );
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr, IID_PPV_ARGS( &surface.resource ) ),
 			 "CreateCommittedResource (texture)" ) ) {
 		return false;
 	}
 	surface.resource->SetName( WideName( "doom3 texture ", name ).c_str() );
 	surface.state = {};
-	surface.state.current = D3D12_RESOURCE_STATE_COPY_DEST;
+	surface.state.current = initial;
 	surface.width = width;
 	surface.height = height;
 	surface.levels = levels;

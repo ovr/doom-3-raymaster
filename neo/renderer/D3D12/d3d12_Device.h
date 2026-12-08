@@ -43,6 +43,7 @@ struct d3d12Features_t {
 	bool gpuUploadHeap = false;													// OPTIONS16
 	bool dynamicDepthBias = false;												// OPTIONS16
 	bool anisoPointMip = false;													// OPTIONS19
+	bool enhancedBarriers = false;												// OPTIONS12
 	bool tearing = false;														// DXGI_FEATURE_PRESENT_ALLOW_TEARING
 	D3D12_RAYTRACING_TIER raytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED; // OPTIONS5; 1.1 is part of 12_2
 };
@@ -84,6 +85,9 @@ public:
 	// r_d3d12UncompressedTargets, before anything is made: see D3D12_WrittenTextureFlags
 	void SetUncompressedTargets( bool on ) { uncompressedTargets = on; }
 	[[nodiscard]] bool UncompressedTargets() const { return uncompressedTargets; }
+	// r_d3d12EnhancedBarriers, before anything is made: textures are made in COMMON (D3D12_CreatedTextureState)
+	void SetEnhancedBarriers( bool on ) { enhancedBarriers = on && features.enhancedBarriers; }
+	[[nodiscard]] bool EnhancedBarriers() const { return enhancedBarriers; }
 
 	// In a frame: false and the lost flag on removal or reset; FatalError on every other failure.
 	bool Check( HRESULT hr, const char * what ) const;
@@ -117,6 +121,7 @@ private:
 	d3d12Features_t features;
 	int debugLevel = 0;
 	bool uncompressedTargets = false;
+	bool enhancedBarriers = false;
 	mutable bool lost = false;
 	mutable bool lossReported = false;
 	mutable idD3D12EventLog eventLog;

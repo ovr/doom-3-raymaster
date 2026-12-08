@@ -339,14 +339,14 @@ bool idD3D12InternalPasses::CreateGammaLut() {
 	desc.Format = GAMMA_LUT_FORMAT;
 	desc.SampleDesc.Count = 1;
 	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-							IID_PPV_ARGS( &gammaLut ) ),
+	const D3D12_RESOURCE_STATES initial = D3D12_CreatedTextureState( device, D3D12_RESOURCE_STATE_COPY_DEST );
+	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr, IID_PPV_ARGS( &gammaLut ) ),
 			 "CreateCommittedResource (gamma LUT)" ) ) {
 		return false;
 	}
 	gammaLut->SetName( L"doom3 gamma LUT" );
 	gammaLutState = {};
-	gammaLutState.current = D3D12_RESOURCE_STATE_COPY_DEST;
+	gammaLutState.current = initial;
 	D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
 	view.Format = GAMMA_LUT_FORMAT;
 	view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
