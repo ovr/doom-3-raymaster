@@ -30,6 +30,12 @@ idCVar r_d3d12UncompressedTargets( "r_d3d12UncompressedTargets", "0", CVAR_RENDE
 idCVar r_d3d12EnhancedBarriers( "r_d3d12EnhancedBarriers", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
 	"1 = enhanced barriers (sync, access, texture layouts) where the device has them; 0 = legacy resource states; the same "
 	"frames" );
+idCVar r_d3d12GraphAliasing( "r_d3d12GraphAliasing", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
+	"1 = the render graph's transients are placed resources in heaps, and those whose lifetimes do not overlap share memory "
+	"(resource heap tier 2); 0 = committed resources, reused by description; the same frames" );
+idCVar r_d3d12GraphPoison( "r_d3d12GraphPoison", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = a render target or depth the render graph takes from its pool is filled with garbage first: a pass that reads what "
+	"no pass wrote shows it" );
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
@@ -123,6 +129,7 @@ std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( co
 	}
 	created->SetUncompressedTargets( r_d3d12UncompressedTargets.GetBool() );
 	created->SetEnhancedBarriers( r_d3d12EnhancedBarriers.GetBool() );
+	created->SetGraphAliasing( r_d3d12GraphAliasing.GetBool() );
 	std::unique_ptr<idD3D12Context> context( new idD3D12Context( std::move( *loaded ), std::move( *created ) ) );
 	if ( auto output = context->CreateOutput( static_cast<HWND>( init.nativeWindow ), init.width, init.height ); !output ) {
 		return std::unexpected( output.error() );
@@ -362,7 +369,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
-	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool() } );
+	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool(), r_d3d12GraphPoison.GetBool() } );
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
@@ -443,6 +450,7 @@ void idD3D12Context::EndFrameStats() {
 	frame.graphTransients = graphed.transients;
 	frame.graphMerged = graphed.merged;
 	frame.graphSplits = graphed.splits;
+	frame.graphActivations = graphed.activations;
 	lastFrame = frame;
 	frame = {};
 	textures.ResetFrameCounters();
@@ -992,7 +1000,11 @@ void idD3D12Context::PrintInfo() const {
 	common->Printf( "D3D12 buffers: %d, FRAME %.1f MB in %s, STATIC %.1f MB in DEFAULT heaps; %.1f MB CPU mirrors\n", buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),
 		Megabytes( buffers.MirrorBytes() ) );
-	common->Printf( "D3D12 render graph: %d pooled resources, %.1f MB\n", resourcePool.Num(), Megabytes( resourcePool.Bytes() ) );
+	common->Printf( "D3D12 render graph: %d pooled resources, %.1f MB%s\n", resourcePool.Num(), Megabytes( resourcePool.Bytes() ),
+		resourcePool.Placed() ? va( " (%d heaps, %.1f MB; at most %.1f MB placed at once in the last frame; given up for one %d times)",
+									resourcePool.Heaps(), Megabytes( resourcePool.HeapBytes() ), Megabytes( resourcePool.PeakPlacedBytes() ),
+									resourcePool.Consolidations() )
+							  : " (committed)" );
 	common->Printf( "D3D12 ray tracing filters: NRD %.1f MB, r_rtReference means %.1f MB; TAA history %.1f MB\n", Megabytes( nrd.Bytes() ),
 		Megabytes( rtHistory.Bytes() ), Megabytes( taaHistory.Bytes() ) );
 	common->Printf( "D3D12 textures: %d, %.1f MB; shader-visible SRVs %d of %u, samplers %d of %u; unaligned BC %s, anisotropic point mips %s\n",

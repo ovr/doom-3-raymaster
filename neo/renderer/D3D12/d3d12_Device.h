@@ -44,6 +44,7 @@ struct d3d12Features_t {
 	bool dynamicDepthBias = false;												// OPTIONS16
 	bool anisoPointMip = false;													// OPTIONS19
 	bool enhancedBarriers = false;												// OPTIONS12
+	int resourceHeapTier = 0;													// OPTIONS: 2 places any resource in any heap
 	bool tearing = false;														// DXGI_FEATURE_PRESENT_ALLOW_TEARING
 	D3D12_RAYTRACING_TIER raytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED; // OPTIONS5; 1.1 is part of 12_2
 };
@@ -88,6 +89,9 @@ public:
 	// r_d3d12EnhancedBarriers, before anything is made: textures are made in COMMON (D3D12_CreatedTextureState)
 	void SetEnhancedBarriers( bool on ) { enhancedBarriers = on && features.enhancedBarriers; }
 	[[nodiscard]] bool EnhancedBarriers() const { return enhancedBarriers; }
+	// r_d3d12GraphAliasing, before the resource pool is made: its transients placed in heaps (RG5); tier 2 only
+	void SetGraphAliasing( bool on ) { graphAliasing = on && features.resourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2; }
+	[[nodiscard]] bool GraphAliasing() const { return graphAliasing; }
 
 	// In a frame: false and the lost flag on removal or reset; FatalError on every other failure.
 	bool Check( HRESULT hr, const char * what ) const;
@@ -122,6 +126,7 @@ private:
 	int debugLevel = 0;
 	bool uncompressedTargets = false;
 	bool enhancedBarriers = false;
+	bool graphAliasing = false;
 	mutable bool lost = false;
 	mutable bool lossReported = false;
 	mutable idD3D12EventLog eventLog;

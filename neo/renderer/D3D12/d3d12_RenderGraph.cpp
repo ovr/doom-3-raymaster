@@ -17,6 +17,9 @@ constexpr DXGI_FORMAT DEPTH_RESOURCE = DXGI_FORMAT_R24G8_TYPELESS;
 constexpr DXGI_FORMAT DEPTH_VIEW = DXGI_FORMAT_D24_UNORM_S8_UINT;
 constexpr DXGI_FORMAT DEPTH_SHADER_VIEW = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
 constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+constexpr float POISON_COLOR[4] = { 64.0f, 0.0f, 64.0f, 1.0f }; // magenta in UNORM, far brighter in float
+constexpr float POISON_DEPTH = 0.5f;
+constexpr UINT8 POISON_STENCIL = 0x5a;
 
 [[nodiscard]] std::wstring DebugName( const char * name ) {
 	std::wstring wide = L"doom3 ";
@@ -144,26 +147,15 @@ idD3D12ResourcePool::idD3D12ResourcePool( const idD3D12Device & owner, idD3D12Gr
 																   graveyard( graves ),
 																   srvPool( srvs ),
 																   rtvPool( rtvs ),
-																   dsvPool( dsvs ) {
+																   dsvPool( dsvs ),
+																   placed( owner.GraphAliasing() ) {
 }
 
-// The first free match in creation order, so two runs hand out the same resources.
 d3d12PooledResource_t * idD3D12ResourcePool::Acquire( const d3d12PoolDesc_t & desc, const char * name ) {
-	d3d12PooledResource_t * found = nullptr;
-	for ( const std::unique_ptr<d3d12PooledResource_t> & entry : entries ) {
-		if ( !entry->inUse && entry->desc == desc ) {
-			found = entry.get();
-			break;
-		}
-	}
+	const bool structure = ( desc.kind == d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE );
+	d3d12PooledResource_t * found = ( placed && !structure ) ? AcquirePlaced( desc ) : AcquireCommitted( desc );
 	if ( found == nullptr ) {
-		std::unique_ptr<d3d12PooledResource_t> made = Create( desc );
-		if ( !made ) {
-			return nullptr;
-		}
-		found = made.get();
-		entries.push_back( std::move( made ) );
-		created++;
+		return nullptr;
 	}
 	if ( idStr::Cmp( found->name, name ) != 0 ) {
 		found->name = name;
@@ -173,7 +165,151 @@ d3d12PooledResource_t * idD3D12ResourcePool::Acquire( const d3d12PoolDesc_t & de
 	return found;
 }
 
-std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12PoolDesc_t & desc ) {
+const d3d12PooledResource_t * idD3D12ResourcePool::Find( const ID3D12Resource * resource ) const {
+	const auto found = std::ranges::find_if( entries, [resource]( const std::unique_ptr<d3d12PooledResource_t> & entry ) { return entry->resource.Get() == resource; } );
+	return ( found != entries.end() ) ? found->get() : nullptr;
+}
+
+// The first free match in creation order, so two runs hand out the same resources.
+d3d12PooledResource_t * idD3D12ResourcePool::AcquireCommitted( const d3d12PoolDesc_t & desc ) {
+	for ( const std::unique_ptr<d3d12PooledResource_t> & entry : entries ) {
+		if ( !entry->inUse && entry->heap == nullptr && entry->desc == desc ) {
+			return entry.get();
+		}
+	}
+	std::unique_ptr<d3d12PooledResource_t> made = Create( desc );
+	if ( !made ) {
+		return nullptr;
+	}
+	entries.push_back( std::move( made ) );
+	created++;
+	return entries.back().get();
+}
+
+// The lowest free offset of the first heap with room, so two runs place the same; the resource placed there before
+// with the description is taken again.
+d3d12PooledResource_t * idD3D12ResourcePool::AcquirePlaced( const d3d12PoolDesc_t & desc ) {
+	const D3D12_RESOURCE_ALLOCATION_INFO info = AllocationInfo( desc );
+	heap_t * heap = nullptr;
+	uint64 offset = 0;
+	for ( const std::unique_ptr<heap_t> & candidate : heaps ) {
+		if ( const std::optional<uint64> at = Fit( *candidate, info ) ) {
+			heap = candidate.get();
+			offset = *at;
+			break;
+		}
+	}
+	if ( heap == nullptr && ( heap = AddHeap( Max( Max( HEAP_BYTES, std::exchange( nextHeap, 0 ) ), info.SizeInBytes ) ) ) == nullptr ) {
+		return nullptr;
+	}
+	d3d12PooledResource_t * found = nullptr;
+	for ( const std::unique_ptr<d3d12PooledResource_t> & entry : entries ) {
+		if ( entry->heap == heap->heap.Get() && entry->offset == offset && entry->desc == desc ) {
+			assert( !entry->inUse ); // its range was free
+			found = entry.get();
+			break;
+		}
+	}
+	if ( found == nullptr ) {
+		std::unique_ptr<d3d12PooledResource_t> made = Create( desc, heap, offset );
+		if ( !made ) {
+			return nullptr;
+		}
+		found = made.get();
+		entries.push_back( std::move( made ) );
+		created++;
+	}
+	const std::pair<uint64, uint64> range = { offset, offset + found->bytes };
+	heap->taken.insert( std::ranges::upper_bound( heap->taken, range ), range );
+	heap->lastUsed = frame;
+	Occupy( *heap, *found );
+	placedBytes += found->bytes;
+	peakPlaced = Max( peakPlaced, placedBytes );
+	return found;
+}
+
+D3D12_RESOURCE_ALLOCATION_INFO idD3D12ResourcePool::AllocationInfo( const d3d12PoolDesc_t & desc ) {
+	for ( const auto & [known, info] : infos ) {
+		if ( known == desc ) {
+			return info;
+		}
+	}
+	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( device, desc );
+	infos.emplace_back( desc, device.Get().GetResourceAllocationInfo( 0, 1, &resourceDesc ) );
+	return infos.back().second;
+}
+
+idD3D12ResourcePool::heap_t * idD3D12ResourcePool::AddHeap( uint64 size ) {
+	D3D12_HEAP_DESC desc = {};
+	desc.SizeInBytes = size;
+	desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+	desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+	desc.Flags = D3D12_HEAP_FLAG_CREATE_NOT_ZEROED; // tier 2: buffers and textures of every kind
+	auto made = std::make_unique<heap_t>();
+	if ( !device.Check( device.Get().CreateHeap( &desc, IID_PPV_ARGS( &made->heap ) ), "CreateHeap (render graph)" ) ) {
+		return nullptr;
+	}
+	made->heap->SetName( L"doom3 render graph heap" );
+	made->size = size;
+	heapBytes += size;
+	bytes += size;
+	heaps.push_back( std::move( made ) );
+	return heaps.back().get();
+}
+
+idD3D12ResourcePool::heap_t & idD3D12ResourcePool::HeapOf( const d3d12PooledResource_t & pooled ) {
+	const auto found = std::ranges::find_if( heaps, [&pooled]( const std::unique_ptr<heap_t> & heap ) { return heap->heap.Get() == pooled.heap; } );
+	assert( found != heaps.end() );
+	return **found;
+}
+
+std::optional<uint64> idD3D12ResourcePool::Fit( const heap_t & heap, const D3D12_RESOURCE_ALLOCATION_INFO & info ) {
+	const auto aligned = [&info]( uint64 at ) { return ( at + info.Alignment - 1 ) & ~( info.Alignment - 1 ); };
+	uint64 at = 0;
+	for ( const auto & [begin, end] : heap.taken ) {
+		if ( aligned( at ) + info.SizeInBytes <= begin ) {
+			break;
+		}
+		at = Max( at, end );
+	}
+	at = aligned( at );
+	return ( at + info.SizeInBytes <= heap.size ) ? std::optional<uint64>( at ) : std::nullopt;
+}
+
+// The resource needs nothing when it alone held all of its range since its last use; else it is aliased in.
+void idD3D12ResourcePool::Occupy( heap_t & heap, d3d12PooledResource_t & pooled ) {
+	const uint64 begin = pooled.offset;
+	const uint64 end = pooled.offset + pooled.bytes;
+	std::vector<occupant_t> kept;
+	kept.reserve( heap.occupants.size() + 2 );
+	uint64 covered = begin;
+	bool others = false;
+	pooled.aliasedFrom.clear();
+	for ( const occupant_t & held : heap.occupants ) {
+		if ( held.end <= begin || held.offset >= end ) {
+			kept.push_back( held );
+			continue;
+		}
+		others |= ( held.serial != pooled.serial ) || held.offset > covered; // another, or memory never used
+		covered = Max( covered, held.end );
+		if ( held.serial != pooled.serial && held.resource != nullptr && std::ranges::find( pooled.aliasedFrom, held.resource ) == pooled.aliasedFrom.end() ) {
+			pooled.aliasedFrom.push_back( held.resource );
+		}
+		if ( held.offset < begin ) {
+			kept.push_back( { held.offset, begin, held.serial, held.resource } );
+		}
+		if ( held.end > end ) {
+			kept.push_back( { end, held.end, held.serial, held.resource } );
+		}
+	}
+	others |= covered < end;
+	kept.push_back( { begin, end, pooled.serial, &pooled } );
+	std::ranges::sort( kept, {}, &occupant_t::offset );
+	heap.occupants = std::move( kept );
+	pooled.activate = others;
+}
+
+std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12PoolDesc_t & desc, heap_t * heap, uint64 offset ) {
 	const bool structure = ( desc.kind == d3d12PoolDesc_t::kind_t::ACCELERATION_STRUCTURE );
 	assert( desc.mips >= 1 && ( desc.kind != d3d12PoolDesc_t::kind_t::BUFFER || ( desc.mips == 1 && desc.width % 4 == 0 ) ) );
 	assert( !structure || ( desc.mips == 1 && desc.width % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT == 0 ) );
@@ -182,16 +318,29 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 	auto pooled = std::make_unique<d3d12PooledResource_t>();
 	pooled->desc = desc;
 	const D3D12_RESOURCE_DESC resourceDesc = ResourceDesc( device, desc );
-	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
 	const D3D12_RESOURCE_STATES initial = structure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
 	D3D12_CLEAR_VALUE depthClear = { DEPTH_VIEW };
 	depthClear.DepthStencil = { 1.0f, 0 };
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial,
-							desc.depthStencil ? &depthClear : nullptr, IID_PPV_ARGS( &pooled->resource ) ),
-			 "CreateCommittedResource (render graph)" ) ) {
-		return nullptr;
+	const D3D12_CLEAR_VALUE * clear = desc.depthStencil ? &depthClear : nullptr;
+	if ( heap != nullptr ) {
+		if ( !device.Check( device.Get().CreatePlacedResource( heap->heap.Get(), offset, &resourceDesc, initial, clear, IID_PPV_ARGS( &pooled->resource ) ),
+				 "CreatePlacedResource (render graph)" ) ) {
+			return nullptr;
+		}
+		pooled->heap = heap->heap.Get();
+		pooled->offset = offset;
+		pooled->serial = nextSerial++;
+		pooled->bytes = AllocationInfo( desc ).SizeInBytes; // inside the heap's bytes
+	} else {
+		const D3D12_HEAP_PROPERTIES properties = { D3D12_HEAP_TYPE_DEFAULT };
+		if ( !device.Check( device.Get().CreateCommittedResource( &properties, D3D12_HEAP_FLAG_NONE, &resourceDesc, initial, clear,
+								IID_PPV_ARGS( &pooled->resource ) ),
+				 "CreateCommittedResource (render graph)" ) ) {
+			return nullptr;
+		}
+		pooled->bytes = device.Get().GetResourceAllocationInfo( 0, 1, &resourceDesc ).SizeInBytes;
+		bytes += pooled->bytes;
 	}
-	pooled->bytes = device.Get().GetResourceAllocationInfo( 0, 1, &resourceDesc ).SizeInBytes;
 	pooled->states.resize( desc.mips );
 	pooled->states[0].current = initial;
 	// buffers go back to COMMON after every list, as the runtime puts them, and so do simultaneous access textures
@@ -200,7 +349,6 @@ std::unique_ptr<d3d12PooledResource_t> idD3D12ResourcePool::Create( const d3d12P
 		state.decays = decays;
 	}
 	CreateViews( *pooled );
-	bytes += pooled->bytes;
 	return pooled;
 }
 
@@ -255,6 +403,12 @@ void idD3D12ResourcePool::Release( d3d12PooledResource_t & pooled ) {
 	assert( pooled.inUse );
 	pooled.inUse = false;
 	pooled.lastUsed = frame;
+	if ( pooled.heap != nullptr ) {
+		heap_t & heap = HeapOf( pooled );
+		std::erase( heap.taken, std::pair<uint64, uint64>( pooled.offset, pooled.offset + pooled.bytes ) );
+		heap.lastUsed = frame;
+		placedBytes -= pooled.bytes;
+	}
 }
 
 void idD3D12ResourcePool::EndFrame() {
@@ -265,8 +419,41 @@ void idD3D12ResourcePool::EndFrame() {
 		Free( *entry );
 		return true;
 	} );
+	std::erase_if( heaps, [this]( std::unique_ptr<heap_t> & heap ) {
+		const bool placedIn = std::ranges::any_of( entries, [&heap]( const std::unique_ptr<d3d12PooledResource_t> & entry ) { return entry->heap == heap->heap.Get(); } );
+		if ( placedIn || frame - heap->lastUsed < UNUSED_FRAMES ) {
+			return false;
+		}
+		heapBytes -= heap->size;
+		bytes -= heap->size;
+		graveyard.Bury( std::move( heap->heap ) );
+		return true;
+	} );
+	const bool idle = std::ranges::none_of( entries, []( const std::unique_ptr<d3d12PooledResource_t> & entry ) { return entry->inUse && entry->heap != nullptr; } );
+	if ( heaps.size() > 1 && peakPlaced < heapBytes && idle ) {
+		// the order did not fit in one heap of its peak: one of all the heaps' memory, where it does
+		const bool overflowed = consolidated != 0 && heaps.front()->size == consolidated;
+		consolidated = overflowed ? heapBytes : peakPlaced;
+		std::erase_if( entries, [this]( std::unique_ptr<d3d12PooledResource_t> & entry ) {
+			if ( entry->heap == nullptr ) {
+				return false;
+			}
+			Free( *entry );
+			return true;
+		} );
+		for ( std::unique_ptr<heap_t> & heap : heaps ) {
+			bytes -= heap->size;
+			graveyard.Bury( std::move( heap->heap ) );
+		}
+		heaps.clear();
+		heapBytes = 0;
+		nextHeap = consolidated;
+		consolidations++;
+	}
 	frame++;
 	created = 0;
+	lastPeak = peakPlaced;
+	peakPlaced = placedBytes;
 }
 
 void idD3D12ResourcePool::FreeAll() {
@@ -275,11 +462,31 @@ void idD3D12ResourcePool::FreeAll() {
 		Free( *entry );
 	}
 	entries.clear();
+	for ( std::unique_ptr<heap_t> & heap : heaps ) {
+		graveyard.Bury( std::move( heap->heap ) );
+	}
+	heaps.clear();
+	bytes = 0;
+	heapBytes = 0;
+	placedBytes = 0;
+	peakPlaced = 0;
+	lastPeak = 0;
+	nextHeap = 0;
+	consolidated = 0;
 }
 
-// A list that read the views may still run: they wait in the graveyard with the resource.
+// A list that read the views may still run: they wait in the graveyard with the resource. Its memory no longer knows
+// it: what is placed there next is aliased in.
 void idD3D12ResourcePool::Free( d3d12PooledResource_t & pooled ) {
-	bytes -= pooled.bytes;
+	if ( pooled.heap != nullptr ) {
+		for ( occupant_t & held : HeapOf( pooled ).occupants ) {
+			if ( held.serial == pooled.serial ) {
+				held = { held.offset, held.end, 0, nullptr };
+			}
+		}
+	} else {
+		bytes -= pooled.bytes;
+	}
 	graveyard.Bury( std::move( pooled.resource ) );
 	graveyard.Bury( srvPool, pooled.srv );
 	for ( const std::vector<d3d12Descriptor_t> * views : { &pooled.mipSrvs, &pooled.uavs } ) {
@@ -786,6 +993,12 @@ void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
 	resources[resource.index].heldIn = batch;
 }
 
+void idD3D12RenderGraph::Unhold( d3d12GraphResource_t resource ) {
+	if ( resource.IsValid() && resources[resource.index].heldIn == batch ) {
+		resources[resource.index].heldIn = -1;
+	}
+}
+
 void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 	groups = ( groups != nullptr ) ? groups : options.groups;
 	if ( device.IsLost() ) {
@@ -844,6 +1057,7 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 				Clear(); // a lost device: nothing more is recorded
 				return;
 			}
+			Prepare( *made.pooled );
 		}
 		Record( static_cast<int>( p ), groups );
 		for ( ; nextSplit < plannedSplits.size() && plannedSplits[nextSplit].pass == static_cast<int>( p ); nextSplit++ ) {
@@ -858,6 +1072,51 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 	}
 	RecordMarkers( passes.size() );
 	FinishBatch();
+}
+
+// RG5: memory another resource held since: the resource is aliased in, and a target's or a depth's contents are
+// discarded before anything else uses it (with enhanced barriers its first transition does that). Poison fills them.
+void idD3D12RenderGraph::Prepare( d3d12PooledResource_t & pooled ) {
+	ID3D12Resource & resource = *pooled.resource.Get();
+	const bool activated = std::exchange( pooled.activate, false );
+	if ( activated ) {
+		stats.activations++;
+		for ( d3d12PooledResource_t * before : pooled.aliasedFrom ) {
+			for ( size_t mip = 0; mip < before->states.size(); mip++ ) {
+				barriers.Deactivate( *before->resource.Get(), before->states[mip], before->Subresource( static_cast<int>( mip ) ) );
+			}
+		}
+		barriers.Aliasing( ( pooled.aliasedFrom.size() == 1 ) ? pooled.aliasedFrom[0]->resource.Get() : nullptr, resource );
+		for ( d3d12ResourceState_t & state : pooled.states ) {
+			if ( pooled.desc.kind != d3d12PoolDesc_t::kind_t::BUFFER ) {
+				barriers.Undefined( state );
+			}
+		}
+	}
+	const bool target = pooled.desc.renderTarget || pooled.desc.depthStencil;
+	const bool discard = activated && target && !barriers.Enhanced();
+	if ( !target || ( !discard && !options.poison ) ) {
+		return;
+	}
+	const D3D12_RESOURCE_STATES writable = pooled.desc.depthStencil ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
+	for ( size_t mip = 0; mip < pooled.states.size(); mip++ ) {
+		barriers.Transition( resource, pooled.states[mip], writable, pooled.Subresource( static_cast<int>( mip ) ) );
+	}
+	barriers.Flush();
+	ID3D12GraphicsCommandList4 & list = submitter.List();
+	if ( discard ) {
+		list.DiscardResource( &resource, nullptr );
+	}
+	if ( !options.poison ) {
+		return;
+	}
+	if ( pooled.desc.depthStencil ) {
+		list.ClearDepthStencilView( pool.Dsv( pooled.dsv ), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, POISON_DEPTH, POISON_STENCIL, 0, nullptr );
+		return;
+	}
+	for ( const d3d12Descriptor_t rtv : pooled.rtvs ) {
+		list.ClearRenderTargetView( rtvPool.Cpu( rtv ), POISON_COLOR, 0, nullptr );
+	}
 }
 
 // After its last use: the transient's handle is gone; an import only stops being held.
@@ -920,8 +1179,11 @@ void idD3D12RenderGraph::RunImmediate( int p ) {
 		resource_t & made = resources[use.resource.index];
 		made.first = ( made.first < 0 ) ? p : made.first;
 		made.last = p;
-		if ( !made.imported && made.pooled == nullptr && ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
-			return;
+		if ( !made.imported && made.pooled == nullptr ) {
+			if ( ( made.pooled = pool.Acquire( made.desc, made.name ) ) == nullptr ) {
+				return;
+			}
+			Prepare( *made.pooled );
 		}
 	}
 	idD3D12DebugGroups * groups = options.groups;
@@ -1025,6 +1287,7 @@ void idD3D12RenderGraph::FinishBatch() {
 	frameStats.barriers += stats.barriers;
 	frameStats.clears += stats.clears;
 	frameStats.splits += stats.splits;
+	frameStats.activations += stats.activations;
 	frameStats.merged += stats.merged;
 	frameStats.executes++;
 	stats = {};
