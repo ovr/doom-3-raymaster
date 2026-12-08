@@ -6572,7 +6572,8 @@ void GraphAliasing( idTestGpu & gpu ) {
 		va( "poison: what no pass wrote reads as the poison, ( 0, 0 ) is %s", poison.empty() ? "" : poison[0].ToString() ) );
 	CheckNoLayerErrors( gpu );
 
-	// w, then x and y at once over its two halves: w goes out of use once, at x, not again at y
+	// w, then x and y at once over its two halves: w goes out of use once, at x, not again at y. y may take more than
+	// its texels (AMD gives a 64x64 target 128 KB), so it only has to start in w's memory.
 	{
 		constexpr d3d12PoolDesc_t W = { .format = FLOAT4, .width = 64, .height = 128, .unorderedAccess = true };
 		constexpr d3d12PoolDesc_t X = { .format = FLOAT4, .width = 64, .height = 64, .unorderedAccess = true };
@@ -6597,9 +6598,9 @@ void GraphAliasing( idTestGpu & gpu ) {
 		graph.EndFrame();
 		const d3d12PooledResource_t * placed[3] = { pool.Find( seen[0] ), pool.Find( seen[1] ), pool.Find( seen[2] ) };
 		const bool halves = placed[0] != nullptr && placed[1] != nullptr && placed[2] != nullptr && placed[1]->heap == placed[0]->heap
-			&& placed[2]->heap == placed[0]->heap && placed[1]->offset >= placed[0]->offset && placed[2]->offset >= placed[0]->offset
-			&& placed[1]->offset + placed[1]->bytes <= placed[0]->offset + placed[0]->bytes && placed[2]->offset + placed[2]->bytes <= placed[0]->offset + placed[0]->bytes;
-		Check( halves, "x and y in w's memory" );
+			&& placed[2]->heap == placed[0]->heap && placed[1]->offset == placed[0]->offset && placed[2]->offset >= placed[1]->offset + placed[1]->bytes
+			&& placed[1]->offset + placed[1]->bytes <= placed[0]->offset + placed[0]->bytes && placed[2]->offset < placed[0]->offset + placed[0]->bytes;
+		Check( halves, va( "x and y in w's memory: w %llu+%llu, x %llu+%llu, y %llu+%llu", placed[0] ? placed[0]->offset : 0ull, placed[0] ? placed[0]->bytes : 0ull, placed[1] ? placed[1]->offset : 0ull, placed[1] ? placed[1]->bytes : 0ull, placed[2] ? placed[2]->offset : 0ull, placed[2] ? placed[2]->bytes : 0ull ) );
 		Check( filled( 0, idVec4( 0, 0, 0, 0 ) ) && filled( 1, idVec4( 0, 0, 0, 0 ) ), "x and y over w: the outputs" );
 		CheckNoLayerErrors( gpu );
 		pool.EndFrame();
@@ -14397,6 +14398,13 @@ void RtDraw( idTestGpu & gpu ) {
 	bool & traceable = bed.traceable;
 	int & asked = bed.asked;
 	Check( fixture.shaders.Program( traced ).traces && !fixture.shaders.Program( plain ).traces, "only interaction_rt asks for the trace source" );
+	// the TLAS is a structure read of the draw's pass: in one batch with its build, the build's UAV barrier comes first
+	std::vector<d3d12GraphRead_t> traceReads;
+	static_cast<void>( bed.rtPasses.DrawResources( bed.graph, bed.rt, bed.gpuScene, traceReads ) );
+	Check( std::ranges::count_if( traceReads, [&bed]( const d3d12GraphRead_t & read ) {
+		return read.import.resource == bed.rt.Tlas() && read.access == d3d12GraphAccess_t::AS_READ;
+	} ) == 1,
+		"a traced draw reads the TLAS as a structure" );
 
 	const auto draw = [&]( programHandle_t program, uint32 mask, float radius, uint32 noiseIndex ) {
 		bed.Draw( program, { lightOrigin, lightColor, radius }, mask, noiseIndex );

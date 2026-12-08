@@ -858,6 +858,13 @@ void idD3D12Graveyard::Release( grave_t & grave ) {
 	}
 }
 
+// The newest graves are at the back: a later fence keeps the order.
+void idD3D12Graveyard::Defer( uint64 fence ) {
+	for ( auto grave = graves.rbegin(); grave != graves.rend() && grave->fence == fence; ++grave ) {
+		grave->fence = fence + 1;
+	}
+}
+
 void idD3D12Graveyard::Collect() {
 	while ( !graves.empty() && graves.front().fence <= queue.Waited() ) {
 		Release( graves.front() );

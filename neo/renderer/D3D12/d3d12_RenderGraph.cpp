@@ -731,11 +731,11 @@ idD3D12RenderGraph::idD3D12RenderGraph( const idD3D12Device & owner, idD3D12Subm
 }
 
 d3d12GraphResource_t idD3D12RenderGraph::Create( const char * name, const d3d12PoolDesc_t & desc ) {
-	assert( resources.size() < UINT16_MAX );
+	assert( resources.size() < UINT32_MAX );
 	resource_t & made = resources.emplace_back();
 	made.name = name;
 	made.desc = desc;
-	return { static_cast<uint16>( resources.size() - 1 ) };
+	return { static_cast<uint32>( resources.size() - 1 ) };
 }
 
 // A frame that never got to EndFrame (no Present) leaves its nodes to the next one's.
@@ -796,12 +796,12 @@ void idD3D12RenderGraph::EndFrame() {
 }
 
 d3d12GraphResource_t idD3D12RenderGraph::Import( const char * name, const d3d12GraphImport_t & import ) {
-	assert( resources.size() < UINT16_MAX && import.resource != nullptr && import.state != nullptr );
+	assert( resources.size() < UINT32_MAX && import.resource != nullptr && import.state != nullptr );
 	// the latest node of the resource: one made earlier may have its state from before a swap
 	for ( size_t i = resources.size(); i-- > 0; ) {
 		if ( resources[i].imported && resources[i].import.resource == import.resource ) {
 			if ( MergeViews( resources[i].import, import ) ) {
-				return { static_cast<uint16>( i ) };
+				return { static_cast<uint32>( i ) };
 			}
 			break;
 		}
@@ -810,7 +810,20 @@ d3d12GraphResource_t idD3D12RenderGraph::Import( const char * name, const d3d12G
 	made.name = name;
 	made.import = import;
 	made.imported = true;
-	return { static_cast<uint16>( resources.size() - 1 ) };
+	return { static_cast<uint32>( resources.size() - 1 ) };
+}
+
+int idD3D12RenderGraph::LastWrite( d3d12GraphResource_t resource ) const {
+	const resource_t & of = resources[resource.index];
+	const auto same = [this, resource, &of]( d3d12GraphResource_t other ) {
+		return other == resource || ( of.imported && resources[other.index].imported && resources[other.index].import.resource == of.import.resource );
+	};
+	for ( size_t p = passes.size(); p-- > 0; ) {
+		if ( std::ranges::any_of( Uses( passes[p] ), [&same]( const d3d12GraphUse_t & use ) { return Writes( use.access ) && same( use.resource ); } ) ) {
+			return static_cast<int>( p );
+		}
+	}
+	return -1;
 }
 
 void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,
@@ -1082,16 +1095,16 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			continue;
 		}
 		if ( !made.imported && made.pooled == nullptr ) {
-			acquires.push_back( static_cast<uint16>( i ) );
+			acquires.push_back( static_cast<uint32>( i ) );
 		}
-		releases.push_back( static_cast<uint16>( i ) );
+		releases.push_back( static_cast<uint32>( i ) );
 	}
 	if ( PlanAsync() ) {
 		ExecuteAsync( groups );
 		return;
 	}
-	std::ranges::stable_sort( acquires, {}, [this]( uint16 i ) { return resources[i].first; } );
-	std::ranges::stable_sort( releases, {}, [this]( uint16 i ) { return resources[i].last; } );
+	std::ranges::stable_sort( acquires, {}, [this]( uint32 i ) { return resources[i].first; } );
+	std::ranges::stable_sort( releases, {}, [this]( uint32 i ) { return resources[i].last; } );
 	PlanSplits();
 
 	size_t nextAcquire = 0;
@@ -1477,27 +1490,27 @@ void idD3D12RenderGraph::ExecuteAsync( idD3D12DebugGroups * groups ) {
 	for ( size_t i = 0; i < order.size(); i++ ) {
 		positionOf[order[i]] = static_cast<int>( i );
 		for ( const d3d12GraphUse_t & use : Uses( passes[order[i]] ) ) {
-			const uint16 r = use.resource.index;
+			const uint32 r = use.resource.index;
 			acquireAt[r] = ( acquireAt[r] < 0 ) ? static_cast<int>( i ) : acquireAt[r];
 			releaseAt[r] = static_cast<int>( i );
 		}
 	}
-	std::vector<uint16> handedOff; // acquired before the fork
-	std::vector<uint16> joined;	   // released at the join
+	std::vector<uint32> handedOff; // acquired before the fork
+	std::vector<uint32> joined;	   // released at the join
 	for ( size_t r = 0; r < resources.size(); r++ ) {
 		if ( !usedAsync[r] ) {
 			continue;
 		}
 		if ( !resources[r].imported && resources[r].pooled == nullptr && acquireAt[r] >= static_cast<int>( forkAt ) ) {
-			handedOff.push_back( static_cast<uint16>( r ) );
+			handedOff.push_back( static_cast<uint32>( r ) );
 			acquireAt[r] = -1;
 		}
 		if ( releaseAt[r] < static_cast<int>( joinAt ) ) {
-			joined.push_back( static_cast<uint16>( r ) );
+			joined.push_back( static_cast<uint32>( r ) );
 			releaseAt[r] = -1;
 		}
 	}
-	std::ranges::stable_sort( handedOff, {}, [this]( uint16 r ) { return resources[r].first; } );
+	std::ranges::stable_sort( handedOff, {}, [this]( uint32 r ) { return resources[r].first; } );
 
 	// no split crosses the queues or the new order
 	PlanSplits();
@@ -1549,7 +1562,7 @@ void idD3D12RenderGraph::ExecuteAsync( idD3D12DebugGroups * groups ) {
 			return;
 		}
 	}
-	for ( const uint16 r : handedOff ) {
+	for ( const uint32 r : handedOff ) {
 		if ( !acquire( resources[r] ) ) {
 			Clear();
 			return;
@@ -1563,23 +1576,28 @@ void idD3D12RenderGraph::ExecuteAsync( idD3D12DebugGroups * groups ) {
 	submitter = computeQueue;
 	barriers = &computeQueue->Barriers();
 	recordingAsync = true;
-	for ( size_t i = forkAt; i < asyncEnd; i++ ) {
-		record( i );
+	bool failed = false; // the fences stay paired: submit and join, then clear
+	for ( size_t i = forkAt; i < asyncEnd && !failed; i++ ) {
+		failed = !record( i );
 	}
 	recordingAsync = false;
 	const uint64 joinValue = computeQueue->Submit();
 	submitter = &directSubmitter;
 	barriers = &directBarriers;
 	directSubmitter.SetUnsignaled( true );
-	for ( size_t i = asyncEnd; i < joinAt; i++ ) {
-		record( i );
+	for ( size_t i = asyncEnd; i < joinAt && !failed; i++ ) {
+		failed = !record( i );
 	}
 	forking = true;
 	directSubmitter.SubmitChunk();
 	forking = false;
 	directSubmitter.SetUnsignaled( false );
 	computeQueue->Join( joinValue );
-	for ( const uint16 r : joined ) {
+	if ( failed ) {
+		Clear();
+		return;
+	}
+	for ( const uint32 r : joined ) {
 		if ( resources[r].heldIn != batch ) {
 			Release( resources[r] );
 		}

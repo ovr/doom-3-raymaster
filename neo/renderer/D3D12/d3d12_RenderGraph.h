@@ -119,12 +119,9 @@ struct d3d12PooledResource_t {
 	[[nodiscard]] UINT Subresource( int mip ) const { return ( states.size() == 1 ) ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : static_cast<UINT>( mip ); }
 };
 
-// Transients kept between frames. Placed (RG5, with device.GraphAliasing): each at the lowest offset free while it
-// lives, in heaps of HEAP_BYTES (a bigger resource gets one of its size), so resources whose lifetimes do not overlap
-// share memory. A frame that ends with more than one heap, holding more than the most it placed at once, gives them
-// up: the next places in one heap of that much, where the same order fits. An acceleration structure, and every
-// resource without aliasing, is committed and reused by description. A resource no graph took for UNUSED_FRAMES
-// frames goes through the graveyard with its views, and a heap with nothing placed in it after as long.
+// Transients kept between frames: placed by lifetime in shared heaps (RG5, device.GraphAliasing), else committed and
+// reused by description; one no graph took for UNUSED_FRAMES frames goes through the graveyard. How the heaps are
+// sized and consolidated: docs/d3d12.md.
 class idD3D12ResourcePool {
 public:
 	static constexpr uint64 UNUSED_FRAMES = 30;
@@ -202,8 +199,8 @@ private:
 
 // A resource of one graph build, valid until Execute returns.
 struct d3d12GraphResource_t {
-	uint16 index = UINT16_MAX;
-	[[nodiscard]] constexpr bool IsValid() const { return index != UINT16_MAX; }
+	uint32 index = UINT32_MAX; // a frame's graph keeps every batch's nodes
+	[[nodiscard]] constexpr bool IsValid() const { return index != UINT32_MAX; }
 	constexpr bool operator==( const d3d12GraphResource_t & ) const = default;
 };
 
@@ -446,8 +443,10 @@ public:
 	void Hold( d3d12GraphResource_t resource );
 	// The last pass that needs it is added: a Hold of this batch no longer keeps it past its last use here.
 	void Unhold( d3d12GraphResource_t resource );
-	[[nodiscard]] int Batch() const { return batch; }							  // the batch passes added now go to
-	[[nodiscard]] uint64 Generation() const { return generation; }				  // a frame's: a handle of another is gone
+	[[nodiscard]] int Batch() const { return batch; }			   // the batch passes added now go to
+	[[nodiscard]] uint64 Generation() const { return generation; } // a frame's: a handle of another is gone
+	// The last pass of this batch that writes the resource (or an import of the same one), -1 for none.
+	[[nodiscard]] int LastWrite( d3d12GraphResource_t resource ) const;
 	[[nodiscard]] bool Recording() const { return context.pass >= 0 || forking; } // a pass records: what it calls writes the list
 	// RG6: the queue for ASYNC_COMPUTE passes; nullptr (the default) runs them on the direct queue.
 	void SetComputeQueue( idD3D12ComputeQueue * queue ) { computeQueue = queue; }
@@ -542,8 +541,8 @@ private:
 		uint32 to = 0;
 	};
 	std::vector<split_t> plannedSplits; // in Execute, by pass
-	std::vector<uint16> acquires;		// in Execute: transients by their first kept pass, then by index
-	std::vector<uint16> releases;		// resources by their last kept pass
+	std::vector<uint32> acquires;		// in Execute: transients by their first kept pass, then by index
+	std::vector<uint32> releases;		// resources by their last kept pass
 	// RG6, in Execute: where each pass of the batch records, and per resource whether an async pass uses it and
 	// whether a concurrent one does too (then both only read it)
 	enum class place_t : uint8 {

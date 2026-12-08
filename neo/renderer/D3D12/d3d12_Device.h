@@ -195,6 +195,7 @@ public:
 	void Bury( idD3D12DescriptorPool & pool, d3d12Descriptor_t slot ); // back into the pool then
 	void BuryRange( idD3D12DescriptorPool & pool, d3d12Descriptor_t first, uint32 count );
 	void Bury( idD3D12SamplerHeap & heap, uint32 slot ); // the same for a sampler
+	void Defer( uint64 fence );							 // the graves tagged fence wait for the list after it
 	void Collect();										 // graves whose fence <= queue.Waited()
 	void CollectAll();									 // Shutdown, after WaitIdle or device loss; slots go back too
 	[[nodiscard]] int Pending() const { return static_cast<int>( graves.size() ); }

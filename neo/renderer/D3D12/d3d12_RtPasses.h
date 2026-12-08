@@ -196,7 +196,15 @@ private:
 	struct depthCopied_t {
 		uint64 generation = 0;
 		int batch = 0;
+		d3d12GraphResource_t depth;
+		int written = -1; // the depth's last writer in the batch
+		uint32 width = 0;
+		uint32 height = 0;
 		d3d12GraphResource_t copy;
+		[[nodiscard]] bool Same( const depthCopied_t & other ) const {
+			return generation == other.generation && batch == other.batch && depth == other.depth && written == other.written && width == other.width
+				&& height == other.height;
+		}
 	};
 	std::optional<depthCopied_t> depthCopied;
 };

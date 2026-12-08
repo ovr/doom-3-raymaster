@@ -653,13 +653,17 @@ void idD3D12Uploader::Pace( uint64 bytes ) {
 		bytesInList = 0;
 	}
 	bytesInList += bytes;
-	if ( bytesInList >= PIECE ) {
+	if ( bytesInList >= PIECE && !Recording() ) { // a pass that records submits its own list (SubmitList)
 		submitter.SubmitChunk();
 	}
 }
 
 bool idD3D12Uploader::InGraph() const {
 	return graph != nullptr && !graph->Recording();
+}
+
+bool idD3D12Uploader::Recording() const {
+	return graph != nullptr && graph->Recording();
 }
 
 // A new list after a submit finds the buffer back in COMMON, so each piece transitions again.

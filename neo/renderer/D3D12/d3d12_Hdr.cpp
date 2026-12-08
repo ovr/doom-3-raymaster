@@ -668,7 +668,12 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 			context.Dispatch( exposureAdapt, &span, 1 );
 		} );
 	const uint32 slot = static_cast<uint32>( resolves % EYE_READBACKS );
-	graph.AddPass( "EyeAdaptation readback", d3d12GraphPass_t::COPY, { { eye, d3d12GraphAccess_t::COPY_SOURCE } }, [this, eye, slot]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( eyeReadback.Get(), slot * d3d12Exposure::EYE_BYTES, &context.Resource( eye ), 0, d3d12Exposure::EYE_BYTES ); }, true );
+	readbacks[slot] = { 0, resolves++, preExposure }; // read once the list that records its copy is waited for
+	graph.AddPass( "EyeAdaptation readback", d3d12GraphPass_t::COPY, { { eye, d3d12GraphAccess_t::COPY_SOURCE } }, [this, eye, slot]( idD3D12GraphContext & context ) {
+		context.List().CopyBufferRegion( eyeReadback.Get(), slot * d3d12Exposure::EYE_BYTES, &context.Resource( eye ), 0, d3d12Exposure::EYE_BYTES );
+		readbacks[slot].fence = submitter.PendingFence(); // a submit later in the pass's Execute signals it
+	},
+		true );
 
 	const uint32 bloomLevels = ( bloomDownsample && bloomBlur ) ? d3d12Bloom::Levels( settings, rect.width, rect.height ) : 0;
 	const d3d12GraphResource_t bloom = ( bloomLevels > 0 ) ? AddBloom( graph, settings, sceneColor, width, height, rect, bloomLevels ) : d3d12GraphResource_t();
@@ -707,8 +712,6 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		context.Draw( *tonemapPso, target, 0, rect, span );
 	} );
 	graph.FlushPoint( groups );
-	// after Execute: a submit inside it closed the copy's list with an older fence, so this one is late, never early
-	readbacks[slot] = { submitter.PendingFence(), resolves++, preExposure };
 	return true;
 }
 
