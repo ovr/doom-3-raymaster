@@ -28,7 +28,8 @@
 
 	A raster pass may declare its targets (d3d12GraphTargets_t): the graph binds them with the depth before the
 	pass records, and clears those whose load is CLEAR. A target the pass loads counts as read, so its writers stay.
-	Not yet: async compute, aliasing of placed resources, the scene's passes (the draw recorder records them).
+	The draw recorder's clears and draws up to its EndPass are one raster pass, named and targeted by the scene pass (R29).
+	Not yet: async compute, aliasing of placed resources.
 */
 
 #include <algorithm>
@@ -36,6 +37,7 @@
 #include <functional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "d3d12_Descriptors.h"
 #include "d3d12_Memory.h"
@@ -129,7 +131,8 @@ struct d3d12GraphResource_t {
 	constexpr bool operator==( const d3d12GraphResource_t & ) const = default;
 };
 
-// AS_READ: a ray query, or a TLAS build over this BLAS. AS_WRITE: the destination of a build.
+// AS_READ: a ray query, or a TLAS build over this BLAS. AS_WRITE: the destination of a build. VERTEX, INDEX and
+// INDIRECT: a draw's buffers, which shaders may read as SRVs too (not INDIRECT).
 enum class d3d12GraphAccess_t : uint8 {
 	SRV,
 	UAV,
@@ -139,8 +142,27 @@ enum class d3d12GraphAccess_t : uint8 {
 	AS_READ,
 	AS_WRITE,
 	DEPTH_READ,
-	DEPTH_WRITE
+	DEPTH_WRITE,
+	VERTEX,
+	INDEX,
+	INDIRECT
 };
+
+[[nodiscard]] constexpr D3D12_RESOURCE_STATES D3D12_GraphState( d3d12GraphAccess_t access ) {
+	switch ( access ) {
+		case d3d12GraphAccess_t::SRV:		  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::UAV:		  return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		case d3d12GraphAccess_t::RTV:		  return D3D12_RESOURCE_STATE_RENDER_TARGET;
+		case d3d12GraphAccess_t::COPY_SOURCE: return D3D12_RESOURCE_STATE_COPY_SOURCE;
+		case d3d12GraphAccess_t::COPY_DEST:	  return D3D12_RESOURCE_STATE_COPY_DEST;
+		case d3d12GraphAccess_t::DEPTH_READ:  return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::DEPTH_WRITE: return D3D12_RESOURCE_STATE_DEPTH_WRITE;
+		case d3d12GraphAccess_t::VERTEX:	  return D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::INDEX:		  return D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+		case d3d12GraphAccess_t::INDIRECT:	  return D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+		default:							  return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+	}
+}
 enum class d3d12GraphPass_t : uint8 {
 	RASTER,
 	COMPUTE,
@@ -169,6 +191,13 @@ struct d3d12GraphImport_t {
 	D3D12_CPU_DESCRIPTOR_HANDLE dsv = {};
 	D3D12_CPU_DESCRIPTOR_HANDLE dsvReadOnly = {}; // READ_ONLY_DEPTH | READ_ONLY_STENCIL, for a depth declared read
 	d3d12Descriptor_t stencilSrv;
+};
+
+// A resource the frame writes that a pass's draws read: the pass imports it and uses it so (the draw recorder).
+struct d3d12GraphRead_t {
+	const char * name = nullptr; // a literal
+	d3d12GraphImport_t import;
+	d3d12GraphAccess_t access = d3d12GraphAccess_t::SRV;
 };
 
 // What a raster pass does with a declared target before it records. DONT_CARE: the pass writes all of it.
@@ -217,7 +246,7 @@ public:
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Rtv( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] uint32 Width( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
 	[[nodiscard]] uint32 Height( d3d12GraphResource_t resource, uint16 mip = 0 ) const;
-	// 256-aligned parms in the constants ring. A full ring submits the open list and waits, so take them first.
+	// 256-aligned parms in "constants", which add a page rather than wait.
 	[[nodiscard]] d3d12UploadSpan_t Parms( std::span<const byte> bytes );
 	template<typename T>
 	[[nodiscard]] d3d12UploadSpan_t Parms( const T & value ) {
@@ -271,7 +300,7 @@ public:
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
 		idD3D12ResourcePool & pool, idD3D12DescriptorPool & srvPool, idD3D12DescriptorPool & rtvPool,
-		idD3D12UploadRing & constants, const idD3D12ComputeRootSignature & computeRoot );
+		idD3D12UploadPages & constants, const idD3D12ComputeRootSignature & computeRoot );
 	idD3D12RenderGraph( const idD3D12RenderGraph & ) = delete;
 	idD3D12RenderGraph & operator=( const idD3D12RenderGraph & ) = delete;
 
@@ -363,7 +392,7 @@ private:
 	idD3D12ResourcePool & pool;
 	idD3D12DescriptorPool & srvPool;
 	idD3D12DescriptorPool & rtvPool;
-	idD3D12UploadRing & constants;
+	idD3D12UploadPages & constants;
 	const idD3D12ComputeRootSignature & computeRoot;
 	idD3D12GraphContext context;
 	idD3D12PassTimer * passTimer = nullptr;

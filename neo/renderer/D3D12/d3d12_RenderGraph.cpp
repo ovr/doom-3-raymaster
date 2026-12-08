@@ -115,19 +115,6 @@ constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
 	return view;
 }
 
-[[nodiscard]] constexpr D3D12_RESOURCE_STATES StateFor( d3d12GraphAccess_t access ) {
-	switch ( access ) {
-		case d3d12GraphAccess_t::SRV:		  return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		case d3d12GraphAccess_t::UAV:		  return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-		case d3d12GraphAccess_t::RTV:		  return D3D12_RESOURCE_STATE_RENDER_TARGET;
-		case d3d12GraphAccess_t::COPY_SOURCE: return D3D12_RESOURCE_STATE_COPY_SOURCE;
-		case d3d12GraphAccess_t::COPY_DEST:	  return D3D12_RESOURCE_STATE_COPY_DEST;
-		case d3d12GraphAccess_t::DEPTH_READ:  return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-		case d3d12GraphAccess_t::DEPTH_WRITE: return D3D12_RESOURCE_STATE_DEPTH_WRITE;
-		default:							  return D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
-	}
-}
-
 [[nodiscard]] constexpr bool Writes( d3d12GraphAccess_t access ) {
 	return access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::RTV || access == d3d12GraphAccess_t::COPY_DEST
 		|| access == d3d12GraphAccess_t::AS_WRITE || access == d3d12GraphAccess_t::DEPTH_WRITE;
@@ -136,7 +123,8 @@ constexpr DXGI_FORMAT STENCIL_SHADER_VIEW = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
 [[nodiscard]] constexpr bool Reads( const d3d12GraphUse_t & use ) {
 	const d3d12GraphAccess_t access = use.access;
 	return use.loads || access == d3d12GraphAccess_t::SRV || access == d3d12GraphAccess_t::UAV || access == d3d12GraphAccess_t::COPY_SOURCE
-		|| access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::DEPTH_READ;
+		|| access == d3d12GraphAccess_t::AS_READ || access == d3d12GraphAccess_t::DEPTH_READ || access == d3d12GraphAccess_t::VERTEX
+		|| access == d3d12GraphAccess_t::INDEX || access == d3d12GraphAccess_t::INDIRECT;
 }
 
 [[nodiscard]] constexpr bool IsStructureAccess( d3d12GraphAccess_t access ) {
@@ -370,15 +358,9 @@ uint32 idD3D12GraphContext::Height( d3d12GraphResource_t resource, uint16 mip ) 
 
 d3d12UploadSpan_t idD3D12GraphContext::Parms( std::span<const byte> bytes ) {
 	const uint64 size = Max<uint64>( ( bytes.size() + PARM_ALIGN - 1 ) & ~( PARM_ALIGN - 1 ), PARM_ALIGN );
-	std::optional<d3d12UploadSpan_t> span = graph.constants.TryAllocate( size, PARM_ALIGN );
-	while ( !span ) {
-		graph.submitter.SubmitChunk();
-		const uint64 oldest = graph.constants.OldestFence();
-		if ( oldest == 0 ) {
-			common->FatalError( "d3d12: %llu bytes of render graph parms do not fit into an empty ring", static_cast<unsigned long long>( bytes.size() ) );
-		}
-		graph.submitter.WaitFor( oldest );
-		span = graph.constants.TryAllocate( size, PARM_ALIGN );
+	const std::optional<d3d12UploadSpan_t> span = graph.constants.Allocate( size, PARM_ALIGN );
+	if ( !span ) {
+		common->FatalError( "d3d12: no constants for render graph parms: the device was lost" );
 	}
 	memcpy( span->cpu, bytes.data(), bytes.size() );
 	return *span;
@@ -474,15 +456,15 @@ void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 // ---- the graph ---------------------------------------------------------------------------------------------
 
 idD3D12RenderGraph::idD3D12RenderGraph( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12ResourcePool & resourcePool,
-	idD3D12DescriptorPool & srvs, idD3D12DescriptorPool & rtvs, idD3D12UploadRing & constantRing, const idD3D12ComputeRootSignature & root ) : device( owner ),
-																																			   submitter( submit ),
-																																			   barriers( batch ),
-																																			   pool( resourcePool ),
-																																			   srvPool( srvs ),
-																																			   rtvPool( rtvs ),
-																																			   constants( constantRing ),
-																																			   computeRoot( root ),
-																																			   context( *this ) {
+	idD3D12DescriptorPool & srvs, idD3D12DescriptorPool & rtvs, idD3D12UploadPages & constantPages, const idD3D12ComputeRootSignature & root ) : device( owner ),
+																																				 submitter( submit ),
+																																				 barriers( batch ),
+																																				 pool( resourcePool ),
+																																				 srvPool( srvs ),
+																																				 rtvPool( rtvs ),
+																																				 constants( constantPages ),
+																																				 computeRoot( root ),
+																																				 context( *this ) {
 }
 
 d3d12GraphResource_t idD3D12RenderGraph::Create( const char * name, const d3d12PoolDesc_t & desc ) {
@@ -657,7 +639,7 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 	}
 	assert( ( use.access != d3d12GraphAccess_t::DEPTH_READ && use.access != d3d12GraphAccess_t::DEPTH_WRITE ) || made.imported
 		|| made.desc.depthStencil );
-	const D3D12_RESOURCE_STATES after = StateFor( use.access );
+	const D3D12_RESOURCE_STATES after = D3D12_GraphState( use.access );
 	const bool uav = ( use.access == d3d12GraphAccess_t::UAV );
 	if ( made.imported ) {
 		if ( uav && barriers.Current( *made.import.state ) == D3D12_RESOURCE_STATE_UNORDERED_ACCESS ) {
@@ -883,7 +865,8 @@ void idD3D12RenderGraph::FinishBatch() {
 
 void idD3D12RenderGraph::DumpBatch() {
 	static constexpr const char * PASS_TYPES[] = { "RASTER", "COMPUTE", "COPY", "AS_BUILD" };
-	static constexpr const char * ACCESSES[] = { "SRV", "UAV", "RTV", "COPY_SOURCE", "COPY_DEST", "AS_READ", "AS_WRITE", "DEPTH_READ", "DEPTH_WRITE" };
+	static constexpr const char * ACCESSES[] = { "SRV", "UAV", "RTV", "COPY_SOURCE", "COPY_DEST", "AS_READ", "AS_WRITE", "DEPTH_READ", "DEPTH_WRITE", "VERTEX",
+		"INDEX", "INDIRECT" };
 	if ( !batchDump.IsEmpty() ) {
 		batchDump += ",\n";
 	}

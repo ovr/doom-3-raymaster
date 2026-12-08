@@ -109,6 +109,8 @@ void idD3D12ImageViewer::Frame( idD3D12Context & context ) {
 void idD3D12StatsReport::Reset() {
 	sum = {};
 	maxUploadBytes = 0;
+	maxConstantsPeak = 0;
+	maxStagingPeak = 0;
 	maxGpuMicroseconds = 0;
 	frames = 0;
 	overlay[0] = '\0';
@@ -137,7 +139,6 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	sum.draw.unboundSlots += last.draw.unboundSlots;
 	sum.draw.incompleteBinds += last.draw.incompleteBinds;
 	sum.draw.chunkSubmits += last.draw.chunkSubmits;
-	sum.draw.reserveWaits += last.draw.reserveWaits;
 	sum.draw.parmBytes += last.draw.parmBytes;
 	sum.psoCreated += last.psoCreated;
 	sum.nearestBiases += last.nearestBiases;
@@ -158,6 +159,9 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	sum.graphCulled += last.graphCulled;
 	sum.graphTransients += last.graphTransients;
 	maxUploadBytes = Max( maxUploadBytes, last.uploadBytes );
+	maxConstantsPeak = Max( maxConstantsPeak, last.constantsPeak );
+	maxStagingPeak = Max( maxStagingPeak, last.stagingPeak );
+	sum.pagesAdded += last.pagesAdded;
 	maxGpuMicroseconds = Max( maxGpuMicroseconds, last.gpuMicroseconds );
 	frames++;
 	if ( now - startMsec < REPORT_MSEC ) {
@@ -171,10 +175,10 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 					"%.1f PSO binds, %.1f PSOs created, "
 					"%d depth biases (%.1f draws with the nearest one), "
 					"%.1f resource binds, %.1f KB parms, %.1f debug groups; uploads %.1f KB staged (max %.1f KB) + %.1f KB in place, "
-					"%.1f submits (%.1f after their draws), %.1f waits (%.1f in Reserve), "
+					"%.1f submits (%.1f after their draws), %.1f waits, "
 					"%.1f barriers, %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
 					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
-					"staging %.1f of %.0f MB, constants %.1f of %.0f MB; graph %.1f executes, %.1f passes (%.1f culled), %.1f transients, "
+					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled), %.1f transients, "
 					"pool %d: %.1f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
 					"%d PSOs created by draws in these frames, %d warmed since Init\n",
 		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.sceneDraws * perFrame,
@@ -182,11 +186,11 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		sum.psoCreated * perFrame, context.pipelines.Bias().Num(), sum.nearestBiases * perFrame, draw.resourceBinds * perFrame,
 		Kilobytes( draw.parmBytes ) * perFrame, sum.debugGroups * perFrame,
 		Kilobytes( sum.uploadBytes ) * perFrame, Kilobytes( maxUploadBytes ), Kilobytes( sum.inPlaceBytes ) * perFrame,
-		sum.submits * perFrame, draw.chunkSubmits * perFrame, sum.waits * perFrame, draw.reserveWaits * perFrame, sum.barriers * perFrame,
+		sum.submits * perFrame, draw.chunkSubmits * perFrame, sum.waits * perFrame, sum.barriers * perFrame,
 		sum.samplersMade * perFrame, sum.colorCopies * perFrame, sum.depthCopies * perFrame, sum.copySurfaces, buffers.Num(),
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ), Megabytes( buffers.MirrorBytes() ),
-		context.textures.Num(), Megabytes( context.textures.Bytes() ), Megabytes( context.staging.Used() ), Megabytes( context.staging.Size() ),
-		Megabytes( context.constants.Used() ), Megabytes( context.constants.Size() ), sum.graphExecutes * perFrame, sum.graphPasses * perFrame,
+		context.textures.Num(), Megabytes( context.textures.Bytes() ), Megabytes( maxStagingPeak ), Megabytes( context.staging.Size() ),
+		context.staging.Pages(), Megabytes( maxConstantsPeak ), Megabytes( context.constants.Size() ), context.constants.Pages(), sum.pagesAdded, sum.graphExecutes * perFrame, sum.graphPasses * perFrame,
 		sum.graphCulled * perFrame, sum.graphTransients * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
 		Milliseconds( sum.gpuMicroseconds ) * perFrame, Milliseconds( maxGpuMicroseconds ), sum.timestamps * perFrame, sum.psoCreated,
 		context.pipelines.TotalStats().warmed );
@@ -195,6 +199,8 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		Megabytes( sum.uploadBytes + sum.inPlaceBytes ) * perFrame );
 	sum = {};
 	maxUploadBytes = 0;
+	maxConstantsPeak = 0;
+	maxStagingPeak = 0;
 	maxGpuMicroseconds = 0;
 	frames = 0;
 }

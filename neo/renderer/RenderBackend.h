@@ -112,8 +112,9 @@ If you have questions concerning this license or the applicable additional terms
 		Present and reads the frame just drawn.
 	R9	One device per run: a mode switch or vid_restart calls ResizeOutput, and the device stays until
 		Shutdown.
-	R10	A pipeline backend opens its pass at the first draw or clear after BeginFrame or after a
-		copy, and closes it at a copy and in EndFrame. SetDefaultState does not close the pass.
+	R10	A pipeline backend opens its pass at BeginScenePass (R29), or at the first draw or clear outside
+		one after BeginFrame or after a copy, and closes it at EndScenePass, a copy and in EndFrame.
+		SetDefaultState does not close the pass.
 	R11	A slot the program samples and shared code did not bind reads as opaque black, from a 2D
 		or a cube texture as programInfo_t::cubeMask says.
 	R12	A stage the game data lacks still gets a handle, and CreateProgram with it raises idLib::Error
@@ -293,6 +294,13 @@ If you have questions concerning this license or the applicable additional terms
 		settings.peakNits, as ST 2084 over Rec.2020 and ignores the gamma ramp; HDR_EMULATED presents
 		it cut at 1.0. ReadOutputPixels gives the cut frame in every mode. The frames before the switch
 		are forgotten as at ResizeOutput. Init leaves SDR.
+	R29	BeginScenePass( name ) and EndScenePass, in a frame, bracket a run of a view's draws and clears into
+		the phase's colour target (R13) and the scene's depth, as its depth, interactions, shader passes,
+		fog and post-process surfaces: a pipeline backend makes the run its pass of that name. What ends a
+		pass inside the run (a copy, an upload, a call that says so) ends that one, and the next draw opens
+		another of the same name. Scene passes do not nest: BeginGBuffer..EndGBuffer and
+		BeginTracedLights..EndTracedLights are scene passes of their own, and BeginScenePass inside one of
+		them changes nothing. Draws outside a scene pass go into a pass as R10 says.
 
 ===============================================================================
 */
@@ -430,6 +438,9 @@ public:
 	// (a lost device), draw nothing until EndGBuffer.
 	[[nodiscard]] virtual bool	BeginGBuffer( const renderRect_t & viewport ) { return false; }
 	virtual void			EndGBuffer() {}
+	// R29, in a frame; name is a literal. Each ends the pass of a pipeline backend.
+	virtual void			BeginScenePass( const char * name ) {}
+	virtual void			EndScenePass() {}
 	// After the resolve: the target r_gbufferDebug names, over the viewport of the output.
 	virtual void			DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t & viewport ) {}
 	// R15, in a frame, with caps.rayTracing. Ends the pass of a pipeline backend.

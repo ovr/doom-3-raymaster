@@ -300,7 +300,7 @@ public:
 																																			  srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
 																																			  rtvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV ),
 																																			  samplers( device, graveyard ),
-																																			  staging( device, stagingSize, L"test staging ring" ),
+																																			  staging( device, stagingSize, L"test staging page" ),
 																																			  uploader( device, *this, staging, barriers, graveyard ),
 																																			  buffers( device, graveyard, uploader, barriers, framePlacement ),
 																																			  textures( device, graveyard, srvPool, rtvPool, samplers, uploader, barriers, device.Features().unalignedBlocks ) {
@@ -357,7 +357,7 @@ public:
 	idD3D12DescriptorPool srvPool;
 	idD3D12DescriptorPool rtvPool;
 	idD3D12SamplerHeap samplers;
-	idD3D12UploadRing staging;
+	idD3D12UploadPages staging;
 	idD3D12Uploader uploader;
 	idD3D12BufferStore buffers;
 	idD3D12TextureStore textures;
@@ -435,7 +435,7 @@ void CheckNoLayerErrors( const idTestGpu & gpu ) {
 	Check( errors == 0, va( "%d debug layer errors", errors ) );
 }
 
-// 50 MB through a 40 MB ring: Room waits for the oldest piece and Pace submits every 16 MB.
+// 50 MB through a 40 MB page between frames: Room waits for the oldest piece and Pace submits every 16 MB.
 void Test_WarpStaticBuffer() {
 	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 40 << 20 );
 	if ( !gpu ) {
@@ -451,7 +451,7 @@ void Test_WarpStaticBuffer() {
 	Check( buffer.placement == d3d12BufferPlacement_t::STAGED && buffer.bytes == SIZE, "STATIC is staged" );
 	Check( gpu->uploader.BytesThisFrame() == SIZE, "the data went through the staging ring" );
 	Check( gpu->submits >= 3, va( "%d submits: one every 16 MB", gpu->submits ) );
-	Check( gpu->waits >= 1, va( "%d waits: the ring waited for its oldest piece", gpu->waits ) );
+	Check( gpu->waits >= 1 && gpu->staging.Pages() == 1, va( "%d waits: the page waited for its oldest piece", gpu->waits ) );
 	Check( gpu->buffers.Bytes( bufferUsage_t::STATIC ) == SIZE && gpu->buffers.MirrorBytes() == SIZE, "the byte counts" );
 
 	gpu->WaitIdle();
@@ -599,7 +599,7 @@ void Test_WarpLargeStage() {
 	if ( !Check( span.has_value(), "Stage( 20 MB )" ) ) {
 		return;
 	}
-	Check( gpu->graveyard.Pending() == 1 && gpu->staging.Used() == 0, "a temporary buffer, buried at once, not the ring" );
+	Check( gpu->graveyard.Pending() == 1 && gpu->staging.Used() == 0, "a temporary buffer, buried at once, not a page" );
 	const std::vector<byte> data = Pattern( SIZE, 3 );
 	memcpy( span->cpu, data.data(), data.size() );
 
@@ -635,12 +635,12 @@ void Test_WarpGravesWaitForWaited() {
 	CheckNoLayerErrors( *gpu );
 }
 
-void Test_WarpRingRetiresByWaited() {
+void Test_WarpPagesRetireByWaited() {
 	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 );
 	if ( !gpu ) {
 		return;
 	}
-	Check( gpu->staging.TryAllocate( 16 << 20, 16 ).has_value(), "the whole ring" );
+	Check( gpu->staging.TryAllocate( 16 << 20, 16 ).has_value(), "the whole page" );
 	static_cast<void>( gpu->List() );
 	const uint64 fence = gpu->SubmitChunk();
 	gpu->FinishUnwaited();
@@ -3885,7 +3885,7 @@ public:
 	idD3D12HlslCompiler hlslCompiler;
 	idD3D12RootSignature root;
 	idD3D12DescriptorPool dsvPool;
-	idD3D12UploadRing constants;
+	idD3D12UploadPages constants;
 	idD3D12SceneTarget scene;
 	idD3D12InternalPasses passes;
 	idD3D12ScreenCopies copies;
@@ -3899,7 +3899,7 @@ idTestCopies::idTestCopies( idTestGpu & owner ) : gpu( owner ),
 												  hlslCompiler( owner.library, RepoReader(), false ),
 												  root( owner.device, owner.library ),
 												  dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
-												  constants( owner.device, 1 << 20, L"test constants ring" ),
+												  constants( owner.device, 1 << 20, L"test constants page" ),
 												  scene( owner.device, owner.graveyard, owner.srvPool, owner.rtvPool, dsvPool ),
 												  passes( owner.device, root, hlslCompiler, owner, owner.barriers, owner.uploader, constants, owner.samplers, owner.srvPool ),
 												  copies( owner, owner.barriers, scene, owner.textures, passes, owner.rtvPool ),
@@ -4513,7 +4513,7 @@ public:
 	idD3D12HlslCompiler hlslCompiler;
 	idD3D12RootSignature root;
 	idD3D12DescriptorPool dsvPool;
-	idD3D12UploadRing constants;
+	idD3D12UploadPages constants;
 	idD3D12BufferStore buffers;
 	idD3D12ShaderLibrary shaders;
 	idD3D12PipelineFactory factory;
@@ -4529,7 +4529,7 @@ idTestRecorder::idTestRecorder( idTestGpu & owner, d3d12BufferPlacement_t frameP
 																							 hlslCompiler( owner.library, RepoReader(), false ),
 																							 root( owner.device, owner.library ),
 																							 dsvPool( owner.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV ),
-																							 constants( owner.device, 1 << 20, L"test constants ring" ),
+																							 constants( owner.device, 1 << 20, L"test constants page" ),
 																							 buffers( owner.device, owner.graveyard, owner.uploader, owner.barriers, framePlacement ),
 																							 shaders( hlslCompiler, owner.graveyard ),
 																							 factory( owner.device, root, nullptr, nullptr ),
@@ -6499,6 +6499,270 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 }
 
 /*
+	The same clears and draws by the recorder alone and as passes of a frame graph, deferred and immediate, in a
+	scene pass (R29) whose name both of the graph's passes take; from FRAME buffers read in place, then from STAGED
+	ones, which the graph's passes read as their uses:
+
+	  clear white, depth 1         a full clear: the first command of the first pass
+	  red quad on the left         new parms
+	  the same quad, R7            the parms of the draw before
+	  red and blue of the bottom   a masked clear: an internal pass, so the graph's pass ends before it
+	  blue added on the right      a blend in the second pass: LOAD keeps what the first one wrote
+*/
+void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	idTestRecorder fixture( gpu, placement );
+	const bool staged = ( placement == d3d12BufferPlacement_t::STAGED );
+	printf( "  %s\n", D3D12_PlacementName( placement ) );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t program = fixture.Program( "color" );
+	if ( !Check( fixture.shaders.FindProgram( program ) != nullptr, "color links" ) ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+
+	std::array<idDrawVert, 8> verts; // the left half, then the right
+	constexpr float CORNERS[4][2] = { { 0.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+	for ( size_t i = 0; i < verts.size(); i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( CORNERS[i % 4][0] - ( ( i < 4 ) ? 1.0f : 0.0f ), CORNERS[i % 4][1], 0.0f );
+	}
+	constexpr std::array<triIndex_t, 12> INDEXES = { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( INDEXES ) ), INDEXES.data() );
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE, "the buffers" ) ) {
+		return;
+	}
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the positions are GL clip space
+	}
+
+	const auto draw = [&]( idD3D12RenderGraph * frameGraph, bool immediate ) {
+		if ( frameGraph != nullptr ) {
+			frameGraph->BeginFrame( { immediate, true, nullptr } );
+		}
+		fixture.recorder.SetGraph( frameGraph, nullptr );
+		fixture.recorder.BeginScenePass( "test scene pass", d3d12PassTarget_t::COLOR );
+		renderLatch_t latch;
+		latch.viewport = { 0, 0, SIZE, SIZE };
+		latch.scissor = latch.viewport;
+		latch.program = program;
+		clearDesc_t clear = {};
+		clear.rect = latch.viewport;
+		clear.color = clear.depth = clear.stencil = true;
+		clear.colorWriteMask = 0xF;
+		std::fill( std::begin( clear.rgba ), std::end( clear.rgba ), 1.0f );
+		fixture.recorder.Clear( latch, clear ); // stateBits 0: glClear writes depth
+
+		latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+		pipelineKey_t key = {};
+		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+		key.layout = LAYOUT_DRAW_VERT;
+		drawCall_t dc = {};
+		dc.vertexBuffer = vertexBuffer;
+		dc.indexBuffer = indexBuffer;
+		dc.numIndexes = 6;
+		dc.layout = LAYOUT_DRAW_VERT;
+		dc.topology = primitive_t::TRIANGLES;
+		dc.parms = parms.data();
+		parms[RENDERPARM_COLOR].Set( 1.0f, 0.0f, 0.0f, 1.0f );
+		fixture.recorder.Draw( latch, key, dc );
+		dc.reuseParms = true;
+		parms[RENDERPARM_COLOR].Set( 0.0f, 1.0f, 0.0f, 1.0f ); // not read: R7 keeps the red
+		fixture.recorder.Draw( latch, key, dc );
+
+		clearDesc_t masked = {};
+		masked.rect = { 0, 0, SIZE, SIZE / 2 };
+		masked.color = true;
+		masked.colorWriteMask = 0x5; // red and blue
+		fixture.recorder.Clear( latch, masked );
+
+		latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+		dc.reuseParms = false;
+		dc.indexOffset = 6 * static_cast<int>( sizeof( triIndex_t ) );
+		parms[RENDERPARM_COLOR].Set( 0.0f, 0.0f, 1.0f, 0.0f );
+		fixture.recorder.Draw( latch, key, dc );
+		fixture.recorder.EndScenePass();
+		if ( frameGraph != nullptr ) {
+			const idD3D12RenderGraph::stats_t frame = frameGraph->TakeFrameStats();
+			Check( frame.passes == 2 && frame.executes == 2, va( "%s: %d passes in %d executes, the masked clear between", immediate ? "immediate" : "deferred", frame.passes, frame.executes ) );
+			frameGraph->EndFrame();
+			const idStr & dump = frameGraph->FrameDump();
+			const int first = dump.Find( "\"name\": \"test scene pass\"" );
+			Check( first >= 0 && dump.Find( "\"name\": \"test scene pass\"", true, first + 1 ) > first, "both passes have the scene pass's name" );
+			const bool reads = dump.Find( "\"name\": \"staged vertices\"" ) >= 0 && dump.Find( "\"name\": \"staged indexes\"" ) >= 0;
+			Check( reads == staged, staged ? "the passes use the staged buffers" : "buffers read in place are no uses" );
+		}
+		fixture.recorder.SetGraph( nullptr, nullptr );
+		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
+		Check( stats.draws == 3 && stats.skipped == 0, va( "three draws (%d, %d skipped)", stats.draws, stats.skipped ) );
+		std::vector<uint32> texels = fixture.ReadColor();
+		fixture.NewList();
+		return texels;
+	};
+
+	const std::vector<uint32> direct = draw( nullptr, false );
+	const std::vector<uint32> deferred = draw( &graph, false );
+	const std::vector<uint32> immediate = draw( &graph, true );
+	if ( Check( direct.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+		int wrong = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			for ( int column = 0; column < SIZE; column++ ) {
+				const bool left = column < SIZE / 2;
+				const bool bottom = row < SIZE / 2; // GL rows, as the clear's rectangle
+				uint32 expected = left ? 0xFF0000FFu : 0xFFFFFFFFu;
+				expected &= bottom ? 0xFF00FF00u : 0xFFFFFFFFu;
+				expected |= left ? 0u : 0x00FF0000u;
+				const uint32 texel = direct[static_cast<size_t>( row ) * SIZE + column];
+				if ( texel != expected && wrong++ == 0 ) {
+					first = va( "(%d, %d) %08X, not %08X", column, row, texel, expected );
+				}
+			}
+		}
+		Check( wrong == 0, va( "without a graph: %d pixels wrong, first %s", wrong, first.c_str() ) );
+	}
+	Check( deferred == direct, "the graph's passes give the bytes of the recorder alone" );
+	Check( immediate == direct, "so does the graph's immediate mode" );
+
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	CheckNoLayerErrors( gpu );
+}
+
+void DrawCommands( idTestGpu & gpu ) {
+	DrawCommandsFrom( gpu, d3d12BufferPlacement_t::UPLOAD );
+	DrawCommandsFrom( gpu, d3d12BufferPlacement_t::STAGED );
+}
+
+/*
+	Frame memory without waits:
+	  pages      a full page adds one, a span bigger than a page gets one of its size; the explicit wait frees
+	             them, and the empty ones go after IDLE_FRAMES frames
+	  staging    in a frame, uploads past a page add one instead of waiting
+	  constants  a frame's draws past the recorder's page, as graph passes: another page, no wait, the last colour
+*/
+void FrameMemory( idTestGpu & gpu ) {
+	constexpr uint64 PAGE = 64 << 10;
+	constexpr uint64 ALIGN = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+	{
+		idD3D12UploadPages pages( gpu.device, PAGE, L"test page" );
+		const std::optional<d3d12UploadSpan_t> whole = pages.Allocate( PAGE, ALIGN );
+		const std::optional<d3d12UploadSpan_t> more = pages.Allocate( ALIGN, ALIGN );
+		Check( whole && more && whole->buffer != more->buffer && pages.Pages() == 2 && pages.AddedThisFrame() == 1, "a full page adds one" );
+		const std::optional<d3d12UploadSpan_t> big = pages.Allocate( 3 * PAGE, ALIGN );
+		Check( big && big->offset == 0 && pages.Pages() == 3 && pages.Size() == 5 * PAGE, "a span bigger than a page gets one of its size" );
+		Check( pages.PeakThisFrame() == 4 * PAGE + ALIGN, va( "the peak, %llu bytes", static_cast<unsigned long long>( pages.PeakThisFrame() ) ) );
+		static_cast<void>( gpu.List() );
+		const uint64 fence = gpu.SubmitChunk();
+		pages.CloseChunk( fence );
+		gpu.FinishUnwaited();
+		pages.Retire( gpu.queue.Waited() );
+		Check( !pages.TryAllocate( PAGE, ALIGN ) && pages.Pages() == 3, "the GPU is done, nobody waited: every page taken" );
+		gpu.WaitFor( fence );
+		pages.Retire( gpu.queue.Waited() );
+		Check( pages.Used() == 0, "the wait frees them" );
+		for ( int frame = 0; frame < idD3D12UploadPages::IDLE_FRAMES; frame++ ) {
+			pages.EndFrame();
+		}
+		Check( pages.Pages() == 1 && pages.Size() == PAGE && pages.PeakThisFrame() == 0, "the empty pages go, the first stays" );
+	}
+
+	constexpr int STAGED = 12 << 20; // three of them past the 16 MB page of OnWarp
+	const int waits = gpu.waits;
+	gpu.uploader.SetInFrame( true );
+	std::array<bufferHandle_t, 3> handles;
+	std::array<std::vector<byte>, 3> datas;
+	for ( size_t i = 0; i < handles.size(); i++ ) {
+		datas[i] = Pattern( STAGED, static_cast<int>( 20 + i ) );
+		handles[i] = gpu.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::STATIC, STAGED, datas[i].data() );
+	}
+	gpu.uploader.SetInFrame( false );
+	Check( gpu.waits == waits && gpu.staging.Pages() == 3, va( "in a frame: %d waits, %d pages", gpu.waits - waits, gpu.staging.Pages() ) );
+	gpu.WaitIdle();
+	for ( size_t i = 0; i < handles.size(); i++ ) {
+		d3d12ResourceState_t state;
+		state.decays = true;
+		Check( gpu.Read( *gpu.buffers.Get( handles[i] ).resource.Get(), &state, 0, STAGED ) == datas[i], va( "buffer %d reached the GPU", static_cast<int>( i ) ) );
+		gpu.buffers.Destroy( handles[i] );
+	}
+
+	constexpr int SIZE = idTestRecorder::SIZE;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	const programHandle_t program = fixture.Ready() ? fixture.Program( "color" ) : programHandle_t::NONE;
+	if ( !Check( fixture.shaders.FindProgram( program ) != nullptr, "color links" ) ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	std::array<idDrawVert, 4> verts;
+	constexpr float CORNERS[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+	for ( size_t i = 0; i < verts.size(); i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( CORNERS[i][0], CORNERS[i][1], 0.0f );
+	}
+	constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( INDEXES ) ), INDEXES.data() );
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	graph.BeginFrame( { false, false, nullptr } );
+	fixture.recorder.SetGraph( &graph, nullptr );
+	fixture.recorder.BeginScenePass( "test many draws", d3d12PassTarget_t::COLOR );
+	renderLatch_t latch;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = program;
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	const int recorderWaits = gpu.waits;
+	int draws = 0;
+	for ( ; draws < 20000 && ( fixture.constants.Pages() == 1 || draws % 2 == 1 ); draws++ ) {
+		parms[RENDERPARM_COLOR].Set( ( draws % 2 == 0 ) ? 1.0f : 0.0f, ( draws % 2 == 0 ) ? 0.0f : 1.0f, 0.0f, 1.0f ); // green last
+		fixture.recorder.Draw( latch, key, dc );
+	}
+	fixture.recorder.EndScenePass();
+	const idD3D12RenderGraph::stats_t frame = graph.TakeFrameStats();
+	graph.EndFrame();
+	fixture.recorder.SetGraph( nullptr, nullptr );
+	Check( fixture.constants.Pages() == 2 && gpu.waits == recorderWaits && fixture.recorder.TakeStats().draws == draws,
+		va( "%d draws in %d passes: %d pages, %d waits", draws, frame.passes, fixture.constants.Pages(), gpu.waits - recorderWaits ) );
+	const std::vector<uint32> texels = fixture.ReadColor();
+	Check( !texels.empty() && std::ranges::all_of( texels, []( uint32 texel ) { return texel == 0xFF00FF00u; } ), "the last draw's green" );
+	fixture.NewList();
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	for ( uint64 frames = 0; frames <= idD3D12ResourcePool::UNUSED_FRAMES; frames++ ) {
+		pool.EndFrame();
+	}
+	CheckNoLayerErrors( gpu );
+}
+
+/*
 	Draws into the HDR scene with preExposure 0.5, four stripes of 16 columns, cleared to 0:
 
 	  0  ONE ONE: colour 2 twice           radiance 4 → 2 in the scene, alpha max( 1, 1 ) = 1
@@ -6716,7 +6980,7 @@ struct gbufferTexels_t {
 		return false;
 	}
 	fixture.scene.ClearGBuffer( gpu.barriers, gpu.List(), { 0, 0, idTestRecorder::SIZE, idTestRecorder::SIZE } );
-	fixture.recorder.SetGBuffer( true );
+	fixture.recorder.BeginScenePass( "gbuffer", d3d12PassTarget_t::GBUFFER );
 	return true;
 }
 
@@ -6865,7 +7129,7 @@ void GBuffer( idTestGpu & gpu ) {
 	parms[RENDERPARM_PREVMVPMATRIX_X].Set( 1.0f, 0.0f, 0.0f, -0.25f );
 	draw( 1, gbuffer, EQUAL );
 	draw( 2, gbuffer, EQUAL );
-	fixture.recorder.SetGBuffer( false );
+	fixture.recorder.EndScenePass();
 	const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
 	Check( stats.draws == 7 && stats.skipped == 0 && stats.unboundSlots == 0, va( "%d draws, %d skipped, %d unbound", stats.draws, stats.skipped, stats.unboundSlots ) );
 
@@ -7070,7 +7334,7 @@ void GBufferPbr( idTestGpu & gpu ) {
 	draw( 1, pbr, EQUAL ); // rpPbrParms 0: no map
 	parms[RENDERPARM_PBR].Set( 8.0f + 16.0f + 32.0f, 0.0f, 0.0f, 0.0f );
 	draw( 2, pbr, EQUAL );
-	fixture.recorder.SetGBuffer( false );
+	fixture.recorder.EndScenePass();
 
 	const gbufferTexels_t texels = ReadGBuffer( gpu, fixture );
 	if ( !Check( texels.material.size() == static_cast<size_t>( SIZE ) * SIZE && texels.albedo.size() == texels.material.size(), "the G-buffer is read" ) ) {
@@ -7225,7 +7489,7 @@ void MotionVectors( idTestGpu & gpu ) {
 		draw( 0, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 0 );
 		draw( 1, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 1 );
 		draw( 2, gbuffer, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL, 2 );
-		fixture.recorder.SetGBuffer( false );
+		fixture.recorder.EndScenePass();
 		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
 		Check( stats.draws == 4 && stats.skipped == 1 && stats.unskinned == 1, va( "%d draws, %d skipped, %d unskinned: not 4, 1, 1", stats.draws, stats.skipped, stats.unskinned ) );
 
@@ -7994,7 +8258,7 @@ void GBufferScene( idTestGpu & gpu ) {
 	}
 	fixture.recorder.Invalidate();
 	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
-	const idD3D12DrawRecorder::sceneTables_t tables = { gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index };
+	const idD3D12DrawRecorder::sceneTables_t tables = { gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index, gpuScene.TableReads() };
 	fixture.recorder.SetSceneTables( tables );
 
 	renderLatch_t latch;
@@ -8071,7 +8335,7 @@ void GBufferScene( idTestGpu & gpu ) {
 	parms[RENDERPARM_PREVMVPMATRIX_X] = parms[RENDERPARM_MVPMATRIX_X];
 	parms[RENDERPARM_PBR].Set( 8.0f + 16.0f + 32.0f, 0.0f, 0.0f, 0.0f );
 	draw( 2, pbr, EQUAL | MASKED );
-	fixture.recorder.SetGBuffer( false );
+	fixture.recorder.EndScenePass();
 	d3d12DrawStats_t stats = fixture.recorder.TakeStats();
 	Check( stats.draws == 6 && stats.skipped == 0 && stats.sceneDraws == 0, va( "with parms: %d draws, %d skipped, %d from the tables", stats.draws, stats.skipped, stats.sceneDraws ) );
 	const gbufferTexels_t withParms = ReadGBuffer( gpu, fixture );
@@ -8103,7 +8367,7 @@ void GBufferScene( idTestGpu & gpu ) {
 	draw( 1, fromScene, LESS, 2, 1, IDS[1] );
 	draw( 2, fromScene, LESS, 1, 3, IDS[2] );
 	draw( 3, fromScene, LESS, 1, 4, IDS[3] );
-	fixture.recorder.SetGBuffer( false );
+	fixture.recorder.EndScenePass();
 	stats = fixture.recorder.TakeStats();
 	Check( stats.draws == 4 && stats.sceneDraws == 4 && stats.skipped == refused && stats.unboundSlots == 0,
 		va( "from the tables: %d draws, %d of them counted, %d skipped (%d refused)", stats.draws, stats.sceneDraws, stats.skipped, refused ) );
@@ -8342,7 +8606,7 @@ void SceneIndirect( idTestGpu & gpu ) {
 	}
 	fixture.recorder.Invalidate();
 	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
-	fixture.recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index } );
+	fixture.recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index, gpuScene.TableReads() } );
 
 	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
 	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
@@ -8446,7 +8710,7 @@ void SceneIndirect( idTestGpu & gpu ) {
 	// EndGBuffer as idD3D12Context's, then every target the pass writes
 	const auto shoot = [&]() {
 		sceneDraws.End();
-		fixture.recorder.SetGBuffer( false );
+		fixture.recorder.EndScenePass();
 		shot_t shot;
 		shot.gbuffer = ReadGBuffer( gpu, fixture );
 		idD3D12SceneTarget::surface_t & color = fixture.scene.Color( true );
@@ -8763,7 +9027,7 @@ void LightTarget( idTestGpu & gpu ) {
 			return false;
 		}
 		fixture.scene.ClearLights( gpu.barriers, gpu.List(), rect );
-		fixture.recorder.SetLights( true );
+		fixture.recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 		return true;
 	};
 	struct pair_t {
@@ -8810,7 +9074,7 @@ void LightTarget( idTestGpu & gpu ) {
 	draw( 0, pair, ADD, c );
 	draw( 1, pair, ADD, c );
 	draw( 3, pair, ADD, c );
-	fixture.recorder.SetLights( false );
+	fixture.recorder.EndScenePass();
 	draw( 2, color, ADD, white );
 
 	const idVec4 once( c.x * PRE_EXPOSURE, c.y * PRE_EXPOSURE, c.z * PRE_EXPOSURE, c.w );
@@ -8828,7 +9092,7 @@ void LightTarget( idTestGpu & gpu ) {
 
 	if ( begin( { 0, 0, SIZE / 2, SIZE } ) ) {
 		draw( 0, pair, ADD, c );
-		fixture.recorder.SetLights( false );
+		fixture.recorder.EndScenePass();
 		texels = read();
 		checkStripe( texels.scene, 0, idVec4( base.x + 3.0f * once.x, base.y + 3.0f * once.y, base.z + 3.0f * once.z, 1.0f ), "the scene keeps what it had" );
 		checkStripe( texels.lights, 0, quarter, "the second bracket starts its rectangle of the light target at zero" );
@@ -13002,9 +13266,9 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 	if ( !MoveCasters( 0.0f ) ) {
 		return;
 	}
-	fixture.recorder.SetTraceSource( [this]() {
+	fixture.recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) {
 		asked++;
-		return traceable ? rtPasses.DrawResources( rt, gpuScene ) : d3d12TraceResources_t();
+		return traceable ? rtPasses.DrawResources( rt, gpuScene, reads ) : d3d12TraceResources_t();
 	} );
 
 	parms.fill( vec4_zero );
@@ -13043,7 +13307,7 @@ idTestTracedFloor::~idTestTracedFloor() {
 	if ( !fixture.Ready() || gpu.device.IsLost() ) {
 		return;
 	}
-	fixture.recorder.SetLights( false );
+	fixture.recorder.EndScenePass();
 	fixture.recorder.SetTraceSource( {} );
 	fixture.recorder.SetSkinning( nullptr );
 	fixture.recorder.EndPass();
@@ -13105,7 +13369,7 @@ bool idTestTracedFloor::MoveCasters( float shift ) {
 }
 
 bool idTestTracedFloor::Begin( bool bracket ) {
-	fixture.recorder.SetLights( false );
+	fixture.recorder.EndScenePass();
 	fixture.recorder.SetHdr( true, PRE_EXPOSURE );
 	clearDesc_t clear = {};
 	clear.rect = latch.viewport;
@@ -13122,7 +13386,7 @@ bool idTestTracedFloor::Begin( bool bracket ) {
 		return false;
 	}
 	fixture.scene.ClearLights( gpu.barriers, gpu.List(), { 0, 0, SIZE, SIZE } );
-	fixture.recorder.SetLights( true );
+	fixture.recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 	return true;
 }
 
@@ -13539,7 +13803,7 @@ void RtShadows( idTestGpu & gpu ) {
 	};
 	// the end of the bracket and the resolve, as the context runs them
 	const auto resolve = [&]( bool show ) {
-		bed.fixture.recorder.SetLights( false );
+		bed.fixture.recorder.EndScenePass();
 		bed.fixture.recorder.EndPass();
 		rtShadowSettings_t settings;
 		settings.enabled = true;
@@ -13709,7 +13973,7 @@ void RtShadows( idTestGpu & gpu ) {
 		bed.penumbraScale = scale;
 		if ( bed.Begin( true ) ) {
 			bed.Draw( bed.traced, wide, EVERY, 0 );
-			bed.fixture.recorder.SetLights( false );
+			bed.fixture.recorder.EndScenePass();
 			lights = bed.Read( true ).lights;
 		}
 		bed.penumbraScale = 0.0f;
@@ -13859,7 +14123,7 @@ void RtHistory( idTestGpu & gpu ) {
 		rtShadowSettings_t settings;
 	};
 	const auto frame = [&]( const shot_t & shot ) -> std::vector<idVec4> {
-		bed.fixture.recorder.SetLights( false );
+		bed.fixture.recorder.EndScenePass();
 		bed.fixture.recorder.SetHdr( true, bed_t::PRE_EXPOSURE );
 		clearDesc_t clear = {};
 		clear.rect = bed.latch.viewport;
@@ -13880,16 +14144,16 @@ void RtHistory( idTestGpu & gpu ) {
 		}
 		bed.parms[RENDERPARM_GBUFFER].Set( 1.0f, 1.0f, SIZE * 0.5f, SIZE * 0.5f );
 		quads( gbufferProgram, GLS_DEPTHMASK | GLS_DEPTHFUNC_EQUAL );
-		bed.fixture.recorder.SetGBuffer( false );
+		bed.fixture.recorder.EndScenePass();
 
 		bed.fixture.recorder.EndPass();
 		if ( !Check( bed.fixture.scene.EnsureLights(), va( "the light target" ) ) ) {
 			return {};
 		}
 		bed.fixture.scene.ClearLights( gpu.barriers, gpu.List(), { 0, 0, SIZE, SIZE } );
-		bed.fixture.recorder.SetLights( true );
+		bed.fixture.recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 		bed.Draw( bed.traced, shot.light, shot.held ? 0u : EVERY, shot.noise, GLS_DEPTHFUNC_EQUAL );
-		bed.fixture.recorder.SetLights( false );
+		bed.fixture.recorder.EndScenePass();
 		bed.fixture.recorder.EndPass();
 
 		rtView_t view = viewOf( shot.shift, shot.before, shot.epoch, shot.sequence );
@@ -17090,7 +17354,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_FrameBuffersGpuUpload", Test_GpuFrameBuffersGpuUpload },
 	{ "Warp_LargeStage", Test_WarpLargeStage },
 	{ "Warp_GravesWaitForWaited", Test_WarpGravesWaitForWaited },
-	{ "Warp_RingRetiresByWaited", Test_WarpRingRetiresByWaited },
+	{ "Warp_PagesRetireByWaited", Test_WarpPagesRetireByWaited },
 	{ "Format_Table", Test_FormatTable },
 	{ "Sampler_Packing", Test_SamplerPacking },
 	{ "Sampler_Map", Test_SamplerMap },
@@ -17197,6 +17461,9 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_GraphTargets", OnGpu<RenderGraphTargets> },
 	{ "Warp_GraphFrame", OnWarp<RenderGraphFrame> },
 	{ "Gpu_GraphFrame", OnGpu<RenderGraphFrame> },
+	{ "Warp_DrawCommands", OnWarp<DrawCommands> },
+	{ "Gpu_DrawCommands", OnGpu<DrawCommands> },
+	{ "Warp_FrameMemory", OnWarp<FrameMemory> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },

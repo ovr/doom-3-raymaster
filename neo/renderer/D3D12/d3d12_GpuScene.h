@@ -20,6 +20,7 @@
 #include "../GpuScene.h"
 #include "d3d12_Descriptors.h"
 #include "d3d12_Memory.h"
+#include "d3d12_RenderGraph.h"
 #include "d3d12_Textures.h"
 
 class idD3D12GpuScene {
@@ -70,7 +71,9 @@ public:
 	// R21: the view entities a view's draws name, whole; false when the table cannot hold them.
 	[[nodiscard]] bool WriteSpaces( std::span<const gpuSceneSpace_t> spaces );
 	[[nodiscard]] table_t & SpaceTable() { return spaceTable; }
-	// Before a draw reads the tables and a material's textures: their transitions, queued.
+	// What a draw from the tables reads: the space and material tables, uses of its pass.
+	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
+	// Before such a draw reads a material's textures: their transitions, queued.
 	void UseDraw( uint32 material );
 	// The last update's lights (gpuSceneLight_t, views in projection and falloff); no buffer while there were none.
 	[[nodiscard]] ID3D12Resource * LightBuffer() const { return lightBuffer.Get(); }

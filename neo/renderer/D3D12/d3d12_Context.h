@@ -25,8 +25,8 @@
 	      ├── idD3D12DescriptorPool x 3       SRV, RTV, DSV: the permanent views; the SRVs also in the one
 	      │                                   shader-visible heap, which draws index (bindless.hlsli)
 	      ├── idD3D12SamplerHeap              the shader-visible sampler heap, a slot per sampler, kept
-	      ├── idD3D12UploadRing               "constants": 16 MB UPLOAD for the root CBVs, reused by fence
-	      ├── idD3D12UploadRing               "staging": 64 MB UPLOAD, the copy sources of buffers and textures
+	      ├── idD3D12UploadPages              "constants": UPLOAD for the root CBVs in 16 MB pages, reused by fence
+	      ├── idD3D12UploadPages              "staging": the copy sources of buffers and textures, 64 MB pages
 	      ├── idD3D12Uploader                 copies through "staging" into the open list, a submit every 16 MB
 	      ├── idD3D12BufferStore              bufferHandle_t → FRAME where r_d3d12FrameBuffers says, STATIC in DEFAULT + a CPU mirror
 	      ├── idD3D12TextureStore             textureHandle_t → a committed texture + SRV, the black fallbacks
@@ -64,7 +64,7 @@
 	  Present                        the frame before's fence      the vertex cache remaps the set it read (R3, R8);
 	                                 (the frame's: in flight 1)    r_d3d12FramesInFlight, three sets
 	  ReadOutputPixels               a signal after the copy       the CPU reads the readback buffer
-	  a full ring                    the fence of its oldest chunk  that room is taken again
+	  staging full between frames    the fence of its oldest chunk  a level load stays in the pages there are
 	  Resize, Shutdown               a signal after the last Present  ResizeBuffers and releasing a back buffer need an idle queue
 
 	Resize and EndLevelLoad drop what one frame keeps for the next: the eye adaptation's readbacks and the history.
@@ -145,6 +145,9 @@ public:
 	// R14, in the HDR scene's linear phase: the viewport of the G-buffer cleared, then the draws go there.
 	[[nodiscard]] bool BeginGBuffer( const renderRect_t & viewport );
 	void EndGBuffer();
+	// R29: the draws and clears until EndScenePass, into the phase's colour target, are passes of that name.
+	void BeginScenePass( const char * name );
+	void EndScenePass();
 	// R16, in the HDR scene's linear phase: rect of the light target cleared, then the draws go to the scene and to it.
 	[[nodiscard]] bool BeginTracedLights( const renderRect_t & rect );
 	void EndTracedLights();
@@ -198,8 +201,8 @@ public:
 	idD3D12DescriptorPool rtvPool;
 	idD3D12DescriptorPool dsvPool;
 	idD3D12SamplerHeap samplers;
-	idD3D12UploadRing constants;
-	idD3D12UploadRing staging;
+	idD3D12UploadPages constants;
+	idD3D12UploadPages staging;
 	idD3D12Uploader uploader;
 	idD3D12BufferStore buffers;
 	idD3D12TextureStore textures;

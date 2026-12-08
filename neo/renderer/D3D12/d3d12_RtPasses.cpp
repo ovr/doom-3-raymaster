@@ -402,25 +402,35 @@ bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuSc
 	return true;
 }
 
-d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene ) {
+// The TLAS has one state for life; the rest are uses of the draw's pass.
+d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, std::vector<d3d12GraphRead_t> & reads ) {
 	d3d12TraceResources_t trace;
 	if ( !Traceable( rt, gpuScene ) ) {
 		return trace;
 	}
-	// what the graph's passes import, here for a draw of the open list; the TLAS has one state for life
-	barriers.Transition( *gpuScene.Buffer(), gpuScene.BufferState(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	reads.push_back( { "gpu scene records", { gpuScene.Buffer(), &gpuScene.BufferState(), gpuScene.BufferSrv() } } );
 	idD3D12GpuScene::table_t & materials = gpuScene.MaterialTable();
-	barriers.Transition( *materials.buffer.Get(), materials.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+	reads.push_back( { "gpu scene materials", { materials.buffer.Get(), &materials.state, materials.srv } } );
 	trace.indices[d3d12TraceResources_t::MATERIALS] = materials.srv.index;
 	if ( rt.InstanceTable() != nullptr ) {
-		barriers.Transition( *rt.InstanceTable(), rt.InstanceTableState(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+		reads.push_back( { "rt instances", { rt.InstanceTable(), &rt.InstanceTableState(), rt.InstanceTableSrv() } } );
 		trace.indices[d3d12TraceResources_t::INSTANCES] = rt.InstanceTableSrv().index;
 	}
 	if ( rt.SkinnedVertices() != nullptr ) {
 		// a skinned draw of a tracing program reads them as its vertices too (R26)
-		barriers.Transition( *rt.SkinnedVertices(), rt.SkinnedVerticesState(),
-			D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
+		reads.push_back( { "skinned vertices", { rt.SkinnedVertices(), &rt.SkinnedVerticesState(), rt.SkinnedVerticesSrv() }, d3d12GraphAccess_t::VERTEX } );
 		trace.indices[d3d12TraceResources_t::SKINNED] = rt.SkinnedVerticesSrv().index;
+	}
+	// the static and the frame geometry, STAGED ones in their read state
+	for ( const bufferHandle_t handle : { gpuScene.StaticVertexBuffer(), gpuScene.FrameVertexBuffer() } ) {
+		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
+			reads.push_back( { "staged vertices", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::VERTEX } );
+		}
+	}
+	for ( const bufferHandle_t handle : { gpuScene.StaticIndexBuffer(), gpuScene.FrameIndexBuffer() } ) {
+		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
+			reads.push_back( { "staged indexes", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::INDEX } );
+		}
 	}
 	textures.MakeReadable( noise );
 	trace.indices[d3d12TraceResources_t::TLAS] = rt.TlasSrv().index;

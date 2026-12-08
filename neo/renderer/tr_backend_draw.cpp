@@ -1872,6 +1872,7 @@ static void RB_DrawInteractions() {
 
 	const bool useLightDepthBounds = r_useLightDepthBounds.GetBool();
 	const bool traced = backEnd.tracedShadows && RB_DrawTracedLights( useLightDepthBounds );
+	renderBackend->BeginScenePass( "interactions" );
 	// r_rtDebug 6 shows the traced lights alone: nothing else adds to them
 	const bool tracedAlone = traced && backEnd.viewDef->rayTracing.shadow.show;
 	// R17: a hard shadow in each interaction of another view of the frame's world, and in the translucent ones
@@ -1958,6 +1959,7 @@ static void RB_DrawInteractions() {
 	if ( useLightDepthBounds ) {
 		renderBackend->DepthBoundsTest( 0.0f, 0.0f );
 	}
+	renderBackend->EndScenePass();
 
 	renderLog.CloseBlock();
 	renderLog.CloseMainBlock();
@@ -2734,6 +2736,9 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// ensures that depth writes are enabled for the depth clear
 	renderBackend->State( GLS_DEFAULT );
 
+	// R29: the clear and the depth fill; the G-buffer's spaces between them end the backend's pass
+	renderBackend->BeginScenePass( "depth" );
+
 
 	// Clear the depth buffer and clear the stencil to 128 for gui masking
 	renderBackend->Clear( false, true, true, STENCIL_CLEAR_VALUE, 0.0f, 0.0f, 0.0f, 0.0f );
@@ -2786,6 +2791,7 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		RB_SetSceneSpaces( *viewDef );
 	}
 	RB_FillDepthBufferFast( drawSurfs, numDrawSurfs );
+	renderBackend->EndScenePass();
 	if ( fillsGBuffer ) {
 		RB_FillGBuffer( drawSurfs, numDrawSurfs );
 	}
@@ -2849,7 +2855,9 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 		} else {
 			guiScreenOffset = stereoEye * viewDef->renderView.stereoScreenSeparation;
 		}
+		renderBackend->BeginScenePass( viewDef->viewEntitys != NULL ? "shader passes" : "gui" );
 		processed = RB_DrawShaderPasses( drawSurfs, numDrawSurfs, guiScreenOffset, stereoEye );
+		renderBackend->EndScenePass();
 		renderLog.CloseMainBlock();
 	}
 
@@ -2857,7 +2865,9 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 	// fog and blend lights, drawn after emissive surfaces
 	// so they are properly dimmed down
 	//-------------------------------------------------
+	renderBackend->BeginScenePass( "fog" );
 	RB_FogAllLights();
+	renderBackend->EndScenePass();
 	// the resolve decodes a scene still in gamma itself (R13), and so does a copy for the post-process surfaces,
 	// which blend in gamma too: only what draws after this in linear needs it
 	if ( r_motionBlur.GetInteger() > 0 || debugTools ) {
@@ -2908,7 +2918,9 @@ void RB_DrawViewInternal( const viewDef_t * viewDef, const int stereoEye, bool d
 
 		// render the remaining surfaces
 		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES_POST );
+		renderBackend->BeginScenePass( "post surfaces" );
 		RB_DrawShaderPasses( drawSurfs + processed, numDrawSurfs - processed, 0.0f /* definitely not a gui */, stereoEye );
+		renderBackend->EndScenePass();
 		renderLog.CloseMainBlock();
 	}
 

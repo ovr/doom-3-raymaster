@@ -65,7 +65,7 @@ public:
 
 	// b4 of a draw that traces: the heap indices of what the last build holds, their transitions queued for the
 	// open list. All zero (nothing valid) while the last build cannot be traced.
-	[[nodiscard]] d3d12TraceResources_t DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
+	[[nodiscard]] d3d12TraceResources_t DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, std::vector<d3d12GraphRead_t> & reads );
 
 	// After the resolve: view's rays over viewport of the output, executed. Nothing while the last build is not
 	// valid or the device is lost.
