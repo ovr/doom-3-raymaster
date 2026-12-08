@@ -12,7 +12,7 @@
 // the screen, so the rectangles of shared code are used as they are and only the present blit flips rows.
 // Colour and depth are TYPELESS (UNORM + SRGB render target views, an R24 depth shader view), one sample each.
 // The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase, with
-// one more that the gamma composite draws into and then trades places with (OtherHdr, SwapHdr); the
+// one more that the gamma composite draws into and then trades roles with (OtherHdr, SwapHdr); the
 // G-buffer (R14) five more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
 // (R16) one more of RGBA16F, made at the first BeginTracedLights.
 // For an HDR display the colour is RGBA16F with one view (OutputFloat): encoded as before, white at 1, values above it.
@@ -36,7 +36,8 @@ public:
 	void EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter );
 	// The HDR scene when it is missing: true when made now, for ClearHdr (in RENDER_TARGET) to make it black.
 	[[nodiscard]] bool CreateHdr();
-	void ClearHdr( ID3D12GraphicsCommandList4 & list ) const;
+	void ClearHdr( ID3D12GraphicsCommandList4 & list ) const { ClearHdr( list, Rtv( false, true ) ); }
+	static void ClearHdr( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE rtv ); // one HDR surface's view
 	// The G-buffer's surfaces when they are missing; false when one could not be made (a lost device).
 	[[nodiscard]] bool EnsureGBuffer();
 	[[nodiscard]] surface_t & GBuffer( size_t target ) { return gbuffer[target]; }
@@ -51,15 +52,16 @@ public:
 	// The light target to zero inside rect, which lies inside the scene; leaves it in RENDER_TARGET.
 	void ClearLights( idD3D12Barriers & barriers, ID3D12GraphicsCommandList4 & list, const D3D12_RECT & rect );
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Rtv( bool srgb, bool hdr = false ) const {
-		return rtvPool.Cpu( hdr ? rtvHdr : ( srgb ? rtvSrgb : rtvUnorm ) );
+		return rtvPool.Cpu( hdr ? rtvHdr[hdrScene] : ( srgb ? rtvSrgb : rtvUnorm ) );
 	}
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Dsv() const { return dsvPool.Cpu( dsv ); }
-	[[nodiscard]] surface_t & Color( bool hdr = false ) { return hdr ? hdrColor : color; }
+	[[nodiscard]] surface_t & Color( bool hdr = false ) { return hdr ? hdrSurfaces[hdrScene] : color; }
 	// The HDR scene's other surface, made at the first call; nullptr without the HDR scene or when it cannot be made.
 	[[nodiscard]] surface_t * OtherHdr();
-	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE OtherHdrRtv() const { return rtvPool.Cpu( rtvHdrOther ); }
-	// The other surface becomes the HDR scene and Rtv( false, true ) its view; no transition of either may be pending.
-	void SwapHdr();
+	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE OtherHdrRtv() const { return rtvPool.Cpu( rtvHdr[1 - hdrScene] ); }
+	// The other surface becomes the HDR scene and Rtv( false, true ) its view. Each keeps its resource, state and
+	// views, so a pass declared before it still has the surface it named.
+	void SwapHdr() { hdrScene = 1 - hdrScene; }
 	[[nodiscard]] surface_t & Depth() { return depth; }
 	// The depth's stencil plane, X24_TYPELESS_G8_UINT (.g): R13's TAA reads its responsive mask there.
 	[[nodiscard]] d3d12Descriptor_t StencilSrv() const { return stencilSrv; }
@@ -78,12 +80,13 @@ private:
 	idD3D12DescriptorPool & rtvPool;
 	idD3D12DescriptorPool & dsvPool;
 	surface_t color, depth;
-	d3d12Descriptor_t stencilSrv;											  // of depth, made and buried with it
-	surface_t hdrColor;														  // R13: none until EnsureHdr
-	surface_t hdrOther;														  // none until OtherHdr
-	std::array<surface_t, GBUFFER_TARGETS> gbuffer;							  // R14: none until EnsureGBuffer
-	surface_t lights;														  // R16: none until EnsureLights
-	d3d12Descriptor_t rtvUnorm, rtvSrgb, rtvHdr, rtvHdrOther, rtvLights, dsv; // stable: Create rewrites the views, the SRVs are new
+	d3d12Descriptor_t stencilSrv;						 // of depth, made and buried with it
+	std::array<surface_t, 2> hdrSurfaces;				 // R13: the scene none until EnsureHdr, the other until OtherHdr
+	int hdrScene = 0;									 // which of them is the scene
+	std::array<surface_t, GBUFFER_TARGETS> gbuffer;		 // R14: none until EnsureGBuffer
+	surface_t lights;									 // R16: none until EnsureLights
+	d3d12Descriptor_t rtvUnorm, rtvSrgb, rtvLights, dsv; // stable: Create rewrites the views, the SRVs are new
+	std::array<d3d12Descriptor_t, 2> rtvHdr;			 // of hdrSurfaces
 	std::array<d3d12Descriptor_t, GBUFFER_TARGETS> rtvGBuffer;
 	int width = 0;
 	int height = 0;

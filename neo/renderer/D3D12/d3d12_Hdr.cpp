@@ -570,7 +570,7 @@ bool idD3D12HdrPipeline::Encode( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *pso, target, 0, whole, span );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	return true;
 }
 
@@ -706,7 +706,7 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		const d3d12UploadSpan_t span = context.Parms( tonemapParms );
 		context.Draw( *tonemapPso, target, 0, rect, span );
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	// after Execute: a submit inside it closed the copy's list with an older fence, so this one is late, never early
 	readbacks[slot] = { submitter.PendingFence(), resolves++, preExposure };
 	return true;

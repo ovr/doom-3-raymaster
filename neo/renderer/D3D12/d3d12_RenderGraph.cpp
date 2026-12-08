@@ -447,6 +447,23 @@ void idD3D12GraphContext::External( const std::function<void( ID3D12GraphicsComm
 	computeRootList = 0;
 }
 
+void idD3D12GraphContext::SubmitList() {
+	assert( pass >= 0 );
+	idD3D12RenderGraph::pass_t & recorded = graph.passes[pass];
+	graph.submitter.SubmitChunk(); // no Execute: the graph records
+	for ( const d3d12GraphUse_t & use : graph.Uses( recorded ) ) {
+		if ( !IsStructureAccess( use.access ) ) {
+			graph.Transition( use ); // a decaying resource is back in COMMON
+		}
+	}
+	graph.barriers.Flush();
+	if ( recorded.targets >= 0 ) {
+		graph.BindTargets( graph.passTargets[recorded.targets], false );
+		graph.boundList = graph.submitter.ListSerial();
+	}
+	computeRootList = 0;
+}
+
 void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 	CheckUse( resource, { d3d12GraphAccess_t::UAV } );
 	graph.barriers.Uav( Resource( resource ) );
@@ -479,6 +496,7 @@ d3d12GraphResource_t idD3D12RenderGraph::Create( const char * name, const d3d12P
 void idD3D12RenderGraph::BeginFrame( const frameOptions_t & frame ) {
 	assert( passes.empty() );
 	options = frame;
+	inFrame = true;
 	batchDump.Clear();
 }
 
@@ -503,6 +521,7 @@ void idD3D12RenderGraph::EndFrame() {
 		batchDump.Clear();
 	}
 	Clear();
+	inFrame = false;
 }
 
 // Views the import lacks or has the same of: true when it may take the other's.
@@ -555,7 +574,19 @@ void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, 
 		return;
 	}
 	graph->AddPass( name, type, uses, [record = std::move( record )]( idD3D12GraphContext & ) { record(); }, true );
-	graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+	graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+}
+
+void idD3D12RenderGraph::Sync() {
+	if ( Pending() && !Recording() ) {
+		Execute();
+	}
+}
+
+void idD3D12RenderGraph::FlushPoint( idD3D12DebugGroups * groups ) {
+	if ( !inFrame || options.flushPoints ) {
+		Execute( groups );
+	}
 }
 
 void idD3D12RenderGraph::AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> passUses,
@@ -678,7 +709,7 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 }
 
 // After the pass's transitions: a clear needs RENDER_TARGET or DEPTH_WRITE.
-void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound ) {
+void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound, bool clear ) {
 	ID3D12GraphicsCommandList4 & list = submitter.List();
 	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12GraphTargets_t::MAX_COLOR> rtvs = {};
 	for ( int i = 0; i < bound.numColor; i++ ) {
@@ -686,7 +717,7 @@ void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound ) {
 		const resource_t & made = resources[target.resource.index];
 		rtvs[i] = made.imported ? ( target.srgb ? made.import.rtvSrgb : made.import.rtv ) : rtvPool.Cpu( made.pooled->rtvs[target.mip] );
 		assert( rtvs[i].ptr != 0 );
-		if ( target.load == d3d12GraphLoad_t::CLEAR ) {
+		if ( clear && target.load == d3d12GraphLoad_t::CLEAR ) {
 			list.ClearRenderTargetView( rtvs[i], target.clear.data(), 0, nullptr );
 			stats.clears++;
 		}
@@ -701,7 +732,7 @@ void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound ) {
 			dsv = pool.Dsv( depth.write ? made.pooled->dsv : made.pooled->dsvReadOnly );
 		}
 		assert( dsv.ptr != 0 );
-		if ( depth.load == d3d12GraphLoad_t::CLEAR ) {
+		if ( clear && depth.load == d3d12GraphLoad_t::CLEAR ) {
 			list.ClearDepthStencilView( dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, depth.depth, depth.stencil, 0, nullptr );
 			stats.clears++;
 		}
@@ -720,7 +751,26 @@ void idD3D12RenderGraph::AddMarker( std::function<void()> record ) {
 void idD3D12RenderGraph::RecordMarkers( size_t before ) {
 	for ( ; nextMarker < markers.size() && markers[nextMarker].before <= before; nextMarker++ ) {
 		markers[nextMarker].record();
+		boundTargets.reset(); // a group or a timestamp ends a merge: the passes on its sides stay apart
 	}
+}
+
+// RG3: the pass after one with the same targets, all loaded, in the same list, records into them as they are bound.
+bool idD3D12RenderGraph::KeepsTargets( const d3d12GraphTargets_t & declared ) const {
+	if ( !boundTargets || boundList != submitter.ListSerial() || options.immediate || declared.numColor != boundTargets->numColor ) {
+		return false;
+	}
+	for ( uint8 i = 0; i < declared.numColor; i++ ) {
+		const d3d12GraphTarget_t & a = declared.color[i];
+		const d3d12GraphTarget_t & b = boundTargets->color[i];
+		if ( a.resource.index != b.resource.index || a.mip != b.mip || a.srgb != b.srgb || a.load != d3d12GraphLoad_t::LOAD ) {
+			return false;
+		}
+	}
+	const d3d12GraphDepthTarget_t & depth = declared.depth;
+	const d3d12GraphDepthTarget_t & bound = boundTargets->depth;
+	return depth.resource.IsValid() == bound.resource.IsValid()
+		&& ( !depth.resource.IsValid() || ( depth.resource.index == bound.resource.index && depth.write == bound.write && depth.load == d3d12GraphLoad_t::LOAD ) );
 }
 
 void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
@@ -732,6 +782,7 @@ void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
 }
 
 void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
+	groups = ( groups != nullptr ) ? groups : options.groups;
 	if ( device.IsLost() ) {
 		Clear();
 		return;
@@ -825,7 +876,16 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 	}
 	barriers.Flush();
 	if ( pass.targets >= 0 ) {
-		BindTargets( passTargets[pass.targets] );
+		const d3d12GraphTargets_t & declared = passTargets[pass.targets];
+		if ( KeepsTargets( declared ) ) {
+			stats.merged++;
+		} else {
+			BindTargets( declared );
+		}
+		boundTargets = declared;
+		boundList = submitter.ListSerial();
+	} else {
+		boundTargets.reset(); // its own targets, a copy or a dispatch
 	}
 	context.pass = p;
 	pass.record( context );
@@ -884,12 +944,14 @@ void idD3D12RenderGraph::FinishBatch() {
 	frameStats.transients += stats.transients;
 	frameStats.barriers += stats.barriers;
 	frameStats.clears += stats.clears;
+	frameStats.merged += stats.merged;
 	frameStats.executes++;
 	stats = {};
 	passes.clear();
 	uses.clear();
 	passTargets.clear();
 	markers.clear();
+	boundTargets.reset(); // what writes the list between two Executes may bind others
 	batch++;
 }
 

@@ -34,6 +34,12 @@ idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR
 idCVar r_d3d12GraphImmediate( "r_d3d12GraphImmediate", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = every render graph pass is recorded as it is added and none is culled: a debug layer error or a GPU fault "
 	"comes with its pass; the same frames" );
+idCVar r_d3d12SubmitDraws( "r_d3d12SubmitDraws", "256", CVAR_RENDERER | CVAR_INTEGER,
+	"Direct3D 12 submits the open list after the first 64 draws of a frame, then after every N more; 0 = only at the end of a frame",
+	0, 65536 );
+idCVar r_d3d12GraphFlushPoints( "r_d3d12GraphFlushPoints", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = each entry point's render graph passes are recorded at its end, as before the frame graph; 0 = at the "
+	"frame's sync points (a submit, a readback, the frame's end); the same frames" );
 idCVar r_d3d12GraphDump( "r_d3d12GraphDump", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = the next frame's render graph (batches, passes, uses, lifetimes, resources) into graph.json under fs_savepath, "
 	"then back to 0" );
@@ -167,12 +173,13 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									taaHistory( device, graveyard, srvPool ),
 																									fsr( device ) {
 	// the recorder is older than what it asks
-	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( rayTracing, gpuScene, reads ); } );
+	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( graph, rayTracing, gpuScene, reads ); } );
 	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
 	recorder.SetSkinning( &skinning );
 	recorder.SetGraph( &graph, &groups );
 	gpuScene.SetGraph( &graph, &groups );
 	copies.SetGraph( &graph, &groups );
+	textures.SetSurfaceSwap( [this] { FlushGraph(); } );
 	rayTracing.SetSkinning( &skinning );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
@@ -303,8 +310,9 @@ void idD3D12Context::BindList( ID3D12GraphicsCommandList4 & list ) {
 	list.SetGraphicsRootSignature( rootSignature.Get() );
 }
 
+// A sync point: the graph's passes go into the list it submits.
 uint64 idD3D12Context::SubmitChunk() {
-	recorder.EndPass(); // what writes the list before a submit ends the pass first; this keeps the order if one did not
+	FlushGraph();
 	if ( !commands.IsOpen() ) {
 		return queue.LastSignaled();
 	}
@@ -344,11 +352,11 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 	if ( swapChain && ( width != swapChain->Width() || height != swapChain->Height() ) ) {
 		Resize( width, height );
 	}
-	recorder.BeginFrame();
+	recorder.BeginFrame( r_d3d12SubmitDraws.GetInteger() );
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
-	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups } );
+	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool() } );
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
@@ -357,7 +365,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 
 // The resolves go into the list submitted here, so the Present that follows waits for them too.
 void idD3D12Context::EndFrame() {
-	recorder.EndPass();
+	FlushGraph();
 	uploader.SetInFrame( false );
 	if ( !device.IsLost() ) {
 		timers.EndFrame( List() );
@@ -367,7 +375,7 @@ void idD3D12Context::EndFrame() {
 }
 
 void idD3D12Context::BlitToBackBuffer( idD3D12SwapChain::backBuffer_t & back ) {
-	recorder.EndPass();
+	FlushGraph();
 	idD3D12SceneTarget::surface_t & source = scene.Color();
 	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 	barriers.Transition( *back.resource.Get(), back.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
@@ -427,6 +435,7 @@ void idD3D12Context::EndFrameStats() {
 	frame.graphPasses = graphed.passes;
 	frame.graphCulled = graphed.culled;
 	frame.graphTransients = graphed.transients;
+	frame.graphMerged = graphed.merged;
 	lastFrame = frame;
 	frame = {};
 	textures.ResetFrameCounters();
@@ -448,6 +457,14 @@ void idD3D12Context::EndFrameStats() {
 		}
 		graphDumping = false;
 		r_d3d12GraphDump.SetBool( false );
+	}
+}
+
+// Inside a pass that records, its own commands come next: nothing to flush.
+void idD3D12Context::FlushGraph() {
+	recorder.EndPass();
+	if ( graph.Pending() && !graph.Recording() ) {
+		graph.Execute();
 	}
 }
 
@@ -508,7 +525,7 @@ void idD3D12Context::BeginHdrScene( const postProcessSettings_t & settings ) {
 	recorder.EndPass();
 	if ( scene.CreateHdr() ) { // r_clear 0 never clears it: it starts black
 		RecordPass( "hdr scene clear", d3d12GraphPass_t::RASTER, { { SceneImport( "SceneColor", scene.Color( true ) ), d3d12GraphAccess_t::RTV, 0 } },
-			[this] { scene.ClearHdr( List() ); } );
+			[this, rtv = scene.Rtv( false, true )] { idD3D12SceneTarget::ClearHdr( List(), rtv ); } );
 	}
 	if ( !scene.Color( true ).resource ) {
 		return;
@@ -532,7 +549,6 @@ void idD3D12Context::SetHdrSceneGamma( bool gamma, const renderRect_t & viewport
 	gammaViewport = viewport;
 	taaBase = false;
 	if ( hdr.Encode( graph, scene, gamma, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr ) ) {
-		barriers.Flush();
 		scene.SwapHdr();
 	}
 	recorder.Invalidate();
@@ -719,7 +735,7 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 // A failed build leaves nothing to trace this frame; a full update would not help it, so the update stands.
 // An update that does not trace builds nothing; the BLAS cache stays for the frame that traces again.
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
-	recorder.EndPass();
+	FlushGraph(); // the passes before it name the tables and structures it replaces
 	recorder.SetSceneTables( std::nullopt );
 	lightClusters.Drop();
 	const bool applied = gpuScene.Update( update );
@@ -857,7 +873,7 @@ void idD3D12Context::CopyDepthToTexture( textureHandle_t texture, int x, int y, 
 }
 
 d3d12TextureCheckResult_t idD3D12Context::CheckTextures() {
-	recorder.EndPass();
+	FlushGraph();
 	idD3D12TextureCheck check( device, *this, barriers, graveyard );
 	return check.Run( textures );
 }
@@ -865,7 +881,7 @@ d3d12TextureCheckResult_t idD3D12Context::CheckTextures() {
 // r_d3d12CaptureBackBuffer reads what Present would show, so a wrong row flip in the blit makes the
 // capture differ from the scene's; Present then blits into the same back buffer again.
 void idD3D12Context::ReadOutputPixels( int x, int y, int width, int height, byte * rgb ) {
-	recorder.EndPass();
+	FlushGraph();
 	if ( r_d3d12CaptureBackBuffer.GetBool() && swapChain ) {
 		idD3D12SwapChain::backBuffer_t & back = swapChain->Current();
 		BlitToBackBuffer( back );
@@ -897,7 +913,7 @@ void idD3D12Context::SetSrgb( bool enable ) {
 }
 
 void idD3D12Context::SetGamma( const d3d12GammaRamp_t & ramp ) {
-	recorder.EndPass();
+	FlushGraph();
 	if ( !device.IsLost() ) {
 		passes.SetGamma( ramp );
 	}

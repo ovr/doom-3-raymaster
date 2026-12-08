@@ -316,7 +316,16 @@ public:
 	idTestGpu( const idTestGpu & ) = delete;
 	idTestGpu & operator=( const idTestGpu & ) = delete;
 
-	ID3D12GraphicsCommandList4 & List() override { return commands.IsOpen() ? commands.List() : commands.Open(); }
+	ID3D12GraphicsCommandList4 & List() override {
+		if ( commands.IsOpen() ) {
+			return commands.List();
+		}
+		ID3D12GraphicsCommandList4 & list = commands.Open();
+		if ( opened ) {
+			opened( list ); // as the context's List() binds a new list
+		}
+		return list;
+	}
 	uint64 SubmitChunk() override {
 		if ( !commands.IsOpen() ) {
 			return queue.LastSignaled();
@@ -363,6 +372,7 @@ public:
 	idD3D12TextureStore textures;
 	int submits = 0;
 	int waits = 0;
+	std::function<void( ID3D12GraphicsCommandList4 & )> opened;
 };
 
 std::vector<byte> idTestGpu::Read( ID3D12Resource & resource, d3d12ResourceState_t * state, uint64 offset, uint64 bytes ) {
@@ -6322,8 +6332,10 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 
 		// lone takes the resource colour had: its first pass comes after colour's last
 		const idD3D12RenderGraph::stats_t & stats = graph.LastStats();
-		Check( stats.passes == 6 && stats.culled == 1 && stats.transients == 4 && stats.clears == 4,
-			va( "frame %d: %d passes, %d culled, %d transients, %d clears: not 6, 1, 4, 4", frame, stats.passes, stats.culled, stats.transients, stats.clears ) );
+		// lone load keeps the targets lone clear bound (RG3): the only pair with the same ones, loaded
+		Check( stats.passes == 6 && stats.culled == 1 && stats.transients == 4 && stats.clears == 4 && stats.merged == 1,
+			va( "frame %d: %d passes, %d culled, %d transients, %d clears, %d merged: not 6, 1, 4, 4, 1", frame, stats.passes, stats.culled,
+				stats.transients, stats.clears, stats.merged ) );
 		Check( !unusedRecorded && distinctViews && loneCleared,
 			va( "frame %d: the culled pass was not recorded, the depth and stencil views differ, the loaded target was cleared", frame ) );
 		Check( pool.CreatedThisFrame() == ( frame == 1 ? 3 : 0 ) && pool.Num() == 3,
@@ -6354,8 +6366,9 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 		pool.EndFrame();
 	}
 	const idD3D12RenderGraph::stats_t framed = graph.TakeFrameStats();
-	Check( framed.executes == 2 && framed.passes == 12 && framed.culled == 2 && framed.clears == 8,
-		va( "the frames' stats: %d executes, %d passes, %d culled, %d clears", framed.executes, framed.passes, framed.culled, framed.clears ) );
+	Check( framed.executes == 2 && framed.passes == 12 && framed.culled == 2 && framed.clears == 8 && framed.merged == 2,
+		va( "the frames' stats: %d executes, %d passes, %d culled, %d clears, %d merged", framed.executes, framed.passes, framed.culled,
+			framed.clears, framed.merged ) );
 	Check( graph.TakeFrameStats().executes == 0, "a take empties the frame's stats" );
 
 	for ( uint64 frame = 0; frame <= idD3D12ResourcePool::UNUSED_FRAMES; frame++ ) {
@@ -6499,9 +6512,10 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 }
 
 /*
-	The same clears and draws by the recorder alone and as passes of a frame graph, deferred and immediate, in a
-	scene pass (R29) whose name both of the graph's passes take; from FRAME buffers read in place, then from STAGED
-	ones, which the graph's passes read as their uses:
+	The same clears and draws by the recorder alone and as passes of a frame graph, deferred, deferred to a sync point
+	(RG3) and immediate, in a scene pass (R29) whose name both of the graph's passes take; from FRAME buffers read in
+	place, then from STAGED ones, which the graph's passes read as their uses. Each also with a list submitted before
+	every draw but the first: by the recorder itself, else in the middle of the graph's pass:
 
 	  clear white, depth 1         a full clear: the first command of the first pass
 	  red quad on the left         new parms
@@ -6544,10 +6558,18 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f; // the identity: the positions are GL clip space
 	}
 
-	const auto draw = [&]( idD3D12RenderGraph * frameGraph, bool immediate ) {
+	gpu.opened = [&fixture, &gpu]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+		list.SetGraphicsRootSignature( fixture.root.Get() );
+		fixture.recorder.NewList();
+	};
+	const auto draw = [&]( idD3D12RenderGraph * frameGraph, bool immediate, bool flushPoints, int chunkDraws ) {
 		if ( frameGraph != nullptr ) {
-			frameGraph->BeginFrame( { immediate, true, nullptr } );
+			frameGraph->BeginFrame( { immediate, true, nullptr, flushPoints } );
 		}
+		fixture.recorder.BeginFrame( chunkDraws );
+		const int submits = gpu.submits;
 		fixture.recorder.SetGraph( frameGraph, nullptr );
 		fixture.recorder.BeginScenePass( "test scene pass", d3d12PassTarget_t::COLOR );
 		renderLatch_t latch;
@@ -6592,8 +6614,15 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		fixture.recorder.Draw( latch, key, dc );
 		fixture.recorder.EndScenePass();
 		if ( frameGraph != nullptr ) {
+			const char * mode = va( "%s%s", immediate ? "immediate" : ( flushPoints ? "deferred" : "to a sync point" ), chunkDraws > 0 ? ", chunks" : "" );
+			if ( !flushPoints ) {
+				Check( frameGraph->Pending(), "without flush points the passes wait" );
+				frameGraph->Sync();
+			}
+			// the masked clear binds its own target: the second scene pass binds the targets again
 			const idD3D12RenderGraph::stats_t frame = frameGraph->TakeFrameStats();
-			Check( frame.passes == 3 && frame.executes == 3, va( "%s: %d passes in %d executes, the masked clear a pass between", immediate ? "immediate" : "deferred", frame.passes, frame.executes ) );
+			Check( frame.passes == 3 && frame.executes == ( flushPoints ? 3 : 1 ) && frame.merged == 0,
+				va( "%s: %d passes in %d executes, %d merged, the masked clear a pass between", mode, frame.passes, frame.executes, frame.merged ) );
 			frameGraph->EndFrame();
 			const idStr & dump = frameGraph->FrameDump();
 			Check( dump.Find( "\"name\": \"masked clear\"" ) >= 0, "the masked clear's pass" );
@@ -6605,14 +6634,23 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		fixture.recorder.SetGraph( nullptr, nullptr );
 		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
 		Check( stats.draws == 3 && stats.skipped == 0, va( "three draws (%d, %d skipped)", stats.draws, stats.skipped ) );
+		const int chunks = ( chunkDraws > 0 ) ? 2 : 0;
+		Check( stats.chunkSubmits == chunks && gpu.submits - submits == chunks,
+			va( "%d chunks, %d lists submitted, not %d", stats.chunkSubmits, gpu.submits - submits, chunks ) );
 		std::vector<uint32> texels = fixture.ReadColor();
 		fixture.NewList();
 		return texels;
 	};
 
-	const std::vector<uint32> direct = draw( nullptr, false );
-	const std::vector<uint32> deferred = draw( &graph, false );
-	const std::vector<uint32> immediate = draw( &graph, true );
+	const std::vector<uint32> direct = draw( nullptr, false, true, 0 );
+	const std::vector<uint32> deferred = draw( &graph, false, true, 0 );
+	const std::vector<uint32> synced = draw( &graph, false, false, 0 );
+	const std::vector<uint32> immediate = draw( &graph, true, true, 0 );
+	const std::vector<uint32> directChunks = draw( nullptr, false, true, 1 );
+	const std::vector<uint32> deferredChunks = draw( &graph, false, true, 1 );
+	const std::vector<uint32> syncedChunks = draw( &graph, false, false, 1 );
+	const std::vector<uint32> immediateChunks = draw( &graph, true, true, 1 );
+	gpu.opened = nullptr;
 	if ( Check( direct.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
 		int wrong = 0;
 		idStr first;
@@ -6632,6 +6670,9 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 		Check( wrong == 0, va( "without a graph: %d pixels wrong, first %s", wrong, first.c_str() ) );
 	}
 	Check( deferred == direct, "the graph's passes give the bytes of the recorder alone" );
+	Check( synced == direct, "so do they executed at a sync point" );
+	Check( directChunks == direct && deferredChunks == direct && syncedChunks == direct && immediateChunks == direct,
+		"and with a list submitted before each draw, by the recorder or in the middle of a pass" );
 	Check( immediate == direct, "so does the graph's immediate mode" );
 
 	gpu.WaitIdle();
@@ -6883,6 +6924,55 @@ void GraphMarkers( idTestGpu & gpu ) {
 	const std::vector<std::string> * events = log.Find( 2 );
 	Check( events != nullptr && *events == std::vector<std::string>{ "scope", "inside" } && groups.Depth() == 0,
 		"one group around the pass inside it, and that pass's own" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	Where a frame's passes execute (RG3), each pass calling Sync as it records:
+
+	  outside a frame          a flush point executes
+	  a frame without them     a flush point leaves the passes waiting, Sync executes them; Sync while one
+	                           records executes nothing, each pass is recorded once
+	  a frame with them        a flush point executes
+	  after EndFrame           a flush point executes again
+*/
+void GraphSyncPoints( idTestGpu & gpu ) {
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	std::vector<std::string> trace;
+	const auto pass = [&graph, &trace]( const char * name ) {
+		graph.AddPass( name, d3d12GraphPass_t::COPY, {}, [&graph, &trace, name]( idD3D12GraphContext & ) {
+			trace.emplace_back( name );
+			graph.Sync(); }, true );
+	};
+
+	pass( "outside" );
+	graph.FlushPoint();
+	Check( !graph.Pending() && trace == std::vector<std::string>{ "outside" }, "outside a frame a flush point executes" );
+
+	graph.BeginFrame( { false, false, nullptr, false } );
+	pass( "a" );
+	graph.FlushPoint();
+	pass( "b" );
+	graph.FlushPoint();
+	Check( graph.Pending() && trace.size() == 1, "a frame without flush points: the passes wait" );
+	graph.Sync();
+	Check( !graph.Pending() && trace == std::vector<std::string>{ "outside", "a", "b" } && graph.LastStats().passes == 2,
+		"Sync executes them in one batch, each once" );
+	graph.EndFrame();
+
+	graph.BeginFrame( { false, false, nullptr, true } );
+	pass( "c" );
+	graph.FlushPoint();
+	Check( !graph.Pending() && trace.back() == "c", "a frame with flush points: one executes" );
+	graph.EndFrame();
+
+	pass( "after" );
+	graph.FlushPoint();
+	Check( !graph.Pending() && trace.back() == "after", "after EndFrame a flush point executes again" );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
@@ -13397,7 +13487,7 @@ idTestTracedFloor::idTestTracedFloor( idTestGpu & owner ) : gpu( owner ),
 	}
 	fixture.recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) {
 		asked++;
-		return traceable ? rtPasses.DrawResources( rt, gpuScene, reads ) : d3d12TraceResources_t();
+		return traceable ? rtPasses.DrawResources( graph, rt, gpuScene, reads ) : d3d12TraceResources_t();
 	} );
 
 	parms.fill( vec4_zero );
@@ -17595,6 +17685,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_FrameMemory", OnWarp<FrameMemory> },
 	{ "Warp_GraphUploads", OnWarp<GraphUploads> },
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
+	{ "Warp_GraphSyncPoints", OnWarp<GraphSyncPoints> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },

@@ -182,6 +182,8 @@ public:
 	void DrawRayTracedIndirect( const rtIndirectSettings_t & settings, const rtView_t & view, const renderRect_t & viewport );
 	d3d12TextureCheckResult_t CheckTextures(); // d3d12_checkImages: between frames, waits
 	void PrintInfo() const;
+	// The recorder's pass ended and the graph's passes recorded: what writes the list itself or ends what they name.
+	void FlushGraph();
 	void PushGroup( const char * name );	   // r_pix 2, in a frame
 	void WriteTimestamp( int set, int index ); // r_pix 1, in a frame
 	void PopGroup();

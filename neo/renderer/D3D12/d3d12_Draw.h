@@ -32,8 +32,9 @@ class idD3D12Skinning;
 	vertices, staged buffers, a run's commands) the pass uses, and the graph transitions it. Without a graph a
 	command is recorded when it is made, into targets BeginPass binds, after the transitions of its reads.
 
-	A list is submitted before its 65th draw of a frame, then before every r_d3d12SubmitDraws more, so the
-	GPU starts on a frame while the CPU still records it. That submit comes before Prepare: no draw is cut.
+	A list is submitted before the 65th draw of a frame (the Nth, r_d3d12SubmitDraws N, if fewer), then before
+	every N more, so the GPU starts on a frame while the CPU still records it. Without a graph that submit comes
+	before Prepare; with one the pass submits where it records that draw, and the frame's graph stays whole (RG3).
 */
 
 struct d3d12DrawStats_t {
@@ -76,6 +77,7 @@ struct d3d12FrameStats_t {
 	int graphPasses = 0;		// kept
 	int graphCulled = 0;
 	int graphTransients = 0;
+	int graphMerged = 0;
 };
 
 // R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.
@@ -86,6 +88,7 @@ struct d3d12SceneRun_t {
 	uint64 offset = 0; // bytes
 	uint32 count = 0;
 	std::span<const uint32> materials; // of each command, whose textures are made readable
+	std::shared_ptr<const std::vector<uint32>> materialsOwner;
 };
 
 // What a scene pass draws into, with the scene's depth.
@@ -174,9 +177,9 @@ public:
 	// R10: before a copy, a readback, the blit, an upload, a timestamp or debug group, and in EndFrame; with a graph
 	// the pass's commands are recorded here.
 	void EndPass();
-	void Invalidate(); // after an internal pass
-	void NewList();	   // the submitter opened a list
-	void BeginFrame() { firstChunk = true; }
+	void Invalidate();							   // after an internal pass
+	void NewList();								   // the submitter opened a list
+	void BeginFrame( int submitDraws );			   // r_d3d12SubmitDraws
 	void ForgetBuffer( bufferHandle_t buffer );	   // before it dies: a new one may get its handle
 	void ForgetProgram( programHandle_t program ); // before it dies: a new one may get its dense index
 	[[nodiscard]] d3d12DrawStats_t TakeStats();	   // the frame's, and zero again
@@ -210,6 +213,7 @@ private:
 		std::array<float, 4> rgba = {};
 		D3D12_CLEAR_FLAGS depthStencil = {};
 		uint8 stencilValue = 0;
+		bool submitBefore = false; // a chunk: the pass submits the list before it records this one
 	};
 	struct used_t {								// the draw's geometry, its textures' transitions queued
 		const d3d12Buffer_t * vertex = nullptr; // none for LAYOUT_SKINNED_VERT
@@ -281,6 +285,8 @@ private:
 	d3d12DrawStats_t stats;
 	int drawsInList = 0;
 	bool firstChunk = true; // the frame has not submitted a full list yet
+	int chunkDraws = 0;		// r_d3d12SubmitDraws; 0: no chunks
+	bool chunkDue = false;	// the next command of a graph pass submits the list first
 	bool srgb = false;
 	bool hdr = false;
 	bool hdrGamma = false;
