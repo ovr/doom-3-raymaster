@@ -543,6 +543,8 @@ void idD3D12Device::ReadFeatures() {
 	features.depthBounds = haveOptions2 && options2.DepthBoundsTestSupported && !features.warp;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
 	features.unalignedBlocks = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS8, options8 ) && options8.UnalignedBlockTexturesSupported;
+	D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
+	features.enhancedBarriers = Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS12, options12 ) && options12.EnhancedBarriersSupported;
 	D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
 	if ( Feature( d3d, D3D12_FEATURE_D3D12_OPTIONS16, options16 ) ) {
 		features.gpuUploadHeap = options16.GPUUploadHeapSupported;
@@ -718,8 +720,9 @@ void idD3D12Device::PrintInfo() const {
 		static_cast<unsigned long long>( memory.used >> 20 ), static_cast<unsigned long long>( memory.budget >> 20 ) );
 	common->Printf( "D3D12 driver: %s, runtime: %s, shader model %s\n", VersionText( features.driverVersion ).c_str(), features.runtime.c_str(),
 		ShaderModelText( features.shaderModel ).c_str() );
-	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d\n",
-		features.depthBounds, features.unalignedBlocks, features.gpuUploadHeap, features.dynamicDepthBias, features.anisoPointMip, features.tearing );
+	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d, enhanced barriers %d (%s)\n",
+		features.depthBounds, features.unalignedBlocks, features.gpuUploadHeap, features.dynamicDepthBias, features.anisoPointMip, features.tearing,
+		features.enhancedBarriers, EnhancedBarriers() ? "used" : "not used" );
 	common->Printf( "D3D12 ray tracing: %s\n", RaytracingTierText( features.raytracingTier ) );
 	common->Printf( "D3D12 debug level: %d%s\n", debugLevel, ( debugLevel > 0 && !dxgiInfoQueue ) ? " (no DXGI debug layer)" : "" );
 }

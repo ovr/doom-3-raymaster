@@ -267,7 +267,7 @@ void idD3D12SceneTarget::CreateDepth() {
 	const D3D12_RESOURCE_DESC desc = TextureDesc( DEPTH_RESOURCE, width, height, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL );
 	D3D12_CLEAR_VALUE clear = { d3d12TargetId_t::DEPTH };
 	clear.DepthStencil = { CLEAR_DEPTH, CLEAR_STENCIL };
-	depth.state.current = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+	depth.state.current = D3D12_CreatedTextureState( device, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, depth.state.current, &clear,
 							IID_PPV_ARGS( &depth.resource ) ),
 			 "CreateCommittedResource (scene depth)" ) ) {

@@ -439,6 +439,11 @@ void idD3D12GraphContext::DispatchTable( ID3D12RootSignature & root, ID3D12Pipel
 void idD3D12GraphContext::External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record ) {
 	assert( graph.listBindings );
 	ID3D12GraphicsCommandList4 & list = List();
+	if ( graph.barriers.Enhanced() ) {
+		for ( const d3d12GraphUse_t & use : graph.Uses( graph.passes[pass] ) ) {
+			graph.ToCommon( use );
+		}
+	}
 	graph.barriers.Flush();
 	record( list );
 	if ( graph.listBindings ) {
@@ -822,9 +827,11 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 	}
 	std::ranges::stable_sort( acquires, {}, [this]( uint16 i ) { return resources[i].first; } );
 	std::ranges::stable_sort( releases, {}, [this]( uint16 i ) { return resources[i].last; } );
+	PlanSplits();
 
 	size_t nextAcquire = 0;
 	size_t nextRelease = 0;
+	size_t nextSplit = 0;
 	nextMarker = 0;
 	for ( size_t p = 0; p < passes.size(); p++ ) {
 		RecordMarkers( p );
@@ -839,6 +846,9 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			}
 		}
 		Record( static_cast<int>( p ), groups );
+		for ( ; nextSplit < plannedSplits.size() && plannedSplits[nextSplit].pass == static_cast<int>( p ); nextSplit++ ) {
+			BeginSplit( uses[plannedSplits[nextSplit].from], uses[plannedSplits[nextSplit].to] );
+		}
 		for ( ; nextRelease < releases.size() && resources[releases[nextRelease]].last == static_cast<int>( p ); nextRelease++ ) {
 			resource_t & made = resources[releases[nextRelease]];
 			if ( made.heldIn != batch ) {
@@ -918,6 +928,75 @@ void idD3D12RenderGraph::RunImmediate( int p ) {
 	Record( p, ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 }
 
+// RG4: a resource whose next kept use wants another state, with kept passes between, starts that transition after
+// the pass before them. Not an acceleration structure, nor a pooled resource used by other mips.
+void idD3D12RenderGraph::PlanSplits() {
+	plannedSplits.clear();
+	std::vector<int> keptBefore( passes.size() + 1, 0 );
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		keptBefore[p + 1] = keptBefore[p] + ( passes[p].kept ? 1 : 0 );
+	}
+	std::vector<std::pair<int, uint32>> latest( resources.size(), { -1, 0 } ); // the pass and use of the last kept use
+	const auto mipOf = [this]( const d3d12GraphUse_t & use ) {				   // an import and a single mip have one state
+		const resource_t & made = resources[use.resource.index];
+		return ( made.imported || made.desc.mips == 1 ) ? 0 : use.mip;
+	};
+	for ( size_t p = 0; p < passes.size(); p++ ) {
+		if ( !passes[p].kept ) {
+			continue;
+		}
+		const pass_t & pass = passes[p];
+		for ( uint32 u = pass.firstUse; u < pass.firstUse + pass.numUses; u++ ) {
+			const d3d12GraphUse_t & to = uses[u];
+			auto & [last, from] = latest[to.resource.index];
+			const bool between = last >= 0 && keptBefore[p] - keptBefore[last + 1] > 0;
+			if ( between && !IsStructureAccess( to.access ) && !IsStructureAccess( uses[from].access ) && mipOf( uses[from] ) == mipOf( to )
+				&& D3D12_GraphState( uses[from].access ) != D3D12_GraphState( to.access ) ) {
+				plannedSplits.push_back( { last, from, u } );
+			}
+			last = static_cast<int>( p );
+			from = u;
+		}
+	}
+	std::ranges::stable_sort( plannedSplits, {}, &split_t::pass );
+}
+
+// RG4: legacy barriers (an External library's) may only take a resource from or into COMMON.
+void idD3D12RenderGraph::ToCommon( const d3d12GraphUse_t & use ) {
+	resource_t & made = resources[use.resource.index];
+	if ( IsStructureAccess( use.access ) ) {
+		return;
+	}
+	if ( made.imported ) {
+		barriers.Transition( *made.import.resource, *made.import.state, D3D12_RESOURCE_STATE_COMMON );
+		return;
+	}
+	d3d12PooledResource_t & pooled = *made.pooled;
+	const int first = ( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? 0 : use.mip;
+	const int last = ( use.mip == d3d12GraphUse_t::ALL_MIPS ) ? static_cast<int>( pooled.states.size() ) - 1 : use.mip;
+	for ( int mip = first; mip <= last; mip++ ) {
+		barriers.Transition( *pooled.resource.Get(), pooled.states[mip], D3D12_RESOURCE_STATE_COMMON, pooled.Subresource( mip ) );
+	}
+}
+
+void idD3D12RenderGraph::BeginSplit( const d3d12GraphUse_t & from, const d3d12GraphUse_t & to ) {
+	resource_t & made = resources[to.resource.index];
+	const D3D12_RESOURCE_STATES after = D3D12_GraphState( to.access );
+	if ( made.imported ) {
+		stats.splits += barriers.BeginSplit( *made.import.resource, *made.import.state, after ) ? 1 : 0;
+		return;
+	}
+	if ( made.pooled == nullptr ) {
+		return;
+	}
+	d3d12PooledResource_t & pooled = *made.pooled;
+	const int first = ( from.mip == d3d12GraphUse_t::ALL_MIPS ) ? 0 : from.mip;
+	const int last = ( from.mip == d3d12GraphUse_t::ALL_MIPS ) ? static_cast<int>( pooled.states.size() ) - 1 : from.mip;
+	for ( int mip = first; mip <= last; mip++ ) {
+		stats.splits += barriers.BeginSplit( *pooled.resource.Get(), pooled.states[mip], after, pooled.Subresource( mip ) ) ? 1 : 0;
+	}
+}
+
 void idD3D12RenderGraph::FinishBatch() {
 	// a later graph of the same list may read what this one built
 	for ( const resource_t & made : resources ) {
@@ -926,6 +1005,7 @@ void idD3D12RenderGraph::FinishBatch() {
 			stats.barriers++;
 		}
 	}
+	barriers.EndSplits(); // what writes the list between two Executes may use the resources
 	barriers.Flush();
 	for ( const resource_t & made : resources ) {
 		stats.transients += ( !made.imported && made.first >= 0 ) ? 1 : 0;
@@ -944,6 +1024,7 @@ void idD3D12RenderGraph::FinishBatch() {
 	frameStats.transients += stats.transients;
 	frameStats.barriers += stats.barriers;
 	frameStats.clears += stats.clears;
+	frameStats.splits += stats.splits;
 	frameStats.merged += stats.merged;
 	frameStats.executes++;
 	stats = {};

@@ -330,6 +330,7 @@ public:
 		if ( !commands.IsOpen() ) {
 			return queue.LastSignaled();
 		}
+		barriers.EndSplits();
 		barriers.Flush();
 		const uint64 fence = commands.CloseAndExecute();
 		staging.CloseChunk( fence );
@@ -966,12 +967,12 @@ idTestSampler::idTestSampler( idTestGpu & owner ) : gpu( owner ) {
 	targetDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
 	targetDesc.SampleDesc.Count = 1;
 	targetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-	if ( !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &targetDesc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+	targetState.current = D3D12_CreatedTextureState( gpu.device, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	if ( !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &targetDesc, targetState.current, nullptr,
 								IID_PPV_ARGS( &target ) ),
 			 "CreateCommittedResource (test target)" ) ) {
 		return;
 	}
-	targetState.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
 	device.CreateRenderTargetView( target.Get(), nullptr, rtvHeap->GetCPUDescriptorHandleForHeapStart() );
 	constants = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_UPLOAD, POINTS * sizeof( idVec4 ), D3D12_RESOURCE_STATE_GENERIC_READ, L"test points" );
 	readback = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_READBACK, POINTS * sizeof( idVec4 ), D3D12_RESOURCE_STATE_COPY_DEST, L"test sampled" );
@@ -3211,18 +3212,18 @@ idTestRaster::idTestRaster( idTestGpu & owner ) : gpu( owner ),
 	D3D12_CLEAR_VALUE depthClear = {};
 	depthClear.Format = depthDesc.Format;
 	depthClear.DepthStencil = { 1.0f, 0 };
+	colorState.current = D3D12_CreatedTextureState( gpu.device, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	depthState.current = D3D12_CreatedTextureState( gpu.device, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	if ( !root.Get()
-		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc, D3D12_RESOURCE_STATE_RENDER_TARGET,
-								  &colorClear, IID_PPV_ARGS( &color ) ),
+		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc, colorState.current, &colorClear,
+								  IID_PPV_ARGS( &color ) ),
 			"CreateCommittedResource (test colour)" )
-		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-								  &depthClear, IID_PPV_ARGS( &depth ) ),
+		|| !gpu.device.Check( device.CreateCommittedResource( &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc, depthState.current, &depthClear,
+								  IID_PPV_ARGS( &depth ) ),
 			"CreateCommittedResource (test depth)" ) ) {
 		Check( false, "the test target" );
 		return;
 	}
-	colorState.current = D3D12_RESOURCE_STATE_RENDER_TARGET;
-	depthState.current = D3D12_RESOURCE_STATE_DEPTH_WRITE;
 	rtv = gpu.rtvPool.Allocate();
 	dsv = dsvPool.Allocate();
 	device.CreateRenderTargetView( color.Get(), nullptr, gpu.rtvPool.Cpu( rtv ) );
@@ -6332,10 +6333,11 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 
 		// lone takes the resource colour had: its first pass comes after colour's last
 		const idD3D12RenderGraph::stats_t & stats = graph.LastStats();
-		// lone load keeps the targets lone clear bound (RG3): the only pair with the same ones, loaded
-		Check( stats.passes == 6 && stats.culled == 1 && stats.transients == 4 && stats.clears == 4 && stats.merged == 1,
-			va( "frame %d: %d passes, %d culled, %d transients, %d clears, %d merged: not 6, 1, 4, 4, 1", frame, stats.passes, stats.culled,
-				stats.transients, stats.clears, stats.merged ) );
+		// lone load keeps the targets lone clear bound (RG3): the only pair with the same ones, loaded. The colour
+		// (blend → resolve) and the depth (clear → read) change state across a pass: their transitions split (RG4)
+		Check( stats.passes == 6 && stats.culled == 1 && stats.transients == 4 && stats.clears == 4 && stats.merged == 1 && stats.splits == 2,
+			va( "frame %d: %d passes, %d culled, %d transients, %d clears, %d merged, %d splits: not 6, 1, 4, 4, 1, 2", frame, stats.passes,
+				stats.culled, stats.transients, stats.clears, stats.merged, stats.splits ) );
 		Check( !unusedRecorded && distinctViews && loneCleared,
 			va( "frame %d: the culled pass was not recorded, the depth and stencil views differ, the loaded target was cleared", frame ) );
 		Check( pool.CreatedThisFrame() == ( frame == 1 ? 3 : 0 ) && pool.Num() == 3,
@@ -6377,6 +6379,66 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 	Check( pool.Num() == 0 && pool.Bytes() == 0, va( "%d pooled resources after the unused frames, the depth's views with them", pool.Num() ) );
 	gpu.WaitIdle(); // the graves of the DSVs go back into the fixture's pool while it lives
 	gpu.srvPool.Free( resultsUav );
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	Split transitions (RG4): one begun after a pass ends at the next Transition of the resource, or when its list is
+	submitted; a decaying resource the list has not used, one already in the state and one with a transition queued
+	get none. One begun and ended in the same batch is a plain transition.
+*/
+void BarrierSplits( idTestGpu & gpu ) {
+	D3D12_RESOURCE_DESC desc = {};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = desc.Height = 16;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+	idComPtr<ID3D12Resource> texture;
+	const idComPtr<ID3D12Resource> buffer = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_STATE_COMMON, L"test split buffer" );
+	d3d12ResourceState_t state;
+	state.current = D3D12_CreatedTextureState( gpu.device, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	if ( !Check( SUCCEEDED( gpu.device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, state.current, nullptr, IID_PPV_ARGS( &texture ) ) )
+				 && buffer,
+			 "the texture and the buffer" ) ) {
+		return;
+	}
+	using states = D3D12_RESOURCE_STATES;
+	constexpr states SRV = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	constexpr states COPY = D3D12_RESOURCE_STATE_COPY_SOURCE;
+	constexpr states TARGET = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	idD3D12Barriers & barriers = gpu.barriers;
+	d3d12ResourceState_t decaying;
+	decaying.decays = true;
+
+	Check( barriers.BeginSplit( *texture.Get(), state, SRV ) && barriers.OpenSplits() == 1 && state.current == SRV, "begun" );
+	Check( !barriers.BeginSplit( *texture.Get(), state, COPY ), "one open split per resource" );
+	barriers.Flush();
+	barriers.Transition( *texture.Get(), state, SRV );
+	Check( barriers.OpenSplits() == 0 && state.split < 0 && state.pending < 0, "the next transition ends it and adds none" );
+	barriers.Transition( *texture.Get(), state, COPY );
+	barriers.Flush();
+	Check( !barriers.BeginSplit( *texture.Get(), state, COPY ), "none to the state it is in" );
+	barriers.Transition( *texture.Get(), state, SRV );
+	Check( !barriers.BeginSplit( *texture.Get(), state, COPY ), "none over a queued transition" );
+	barriers.Flush();
+	Check( barriers.BeginSplit( *texture.Get(), state, COPY ), "begun in a batch" );
+	barriers.Transition( *texture.Get(), state, TARGET );
+	Check( barriers.OpenSplits() == 0 && state.split < 0 && state.pending >= 0 && state.current == TARGET,
+		"ended in the same batch: one plain transition, the next one folded in" );
+	barriers.Flush();
+	Check( !barriers.BeginSplit( *buffer.Get(), decaying, D3D12_RESOURCE_STATE_COPY_SOURCE ), "none for a decaying resource not used yet" );
+	Check( barriers.BeginSplit( *texture.Get(), state, SRV ), "begun again" );
+	barriers.Flush();
+	gpu.SubmitChunk();
+	Check( barriers.OpenSplits() == 0 && state.split < 0 && state.current == SRV, "the submit ends it" );
+	barriers.Transition( *texture.Get(), state, TARGET );
+	barriers.Transition( *buffer.Get(), decaying, D3D12_RESOURCE_STATE_COPY_SOURCE );
+	barriers.Flush();
+	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
 
@@ -17543,6 +17605,15 @@ void OnGpu() {
 	}
 }
 
+// The rule with enhanced barriers (r_d3d12EnhancedBarriers) where the device has them: the same results.
+template<void ( *RULE )( idTestGpu & )>
+void Enhanced( idTestGpu & gpu ) {
+	gpu.device.SetEnhancedBarriers( true );
+	gpu.barriers.SetEnhanced( gpu.device.EnhancedBarriers() );
+	printf( "  %s barriers\n", gpu.barriers.Enhanced() ? "enhanced" : "legacy (no enhanced ones)" );
+	RULE( gpu );
+}
+
 // The rule with every texture the GPU writes uncompressed (r_d3d12UncompressedTargets): decaying states, same results.
 template<void ( *RULE )( idTestGpu & )>
 void Uncompressed( idTestGpu & gpu ) {
@@ -17686,6 +17757,24 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphUploads", OnWarp<GraphUploads> },
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
 	{ "Warp_GraphSyncPoints", OnWarp<GraphSyncPoints> },
+	{ "Warp_BarrierSplits", OnWarp<BarrierSplits> },
+	{ "Warp_BarrierSplitsEnhanced", OnWarp<Enhanced<BarrierSplits>> },
+	{ "Gpu_BarrierSplitsEnhanced", OnGpu<Enhanced<BarrierSplits>> },
+	{ "Warp_GraphTargetsEnhanced", OnWarp<Enhanced<RenderGraphTargets>> },
+	{ "Gpu_GraphTargetsEnhanced", OnGpu<Enhanced<RenderGraphTargets>> },
+	{ "Warp_GraphTargetsUncompressed", OnWarp<Uncompressed<RenderGraphTargets>> },
+	{ "Warp_GraphTargetsEnhancedUncompressed", OnWarp<Enhanced<Uncompressed<RenderGraphTargets>>> },
+	{ "Gpu_GraphTargetsEnhancedUncompressed", OnGpu<Enhanced<Uncompressed<RenderGraphTargets>>> },
+	{ "Warp_GraphExternalEnhanced", OnWarp<Enhanced<RenderGraphExternal>> },
+	{ "Warp_GraphExternalEnhancedUncompressed", OnWarp<Enhanced<Uncompressed<RenderGraphExternal>>> },
+	{ "Warp_TaaEnhanced", OnWarp<Enhanced<Taa>> },
+	{ "Warp_TaaEnhancedUncompressed", OnWarp<Enhanced<Uncompressed<Taa>>> },
+	{ "Gpu_HdrSceneEnhanced", OnGpu<Enhanced<HdrScene>> },
+	{ "Gpu_HdrSceneEnhancedUncompressed", OnGpu<Enhanced<Uncompressed<HdrScene>>> },
+	{ "Warp_GraphFrameEnhanced", OnWarp<Enhanced<RenderGraphFrame>> },
+	{ "Warp_DrawCommandsEnhanced", OnWarp<Enhanced<DrawCommands>> },
+	{ "Gpu_DrawCommandsEnhanced", OnGpu<Enhanced<DrawCommands>> },
+	{ "Warp_GraphUploadsEnhanced", OnWarp<Enhanced<GraphUploads>> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },
 	{ "Hdr_Settings", Test_HdrSettings },
 	{ "Taa_Jitter", Test_TaaJitter },

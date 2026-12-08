@@ -72,6 +72,7 @@ struct d3d12ResourceState_t {
 	D3D12_RESOURCE_STATES current = D3D12_RESOURCE_STATE_COMMON; // what it is in once the batch is flushed
 	uint64 listSerial = 0;										 // decaying resources: the list in which current holds
 	int16 pending = -1;											 // this resource's entry in the batch
+	int16 split = -1;											 // its transition begun and not ended (RG4), in the open splits
 	bool decays = false;										 // buffers, simultaneous access: back in COMMON after every list
 };
 
@@ -80,9 +81,24 @@ struct d3d12ResourceState_t {
 // state starts in COMMON and decays to it after every list. The state returned is the one to create it in.
 [[nodiscard]] D3D12_RESOURCE_FLAGS D3D12_WrittenTextureFlags( const idD3D12Device & device, D3D12_RESOURCE_FLAGS flags );
 D3D12_RESOURCE_STATES D3D12_WrittenTextureState( const idD3D12Device & device, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES initial );
+// Enhanced barriers take a texture only out of COMMON (interop): one created in another legacy state is refused.
+[[nodiscard]] D3D12_RESOURCE_STATES D3D12_CreatedTextureState( const idD3D12Device & device, D3D12_RESOURCE_STATES wanted );
+
+// RG4: a legacy state as enhanced sync, access and layout. COMMON: any work COMMON allows, which a legacy barrier
+// (an External library's) may follow; before, no access when fresh (nothing in this list touched the resource).
+struct d3d12EnhancedState_t {
+	D3D12_BARRIER_SYNC sync;
+	D3D12_BARRIER_ACCESS access;
+	D3D12_BARRIER_LAYOUT layout; // of a texture
+};
+[[nodiscard]] d3d12EnhancedState_t D3D12_EnhancedState( D3D12_RESOURCE_STATES state, bool before, bool fresh );
+[[nodiscard]] bool D3D12_BarrierFreeAfterList( D3D12_RESOURCE_STATES after ); // how a decayed resource may be used with no barrier
+[[nodiscard]] D3D12_GLOBAL_BARRIER D3D12_EnhancedUavBarrier();
 
 // Legacy transitions batched until the next draw, clear, copy, resolve or submit; a reversed pending pair cancels out.
-// A state tracks the whole resource, or one subresource when it is given: never both for one resource.
+// A state tracks the whole resource, or one subresource when it is given: never both for one resource. With
+// enhanced barriers (RG4) a flush translates them into sync, access and layout; a decayed resource used first in a
+// list needs none then, and a decaying texture (simultaneous access) stays in the COMMON layout.
 class idD3D12Barriers {
 public:
 	explicit idD3D12Barriers( idD3D12Submitter & owner ) : submitter( owner ) {}
@@ -94,18 +110,49 @@ public:
 	[[nodiscard]] D3D12_RESOURCE_STATES Current( const d3d12ResourceState_t & state ) const;
 	void Flush();	// into submitter.List(); a no-op when empty
 	void Discard(); // the list was abandoned
+	void SetEnhanced( bool on ) { enhanced = on; }
+	[[nodiscard]] bool Enhanced() const { return enhanced; }
+	// RG4: the first half of a transition to after, which the next Transition of the resource or EndSplits ends, so
+	// the GPU may finish it while the passes between run. False, and nothing, for a decaying resource, one with a
+	// queued transition or one already in after.
+	bool BeginSplit( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after,
+		UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES );
+	void EndSplits(); // queued: before a list is submitted, and after a graph's batch
+	[[nodiscard]] int OpenSplits() const { return numSplits; }
 	[[nodiscard]] int IssuedThisFrame() const { return issued; }
-	void ResetFrameCounters() { issued = 0; }
+	[[nodiscard]] int SplitsThisFrame() const { return splitsBegun; }
+	void ResetFrameCounters() {
+		issued = 0;
+		splitsBegun = 0;
+	}
 
 private:
 	static constexpr int BATCH = 64; // a full batch flushes itself
+	struct split_t {
+		ID3D12Resource * resource = nullptr;
+		d3d12ResourceState_t * state = nullptr;
+		UINT subresource = 0;
+		D3D12_RESOURCE_STATES before = D3D12_RESOURCE_STATE_COMMON;
+	};
 	void Remove( int index );
+	D3D12_RESOURCE_BARRIER & Push( d3d12ResourceState_t * owner ); // owner nullptr: never merged or cancelled
+	void ClearBatch();
+	void FlushEnhanced( ID3D12GraphicsCommandList4 & list );
+	void EndSplit( d3d12ResourceState_t & state );
 
 	idD3D12Submitter & submitter;
 	std::array<D3D12_RESOURCE_BARRIER, BATCH> batch = {};
 	std::array<d3d12ResourceState_t *, BATCH> owners = {}; // owners[i] is the state of batch[i]; nullptr for a UAV barrier
 	int count = 0;
 	int issued = 0; // flushed into lists
+	std::array<split_t, BATCH> splits = {};
+	int numSplits = 0;
+	int splitsBegun = 0;
+	std::array<bool, BATCH> fresh = {};	 // a decayed resource: nothing in this list touched it before
+	std::array<bool, BATCH> shared = {}; // a decaying resource: a texture of it stays in the COMMON layout
+	bool enhanced = false;
+	ID3D12GraphicsCommandList4 * list7Of = nullptr;
+	idComPtr<ID3D12GraphicsCommandList7> list7;
 };
 
 class idD3D12RenderGraph;

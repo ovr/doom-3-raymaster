@@ -55,10 +55,87 @@ D3D12_RESOURCE_FLAGS D3D12_WrittenTextureFlags( const idD3D12Device & device, D3
 	return device.UncompressedTargets() ? ( flags | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS ) : flags;
 }
 
+d3d12EnhancedState_t D3D12_EnhancedState( D3D12_RESOURCE_STATES state, bool before, bool fresh ) {
+	if ( state == D3D12_RESOURCE_STATE_COMMON ) {
+		if ( before && fresh ) {
+			return { D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_COMMON };
+		}
+		// any work COMMON allows: a legacy barrier (an External library's) takes it from there, or the texture is new
+		return { D3D12_BARRIER_SYNC_ALL,
+			D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST,
+			D3D12_BARRIER_LAYOUT_COMMON };
+	}
+	constexpr D3D12_BARRIER_SYNC SHADING = D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_RAYTRACING;
+	uint32 sync = 0;
+	uint32 access = 0;
+	const auto add = [&]( D3D12_RESOURCE_STATES bits, uint32 syncBits, uint32 accessBits ) {
+		if ( ( state & bits ) != 0 ) {
+			sync |= syncBits;
+			access |= accessBits;
+		}
+	};
+	add( D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_BARRIER_SYNC_DRAW | SHADING,
+		D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER );
+	add( D3D12_RESOURCE_STATE_INDEX_BUFFER, D3D12_BARRIER_SYNC_INDEX_INPUT, D3D12_BARRIER_ACCESS_INDEX_BUFFER );
+	add( D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET );
+	add( D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADING | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS );
+	add( D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE );
+	add( D3D12_RESOURCE_STATE_DEPTH_READ, D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ );
+	add( D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_BARRIER_SYNC_NON_PIXEL_SHADING | D3D12_BARRIER_SYNC_RAYTRACING,
+		D3D12_BARRIER_ACCESS_SHADER_RESOURCE );
+	add( D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE );
+	add( D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT );
+	add( D3D12_RESOURCE_STATE_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST );
+	add( D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE );
+	add( D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_BARRIER_SYNC_RESOLVE, D3D12_BARRIER_ACCESS_RESOLVE_DEST );
+	add( D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_BARRIER_SYNC_RESOLVE, D3D12_BARRIER_ACCESS_RESOLVE_SOURCE );
+	add( D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+		D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_RAYTRACING,
+		D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE );
+	const bool shaderResource = ( access & D3D12_BARRIER_ACCESS_SHADER_RESOURCE ) != 0;
+	D3D12_BARRIER_LAYOUT layout = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
+	if ( ( state & D3D12_RESOURCE_STATE_RENDER_TARGET ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+	} else if ( ( state & D3D12_RESOURCE_STATE_UNORDERED_ACCESS ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
+	} else if ( ( state & D3D12_RESOURCE_STATE_DEPTH_WRITE ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE;
+	} else if ( ( state & D3D12_RESOURCE_STATE_DEPTH_READ ) != 0 ) {
+		layout = shaderResource ? D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ : D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ;
+	} else if ( ( state & D3D12_RESOURCE_STATE_COPY_DEST ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_COPY_DEST;
+	} else if ( ( state & D3D12_RESOURCE_STATE_RESOLVE_DEST ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_RESOLVE_DEST;
+	} else if ( ( state & D3D12_RESOURCE_STATE_RESOLVE_SOURCE ) != 0 ) {
+		layout = D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE;
+	} else if ( ( state & D3D12_RESOURCE_STATE_COPY_SOURCE ) != 0 ) {
+		layout = shaderResource ? D3D12_BARRIER_LAYOUT_GENERIC_READ : D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+	}
+	return { static_cast<D3D12_BARRIER_SYNC>( sync ), static_cast<D3D12_BARRIER_ACCESS>( access ), layout };
+}
+
+bool D3D12_BarrierFreeAfterList( D3D12_RESOURCE_STATES after ) {
+	constexpr D3D12_RESOURCE_STATES FREE = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER
+		| D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE
+		| D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE;
+	return after != D3D12_RESOURCE_STATE_COMMON && ( after & ~FREE ) == 0;
+}
+
+D3D12_GLOBAL_BARRIER D3D12_EnhancedUavBarrier() {
+	return { D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL,
+		D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+		D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ
+			| D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE };
+}
+
 D3D12_RESOURCE_STATES D3D12_WrittenTextureState( const idD3D12Device & device, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES initial ) {
 	state.decays = device.UncompressedTargets();
-	state.current = state.decays ? D3D12_RESOURCE_STATE_COMMON : initial;
+	state.current = state.decays ? D3D12_RESOURCE_STATE_COMMON : D3D12_CreatedTextureState( device, initial );
 	return state.current;
+}
+
+D3D12_RESOURCE_STATES D3D12_CreatedTextureState( const idD3D12Device & device, D3D12_RESOURCE_STATES wanted ) {
+	return device.EnhancedBarriers() ? D3D12_RESOURCE_STATE_COMMON : wanted;
 }
 
 idD3D12UploadPages::idD3D12UploadPages( const idD3D12Device & owner, uint64 size, const wchar_t * pageName ) : device( owner ),
@@ -173,10 +250,19 @@ uint64 idD3D12UploadPages::Used() const {
 
 // A decaying resource starts every list in COMMON; a pending barrier never outlives its list (SubmitChunk flushes).
 void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after, UINT subresource ) {
+	if ( state.split >= 0 ) {
+		EndSplit( state ); // current is the split's after
+	}
+	bool decayed = false;
 	if ( state.decays && state.listSerial != submitter.ListSerial() ) {
 		assert( state.pending < 0 );
 		state.current = D3D12_RESOURCE_STATE_COMMON;
 		state.listSerial = submitter.ListSerial();
+		decayed = true;
+	}
+	if ( decayed && enhanced && D3D12_BarrierFreeAfterList( after ) ) {
+		state.current = after; // RG4: the work of earlier lists is done and flushed
+		return;
 	}
 	if ( state.pending >= 0 ) {
 		D3D12_RESOURCE_TRANSITION_BARRIER & queued = batch[state.pending].Transition;
@@ -192,32 +278,96 @@ void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_
 	if ( state.current == after ) {
 		return;
 	}
-	if ( count == BATCH ) {
-		Flush();
-	}
-	D3D12_RESOURCE_BARRIER & barrier = batch[count];
-	barrier = {};
+	D3D12_RESOURCE_BARRIER & barrier = Push( &state );
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	barrier.Transition.pResource = &resource;
 	barrier.Transition.Subresource = subresource;
 	barrier.Transition.StateBefore = state.current;
 	barrier.Transition.StateAfter = after;
-	owners[count] = &state;
-	state.pending = static_cast<int16>( count++ );
+	fresh[count - 1] = decayed;
+	shared[count - 1] = state.decays;
+	state.pending = static_cast<int16>( count - 1 );
 	state.current = after;
+}
+
+D3D12_RESOURCE_BARRIER & idD3D12Barriers::Push( d3d12ResourceState_t * owner ) {
+	if ( count == BATCH ) {
+		Flush();
+	}
+	owners[count] = owner;
+	fresh[count] = false;
+	shared[count] = false;
+	D3D12_RESOURCE_BARRIER & barrier = batch[count++];
+	barrier = {};
+	return barrier;
+}
+
+// A decaying resource the list has not used yet is in COMMON there, which its first use leaves with no barrier.
+bool idD3D12Barriers::BeginSplit( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after, UINT subresource ) {
+	if ( ( state.decays && state.listSerial != submitter.ListSerial() ) || state.pending >= 0 || state.split >= 0 || state.current == after || numSplits == BATCH ) {
+		return false;
+	}
+	D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+	barrier.Transition.pResource = &resource;
+	barrier.Transition.Subresource = subresource;
+	barrier.Transition.StateBefore = state.current;
+	barrier.Transition.StateAfter = after;
+	shared[count - 1] = state.decays;
+	splits[numSplits] = { &resource, &state, subresource, state.current };
+	state.split = static_cast<int16>( numSplits++ );
+	state.current = after;
+	splitsBegun++;
+	return true;
+}
+
+// Begun in the batch still queued: a plain transition, which the next one of the resource may fold into.
+// The last open split moves into the hole, so its state learns its new index.
+void idD3D12Barriers::EndSplit( d3d12ResourceState_t & state ) {
+	const split_t open = splits[state.split];
+	int begun = count;
+	while ( begun-- > 0 ) {
+		const D3D12_RESOURCE_BARRIER & queued = batch[begun];
+		if ( queued.Flags == D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY && queued.Transition.pResource == open.resource
+			&& queued.Transition.Subresource == open.subresource ) {
+			break;
+		}
+	}
+	if ( begun >= 0 ) {
+		batch[begun].Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+		owners[begun] = &state;
+		state.pending = static_cast<int16>( begun );
+	} else {
+		D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+		barrier.Transition.pResource = open.resource;
+		barrier.Transition.Subresource = open.subresource;
+		barrier.Transition.StateBefore = open.before;
+		barrier.Transition.StateAfter = state.current;
+		shared[count - 1] = state.decays;
+	}
+	const int index = state.split;
+	state.split = -1;
+	if ( index != --numSplits ) {
+		splits[index] = splits[numSplits];
+		splits[index].state->split = static_cast<int16>( index );
+	}
+}
+
+void idD3D12Barriers::EndSplits() {
+	while ( numSplits > 0 ) {
+		EndSplit( *splits[numSplits - 1].state );
+	}
 }
 
 // A UAV barrier only follows writes as UAV, and a transition out of UNORDERED_ACCESS waits for them too, so
 // where it lands among the transitions of the batch does not matter.
 void idD3D12Barriers::Uav( ID3D12Resource & resource ) {
-	if ( count == BATCH ) {
-		Flush();
-	}
-	D3D12_RESOURCE_BARRIER & barrier = batch[count];
-	barrier = {};
+	D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 	barrier.UAV.pResource = &resource;
-	owners[count++] = nullptr;
 }
 
 D3D12_RESOURCE_STATES idD3D12Barriers::Current( const d3d12ResourceState_t & state ) const {
@@ -241,18 +391,89 @@ void idD3D12Barriers::Flush() {
 	if ( count == 0 ) {
 		return;
 	}
-	submitter.List().ResourceBarrier( static_cast<UINT>( count ), batch.data() );
+	if ( enhanced ) {
+		FlushEnhanced( submitter.List() );
+	} else {
+		submitter.List().ResourceBarrier( static_cast<UINT>( count ), batch.data() );
+	}
 	issued += count;
-	Discard();
+	ClearBatch();
 }
 
-void idD3D12Barriers::Discard() {
+void idD3D12Barriers::ClearBatch() {
 	for ( d3d12ResourceState_t * owner : std::span( owners.data(), static_cast<size_t>( count ) ) ) {
 		if ( owner != nullptr ) {
 			owner->pending = -1;
 		}
 	}
 	count = 0;
+}
+
+// One group per kind, each in the batch's order, so a split's end comes before the transition after it.
+void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
+	if ( &list != list7Of ) {
+		list7.Reset();
+		list7Of = SUCCEEDED( list.QueryInterface( IID_PPV_ARGS( &list7 ) ) ) ? &list : nullptr;
+	}
+	if ( !list7 ) {
+		return;
+	}
+	std::array<D3D12_TEXTURE_BARRIER, BATCH> textures;
+	std::array<D3D12_BUFFER_BARRIER, BATCH> buffers;
+	std::array<D3D12_GLOBAL_BARRIER, BATCH> globals;
+	UINT numTextures = 0;
+	UINT numBuffers = 0;
+	UINT numGlobals = 0;
+	for ( int i = 0; i < count; i++ ) {
+		const D3D12_RESOURCE_BARRIER & legacy = batch[i];
+		if ( legacy.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ) {
+			globals[numGlobals++] = D3D12_EnhancedUavBarrier();
+			continue;
+		}
+		const D3D12_RESOURCE_TRANSITION_BARRIER & transition = legacy.Transition;
+		const d3d12EnhancedState_t before = D3D12_EnhancedState( transition.StateBefore, true, fresh[i] );
+		const d3d12EnhancedState_t after = D3D12_EnhancedState( transition.StateAfter, false, false );
+		const D3D12_BARRIER_SYNC syncBefore = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_END_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : before.sync;
+		const D3D12_BARRIER_SYNC syncAfter = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : after.sync;
+		if ( transition.pResource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ) {
+			buffers[numBuffers++] = { syncBefore, syncAfter, before.access, after.access, transition.pResource, 0, UINT64_MAX };
+			continue;
+		}
+		D3D12_TEXTURE_BARRIER & texture = textures[numTextures++];
+		texture = {};
+		texture.SyncBefore = syncBefore;
+		texture.SyncAfter = syncAfter;
+		texture.AccessBefore = before.access;
+		texture.AccessAfter = after.access;
+		texture.LayoutBefore = shared[i] ? D3D12_BARRIER_LAYOUT_COMMON : before.layout;
+		texture.LayoutAfter = shared[i] ? D3D12_BARRIER_LAYOUT_COMMON : after.layout;
+		texture.pResource = transition.pResource;
+		// NumMipLevels 0: IndexOrFirstMipLevel is a subresource index, all of them when it is 0xffffffff
+		texture.Subresources.IndexOrFirstMipLevel = transition.Subresource;
+	}
+	std::array<D3D12_BARRIER_GROUP, 3> groups;
+	UINT numGroups = 0;
+	if ( numTextures > 0 ) {
+		groups[numGroups] = { D3D12_BARRIER_TYPE_TEXTURE, numTextures };
+		groups[numGroups++].pTextureBarriers = textures.data();
+	}
+	if ( numBuffers > 0 ) {
+		groups[numGroups] = { D3D12_BARRIER_TYPE_BUFFER, numBuffers };
+		groups[numGroups++].pBufferBarriers = buffers.data();
+	}
+	if ( numGlobals > 0 ) {
+		groups[numGroups] = { D3D12_BARRIER_TYPE_GLOBAL, numGlobals };
+		groups[numGroups++].pGlobalBarriers = globals.data();
+	}
+	list7->Barrier( numGroups, groups.data() );
+}
+
+void idD3D12Barriers::Discard() {
+	ClearBatch();
+	for ( const split_t & open : std::span( splits.data(), static_cast<size_t>( numSplits ) ) ) {
+		open.state->split = -1;
+	}
+	numSplits = 0;
 }
 
 idD3D12Uploader::idD3D12Uploader( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12UploadPages & pages, idD3D12Barriers & batch,

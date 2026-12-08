@@ -128,8 +128,10 @@ void FfxMessage( uint32_t type, const wchar_t * message ) {
 	messages++;
 }
 
-FfxApiResource Input( ID3D12Resource * resource ) {
-	return ( resource != nullptr ) ? ffxApiGetResourceDX12( resource, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ ) : FfxApiResource{};
+// With enhanced barriers the graph hands FSR its resources in COMMON, the one layout its legacy barriers share.
+FfxApiResource Input( ID3D12Resource * resource, bool common ) {
+	const uint32_t state = common ? FFX_API_RESOURCE_STATE_COMMON : FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ;
+	return ( resource != nullptr ) ? ffxApiGetResourceDX12( resource, state ) : FfxApiResource{};
 }
 
 }
@@ -299,12 +301,13 @@ bool idD3D12Fsr::Dispatch( ID3D12GraphicsCommandList4 & list, int eye, const dis
 	ffxDispatchDescUpscale desc = {};
 	desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
 	desc.commandList = static_cast<ID3D12GraphicsCommandList *>( &list );
-	desc.color = Input( dispatch.color );
-	desc.depth = Input( dispatch.depth );
-	desc.motionVectors = Input( dispatch.motion );
-	desc.exposure = Input( dispatch.exposure );
-	desc.reactive = Input( dispatch.reactive );
-	desc.output = ffxApiGetResourceDX12( dispatch.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS );
+	const bool common = device.EnhancedBarriers();
+	desc.color = Input( dispatch.color, common );
+	desc.depth = Input( dispatch.depth, common );
+	desc.motionVectors = Input( dispatch.motion, common );
+	desc.exposure = Input( dispatch.exposure, common );
+	desc.reactive = Input( dispatch.reactive, common );
+	desc.output = ffxApiGetResourceDX12( dispatch.output, common ? FFX_API_RESOURCE_STATE_COMMON : FFX_API_RESOURCE_STATE_UNORDERED_ACCESS );
 	desc.jitterOffset = { dispatch.jitter[0], dispatch.jitter[1] };
 	desc.motionVectorScale = { 1.0f, 1.0f };
 	desc.renderSize = { dispatch.renderSize[0], dispatch.renderSize[1] };

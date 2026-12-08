@@ -31,7 +31,8 @@
 	pass records, and clears those whose load is CLEAR. A target the pass loads counts as read, so its writers stay.
 	The draw recorder's clears and draws up to its EndPass are one raster pass, named and targeted by the scene pass (R29).
 	A raster pass after one with the same targets, all loaded, in the same list keeps them bound (merged).
-	Not yet: async compute, aliasing of placed resources.
+	A resource whose next kept use wants another state, with kept passes between, begins that transition after
+	the pass before them and ends it at the use (a split, RG4). Not yet: async compute, aliasing of placed resources.
 */
 
 #include <algorithm>
@@ -275,7 +276,7 @@ public:
 		D3D12_GPU_DESCRIPTOR_HANDLE table, uint32 groupsX, uint32 groupsY );
 	// A library that records into the list itself, with heaps and root signatures of its own (FidelityFX): the
 	// barriers are flushed before it; after it the list has the graph's bindings again (SetListBindings), and the
-	// next Dispatch sets the compute root signature.
+	// next Dispatch sets the compute root signature. With enhanced barriers the pass's uses go to COMMON first.
 	void External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record );
 	// Submits the list in the middle of the pass (a chunk of draws, RG3); the next list starts as the pass did: its
 	// uses transitioned, its targets bound and not cleared again.
@@ -302,6 +303,7 @@ public:
 		int clears = 0;	  // of declared targets
 		int executes = 0; // of a frame's stats
 		int merged = 0;	  // raster passes that kept the targets the one before them bound
+		int splits = 0;	  // transitions begun after a pass, ended at the next use of the resource (RG4)
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -405,6 +407,9 @@ private:
 	void BindTargets( const d3d12GraphTargets_t & bound, bool clear = true );
 	[[nodiscard]] bool KeepsTargets( const d3d12GraphTargets_t & declared ) const;
 	void Record( int pass, idD3D12DebugGroups * groups );
+	void PlanSplits();
+	void ToCommon( const d3d12GraphUse_t & use );
+	void BeginSplit( const d3d12GraphUse_t & from, const d3d12GraphUse_t & to );
 	void RunImmediate( int pass );
 	void FinishBatch();
 	void DumpBatch();
@@ -430,11 +435,17 @@ private:
 	std::optional<d3d12GraphTargets_t> boundTargets; // of the last pass recorded, while nothing else came between
 	uint64 boundList = 0;							 // the list they are bound in
 	size_t nextMarker = 0;							 // in Execute
-	std::vector<uint16> acquires;					 // in Execute: transients by their first kept pass, then by index
-	std::vector<uint16> releases;					 // resources by their last kept pass
-	int batch = 0;									 // Executes since the graph was empty
-	bool inFrame = false;							 // between BeginFrame and EndFrame
-	uint64 generation = 0;							 // Clears
+	struct split_t {
+		int pass;		 // the transition begins after it
+		uint32 from = 0; // into uses: the pass's use and the next kept one of the resource
+		uint32 to = 0;
+	};
+	std::vector<split_t> plannedSplits; // in Execute, by pass
+	std::vector<uint16> acquires;		// in Execute: transients by their first kept pass, then by index
+	std::vector<uint16> releases;		// resources by their last kept pass
+	int batch = 0;						// Executes since the graph was empty
+	bool inFrame = false;				// between BeginFrame and EndFrame
+	uint64 generation = 0;				// Clears
 	frameOptions_t options;
 	stats_t stats;
 	stats_t lastStats;
