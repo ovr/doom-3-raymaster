@@ -44,6 +44,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -296,6 +297,7 @@ public:
 																																			  queue( device ),
 																																			  graveyard( queue ),
 																																			  commands( device, queue ),
+																																			  parallel( device, queue ),
 																																			  computeQueue( device, queue ),
 																																			  barriers( *this ),
 																																			  srvPool( device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SHADER_VISIBLE_SRVS ),
@@ -333,7 +335,8 @@ public:
 		}
 		barriers.EndSplits();
 		barriers.Flush();
-		const uint64 fence = commands.CloseAndExecute( !unsignaled );
+		const uint64 fence = commands.CloseAndExecute( !unsignaled, parallel.Close() );
+		parallel.Retire( fence );
 		staging.CloseChunk( fence );
 		submits++;
 		return fence;
@@ -352,6 +355,14 @@ public:
 	uint64 ListSerial() const override { return commands.IsOpen() ? commands.Serial() : commands.Serial() + 1; }
 	uint64 WaitedFence() const override { return queue.Waited(); }
 	void SetUnsignaled( bool on ) override { unsignaled = on; }
+	std::span<ID3D12GraphicsCommandList4 * const> OpenParallel( int count, const char * pass ) override {
+		static_cast<void>( List() );
+		return parallel.Open( count, pass, [this]( ID3D12GraphicsCommandList4 & list ) {
+			if ( opened ) {
+				opened( list );
+			}
+		} );
+	}
 
 	// bytes of resource at offset through a READBACK buffer; state nullptr = an UPLOAD buffer, GENERIC_READ for good.
 	[[nodiscard]] std::vector<byte> Read( ID3D12Resource & resource, d3d12ResourceState_t * state, uint64 offset, uint64 bytes );
@@ -364,6 +375,7 @@ public:
 	idD3D12Queue queue;
 	idD3D12Graveyard graveyard;
 	idD3D12CommandStream commands;
+	idD3D12ParallelLists parallel;
 	idD3D12ComputeQueue computeQueue;
 	idD3D12Barriers barriers;
 	static constexpr uint32 SHADER_VISIBLE_SRVS = 4096;
@@ -7144,6 +7156,121 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 void DrawCommands( idTestGpu & gpu ) {
 	DrawCommandsFrom( gpu, d3d12BufferPlacement_t::UPLOAD );
 	DrawCommandsFrom( gpu, d3d12BufferPlacement_t::STAGED );
+}
+
+/*
+	RG7: a pass of 480 one-row draws, each row drawn in every chunk, and a clear near the end; recorded in three
+	lists at once (two on threads of their own) it gives the bytes of one list.
+*/
+void DrawParallel( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int DRAWS = 480;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t program = fixture.Program( "color" );
+	if ( !Check( fixture.shaders.FindProgram( program ) != nullptr, "color links" ) ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	std::array<idDrawVert, 4> verts; // the whole target
+	constexpr float CORNERS[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+	for ( size_t i = 0; i < verts.size(); i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( CORNERS[i][0], CORNERS[i][1], 0.0f );
+	}
+	constexpr std::array<triIndex_t, 6> INDEXES = { 0, 1, 2, 0, 2, 3 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( INDEXES ) ), INDEXES.data() );
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE, "the buffers" ) ) {
+		return;
+	}
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	gpu.opened = [&fixture, &gpu]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+		list.SetGraphicsRootSignature( fixture.root.Get() );
+	};
+	fixture.recorder.SetJobs( []( std::span<const d3d12Job_t> jobs ) {
+		std::vector<std::thread> threads;
+		for ( size_t i = 1; i < jobs.size(); i++ ) {
+			threads.emplace_back( jobs[i].run, jobs[i].data );
+		}
+		jobs[0].run( jobs[0].data );
+		for ( std::thread & thread : threads ) {
+			thread.join();
+		}
+	} );
+	const auto draw = [&]( int lists ) {
+		graph.BeginFrame( { false, false, nullptr } );
+		fixture.recorder.BeginFrame( 0 );
+		fixture.recorder.SetParallelLists( lists );
+		fixture.recorder.SetGraph( &graph, nullptr );
+		fixture.recorder.BeginScenePass( "test parallel pass", d3d12PassTarget_t::COLOR );
+		renderLatch_t latch;
+		latch.viewport = { 0, 0, SIZE, SIZE };
+		latch.scissor = latch.viewport;
+		latch.program = program;
+		clearDesc_t clear = {};
+		clear.rect = latch.viewport;
+		clear.color = clear.depth = clear.stencil = true;
+		clear.colorWriteMask = 0xF;
+		std::fill( std::begin( clear.rgba ), std::end( clear.rgba ), 1.0f );
+		fixture.recorder.Clear( latch, clear );
+		latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+		pipelineKey_t key = {};
+		key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+		key.layout = LAYOUT_DRAW_VERT;
+		drawCall_t dc = {};
+		dc.vertexBuffer = vertexBuffer;
+		dc.indexBuffer = indexBuffer;
+		dc.numIndexes = 6;
+		dc.layout = LAYOUT_DRAW_VERT;
+		dc.topology = primitive_t::TRIANGLES;
+		dc.parms = parms.data();
+		for ( int i = 0; i < DRAWS; i++ ) {
+			if ( i == DRAWS - 20 ) {
+				clearDesc_t part = {};
+				part.rect = { 0, 0, SIZE / 2, SIZE };
+				part.color = true;
+				part.colorWriteMask = 0xF;
+				part.rgba[1] = part.rgba[3] = 1.0f;
+				latch.scissor = latch.viewport;
+				fixture.recorder.Clear( latch, part );
+			}
+			latch.scissor = { 0, i % SIZE, SIZE, 1 };
+			parms[RENDERPARM_COLOR].Set( static_cast<float>( i ) / DRAWS, static_cast<float>( i % 7 ) / 7.0f, 1.0f - static_cast<float>( i ) / DRAWS, 1.0f );
+			fixture.recorder.Draw( latch, key, dc );
+		}
+		fixture.recorder.EndScenePass();
+		graph.Sync();
+		graph.EndFrame();
+		fixture.recorder.SetGraph( nullptr, nullptr );
+		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
+		Check( stats.draws == DRAWS && stats.parallelLists == lists - 1, va( "%d lists: %d draws, %d lists beside", lists, stats.draws, stats.parallelLists ) );
+		std::vector<uint32> texels = fixture.ReadColor();
+		fixture.NewList();
+		return texels;
+	};
+	const std::vector<uint32> one = draw( 1 );
+	const std::vector<uint32> three = draw( 3 );
+	gpu.opened = nullptr;
+	fixture.recorder.SetJobs( nullptr );
+	const std::set<uint32> colours( one.begin(), one.end() );
+	Check( one.size() == static_cast<size_t>( SIZE ) * SIZE && colours.size() > SIZE, va( "the rows and the clear, %zu colours", colours.size() ) );
+	Check( three == one, "three lists at once give the bytes of one" );
+	gpu.WaitIdle();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	CheckNoLayerErrors( gpu );
 }
 
 /*
@@ -18179,6 +18306,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_GraphFrame", OnGpu<RenderGraphFrame> },
 	{ "Warp_DrawCommands", OnWarp<DrawCommands> },
 	{ "Gpu_DrawCommands", OnGpu<DrawCommands> },
+	{ "Warp_DrawParallel", OnWarp<DrawParallel> },
+	{ "Gpu_DrawParallel", OnGpu<DrawParallel> },
 	{ "Warp_FrameMemory", OnWarp<FrameMemory> },
 	{ "Warp_GraphUploads", OnWarp<GraphUploads> },
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
@@ -18212,6 +18341,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_HdrSceneEnhancedUncompressed", OnGpu<Enhanced<Uncompressed<HdrScene>>> },
 	{ "Warp_GraphFrameEnhanced", OnWarp<Enhanced<RenderGraphFrame>> },
 	{ "Warp_DrawCommandsEnhanced", OnWarp<Enhanced<DrawCommands>> },
+	{ "Warp_DrawParallelEnhanced", OnWarp<Enhanced<DrawParallel>> },
 	{ "Gpu_DrawCommandsEnhanced", OnGpu<Enhanced<DrawCommands>> },
 	{ "Warp_GraphUploadsEnhanced", OnWarp<Enhanced<GraphUploads>> },
 	{ "Gpu_RenderGraph", OnGpu<RenderGraph> },

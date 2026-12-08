@@ -189,6 +189,7 @@ public:
 	[[nodiscard]] uint64 ListSerial() const override { return SERIALS + ( stream.IsOpen() ? stream.Serial() : stream.Serial() + 1 ); }
 	[[nodiscard]] uint64 WaitedFence() const override { return direct.Waited(); }
 	void SetUnsignaled( bool ) override {}
+	std::span<ID3D12GraphicsCommandList4 * const> OpenParallel( int, const char * ) override { return {}; }
 	void SetBindings( std::function<void( ID3D12GraphicsCommandList4 & )> bind ) { bindings = std::move( bind ); }
 	[[nodiscard]] idD3D12Barriers & Barriers() { return barriers; }
 	// The next list waits on the GPU for the direct queue's fence to reach directFence.

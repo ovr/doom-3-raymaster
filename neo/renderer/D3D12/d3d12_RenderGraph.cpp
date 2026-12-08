@@ -692,6 +692,22 @@ void idD3D12GraphContext::SubmitList() {
 	computeRootList = 0;
 }
 
+std::span<ID3D12GraphicsCommandList4 * const> idD3D12GraphContext::ParallelLists( int count ) {
+	assert( pass >= 0 );
+	if ( graph.recordingAsync ) {
+		return {};
+	}
+	graph.barriers->Flush();
+	const idD3D12RenderGraph::pass_t & recorded = graph.passes[pass];
+	const std::span<ID3D12GraphicsCommandList4 * const> lists = graph.submitter->OpenParallel( count, recorded.name );
+	if ( recorded.targets >= 0 ) {
+		for ( ID3D12GraphicsCommandList4 * list : lists ) {
+			graph.BindTargets( graph.passTargets[recorded.targets], false, list );
+		}
+	}
+	return lists;
+}
+
 void idD3D12GraphContext::UavBarrier( d3d12GraphResource_t resource ) {
 	CheckUse( resource, { d3d12GraphAccess_t::UAV } );
 	graph.barriers->Uav( Resource( resource ) );
@@ -947,8 +963,8 @@ void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
 }
 
 // After the pass's transitions: a clear needs RENDER_TARGET or DEPTH_WRITE.
-void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound, bool clear ) {
-	ID3D12GraphicsCommandList4 & list = submitter->List();
+void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound, bool clear, ID3D12GraphicsCommandList4 * into ) {
+	ID3D12GraphicsCommandList4 & list = ( into != nullptr ) ? *into : submitter->List();
 	std::array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12GraphTargets_t::MAX_COLOR> rtvs = {};
 	for ( int i = 0; i < bound.numColor; i++ ) {
 		const d3d12GraphTarget_t & target = bound.color[i];
@@ -1026,6 +1042,11 @@ void idD3D12RenderGraph::Unhold( d3d12GraphResource_t resource ) {
 }
 
 void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
+	struct timer_t {
+		uint64 & sum;
+		const uint64 began = Sys_Microseconds();
+		~timer_t() { sum += Sys_Microseconds() - began; }
+	} timer{ frameStats.recordMicroseconds };
 	groups = ( groups != nullptr ) ? groups : options.groups;
 	if ( device.IsLost() ) {
 		Clear();

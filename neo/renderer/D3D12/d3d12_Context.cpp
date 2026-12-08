@@ -39,6 +39,9 @@ idCVar r_d3d12GraphPoison( "r_d3d12GraphPoison", "0", CVAR_RENDERER | CVAR_BOOL,
 idCVar r_d3d12AsyncCompute( "r_d3d12AsyncCompute", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = the ray traced reflections and indirect light, with their denoisers, run on a compute queue beside the "
 	"direct one (not with r_pix 4 or r_d3d12GraphImmediate 1); 0 = on the direct queue; the same frames" );
+idCVar r_d3d12GraphParallel( "r_d3d12GraphParallel", "0", CVAR_RENDERER | CVAR_BOOL,
+	"1 = a render graph pass of many draws records them in chunks at once, on the job threads (jobs_numThreads) and its own, "
+	"into lists executed in order in one call; 0 = into one list; the same frames" );
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
@@ -148,6 +151,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									queue( device ),
 																									graveyard( queue ),
 																									commands( device, queue ),
+																									parallel( device, queue ),
 																									computeQueue( device, queue ),
 																									timers( device, queue ),
 																									passTimer( device, queue ),
@@ -207,12 +211,23 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	graph.SetComputeQueue( &computeQueue );
 	rtPasses.SetNrd( &nrd );
 	groups.SetLog( device.EventLog() );
+	recordJobs = parallelJobManager->AllocJobList( JOBLIST_RENDERER_BACKEND, JOBLIST_PRIORITY_HIGH, idD3D12ParallelLists::MAX_LISTS + 1, 0, nullptr );
+	recorder.SetJobs( [this]( std::span<const d3d12Job_t> jobs ) {
+		for ( size_t i = 1; i < jobs.size(); i++ ) {
+			recordJobs->AddJob( jobs[i].run, jobs[i].data );
+		}
+		recordJobs->Submit();
+		jobs[0].run( jobs[0].data );
+		recordJobs->Wait();
+	} );
 }
 
 // Safe after a mid-frame error: the open list is closed without running. The library is written while
 // its PSOs live. The members then die in reverse order, the DLLs last.
 idD3D12Context::~idD3D12Context() {
+	parallelJobManager->FreeJobList( recordJobs );
 	computeQueue.Abandon();
+	parallel.Abandon();
 	commands.Abandon();
 	barriers.Discard();
 	if ( !device.IsLost() ) {
@@ -333,6 +348,14 @@ void idD3D12Context::BindList( ID3D12GraphicsCommandList4 & list ) {
 	list.SetGraphicsRootSignature( rootSignature.Get() );
 }
 
+std::span<ID3D12GraphicsCommandList4 * const> idD3D12Context::OpenParallel( int count, const char * pass ) {
+	static_cast<void>( List() ); // the open one goes first
+	return parallel.Open( count, pass, [this]( ID3D12GraphicsCommandList4 & list ) {
+		BindList( list );
+		groups.Reopen( list );
+	} );
+}
+
 // A sync point: the graph's passes go into the list it submits.
 uint64 idD3D12Context::SubmitChunk() {
 	FlushGraph();
@@ -342,7 +365,11 @@ uint64 idD3D12Context::SubmitChunk() {
 	barriers.EndSplits();
 	barriers.Flush();
 	groups.CloseAll( commands.List() );
-	const uint64 fence = commands.CloseAndExecute( !unsignaled );
+	for ( ID3D12GraphicsCommandList4 * beside : parallel.Lists() ) {
+		groups.CloseAll( *beside );
+	}
+	const uint64 fence = commands.CloseAndExecute( !unsignaled, parallel.Close() );
+	parallel.Retire( fence );
 	constants.CloseChunk( fence );
 	staging.CloseChunk( fence );
 	frame.submits++;
@@ -377,6 +404,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame( r_d3d12SubmitDraws.GetInteger() );
+	recorder.SetParallelLists( r_d3d12GraphParallel.GetBool() ? 1 + cvarSystem->GetCVarInteger( "jobs_numThreads" ) : 1 );
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
@@ -465,6 +493,7 @@ void idD3D12Context::EndFrameStats() {
 	frame.graphActivations = graphed.activations;
 	frame.graphForks = graphed.forks;
 	frame.graphAsyncPasses = graphed.asyncPasses;
+	frame.graphRecordMicroseconds = graphed.recordMicroseconds;
 	lastFrame = frame;
 	frame = {};
 	textures.ResetFrameCounters();

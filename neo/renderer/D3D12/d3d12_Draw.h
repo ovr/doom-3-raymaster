@@ -35,7 +35,20 @@ class idD3D12Skinning;
 	A list is submitted before the 65th draw of a frame (the Nth, r_d3d12SubmitDraws N, if fewer), then before
 	every N more, so the GPU starts on a frame while the CPU still records it. Without a graph that submit comes
 	before Prepare; with one the pass submits where it records that draw, and the frame's graph stays whole (RG3).
+
+	RG7, a graph pass of at least 2 x PARALLEL_COMMANDS commands with jobs (SetJobs) and lists to spare: the
+	textures' transitions and the GPU scene's uses of all of them first, in order, then the commands in chunks,
+	each recorded with a bound state of its own, the first into the pass's list, the others at once into lists
+	beside it, which its submit executes right after it. A chunk's submit is not made.
 */
+
+// RG7: a job runs run( data ).
+struct d3d12Job_t {
+	void ( *run )( void * ) = nullptr;
+	void * data = nullptr;
+};
+// Runs jobs[0] on the calling thread and the others beside it; returns when all are done.
+using d3d12RunJobs_t = std::function<void( std::span<const d3d12Job_t> jobs )>;
 
 struct d3d12DrawStats_t {
 	int draws = 0;
@@ -49,6 +62,7 @@ struct d3d12DrawStats_t {
 	int unboundSlots = 0;	 // draws with a sampled slot without a texture of its kind (R11)
 	int incompleteBinds = 0; // draws sampling a copy GL sees as incomplete, black (T6)
 	int chunkSubmits = 0;	 // lists submitted because they had their draws
+	int parallelLists = 0;	 // lists a pass's chunks went to beside its own (RG7)
 	int unnamedPasses = 0;	 // graph passes of draws outside a scene pass (R29)
 	uint64 parmBytes = 0;	 // taken from "constants"
 };
@@ -82,6 +96,8 @@ struct d3d12FrameStats_t {
 	int graphActivations = 0; // placed resources aliased in (RG5)
 	int graphForks = 0;		  // async sections (RG6)
 	int graphAsyncPasses = 0; // passes on the compute queue
+	// RG7: CPU time in its Executes
+	uint64 graphRecordMicroseconds = 0;
 };
 
 // R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.
@@ -187,6 +203,9 @@ public:
 	void ForgetBuffer( bufferHandle_t buffer );	   // before it dies: a new one may get its handle
 	void ForgetProgram( programHandle_t program ); // before it dies: a new one may get its dense index
 	[[nodiscard]] d3d12DrawStats_t TakeStats();	   // the frame's, and zero again
+	// RG7: the lists a pass's chunks may go to at once, its own one of them (1: no chunks), and what records them
+	void SetParallelLists( int lists ) { parallelLists = lists; }
+	void SetJobs( d3d12RunJobs_t run ) { runJobs = std::move( run ); }
 
 private:
 	struct prepared_t {
@@ -224,6 +243,16 @@ private:
 		D3D12_VERTEX_BUFFER_VIEW vertexView = {};
 		const d3d12Buffer_t * index = nullptr;
 	};
+	// RG7: commands of a pass into a list on a job thread, with what Use gave each (none: not recorded)
+	struct chunk_t {
+		const idD3D12DrawRecorder * recorder = nullptr;
+		ID3D12GraphicsCommandList4 * list = nullptr;
+		std::span<const command_t> commands;
+		std::span<const std::optional<used_t>> used;
+		d3d12DrawStats_t stats;
+	};
+	static constexpr size_t PARALLEL_COMMANDS = 128; // the fewest a chunk takes
+	friend void D3D12_RecordChunk( void * chunk );
 
 	[[nodiscard]] std::optional<prepared_t> Prepare( const renderLatch_t & latch, const pipelineKey_t & key, const drawCall_t & dc,
 		d3d12Program_t & program );
@@ -240,19 +269,25 @@ private:
 	void ReadStaged( bufferHandle_t buffer, d3d12GraphAccess_t access );
 	void Emit( const command_t & command ); // into the open pass, or recorded now without a graph
 	void Record( ID3D12GraphicsCommandList4 & list, const command_t & command );
+	// The draw after Use and the flush of its barriers, against cache; only the list, cache and counted change.
+	void RecordUsed( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache,
+		d3d12DrawStats_t & counted ) const;
 	void RecordClear( ID3D12GraphicsCommandList4 & list, const command_t & command );
+	void ClearInPass( ID3D12GraphicsCommandList4 & list, const command_t & command ) const;
+	// RG7, a graph pass's commands in chunks (see the overview); false: recorded as one.
+	[[nodiscard]] bool RecordParallel( idD3D12GraphContext & context, std::span<const command_t> commands );
 	void BeginPass( ID3D12GraphicsCommandList4 & list ); // without a graph: the first draw or clear after EndPass
 	void AddGraphPass();								 // the open pass's targets and commands into the graph
 	// The latched scissor cut to the scene: left, top, right, bottom.
 	[[nodiscard]] std::array<int, 4> SceneScissor( const renderLatch_t & latch ) const;
-	void BindDynamicState( ID3D12GraphicsCommandList4 & list, const command_t & command );
-	void BindParms( ID3D12GraphicsCommandList4 & list, const command_t & command );
+	void BindDynamicState( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
+	void BindParms( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
 	// Queues the textures' transitions, which Record flushes before it binds anything: the layer takes the state of a
 	// root CBV's buffer when SetGraphicsRootConstantBufferView is recorded, so a barrier after it mismatches (#527).
 	[[nodiscard]] used_t Use( const command_t & command, const d3d12Program_t & program );
-	void BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command );
-	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace );
-	void BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used );
+	void BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const;
+	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace, d3d12BoundState_t & cache ) const;
+	void BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache ) const;
 	[[nodiscard]] int ChunkLimit() const; // the draws the open list takes before it is submitted
 
 	const idD3D12Device & device;
@@ -291,6 +326,8 @@ private:
 	bool firstChunk = true; // the frame has not submitted a full list yet
 	int chunkDraws = 0;		// r_d3d12SubmitDraws; 0: no chunks
 	bool chunkDue = false;	// the next command of a graph pass submits the list first
+	int parallelLists = 1;	// RG7
+	d3d12RunJobs_t runJobs;
 	bool srgb = false;
 	bool hdr = false;
 	bool hdrGamma = false;
