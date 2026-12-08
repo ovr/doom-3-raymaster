@@ -9,6 +9,8 @@
 #include "d3d12_HandleTable.h"
 #include "d3d12_Memory.h"
 
+#include <functional>
+
 /*
 	Textures: one committed resource per textureHandle_t, created in COPY_DEST with every level and face
 	(a cube is a 2D array of 6 in GL's face order, subresource = level + face * levels). Uploads are copies
@@ -131,6 +133,8 @@ public:
 	// MakeReadable saw is still in ALL_SHADER_RESOURCE.
 	[[nodiscard]] uint64 StateChanges() const { return stateChanges; }
 	void NoteStateChange() { stateChanges++; } // for a client that transitions a surface itself
+	// Called before PrepareCopyTarget trades or makes a surface: the passes declared before it go into the list first.
+	void SetSurfaceSwap( std::function<void()> flush ) { surfaceSwap = std::move( flush ); }
 	void ResetFrameCounters() { copySurfaces = 0; }
 
 private:
@@ -158,6 +162,7 @@ private:
 	uint64 bytes = 0;
 	uint64 sampledDestroyed = 0;
 	uint64 stateChanges = 0;
+	std::function<void()> surfaceSwap;
 	int copySurfaces = 0; // created by PrepareCopyTarget this frame
 };
 

@@ -239,6 +239,9 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		return surface.width == width && surface.height == height && surface.Float() == wide;
 	};
 	if ( !matches( texture->surface ) ) {
+		if ( surfaceSwap ) {
+			surfaceSwap();
+		}
 		if ( texture->surface.state.pending >= 0 || texture->spare.state.pending >= 0 ) {
 			barriers.Flush();
 		}

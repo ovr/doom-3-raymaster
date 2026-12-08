@@ -89,8 +89,9 @@ idD3D12SceneTarget::idD3D12SceneTarget( const idD3D12Device & owner, idD3D12Grav
 																   dsvPool( dsvs ) {
 	rtvUnorm = rtvPool.Allocate();
 	rtvSrgb = rtvPool.Allocate();
-	rtvHdr = rtvPool.Allocate();
-	rtvHdrOther = rtvPool.Allocate();
+	for ( d3d12Descriptor_t & rtv : rtvHdr ) {
+		rtv = rtvPool.Allocate();
+	}
 	rtvLights = rtvPool.Allocate();
 	for ( d3d12Descriptor_t & rtv : rtvGBuffer ) {
 		rtv = rtvPool.Allocate();
@@ -110,7 +111,7 @@ void idD3D12SceneTarget::Bury( surface_t & surface ) {
 // The RTVs and the DSV are rewritten in their slots, a recorded list keeps what it was given. A submitted list
 // reads the SRVs from the shader-visible heap when it runs: each new resource takes new SRV slots.
 void idD3D12SceneTarget::Create( int newWidth, int newHeight, bool floatOutput ) {
-	for ( surface_t * surface : { &color, &depth, &hdrColor, &hdrOther, &lights } ) {
+	for ( surface_t * surface : { &color, &depth, &hdrSurfaces[0], &hdrSurfaces[1], &lights } ) {
 		Bury( *surface );
 	}
 	if ( stencilSrv.IsValid() ) {
@@ -123,6 +124,7 @@ void idD3D12SceneTarget::Create( int newWidth, int newHeight, bool floatOutput )
 	width = Max( newWidth, 1 );
 	height = Max( newHeight, 1 );
 	outputFloat = floatOutput;
+	hdrScene = 0;
 
 	CreateColor( color, outputFloat ? d3d12TargetId_t::HDR_FORMAT : COLOR_RESOURCE, L"doom3 scene colour" );
 	for ( const bool srgb : { false, true } ) {
@@ -139,12 +141,14 @@ void idD3D12SceneTarget::EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter
 	if ( !CreateHdr() ) {
 		return;
 	}
+	surface_t & hdrColor = Color( true );
 	barriers.Transition( *hdrColor.resource.Get(), hdrColor.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	barriers.Flush();
 	ClearHdr( submitter.List() );
 }
 
 bool idD3D12SceneTarget::CreateHdr() {
+	surface_t & hdrColor = Color( true );
 	if ( hdrColor.resource ) {
 		return false;
 	}
@@ -156,8 +160,8 @@ bool idD3D12SceneTarget::CreateHdr() {
 	return true;
 }
 
-void idD3D12SceneTarget::ClearHdr( ID3D12GraphicsCommandList4 & list ) const {
-	list.ClearRenderTargetView( Rtv( false, true ), CLEAR_COLOR, 0, nullptr );
+void idD3D12SceneTarget::ClearHdr( ID3D12GraphicsCommandList4 & list, D3D12_CPU_DESCRIPTOR_HANDLE rtv ) {
+	list.ClearRenderTargetView( rtv, CLEAR_COLOR, 0, nullptr );
 }
 
 void idD3D12SceneTarget::CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESCRIPTOR_HANDLE rtv ) {
@@ -169,21 +173,14 @@ void idD3D12SceneTarget::CreateHdrRtv( const surface_t & surface, D3D12_CPU_DESC
 
 // Not cleared: the gamma composite writes all of it before it is the scene.
 idD3D12SceneTarget::surface_t * idD3D12SceneTarget::OtherHdr() {
-	if ( !hdrOther.resource && hdrColor.resource ) {
+	surface_t & hdrOther = hdrSurfaces[1 - hdrScene];
+	if ( !hdrOther.resource && Color( true ).resource ) {
 		CreateColor( hdrOther, d3d12TargetId_t::HDR_FORMAT, L"doom3 HDR scene colour 2" );
 		if ( hdrOther.resource ) {
 			CreateHdrRtv( hdrOther, OtherHdrRtv() );
 		}
 	}
 	return hdrOther.resource ? &hdrOther : nullptr;
-}
-
-// The barrier batch holds pointers to the states, which move with their resources here.
-void idD3D12SceneTarget::SwapHdr() {
-	assert( hdrColor.state.pending < 0 && hdrOther.state.pending < 0 );
-	std::swap( hdrColor, hdrOther );
-	CreateHdrRtv( hdrColor, Rtv( false, true ) );
-	CreateHdrRtv( hdrOther, OtherHdrRtv() );
 }
 
 // Not cleared here: BeginGBuffer clears the viewport it draws.

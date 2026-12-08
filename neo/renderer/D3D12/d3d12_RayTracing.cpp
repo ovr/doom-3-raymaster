@@ -728,7 +728,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	}
 
 	AddPasses( graph );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	for ( const compaction_t & compaction : compactions ) {
 		builtArena.Free( compaction.source );
 	}

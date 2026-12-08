@@ -67,7 +67,7 @@ idD3D12LightClusters::idD3D12LightClusters( const idD3D12Device & owner, const i
 																srvPool( srvs ) {
 }
 
-bool idD3D12LightClusters::Reserve( uint64 bytes ) {
+bool idD3D12LightClusters::Reserve( idD3D12RenderGraph & graph, uint64 bytes ) {
 	if ( bytes <= capacity ) {
 		return true;
 	}
@@ -78,6 +78,7 @@ bool idD3D12LightClusters::Reserve( uint64 bytes ) {
 		return false;
 	}
 	if ( buffer ) {
+		graph.Sync(); // a view before may have named the old buffer by its state, which the new one takes
 		graveyard.Bury( std::move( buffer ) );
 		graveyard.Bury( srvPool, srv );
 		graveyard.Bury( srvPool, uav );
@@ -112,7 +113,7 @@ bool idD3D12LightClusters::Build( idD3D12RenderGraph & graph, idD3D12GpuScene & 
 		const d3d12HlslStage_t & stage = passes.Stage( "internal_lightClusters" );
 		pipeline = D3D12_CreateComputePipeline( device, computeRoot, stage.code, stage.reflection, L"doom3 light clusters" );
 	}
-	if ( !pipeline || gpuScene.LightBuffer() == nullptr || !Reserve( next.Bytes() ) ) {
+	if ( !pipeline || gpuScene.LightBuffer() == nullptr || !Reserve( graph, next.Bytes() ) ) {
 		return false;
 	}
 
@@ -148,7 +149,7 @@ bool idD3D12LightClusters::Build( idD3D12RenderGraph & graph, idD3D12GpuScene & 
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( pipeline, &span, threads );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	grid = next;
 	return true;
 }
@@ -200,5 +201,5 @@ void idD3D12LightClusters::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Draw( *pso, target, 0, rect, span );
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }

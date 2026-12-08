@@ -9,11 +9,12 @@
 	takes transient resources from the pool for the passes that use them and transitions every subresource before
 	the pass that needs it.
 
-	  BeginFrame          the options: immediate (each pass recorded as it is added, for debugging), dump
+	  BeginFrame          the options: immediate (each pass recorded as it is added, for debugging), dump, flushPoints
 	  Create / Import     a transient resource (pooled by its description) / one the frame owns (SceneColor, the
 	                      output); an import of a resource the frame has imported gives its node
 	  AddPass             name, type, uses (resource, access, mip) or declared targets, the recording
-	  Execute             a flush point: cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
+	  Execute             a batch: cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
+	  FlushPoint / Sync   an entry point's end (Execute outside a frame or with flushPoints) / a sync point (Execute)
 	  Hold                a transient outlives its batch (one Execute), its writers kept, until its last use in a later one
 	  EndFrame            what is held back to the pool; the frame's nodes and handles are gone
 
@@ -29,6 +30,7 @@
 	A raster pass may declare its targets (d3d12GraphTargets_t): the graph binds them with the depth before the
 	pass records, and clears those whose load is CLEAR. A target the pass loads counts as read, so its writers stay.
 	The draw recorder's clears and draws up to its EndPass are one raster pass, named and targeted by the scene pass (R29).
+	A raster pass after one with the same targets, all loaded, in the same list keeps them bound (merged).
 	Not yet: async compute, aliasing of placed resources.
 */
 
@@ -275,6 +277,9 @@ public:
 	// barriers are flushed before it; after it the list has the graph's bindings again (SetListBindings), and the
 	// next Dispatch sets the compute root signature.
 	void External( const std::function<void( ID3D12GraphicsCommandList4 & )> & record );
+	// Submits the list in the middle of the pass (a chunk of draws, RG3); the next list starts as the pass did: its
+	// uses transitioned, its targets bound and not cleared again.
+	void SubmitList();
 
 private:
 	friend class idD3D12RenderGraph;
@@ -296,6 +301,7 @@ public:
 		int barriers = 0; // transitions and UAV barriers asked for
 		int clears = 0;	  // of declared targets
 		int executes = 0; // of a frame's stats
+		int merged = 0;	  // raster passes that kept the targets the one before them bound
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -307,7 +313,8 @@ public:
 	struct frameOptions_t {
 		bool immediate = false;				   // each pass recorded as it is added, none culled; transients kept to the Execute
 		bool dump = false;					   // the frame's batches into FrameDump at EndFrame
-		idD3D12DebugGroups * groups = nullptr; // the immediate passes' groups, while one is open (r_pix)
+		idD3D12DebugGroups * groups = nullptr; // the passes' groups, while one is open (r_pix)
+		bool flushPoints = true;			   // FlushPoint executes: each entry point's passes at its end
 	};
 
 	// Without it a graph runs with the default options. With no pass waiting for an Execute.
@@ -331,10 +338,17 @@ public:
 		std::function<void( idD3D12GraphContext & )> record, bool neverCull = false ) {
 		AddPass( name, declared, std::span( passUses.begin(), passUses.size() ), std::move( record ), neverCull );
 	}
-	// A flush point: records the kept passes added since the last one into the open list. Imports stay in their last
-	// state; a transient goes back to the pool after its last use here unless held, and its handle is gone.
-	// groups: a debug group per pass recorded inside an open one (r_pix 2), nullptr for none.
+	// Records the kept passes added since the last one into the open list. Imports stay in their last state; a
+	// transient goes back to the pool after its last use here unless held, and its handle is gone. groups: a debug
+	// group per pass recorded inside an open one (r_pix 2); nullptr takes the frame's.
 	void Execute( idD3D12DebugGroups * groups = nullptr );
+	// The end of an entry point: Execute outside a frame or with flushPoints, else nothing, and the frame's passes
+	// wait for its next sync point (a submit, a readback, EndFrame), which executes them (RG3).
+	void FlushPoint( idD3D12DebugGroups * groups = nullptr );
+	[[nodiscard]] bool Pending() const { return !passes.empty(); } // passes added that no Execute has taken
+	// Executes what is pending (not while a pass records): before a resource the passes may name is replaced in its
+	// place, as a buffer that grows takes the old one's state. At the start of an entry point, before its transients.
+	void Sync();
 	// What goes into the list between passes, in their order: a debug group's begin or end, a timestamp. At once
 	// when no pass waits for an Execute (or immediate), else after the passes added before it, culled or not.
 	void AddMarker( std::function<void()> record );
@@ -388,7 +402,8 @@ private:
 	void Cull();
 	void Release( resource_t & made );
 	void Transition( const d3d12GraphUse_t & use );
-	void BindTargets( const d3d12GraphTargets_t & bound );
+	void BindTargets( const d3d12GraphTargets_t & bound, bool clear = true );
+	[[nodiscard]] bool KeepsTargets( const d3d12GraphTargets_t & declared ) const;
 	void Record( int pass, idD3D12DebugGroups * groups );
 	void RunImmediate( int pass );
 	void FinishBatch();
@@ -412,11 +427,14 @@ private:
 	std::vector<d3d12GraphUse_t> uses;
 	std::vector<d3d12GraphTargets_t> passTargets;
 	std::vector<marker_t> markers;
-	size_t nextMarker = 0;		  // in Execute
-	std::vector<uint16> acquires; // in Execute: transients by their first kept pass, then by index
-	std::vector<uint16> releases; // resources by their last kept pass
-	int batch = 0;				  // Executes since the graph was empty
-	uint64 generation = 0;		  // Clears
+	std::optional<d3d12GraphTargets_t> boundTargets; // of the last pass recorded, while nothing else came between
+	uint64 boundList = 0;							 // the list they are bound in
+	size_t nextMarker = 0;							 // in Execute
+	std::vector<uint16> acquires;					 // in Execute: transients by their first kept pass, then by index
+	std::vector<uint16> releases;					 // resources by their last kept pass
+	int batch = 0;									 // Executes since the graph was empty
+	bool inFrame = false;							 // between BeginFrame and EndFrame
+	uint64 generation = 0;							 // Clears
 	frameOptions_t options;
 	stats_t stats;
 	stats_t lastStats;
@@ -425,8 +443,8 @@ private:
 	idStr frameDump;
 };
 
-// What a caller records now, as a pass of graph added and executed at once, so the list keeps the order of the calls
-// (RG2b); a debug group per pass under an open one. Without a graph, or inside a pass that records, straight.
+// What a caller records, as a pass of graph in the order of the calls, executed at its FlushPoint (RG2b, RG3); a debug
+// group per pass under an open one. Without a graph, or inside a pass that records, straight.
 void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,
 	std::span<const d3d12GraphUse_t> uses, std::function<void()> record );
 inline void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,

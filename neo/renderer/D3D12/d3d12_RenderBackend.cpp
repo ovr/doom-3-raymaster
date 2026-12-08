@@ -325,7 +325,7 @@ void idRenderBackendD3D12::CopyDepthToTexture( textureHandle_t texture, int x, i
 // After Shutdown there is nothing to destroy: every older handle is invalid (contract).
 void idRenderBackendD3D12::API_DestroyTexture( textureHandle_t texture ) {
 	if ( context ) {
-		context->recorder.EndPass(); // the open pass's commands name it
+		context->FlushGraph(); // the passes declared before it name it
 		context->textures.Destroy( texture );
 	}
 }
@@ -344,7 +344,7 @@ bufferHandle_t idRenderBackendD3D12::ResizeBuffer( bufferHandle_t buffer, int ne
 	if ( !context ) {
 		return bufferHandle_t::NONE;
 	}
-	context->recorder.EndPass(); // the copy into the grown one goes into the list
+	context->FlushGraph(); // the passes declared before it name the old one
 	const bufferHandle_t grown = context->buffers.Resize( buffer, newSize );
 	if ( grown != bufferHandle_t::NONE ) {
 		context->recorder.ForgetBuffer( buffer );
@@ -355,6 +355,7 @@ bufferHandle_t idRenderBackendD3D12::ResizeBuffer( bufferHandle_t buffer, int ne
 // After Shutdown there is nothing to destroy: every older handle is invalid (contract).
 void idRenderBackendD3D12::DestroyBuffer( bufferHandle_t buffer ) {
 	if ( context ) {
+		context->FlushGraph(); // the passes declared before it name it
 		context->recorder.ForgetBuffer( buffer );
 		context->buffers.Destroy( buffer );
 	}
@@ -403,6 +404,7 @@ void idRenderBackendD3D12::DestroyProgram( programHandle_t program ) {
 		latch.program = programHandle_t::NONE;
 	}
 	if ( context ) {
+		context->FlushGraph(); // the draws declared before it hold its pipelines
 		context->recorder.ForgetProgram( program );
 		context->shaders.DestroyProgram( program );
 	}

@@ -64,6 +64,9 @@ bool idD3D12GpuScene::WriteLights( std::span<const gpuSceneLightWrite_t> lights 
 			return false;
 		}
 		if ( lightBuffer ) {
+			if ( graph != nullptr ) {
+				graph->Sync(); // the passes before name the old buffer by its state, which the new one takes
+			}
 			graveyard.Bury( std::move( lightBuffer ) );
 			graveyard.Bury( srvPool, lightSrv );
 		}
@@ -201,15 +204,22 @@ bool idD3D12GpuScene::Reserve( table_t & table, int records, size_t stride, cons
 	}
 	d3d12ResourceState_t grownState;
 	grownState.decays = true;
+	if ( table.buffer && graph != nullptr ) {
+		graph->Sync(); // the passes before name the old table by its state, which the grown one takes
+	}
 	if ( table.buffer ) {
 		if ( keep && graph != nullptr ) {
+			// the old table's state leaves the slot with it and lives as long as the pass; the grown one takes the slot
 			const uint64 kept = static_cast<uint64>( table.capacity ) * stride;
 			ID3D12Resource * source = table.buffer.Get();
 			ID3D12Resource * target = grown.Get();
-			const d3d12GraphResource_t from = graph->Import( "gpu scene table", { source, &table.state } );
-			const d3d12GraphResource_t to = graph->Import( "gpu scene grown table", { target, &grownState } );
-			graph->AddPass( "gpu scene grow", d3d12GraphPass_t::COPY, { { from, d3d12GraphAccess_t::COPY_SOURCE }, { to, d3d12GraphAccess_t::COPY_DEST } }, [source, target, kept]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( target, 0, source, 0, kept ); }, true );
-			graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+			const std::shared_ptr<d3d12ResourceState_t> oldState = std::make_shared<d3d12ResourceState_t>( table.state );
+			table.state = grownState;
+			const d3d12GraphResource_t from = graph->Import( "gpu scene table", { source, oldState.get() } );
+			const d3d12GraphResource_t to = graph->Import( "gpu scene grown table", { target, &table.state } );
+			graph->AddPass( "gpu scene grow", d3d12GraphPass_t::COPY, { { from, d3d12GraphAccess_t::COPY_SOURCE }, { to, d3d12GraphAccess_t::COPY_DEST } }, [source, target, kept, oldState]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( target, 0, source, 0, kept ); }, true );
+			graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+			grownState = table.state;
 		} else if ( keep ) {
 			barriers.Transition( *table.buffer.Get(), table.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
 			barriers.Transition( *grown.Get(), grownState, D3D12_RESOURCE_STATE_COPY_DEST );

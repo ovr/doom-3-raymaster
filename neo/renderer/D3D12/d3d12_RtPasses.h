@@ -65,7 +65,8 @@ public:
 
 	// b4 of a draw that traces: the heap indices of what the last build holds, their transitions queued for the
 	// open list. All zero (nothing valid) while the last build cannot be traced.
-	[[nodiscard]] d3d12TraceResources_t DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, std::vector<d3d12GraphRead_t> & reads );
+	[[nodiscard]] d3d12TraceResources_t DrawResources( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
+		std::vector<d3d12GraphRead_t> & reads );
 
 	// After the resolve: view's rays over viewport of the output, executed. Nothing while the last build is not
 	// valid or the device is lost.
@@ -153,8 +154,9 @@ private:
 	[[nodiscard]] ID3D12PipelineState * ShadowApplyPipeline( bool show, bool nrdOutput );
 	[[nodiscard]] ID3D12PipelineState * UpsamplePipeline( bool add );
 	[[nodiscard]] const d3d12ComputePipeline_t * ComputePipeline( d3d12ComputePipeline_t & pipeline, const char * stage, const wchar_t * name );
-	// Whether the last build can be traced; makes the static buffers and the textures readable when it can.
-	[[nodiscard]] bool Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
+	// Whether the last build can be traced. When it can and a texture may have left its read state since the last
+	// time, a pass makes what the rays sample (the scene's textures, the noise) readable again, after what came before.
+	[[nodiscard]] bool Traceable( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene );
 
 	const idD3D12Device & device;
 	const idD3D12ComputeRootSignature & computeRoot;

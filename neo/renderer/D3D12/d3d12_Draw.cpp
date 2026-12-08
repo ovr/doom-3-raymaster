@@ -10,10 +10,6 @@
 #include "d3d12_RenderGraph.h"
 #include "d3d12_Skinning.h"
 
-idCVar r_d3d12SubmitDraws( "r_d3d12SubmitDraws", "256", CVAR_RENDERER | CVAR_INTEGER,
-	"Direct3D 12 submits the open list after the first 64 draws of a frame, then after every N more; 0 = only at the end of a frame",
-	0, 65536 );
-
 namespace {
 
 // Small, so the GPU starts early in the frame; r_d3d12SubmitDraws takes over after it.
@@ -197,10 +193,18 @@ bool idD3D12DrawRecorder::Drawable( const renderLatch_t & latch, const d3d12Prog
 
 void idD3D12DrawRecorder::NextDraw() {
 	if ( drawsInList >= ChunkLimit() ) {
-		EndPass(); // the commands go into the list submitted here
-		submitter.SubmitChunk();
 		firstChunk = false;
 		stats.chunkSubmits++;
+		if ( graph != nullptr ) {
+			chunkDue = true; // RG3: a submit here would cut the frame's graph
+			drawsInList = 0;
+		} else {
+			EndPass(); // the commands go into the list submitted here
+			submitter.SubmitChunk();
+			const auto kept = declaredParms; // a chunk waits for nothing: R7's parms stay in their page
+			static_cast<void>( submitter.List() );
+			declaredParms = kept;
+		}
 	}
 	static_cast<void>( submitter.List() );
 }
@@ -260,12 +264,16 @@ bool idD3D12DrawRecorder::DrawScene( const renderLatch_t & latch, const pipeline
 	return true;
 }
 
+void idD3D12DrawRecorder::BeginFrame( int submitDraws ) {
+	firstChunk = true;
+	chunkDraws = submitDraws;
+}
+
 int idD3D12DrawRecorder::ChunkLimit() const {
-	const int submitDraws = r_d3d12SubmitDraws.GetInteger();
-	if ( submitDraws <= 0 ) {
+	if ( chunkDraws <= 0 ) {
 		return INT_MAX;
 	}
-	return firstChunk ? FIRST_CHUNK_DRAWS : submitDraws;
+	return firstChunk ? Min( FIRST_CHUNK_DRAWS, chunkDraws ) : chunkDraws;
 }
 
 std::optional<idD3D12DrawRecorder::prepared_t> idD3D12DrawRecorder::Prepare( const renderLatch_t & latch, const pipelineKey_t & sharedKey,
@@ -427,7 +435,7 @@ void idD3D12DrawRecorder::Read( const d3d12GraphRead_t & read ) {
 	}
 }
 
-// A STAGED buffer decays to COMMON with every list; a pass never spans two (the chunk's submit ends it).
+// A STAGED buffer decays to COMMON with every list; a pass that submits one transitions its uses again.
 void idD3D12DrawRecorder::ReadStaged( bufferHandle_t handle, d3d12GraphAccess_t access ) {
 	if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
 		Read( { ( access == d3d12GraphAccess_t::INDEX ) ? "staged indexes" : "staged vertices", { buffer->resource.Get(), &buffer->state }, access } );
@@ -437,6 +445,7 @@ void idD3D12DrawRecorder::ReadStaged( bufferHandle_t handle, d3d12GraphAccess_t 
 void idD3D12DrawRecorder::Emit( const command_t & command ) {
 	if ( graph != nullptr ) {
 		pending.push_back( command );
+		pending.back().submitBefore = std::exchange( chunkDue, false );
 		return;
 	}
 	for ( const d3d12GraphRead_t & read : pendingReads ) {
@@ -465,13 +474,16 @@ void idD3D12DrawRecorder::Invalidate() {
 }
 
 void idD3D12DrawRecorder::NewList() {
-	assert( pending.empty() && pendingReads.empty() ); // what writes the list ends the pass first
 	bound = {};
+	if ( graph != nullptr && graph->Recording() ) {
+		return; // a pass submitted its list: what is declared counts on
+	}
+	assert( pending.empty() && pendingReads.empty() ); // what writes the list ends the pass first
 	declaredParms.reset();
 	drawsInList = 0;
 }
 
-// The pass takes the open commands and is executed at once, so what wrote the list before EndPass stays before it.
+// The pass takes the open commands at its place among the graph's passes, so what came before EndPass stays before it.
 void idD3D12DrawRecorder::AddGraphPass() {
 	std::vector<command_t> commands;
 	commands.swap( pending );
@@ -523,19 +535,25 @@ void idD3D12DrawRecorder::AddGraphPass() {
 	d3d12GraphImport_t depthImport = { depth.resource.Get(), &depth.state, depth.srv, {}, {}, width, height };
 	depthImport.dsv = scene.Dsv();
 	targets.depth.resource = graph->Import( "Depth", depthImport );
-	graph->AddPass( name, targets, uses, [this, &commands]( idD3D12GraphContext & ) {
-		ID3D12GraphicsCommandList4 & list = submitter.List();
+	graph->AddPass( name, targets, uses, [this, commands = std::move( commands )]( idD3D12GraphContext & context ) {
+		ID3D12GraphicsCommandList4 * list = &submitter.List();
 		bound = {}; // the graph bound the targets, what came before is not known
 		bound.passOpen = true;
 		for ( const command_t & command : commands ) {
+			if ( command.submitBefore ) {
+				context.SubmitList();
+				list = &submitter.List();
+				bound = {};
+				bound.passOpen = true;
+			}
 			if ( command.clearRect ) {
-				RecordClear( list, command );
+				RecordClear( *list, command );
 			} else {
-				Record( list, command );
+				Record( *list, command );
 			}
 		}
 		bound.passOpen = false; }, true );
-	graph->Execute( groups );
+	graph->FlushPoint( groups );
 }
 
 void idD3D12DrawRecorder::RecordClear( ID3D12GraphicsCommandList4 & list, const command_t & command ) {

@@ -86,9 +86,6 @@ bool idD3D12ScreenFog::Draw( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	memcpy( base.volume, fog.volume, sizeof( base.volume ) );
 	memcpy( base.color, fog.color, sizeof( base.color ) );
 	base.preExposure = preExposure;
-	for ( int i = 0; i < 2; i++ ) {
-		textures.MakeReadable( fog.images[i] );
-	}
 	base.image0Srv = textures.SampledView( fog.images[0], textureKind_t::TEX_2D ).index;
 	base.image1Srv = textures.SampledView( fog.images[1], textureKind_t::TEX_2D ).index;
 	base.image0Sampler = maps[0]->samplerSlot;
@@ -103,13 +100,16 @@ bool idD3D12ScreenFog::Draw( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	ID3D12PipelineState * state = pso.Get();
 	graph.AddPass( "screen fog", d3d12GraphPass_t::RASTER,
 		{ { target, d3d12GraphAccess_t::RTV, 0 }, { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { idUse, d3d12GraphAccess_t::SRV } },
-		[state, base, target, depthUse, idUse, rect]( idD3D12GraphContext & context ) {
+		[this, images = std::array{ fog.images[0], fog.images[1] }, state, base, target, depthUse, idUse, rect]( idD3D12GraphContext & context ) {
+			for ( const textureHandle_t image : images ) {
+				textures.MakeReadable( image ); // after the uploads before the pass; Draw flushes the barriers
+			}
 			screenFogParms_t parms = base;
 			parms.depthSrv = context.Srv( depthUse );
 			parms.idSrv = context.Srv( idUse );
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *state, target, 0, rect, span );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	return true;
 }

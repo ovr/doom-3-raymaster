@@ -402,7 +402,7 @@ const d3d12ComputePipeline_t * idD3D12RtPasses::ComputePipeline( d3d12ComputePip
 	return pipeline ? &pipeline : nullptr;
 }
 
-bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene ) {
+bool idD3D12RtPasses::Traceable( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene ) {
 	if ( !rt.Valid() || !gpuScene.Valid() || rt.Tlas() == nullptr || gpuScene.Buffer() == nullptr || !gpuScene.MaterialTable().buffer ) {
 		return false;
 	}
@@ -413,16 +413,20 @@ bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuSc
 	// a texture leaves its read state only through the store, which counts it: no walk per draw
 	const std::array<uint64, 3> now = { gpuScene.SceneId(), gpuScene.Sequence(), textures.StateChanges() };
 	if ( readable != now ) {
-		gpuScene.MakeTexturesReadable();
 		readable = now;
+		graph.AddPass( "rt textures readable", d3d12GraphPass_t::COPY, {}, [this, &gpuScene]( idD3D12GraphContext & ) {
+			gpuScene.MakeTexturesReadable();
+			textures.MakeReadable( noise ); }, true );
+		graph.FlushPoint();
 	}
 	return true;
 }
 
 // The TLAS has one state for life; the rest are uses of the draw's pass.
-d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene, std::vector<d3d12GraphRead_t> & reads ) {
+d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
+	std::vector<d3d12GraphRead_t> & reads ) {
 	d3d12TraceResources_t trace;
-	if ( !Traceable( rt, gpuScene ) ) {
+	if ( !Traceable( graph, rt, gpuScene ) ) {
 		return trace;
 	}
 	reads.push_back( { "gpu scene records", { gpuScene.Buffer(), &gpuScene.BufferState(), gpuScene.BufferSrv() } } );
@@ -440,7 +444,6 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 	}
 	const std::vector<d3d12GraphRead_t> geometry = GeometryReads( buffers, gpuScene );
 	reads.insert( reads.end(), geometry.begin(), geometry.end() );
-	textures.MakeReadable( noise );
 	trace.indices[d3d12TraceResources_t::TLAS] = rt.TlasSrv().index;
 	trace.indices[d3d12TraceResources_t::RECORDS] = gpuScene.BufferSrv().index;
 	trace.indices[d3d12TraceResources_t::VERTICES] = rt.StaticVerticesSrv().index;
@@ -462,7 +465,7 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 		return;
 	}
 	ID3D12PipelineState * pso = DebugPipeline( scene.OutputFloat() );
-	if ( pso == nullptr || !Traceable( rt, gpuScene ) ) {
+	if ( pso == nullptr || !Traceable( graph, rt, gpuScene ) ) {
 		return;
 	}
 
@@ -500,7 +503,7 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Draw( *pso, target, 0, rect, span );
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }
 
 // A pixel pass that adds to the scene and the light target at once, as interaction_rt does: a compute pass would
@@ -517,7 +520,7 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 	idD3D12SceneTarget::surface_t & ids = scene.GBuffer( idD3D12SceneTarget::GBUFFER_ID );
 	const renderRect_t rect = SceneRect( scene, viewport );
 	if ( !sceneColor.resource || !lightTarget.resource || !depth.resource || !normal.resource || !material.resource || !albedo.resource
-		|| !ids.resource || rect.width <= 0 || rect.height <= 0 || !Traceable( rt, gpuScene ) ) {
+		|| !ids.resource || rect.width <= 0 || rect.height <= 0 || !Traceable( graph, rt, gpuScene ) ) {
 		return false;
 	}
 	if ( !screenLight ) {
@@ -551,7 +554,6 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 		{ lights, d3d12GraphAccess_t::SRV }, { clusterUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 },
 		{ lightsUse, d3d12GraphAccess_t::RTV, 0 } };
 	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
-	textures.MakeReadable( noise );
 
 	screenLightParms_t base = {};
 	memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
@@ -600,7 +602,7 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Draw( *pso, targets, 0, rect, span );
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	return true;
 }
 
@@ -640,7 +642,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 	const uint32 width = static_cast<uint32>( rect.width );
 	const uint32 height = static_cast<uint32>( rect.height );
 	// a frame that cannot be traced shows what NRD or the mean hold, and without them adds nothing
-	const bool trace = Traceable( rt, gpuScene );
+	const bool trace = Traceable( graph, rt, gpuScene );
 	if ( !trace && !useNrd && !reference ) {
 		return;
 	}
@@ -670,7 +672,6 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 			lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );
 			uses.push_back( { lights, d3d12GraphAccess_t::SRV } );
 		}
-		textures.MakeReadable( noise );
 
 		rtReflectParms_t base = {};
 		memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
@@ -734,7 +735,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		filtered = Accumulate( graph, history, view, rtHistorySlot_t::REFLECTION, width, height, ray, Moved( view ) );
 	}
 	if ( !filtered.IsValid() ) {
-		graph.Execute( groups );
+		graph.FlushPoint( groups );
 		return;
 	}
 	const d3d12GraphResource_t rays = denoised ? denoised->rays : d3d12GraphResource_t();
@@ -743,7 +744,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		graph.Hold( held );
 	}
 	const uint64 generation = graph.Generation();
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	if ( graph.Generation() == generation ) {
 		reflectionTrace = reflectionTrace_t{ generation, viewport, rect, filtered, rays, normalRoughness, denoised.has_value() };
 	}
@@ -813,7 +814,7 @@ void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12S
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *pso, colorUse, 0, rect, span );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }
 
 // The guides are a texel per stride pixels of rect, for this graph only.
@@ -947,7 +948,7 @@ void idD3D12RtPasses::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & 
 	}
 	ID3D12PipelineState * applyPso = ShadowApplyPipeline( settings.show, denoised.has_value() );
 	if ( applyPso == nullptr ) {
-		graph.Execute( groups );
+		graph.FlushPoint( groups );
 		return;
 	}
 	const uint32 width = static_cast<uint32>( rect.width );
@@ -994,7 +995,7 @@ void idD3D12RtPasses::Shadows( idD3D12RenderGraph & graph, idD3D12SceneTarget & 
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Draw( *applyPso, colorUse, 0, rect, span );
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }
 
 void idD3D12RtPasses::Indirect( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RtHistory & history, idD3D12RayTracing & rt,
@@ -1031,7 +1032,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	const uint32 width = ( static_cast<uint32>( rect.width ) + stride - 1 ) / stride;
 	const uint32 height = ( static_cast<uint32>( rect.height ) + stride - 1 ) / stride;
 	// a frame that cannot be traced takes what NRD or the means hold
-	const bool trace = Traceable( rt, gpuScene );
+	const bool trace = Traceable( graph, rt, gpuScene );
 	if ( !trace && !useNrd && !reference ) {
 		return;
 	}
@@ -1064,7 +1065,6 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 			lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );
 			uses.push_back( { lights, d3d12GraphAccess_t::SRV } );
 		}
-		textures.MakeReadable( noise );
 
 		rtIndirectParms_t base = {};
 		memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
@@ -1125,14 +1125,14 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		spread = Accumulate( graph, history, view, rtHistorySlot_t::INDIRECT_AUX, width, height, rayChroma, moved );
 	}
 	if ( !filtered.IsValid() || !spread.IsValid() ) {
-		graph.Execute( groups );
+		graph.FlushPoint( groups );
 		return;
 	}
 	for ( const d3d12GraphResource_t held : { filtered, spread, frame.guides, frame.slope } ) {
 		graph.Hold( held );
 	}
 	const uint64 generation = graph.Generation();
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	if ( graph.Generation() == generation ) {
 		indirectTrace = indirectTrace_t{ generation, viewport, rect, stride, width, height, filtered, spread, frame };
 	}
@@ -1195,5 +1195,5 @@ void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12Scen
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *pso, colorUse, 0, rect, span );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }

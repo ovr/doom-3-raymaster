@@ -358,7 +358,7 @@ void idD3D12Uploader::GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceSt
 				at += piece;
 			}
 			barriers.Transition( buffer, state, useState ); }, true );
-	graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+	graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	Pace( bytes.size() );
 }
 
@@ -368,7 +368,7 @@ void idD3D12Uploader::TextureRegion( ID3D12Resource & texture, d3d12ResourceStat
 	if ( InGraph() ) {
 		const d3d12GraphResource_t target = graph->Import( "upload", { &texture, &state } );
 		graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [&texture, subresource, span, footprint]( idD3D12GraphContext & context ) { CopyTexture( context.List(), texture, subresource, span, footprint ); }, true );
-		graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+		graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	} else {
 		barriers.Transition( texture, state, D3D12_RESOURCE_STATE_COPY_DEST );
 		barriers.Flush();

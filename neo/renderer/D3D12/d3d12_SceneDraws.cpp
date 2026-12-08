@@ -38,7 +38,7 @@ idD3D12SceneDraws::idD3D12SceneDraws( const idD3D12Device & owner, const idD3D12
 																   uploader( copies ) {
 }
 
-bool idD3D12SceneDraws::Reserve( uint64 needed ) {
+bool idD3D12SceneDraws::Reserve( idD3D12RenderGraph & graph, uint64 needed ) {
 	if ( needed <= capacity ) {
 		return true;
 	}
@@ -49,7 +49,8 @@ bool idD3D12SceneDraws::Reserve( uint64 needed ) {
 		return false;
 	}
 	if ( buffer ) {
-		barriers.Flush(); // the batch may still name the old state
+		graph.Sync(); // the passes before name the old buffer by its state, which the new one takes
+		barriers.Flush();
 		graveyard.Bury( std::move( buffer ) );
 		graveyard.Bury( srvPool, uav );
 	}
@@ -93,13 +94,13 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 	const uint64 commandBytes = draws.size() * sizeof( d3d12SceneCommand_t );
 	const uint64 boundsOffset = ( commandBytes + 15 ) & ~15ull;
 	const uint64 total = boundsOffset + draws.size() * BOUNDS_BYTES;
-	if ( !signature || !pipeline || total > UINT32_MAX || !Reserve( total ) ) {
+	if ( !signature || !pipeline || total > UINT32_MAX || !Reserve( graph, total ) ) {
 		return false;
 	}
 
 	bytes.resize( static_cast<size_t>( total ) );
 	std::fill( bytes.begin() + static_cast<ptrdiff_t>( commandBytes ), bytes.begin() + static_cast<ptrdiff_t>( boundsOffset ), byte( 0 ) );
-	materials.resize( draws.size() );
+	materials = std::make_shared<std::vector<uint32>>( draws.size() );
 	for ( size_t i = 0; i < draws.size(); i++ ) {
 		const sceneDraw_t & draw = draws[i];
 		d3d12SceneCommand_t command = {};
@@ -111,7 +112,7 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 		memcpy( bytes.data() + i * sizeof( command ), &command, sizeof( command ) );
 		const float bounds[8] = { draw.bounds[0][0], draw.bounds[0][1], draw.bounds[0][2], 0.0f, draw.bounds[1][0], draw.bounds[1][1], draw.bounds[1][2], 0.0f };
 		memcpy( bytes.data() + boundsOffset + i * BOUNDS_BYTES, bounds, sizeof( bounds ) );
-		materials[i] = gpuSceneDraw_t::MaterialOf( draw.sceneRecord[1] );
+		( *materials )[i] = gpuSceneDraw_t::MaterialOf( draw.sceneRecord[1] );
 	}
 	uploader.BufferRange( *buffer.Get(), state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0, bytes );
 
@@ -124,7 +125,7 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( pipeline, &span, numCommands );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	vertices = vertexBuffer;
 	indexes = indexBuffer;
 	count = static_cast<int>( draws.size() );
@@ -141,6 +142,7 @@ std::optional<d3d12SceneRun_t> idD3D12SceneDraws::Run( int first, int num, buffe
 	run.state = &state;
 	run.offset = static_cast<uint64>( first ) * sizeof( d3d12SceneCommand_t );
 	run.count = static_cast<uint32>( num );
-	run.materials = std::span( materials ).subspan( static_cast<size_t>( first ), static_cast<size_t>( num ) );
+	run.materials = std::span( *materials ).subspan( static_cast<size_t>( first ), static_cast<size_t>( num ) );
+	run.materialsOwner = materials;
 	return run;
 }

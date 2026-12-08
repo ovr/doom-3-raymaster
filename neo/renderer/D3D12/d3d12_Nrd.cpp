@@ -1196,7 +1196,7 @@ void idD3D12Nrd::DrawValidation( idD3D12RenderGraph & graph, idD3D12SceneTarget 
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *state, target, 0, viewport, span );
 		} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 }
 
 #endif

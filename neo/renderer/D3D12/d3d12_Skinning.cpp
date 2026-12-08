@@ -160,7 +160,7 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 			context.Dispatch( pipeline, nullptr, dispatch.numVerts, 1, 1, dispatch.constants );
 		}
 	} );
-	graph.Execute( groups );
+	graph.FlushPoint( groups );
 	numVerts = static_cast<int>( total );
 	return true;
 }

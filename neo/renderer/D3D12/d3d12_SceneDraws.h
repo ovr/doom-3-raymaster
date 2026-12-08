@@ -47,7 +47,7 @@ public:
 	[[nodiscard]] std::optional<d3d12SceneRun_t> Run( int first, int num, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer );
 
 private:
-	[[nodiscard]] bool Reserve( uint64 bytes );
+	[[nodiscard]] bool Reserve( idD3D12RenderGraph & graph, uint64 bytes );
 
 	const idD3D12Device & device;
 	const idD3D12RootSignature & root;
@@ -65,7 +65,7 @@ private:
 	d3d12Descriptor_t uav;
 	uint64 capacity = 0;
 	std::vector<byte> bytes;
-	std::vector<uint32> materials; // of each command
+	std::shared_ptr<std::vector<uint32>> materials; // of each command, a new one per Begin: the runs before hold theirs
 	bufferHandle_t vertices = bufferHandle_t::NONE;
 	bufferHandle_t indexes = bufferHandle_t::NONE;
 	int count = 0;

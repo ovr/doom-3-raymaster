@@ -49,7 +49,7 @@ public:
 	[[nodiscard]] d3d12Descriptor_t BufferSrv() const { return srv; }
 
 private:
-	[[nodiscard]] bool Reserve( uint64 bytes );
+	[[nodiscard]] bool Reserve( idD3D12RenderGraph & graph, uint64 bytes );
 
 	const idD3D12Device & device;
 	const idD3D12ComputeRootSignature & computeRoot;
