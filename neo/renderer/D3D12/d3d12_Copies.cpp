@@ -36,26 +36,48 @@ void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int widt
 	}
 	if ( hdr && gamma ) {
 		idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
-		barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
-		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.CopyDecodedScene( sceneColor.srv, rtvPool.Cpu( target->rtv ), { x0 - x, y0 - y, x1 - x0, y1 - y0 }, x, y, *gamma );
+		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvPool.Cpu( target->rtv );
+		const renderRect_t viewport = { x0 - x, y0 - y, x1 - x0, y1 - y0 };
+		const auto record = [this, &sceneColor, target, rtv, viewport, x, y, encoded = *gamma] {
+			barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+			barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+			passes.CopyDecodedScene( sceneColor.srv, rtv, viewport, x, y, encoded );
+		};
+		if ( graph == nullptr ) {
+			record();
+			return;
+		}
+		D3D12_RecordPass( graph, groups, "copy decoded scene", d3d12GraphPass_t::RASTER,
+			{ { Import( "SceneColor", sceneColor ), d3d12GraphAccess_t::SRV }, { Import( *target ), d3d12GraphAccess_t::RTV, 0 } }, record );
 		return;
 	}
 	idD3D12SceneTarget::surface_t & source = scene.Color( hdr );
-	barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
-	barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_COPY_DEST );
-	barriers.Flush();
-
-	D3D12_TEXTURE_COPY_LOCATION to = {};
-	to.pResource = target->resource.Get();
-	to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	to.SubresourceIndex = 0;
-	D3D12_TEXTURE_COPY_LOCATION from = {};
-	from.pResource = source.resource.Get();
-	from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-	from.SubresourceIndex = 0;
 	const D3D12_BOX box = { static_cast<UINT>( x0 ), static_cast<UINT>( y0 ), 0, static_cast<UINT>( x1 ), static_cast<UINT>( y1 ), 1 };
-	submitter.List().CopyTextureRegion( &to, static_cast<UINT>( x0 - x ), static_cast<UINT>( y0 - y ), 0, &from, &box );
+	const auto record = [this, &source, target, box, x, y] {
+		barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
+		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_COPY_DEST );
+		barriers.Flush();
+		D3D12_TEXTURE_COPY_LOCATION to = {};
+		to.pResource = target->resource.Get();
+		to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		to.SubresourceIndex = 0;
+		D3D12_TEXTURE_COPY_LOCATION from = {};
+		from.pResource = source.resource.Get();
+		from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		from.SubresourceIndex = 0;
+		submitter.List().CopyTextureRegion( &to, box.left - static_cast<UINT>( x ), box.top - static_cast<UINT>( y ), 0, &from, &box );
+	};
+	if ( graph == nullptr ) {
+		record();
+		return;
+	}
+	D3D12_RecordPass( graph, groups, "copy scene", d3d12GraphPass_t::COPY,
+		{ { Import( hdr ? "SceneColor" : "Output", source ), d3d12GraphAccess_t::COPY_SOURCE }, { Import( *target ), d3d12GraphAccess_t::COPY_DEST } }, record );
+}
+
+// As the recorder's passes import it, so the frame keeps one node of it.
+d3d12GraphResource_t idD3D12ScreenCopies::Import( const char * name, idD3D12SceneTarget::surface_t & surface ) {
+	return graph->Import( name, { surface.resource.Get(), &surface.state, surface.srv, {}, {}, static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) } );
 }
 
 void idD3D12ScreenCopies::Depth( textureHandle_t texture, int x, int y, int width, int height ) {
@@ -65,9 +87,18 @@ void idD3D12ScreenCopies::Depth( textureHandle_t texture, int x, int y, int widt
 	}
 	stats.depth++;
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
-	barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.CopyDepth( depth.srv, rtvPool.Cpu( target->rtv ), x, y, width, height );
+	const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvPool.Cpu( target->rtv );
+	const auto record = [this, &depth, target, rtv, x, y, width, height] {
+		barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+		passes.CopyDepth( depth.srv, rtv, x, y, width, height );
+	};
+	if ( graph == nullptr ) {
+		record();
+		return;
+	}
+	D3D12_RecordPass( graph, groups, "copy depth", d3d12GraphPass_t::RASTER,
+		{ { Import( "Depth", depth ), d3d12GraphAccess_t::DEPTH_READ }, { Import( *target ), d3d12GraphAccess_t::RTV, 0 } }, record );
 }
 
 idD3D12ScreenCopies::stats_t idD3D12ScreenCopies::TakeStats() {

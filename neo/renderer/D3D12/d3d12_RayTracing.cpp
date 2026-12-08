@@ -414,8 +414,8 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 		DropCache();
 		generation = scene.StaticGeneration();
 	}
-	const d3d12Buffer_t * vertexBuffer = buffers.Use( scene.StaticVertexBuffer() );
-	const d3d12Buffer_t * indexBuffer = buffers.Use( scene.StaticIndexBuffer() );
+	const d3d12Buffer_t * vertexBuffer = buffers.Find( scene.StaticVertexBuffer() );
+	const d3d12Buffer_t * indexBuffer = buffers.Find( scene.StaticIndexBuffer() );
 	const d3d12Descriptor_t vertexSrv = BufferSrv( scene.StaticVertexBuffer() );
 	const d3d12Descriptor_t indexSrv = BufferSrv( scene.StaticIndexBuffer() );
 	if ( vertexBuffer == nullptr || indexBuffer == nullptr || !vertexSrv.IsValid() || !indexSrv.IsValid() ) {
@@ -424,11 +424,19 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 	staticVertexSrv = vertexSrv;
 	staticIndexSrv = indexSrv;
 	// R27: the frame's buffers, for the records that name them
-	const d3d12Buffer_t * frameVertices = buffers.Use( scene.FrameVertexBuffer() );
-	const d3d12Buffer_t * frameIndexes = buffers.Use( scene.FrameIndexBuffer() );
+	const d3d12Buffer_t * frameVertices = buffers.Find( scene.FrameVertexBuffer() );
+	const d3d12Buffer_t * frameIndexes = buffers.Find( scene.FrameIndexBuffer() );
 	frameVertexSrv = ( frameVertices != nullptr ) ? BufferSrv( scene.FrameVertexBuffer() ) : d3d12Descriptor_t{};
 	frameIndexSrv = ( frameIndexes != nullptr ) ? BufferSrv( scene.FrameIndexBuffer() ) : d3d12Descriptor_t{};
 	const bool frameHeld = frameVertexSrv.IsValid() && frameIndexSrv.IsValid();
+	// the STAGED ones are uses of the builds' pass
+	inputReads.clear();
+	for ( const auto & [handle, access] : { std::pair( scene.StaticVertexBuffer(), d3d12GraphAccess_t::VERTEX ), std::pair( scene.StaticIndexBuffer(), d3d12GraphAccess_t::INDEX ),
+			  std::pair( scene.FrameVertexBuffer(), d3d12GraphAccess_t::VERTEX ), std::pair( scene.FrameIndexBuffer(), d3d12GraphAccess_t::INDEX ) } ) {
+		if ( d3d12Buffer_t * staged = buffers.Staged( handle ) ) {
+			inputReads.push_back( { "rt blas inputs", { staged->resource.Get(), &staged->state }, access } );
+		}
+	}
 
 	geometryDescs.clear();
 	blasBuilds.clear();
@@ -787,6 +795,9 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		}
 		if ( skinnedBuilds ) {
 			uses.push_back( { skinnedUse, access::SRV } );
+		}
+		for ( const d3d12GraphRead_t & read : inputReads ) {
+			Add( uses, graph.Import( read.name, read.import ), read.access );
 		}
 		graph.AddPass( "rt blas", pass::AS_BUILD, uses, [this, scratchUse]( idD3D12GraphContext & context ) {
 			uint32 batch = 0;

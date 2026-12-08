@@ -300,7 +300,9 @@ If you have questions concerning this license or the applicable additional terms
 		pass inside the run (a copy, an upload, a call that says so) ends that one, and the next draw opens
 		another of the same name. Scene passes do not nest: BeginGBuffer..EndGBuffer and
 		BeginTracedLights..EndTracedLights are scene passes of their own, and BeginScenePass inside one of
-		them changes nothing. Draws outside a scene pass go into a pass as R10 says.
+		them changes nothing. Shared code draws and clears nothing outside a scene pass: the motion blur, the
+		post-process stretch, the debug tools, the stereo composite and the frame's clears have theirs too.
+		A pipeline backend that gets a draw outside one still makes a pass of it (R10) and may report it.
 
 ===============================================================================
 */

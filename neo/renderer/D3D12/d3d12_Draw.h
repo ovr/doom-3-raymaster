@@ -48,6 +48,7 @@ struct d3d12DrawStats_t {
 	int unboundSlots = 0;	 // draws with a sampled slot without a texture of its kind (R11)
 	int incompleteBinds = 0; // draws sampling a copy GL sees as incomplete, black (T6)
 	int chunkSubmits = 0;	 // lists submitted because they had their draws
+	int unnamedPasses = 0;	 // graph passes of draws outside a scene pass (R29)
 	uint64 parmBytes = 0;	 // taken from "constants"
 };
 
@@ -268,6 +269,8 @@ private:
 		d3d12PassTarget_t target = d3d12PassTarget_t::COLOR;
 	};
 	std::optional<scenePass_t> scenePass;
+	const char * lastPassName = "the frame's start"; // of the last graph pass, for the report of an unnamed one
+	bool unnamedReported = false;
 	std::vector<command_t> pending;				// of the open pass, with a graph
 	std::vector<d3d12GraphRead_t> pendingReads; // of the open pass; without a graph, of the command made
 	std::vector<d3d12GraphRead_t> traceReads;	// what the trace source added for a draw

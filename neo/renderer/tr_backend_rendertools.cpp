@@ -1341,10 +1341,12 @@ RB_RenderDebugTools
 =================
 */
 void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs ) {
+	renderBackend->BeginScenePass( "debug tools" );
 	// don't do much if this was a 2D rendering
 	if ( !backEnd.viewDef->viewEntitys ) {
 		RB_TestImage();
 		RB_ShowLines();
+		renderBackend->EndScenePass();
 		return;
 	}
 
@@ -1366,6 +1368,7 @@ void RB_RenderDebugTools( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 	RB_ShowCenterOfProjection();
 	RB_ShowLines();
 	RB_DrawDebugBatches();
+	renderBackend->EndScenePass();
 
 	renderLog.CloseMainBlock();
 }

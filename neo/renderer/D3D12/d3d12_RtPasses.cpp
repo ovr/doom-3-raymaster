@@ -255,6 +255,22 @@ constexpr float REFLECTION_FADE = rtReflectionSettings_t::FADE;
 	return rect.x == viewport.x && rect.y == viewport.y && rect.width == viewport.width && rect.height == viewport.height;
 }
 
+// The STAGED static and frame geometry the records name, read in their read state.
+[[nodiscard]] std::vector<d3d12GraphRead_t> GeometryReads( idD3D12BufferStore & buffers, idD3D12GpuScene & gpuScene ) {
+	std::vector<d3d12GraphRead_t> reads;
+	for ( const bufferHandle_t handle : { gpuScene.StaticVertexBuffer(), gpuScene.FrameVertexBuffer() } ) {
+		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
+			reads.push_back( { "staged vertices", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::VERTEX } );
+		}
+	}
+	for ( const bufferHandle_t handle : { gpuScene.StaticIndexBuffer(), gpuScene.FrameIndexBuffer() } ) {
+		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
+			reads.push_back( { "staged indexes", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::INDEX } );
+		}
+	}
+	return reads;
+}
+
 // What every trace reads, imported into one graph.
 struct rtSceneImports_t {
 	d3d12GraphResource_t tlas;
@@ -265,7 +281,7 @@ struct rtSceneImports_t {
 };
 
 [[nodiscard]] rtSceneImports_t ImportScene( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
-	std::vector<d3d12GraphUse_t> & uses ) {
+	idD3D12BufferStore & buffers, std::vector<d3d12GraphUse_t> & uses ) {
 	rtSceneImports_t imports;
 	imports.tlas = graph.Import( "rt tlas", { rt.Tlas(), &rt.TlasState(), rt.TlasSrv(), {}, {}, 0, 0 } );
 	imports.records = graph.Import( "gpu scene records", { gpuScene.Buffer(), &gpuScene.BufferState(), gpuScene.BufferSrv(), {}, {}, 0, 0 } );
@@ -281,6 +297,9 @@ struct rtSceneImports_t {
 	if ( rt.SkinnedVertices() != nullptr ) {
 		imports.skinned = graph.Import( "rt skinned vertices", { rt.SkinnedVertices(), &rt.SkinnedVerticesState(), rt.SkinnedVerticesSrv(), {}, {}, 0, 0 } );
 		uses.push_back( { imports.skinned, d3d12GraphAccess_t::SRV } );
+	}
+	for ( const d3d12GraphRead_t & read : GeometryReads( buffers, gpuScene ) ) {
+		uses.push_back( { graph.Import( read.name, read.import ), read.access } );
 	}
 	return imports;
 }
@@ -387,12 +406,10 @@ bool idD3D12RtPasses::Traceable( idD3D12RayTracing & rt, idD3D12GpuScene & gpuSc
 	if ( !rt.Valid() || !gpuScene.Valid() || rt.Tlas() == nullptr || gpuScene.Buffer() == nullptr || !gpuScene.MaterialTable().buffer ) {
 		return false;
 	}
-	// they decay with every list
-	if ( buffers.Use( gpuScene.StaticVertexBuffer() ) == nullptr || buffers.Use( gpuScene.StaticIndexBuffer() ) == nullptr ) {
+	// the passes that trace read them as uses (GeometryReads)
+	if ( buffers.Find( gpuScene.StaticVertexBuffer() ) == nullptr || buffers.Find( gpuScene.StaticIndexBuffer() ) == nullptr ) {
 		return false;
 	}
-	buffers.Use( gpuScene.FrameVertexBuffer() ); // R27's records
-	buffers.Use( gpuScene.FrameIndexBuffer() );
 	// a texture leaves its read state only through the store, which counts it: no walk per draw
 	const std::array<uint64, 3> now = { gpuScene.SceneId(), gpuScene.Sequence(), textures.StateChanges() };
 	if ( readable != now ) {
@@ -421,17 +438,8 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RayTracing & rt, id
 		reads.push_back( { "skinned vertices", { rt.SkinnedVertices(), &rt.SkinnedVerticesState(), rt.SkinnedVerticesSrv() }, d3d12GraphAccess_t::VERTEX } );
 		trace.indices[d3d12TraceResources_t::SKINNED] = rt.SkinnedVerticesSrv().index;
 	}
-	// the static and the frame geometry, STAGED ones in their read state
-	for ( const bufferHandle_t handle : { gpuScene.StaticVertexBuffer(), gpuScene.FrameVertexBuffer() } ) {
-		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
-			reads.push_back( { "staged vertices", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::VERTEX } );
-		}
-	}
-	for ( const bufferHandle_t handle : { gpuScene.StaticIndexBuffer(), gpuScene.FrameIndexBuffer() } ) {
-		if ( d3d12Buffer_t * buffer = buffers.Staged( handle ) ) {
-			reads.push_back( { "staged indexes", { buffer->resource.Get(), &buffer->state }, d3d12GraphAccess_t::INDEX } );
-		}
-	}
+	const std::vector<d3d12GraphRead_t> geometry = GeometryReads( buffers, gpuScene );
+	reads.insert( reads.end(), geometry.begin(), geometry.end() );
 	textures.MakeReadable( noise );
 	trace.indices[d3d12TraceResources_t::TLAS] = rt.TlasSrv().index;
 	trace.indices[d3d12TraceResources_t::RECORDS] = gpuScene.BufferSrv().index;
@@ -463,7 +471,7 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	const d3d12GraphResource_t target = graph.Import( "Output", { output.resource.Get(), &output.state, output.srv, {}, scene.Rtv( false ), width, height } );
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, width, height } );
 	std::vector<d3d12GraphUse_t> uses = { { target, d3d12GraphAccess_t::RTV, 0 }, { depthUse, d3d12GraphAccess_t::DEPTH_READ } };
-	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, uses );
+	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 
 	rtDebugParms_t base = {};
 	memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
@@ -542,7 +550,7 @@ bool idD3D12RtPasses::ScreenLights( idD3D12RenderGraph & graph, idD3D12SceneTarg
 		{ materialUse, d3d12GraphAccess_t::SRV }, { albedoUse, d3d12GraphAccess_t::SRV }, { idUse, d3d12GraphAccess_t::SRV },
 		{ lights, d3d12GraphAccess_t::SRV }, { clusterUse, d3d12GraphAccess_t::SRV }, { colorUse, d3d12GraphAccess_t::RTV, 0 },
 		{ lightsUse, d3d12GraphAccess_t::RTV, 0 } };
-	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, uses );
+	const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 	textures.MakeReadable( noise );
 
 	screenLightParms_t base = {};
@@ -656,7 +664,7 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		ray = graph.Create( "rt reflection", desc );
 		std::vector<d3d12GraphUse_t> uses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { normalUse, d3d12GraphAccess_t::SRV },
 			{ materialUse, d3d12GraphAccess_t::SRV }, { idUse, d3d12GraphAccess_t::SRV }, { ray, d3d12GraphAccess_t::UAV, 0 } };
-		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, uses );
+		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 		d3d12GraphResource_t lights;
 		if ( gpuScene.NumLights() > 0 ) {
 			lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );
@@ -1050,7 +1058,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		rayChroma = graph.Create( "rt indirect ray chroma", desc );
 		std::vector<d3d12GraphUse_t> uses = { { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { albedoUse, d3d12GraphAccess_t::SRV },
 			{ ray, d3d12GraphAccess_t::UAV, 0 }, { rayChroma, d3d12GraphAccess_t::UAV, 0 } };
-		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, uses );
+		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
 		d3d12GraphResource_t lights;
 		if ( gpuScene.NumLights() > 0 ) {
 			lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );

@@ -108,16 +108,24 @@ private:
 	int issued = 0; // flushed into lists
 };
 
+class idD3D12RenderGraph;
+class idD3D12DebugGroups;
+
 // CPU data → GPU resources through "staging", recorded in the open list, so GPU order gives R4: draws recorded
 // before a copy read the old bytes. It runs between the calls of the contract, so it may submit. Between frames a
 // full staging waits for its oldest list, so a level load stays in the pages there are; in a frame it adds a page.
+// In a frame with a graph a copy is a COPY pass of it, executed at once; a pass that records copies straight.
 class idD3D12Uploader {
 public:
 	static constexpr uint64 PIECE = 16 << 20; // the most one copy takes from a page, and the submit pace
 
 	idD3D12Uploader( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12UploadPages & staging,
 		idD3D12Barriers & barriers, idD3D12Graveyard & graveyard );
-	void SetInFrame( bool frame ) { inFrame = frame; }
+	void SetInFrame( bool frame, idD3D12RenderGraph * frameGraph = nullptr, idD3D12DebugGroups * passGroups = nullptr ) {
+		inFrame = frame;
+		graph = frameGraph;
+		groups = passGroups;
+	}
 	// Memory for one copy source: page room up to PIECE, else a temporary UPLOAD buffer that dies with the open
 	// list. Record the copy before anything submits. nullopt only on a lost device.
 	[[nodiscard]] std::optional<d3d12UploadSpan_t> Stage( uint64 bytes, uint64 align );
@@ -133,6 +141,9 @@ public:
 
 private:
 	[[nodiscard]] std::optional<d3d12UploadSpan_t> Room( uint64 bytes, uint64 align );
+	[[nodiscard]] bool InGraph() const;
+	void GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES useState,
+		uint64 offset, std::span<const byte> bytes );
 	void Pace( uint64 bytes ); // submits after every PIECE copied into one list: the GPU copies while a level loads
 
 	const idD3D12Device & device;
@@ -141,6 +152,8 @@ private:
 	idD3D12Barriers & barriers;
 	idD3D12Graveyard & graveyard;
 	bool inFrame = false;
+	idD3D12RenderGraph * graph = nullptr;
+	idD3D12DebugGroups * groups = nullptr;
 	uint64 paceList = 0; // the list bytesInList counts for
 	uint64 bytesInList = 0;
 	uint64 bytesThisFrame = 0;

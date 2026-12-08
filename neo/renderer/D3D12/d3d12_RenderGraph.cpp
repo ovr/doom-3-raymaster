@@ -548,6 +548,16 @@ d3d12GraphResource_t idD3D12RenderGraph::Import( const char * name, const d3d12G
 	return { static_cast<uint16>( resources.size() - 1 ) };
 }
 
+void D3D12_RecordPass( idD3D12RenderGraph * graph, idD3D12DebugGroups * groups, const char * name, d3d12GraphPass_t type,
+	std::span<const d3d12GraphUse_t> uses, std::function<void()> record ) {
+	if ( graph == nullptr || graph->Recording() ) {
+		record();
+		return;
+	}
+	graph->AddPass( name, type, uses, [record = std::move( record )]( idD3D12GraphContext & ) { record(); }, true );
+	graph->Execute( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+}
+
 void idD3D12RenderGraph::AddPass( const char * name, d3d12GraphPass_t type, std::span<const d3d12GraphUse_t> passUses,
 	std::function<void( idD3D12GraphContext & )> record, bool neverCull ) {
 	AppendPass( name, type, passUses, std::move( record ), neverCull );
@@ -699,6 +709,20 @@ void idD3D12RenderGraph::BindTargets( const d3d12GraphTargets_t & bound ) {
 	list.OMSetRenderTargets( bound.numColor, rtvs.data(), FALSE, depth.resource.IsValid() ? &dsv : nullptr );
 }
 
+void idD3D12RenderGraph::AddMarker( std::function<void()> record ) {
+	if ( passes.empty() || options.immediate ) {
+		record();
+		return;
+	}
+	markers.push_back( { passes.size(), std::move( record ) } );
+}
+
+void idD3D12RenderGraph::RecordMarkers( size_t before ) {
+	for ( ; nextMarker < markers.size() && markers[nextMarker].before <= before; nextMarker++ ) {
+		markers[nextMarker].record();
+	}
+}
+
 void idD3D12RenderGraph::Hold( d3d12GraphResource_t resource ) {
 	if ( !resource.IsValid() ) {
 		return;
@@ -750,7 +774,9 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 
 	size_t nextAcquire = 0;
 	size_t nextRelease = 0;
+	nextMarker = 0;
 	for ( size_t p = 0; p < passes.size(); p++ ) {
+		RecordMarkers( p );
 		if ( !passes[p].kept ) {
 			continue;
 		}
@@ -769,6 +795,7 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 			}
 		}
 	}
+	RecordMarkers( passes.size() );
 	FinishBatch();
 }
 
@@ -791,7 +818,9 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 	if ( timed ) {
 		passTimer->Begin( submitter.List(), pass.name );
 	}
-	if ( groups != nullptr ) {
+	// the open groups are those of the markers recorded before it
+	const bool grouped = groups != nullptr && groups->Depth() > 0;
+	if ( grouped ) {
 		groups->Push( submitter.List(), pass.name );
 	}
 	barriers.Flush();
@@ -801,7 +830,7 @@ void idD3D12RenderGraph::Record( int p, idD3D12DebugGroups * groups ) {
 	context.pass = p;
 	pass.record( context );
 	context.pass = -1;
-	if ( groups != nullptr ) {
+	if ( grouped ) {
 		groups->Pop( &submitter.List() );
 	}
 	if ( timed ) {
@@ -860,6 +889,7 @@ void idD3D12RenderGraph::FinishBatch() {
 	passes.clear();
 	uses.clear();
 	passTargets.clear();
+	markers.clear();
 	batch++;
 }
 
@@ -906,6 +936,7 @@ void idD3D12RenderGraph::Clear() {
 	passes.clear();
 	uses.clear();
 	passTargets.clear();
+	markers.clear();
 	stats = {};
 	batch = 0;
 	generation++;

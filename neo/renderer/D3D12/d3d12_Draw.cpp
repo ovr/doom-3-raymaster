@@ -164,8 +164,17 @@ void idD3D12DrawRecorder::Clear( const renderLatch_t & latch, const clearDesc_t 
 	if ( mask != 0 && mask != 0xF ) {
 		EndPass(); // an internal pass: after what the open one holds
 		idD3D12SceneTarget::surface_t & color = scene.Color( hdr );
-		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.MaskedClear( scene.Rtv( srgb, hdr ), ColorTarget(), { x0, y0, x1 - x0, y1 - y0 }, rgba.data(), mask );
+		const auto record = [this, &color, rtv = scene.Rtv( srgb, hdr ), id = ColorTarget(), rect = renderRect_t{ x0, y0, x1 - x0, y1 - y0 }, rgba, mask] {
+			barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+			passes.MaskedClear( rtv, id, rect, rgba.data(), mask );
+		};
+		if ( graph != nullptr ) {
+			const d3d12GraphImport_t import = { color.resource.Get(), &color.state, color.srv, {}, {}, static_cast<uint32>( scene.Width() ), static_cast<uint32>( scene.Height() ) };
+			D3D12_RecordPass( graph, groups, "masked clear", d3d12GraphPass_t::RASTER,
+				{ { graph->Import( hdr ? "SceneColor" : "Output", import ), d3d12GraphAccess_t::RTV, 0, true } }, record );
+		} else {
+			record();
+		}
 		Invalidate();
 	}
 }
@@ -500,6 +509,16 @@ void idD3D12DrawRecorder::AddGraphPass() {
 		targets.numColor = 1;
 	}
 	const char * name = scenePass ? scenePass->name : ( hdr ? "scene draws" : "output draws" );
+	if ( !scenePass ) {
+		// R29: shared code brackets every draw and clear; one that it missed shows here once
+		stats.unnamedPasses++;
+		if ( !unnamedReported ) {
+			unnamedReported = true;
+			common->Printf( "d3d12: draws outside a scene pass (R29), the pass after \"%s\"\n", lastPassName );
+		}
+		assert( false );
+	}
+	lastPassName = name;
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	d3d12GraphImport_t depthImport = { depth.resource.Get(), &depth.state, depth.srv, {}, {}, width, height };
 	depthImport.dsv = scene.Dsv();

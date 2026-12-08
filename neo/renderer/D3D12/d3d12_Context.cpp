@@ -171,6 +171,8 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
 	recorder.SetSkinning( &skinning );
 	recorder.SetGraph( &graph, &groups );
+	gpuScene.SetGraph( &graph, &groups );
+	copies.SetGraph( &graph, &groups );
 	rayTracing.SetSkinning( &skinning );
 	graph.SetPassTimer( &passTimer );
 	graph.SetListBindings( [this]( ID3D12GraphicsCommandList4 & list ) { BindList( list ); } );
@@ -343,7 +345,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame();
-	uploader.SetInFrame( true );
+	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
 	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups } );
@@ -449,29 +451,39 @@ void idD3D12Context::EndFrameStats() {
 	}
 }
 
-// A group holds the passes recorded inside it.
+// A group holds the passes added inside it: its begin and end are markers of the graph (RG2c).
 void idD3D12Context::PushGroup( const char * name ) {
 	recorder.EndPass();
-	groups.Push( List(), name );
+	graph.AddMarker( [this, scope = std::string( name )] { groups.Push( List(), scope.c_str() ); } );
 }
 
 void idD3D12Context::PopGroup() {
 	recorder.EndPass();
-	groups.Pop( commands.IsOpen() ? &commands.List() : nullptr );
+	graph.AddMarker( [this] { groups.Pop( commands.IsOpen() ? &commands.List() : nullptr ); } );
+}
+
+void idD3D12Context::WriteTimestamp( int set, int index ) {
+	recorder.EndPass(); // after the draws before it
+	graph.AddMarker( [this, set, index] {
+		if ( !device.IsLost() ) {
+			timers.Write( List(), set, index );
+		}
+	} );
 }
 
 // Over everything the frame drew, in the scene target, so ReadOutputPixels captures it.
 void idD3D12Context::ShowImage( textureHandle_t handle ) {
-	const d3d12Texture_t * texture = textures.Find( handle );
+	d3d12Texture_t * texture = textures.Find( handle );
 	if ( texture == nullptr || !swapChain ) {
 		return;
 	}
 	recorder.EndPass();
-	textures.MakeReadable( handle );
-	idD3D12SceneTarget::surface_t & color = scene.Color();
-	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.ShowImage( textures.SampledView( handle, texture->kind ), texture->kind, texture->surface.width, texture->surface.height,
-		scene.Rtv( false ), scene.OutputId( false ), scene.Width(), scene.Height() );
+	d3d12TextureSurface_t & surface = texture->surface;
+	const d3d12GraphResource_t image = graph.Import( "show image", { surface.resource.Get(), &surface.state } );
+	RecordPass( "show image", d3d12GraphPass_t::RASTER, { { image, d3d12GraphAccess_t::SRV }, { SceneImport( "Output", scene.Color() ), d3d12GraphAccess_t::RTV, 0, true } },
+		[this, view = textures.SampledView( handle, texture->kind ), kind = texture->kind, width = surface.width, height = surface.height] {
+			passes.ShowImage( view, kind, width, height, scene.Rtv( false ), scene.OutputId( false ), scene.Width(), scene.Height() );
+		} );
 	recorder.Invalidate();
 }
 
@@ -494,7 +506,10 @@ void idD3D12Context::BeginHdrScene( const postProcessSettings_t & settings ) {
 		return;
 	}
 	recorder.EndPass();
-	scene.EnsureHdr( barriers, *this );
+	if ( scene.CreateHdr() ) { // r_clear 0 never clears it: it starts black
+		RecordPass( "hdr scene clear", d3d12GraphPass_t::RASTER, { { SceneImport( "SceneColor", scene.Color( true ) ), d3d12GraphAccess_t::RTV, 0 } },
+			[this] { scene.ClearHdr( List() ); } );
+	}
 	if ( !scene.Color( true ).resource ) {
 		return;
 	}
@@ -531,23 +546,26 @@ void idD3D12Context::BeginTaaResponsive( const renderRect_t & viewport ) {
 		return;
 	}
 	recorder.EndPass();
-	idD3D12SceneTarget::surface_t & depth = scene.Depth();
-	barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_WRITE );
-	passes.ClearStencilBits( scene.Dsv(), { rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top }, D3D12_TAA_RESPONSIVE_STENCIL );
+	RecordPass( "taa responsive clear", d3d12GraphPass_t::RASTER,
+		{ { SceneImport( "Depth", scene.Depth() ), d3d12GraphAccess_t::DEPTH_WRITE, d3d12GraphUse_t::ALL_MIPS, true } },
+		[this, bits = renderRect_t{ rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top }] {
+			passes.ClearStencilBits( scene.Dsv(), bits, D3D12_TAA_RESPONSIVE_STENCIL );
+		} );
 	idD3D12SceneTarget::surface_t & color = scene.Color( true );
 	idD3D12SceneTarget::surface_t * other = scene.OtherHdr();
 	if ( other != nullptr ) {
-		barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
-		barriers.Transition( *other->resource.Get(), other->state, D3D12_RESOURCE_STATE_COPY_DEST );
-		barriers.Flush();
-		D3D12_TEXTURE_COPY_LOCATION to = {};
-		to.pResource = other->resource.Get();
-		to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		D3D12_TEXTURE_COPY_LOCATION from = to;
-		from.pResource = color.resource.Get();
 		const D3D12_BOX box = { static_cast<UINT>( rect->left ), static_cast<UINT>( rect->top ), 0, static_cast<UINT>( rect->right ),
 			static_cast<UINT>( rect->bottom ), 1 };
-		List().CopyTextureRegion( &to, box.left, box.top, 0, &from, &box );
+		RecordPass( "taa responsive base", d3d12GraphPass_t::COPY,
+			{ { SceneImport( "SceneColor", color ), d3d12GraphAccess_t::COPY_SOURCE }, { SceneImport( "SceneColor 2", *other ), d3d12GraphAccess_t::COPY_DEST } },
+			[this, source = color.resource.Get(), target = other->resource.Get(), box] {
+				D3D12_TEXTURE_COPY_LOCATION to = {};
+				to.pResource = target;
+				to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+				D3D12_TEXTURE_COPY_LOCATION from = to;
+				from.pResource = source;
+				List().CopyTextureRegion( &to, box.left, box.top, 0, &from, &box );
+			} );
 		taaBase = true;
 	}
 	recorder.SetTaaResponsive( true );
@@ -606,7 +624,11 @@ bool idD3D12Context::BeginGBuffer( const renderRect_t & viewport ) {
 	if ( !scene.EnsureGBuffer() ) {
 		return false;
 	}
-	scene.ClearGBuffer( barriers, List(), *rect );
+	std::vector<d3d12GraphUse_t> uses;
+	for ( size_t i = 0; i < idD3D12SceneTarget::GBUFFER_TARGETS; i++ ) {
+		uses.push_back( { SceneImport( "GBuffer", scene.GBuffer( i ) ), d3d12GraphAccess_t::RTV, 0, true } );
+	}
+	RecordPass( "gbuffer clear", d3d12GraphPass_t::RASTER, uses, [this, clear = *rect] { scene.ClearGBuffer( barriers, List(), clear ); } );
 	recorder.BeginScenePass( "gbuffer", d3d12PassTarget_t::GBUFFER );
 	return true;
 }
@@ -668,7 +690,8 @@ bool idD3D12Context::BeginTracedLights( const renderRect_t & rect ) {
 	if ( !scene.EnsureLights() ) {
 		return false;
 	}
-	scene.ClearLights( barriers, List(), *clear );
+	RecordPass( "light target clear", d3d12GraphPass_t::RASTER, { { SceneImport( "Light target", scene.Lights() ), d3d12GraphAccess_t::RTV, 0, true } },
+		[this, rect = *clear] { scene.ClearLights( barriers, List(), rect ); } );
 	recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 	return true;
 }
@@ -813,14 +836,14 @@ void idD3D12Context::DrawGBufferDebug( gbufferDebug_t mode, const renderRect_t &
 	}
 	recorder.EndPass();
 	std::array<d3d12Descriptor_t, idD3D12SceneTarget::GBUFFER_TARGETS> views;
+	std::vector<d3d12GraphUse_t> uses;
 	for ( size_t i = 0; i < views.size(); i++ ) {
-		idD3D12SceneTarget::surface_t & target = scene.GBuffer( i );
-		barriers.Transition( *target.resource.Get(), target.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
-		views[i] = target.srv;
+		uses.push_back( { SceneImport( "GBuffer", scene.GBuffer( i ) ), d3d12GraphAccess_t::SRV } );
+		views[i] = scene.GBuffer( i ).srv;
 	}
-	idD3D12SceneTarget::surface_t & color = scene.Color();
-	barriers.Transition( *color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-	passes.GBufferDebug( views, mode, scene.Rtv( false ), scene.OutputId( false ), viewport );
+	uses.push_back( { SceneImport( "Output", scene.Color() ), d3d12GraphAccess_t::RTV, 0, true } );
+	RecordPass( "gbuffer debug", d3d12GraphPass_t::RASTER, uses,
+		[this, views, mode, viewport] { passes.GBufferDebug( views, mode, scene.Rtv( false ), scene.OutputId( false ), viewport ); } );
 	recorder.Invalidate();
 }
 

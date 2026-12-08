@@ -116,6 +116,7 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 		}
 	}
 	uint32 total = 0;
+	std::vector<d3d12GraphRead_t> reads; // the STAGED sources and joints
 	for ( const skinJob_t & job : jobs ) {
 		const key_t key = { job.vertexBuffer, job.baseVertex, job.jointBuffer, job.jointOffset };
 		if ( job.numVerts <= 0 || targets.contains( key ) ) {
@@ -124,8 +125,13 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 		const d3d12Descriptor_t source = BufferSrv( job.vertexBuffer );
 		const d3d12Descriptor_t joints = BufferSrv( job.jointBuffer );
 		// a buffer gone leaves out its job alone: its draws are skipped, its instance waits
-		if ( !source.IsValid() || !joints.IsValid() || buffers.Use( job.vertexBuffer ) == nullptr || buffers.Use( job.jointBuffer ) == nullptr ) {
+		if ( !source.IsValid() || !joints.IsValid() || buffers.Find( job.vertexBuffer ) == nullptr || buffers.Find( job.jointBuffer ) == nullptr ) {
 			continue;
+		}
+		for ( const bufferHandle_t handle : { job.vertexBuffer, job.jointBuffer } ) {
+			if ( d3d12Buffer_t * staged = buffers.Staged( handle ) ) {
+				reads.push_back( { "skin inputs", { staged->resource.Get(), &staged->state }, d3d12GraphAccess_t::VERTEX } );
+			}
 		}
 		targets.emplace( key, total );
 		dispatch_t & dispatch = dispatches.emplace_back();
@@ -142,7 +148,14 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 		dispatch.constants[6] = uav.index;
 	}
 	const d3d12GraphResource_t skinned = graph.Import( "skinned vertices", { buffer.Get(), &state, srv, uav, {}, 0, 0 } );
-	graph.AddPass( "skin", d3d12GraphPass_t::COMPUTE, { { skinned, d3d12GraphAccess_t::UAV } }, [this]( idD3D12GraphContext & context ) {
+	std::vector<d3d12GraphUse_t> uses = { { skinned, d3d12GraphAccess_t::UAV } };
+	for ( const d3d12GraphRead_t & read : reads ) {
+		const d3d12GraphResource_t input = graph.Import( read.name, read.import );
+		if ( std::ranges::none_of( uses, [input]( const d3d12GraphUse_t & use ) { return use.resource == input; } ) ) {
+			uses.push_back( { input, read.access } );
+		}
+	}
+	graph.AddPass( "skin", d3d12GraphPass_t::COMPUTE, uses, [this]( idD3D12GraphContext & context ) {
 		for ( const dispatch_t & dispatch : dispatches ) {
 			context.Dispatch( pipeline, nullptr, dispatch.numVerts, 1, 1, dispatch.constants );
 		}

@@ -48,11 +48,8 @@ public:
 	void Unmap( bufferHandle_t buffer, int dirtyOffset, int dirtyBytes ); // STAGED: the copy is recorded now
 	[[nodiscard]] const d3d12Buffer_t & Get( bufferHandle_t buffer ) const { return table.Get( buffer ); }
 	[[nodiscard]] const d3d12Buffer_t * Find( bufferHandle_t buffer ) const { return table.Find( buffer ); }
-	// For every reader of the open list (a draw, a shader, an acceleration structure build): a STAGED buffer decays
-	// to COMMON in every list, so it transitions (batched) into its one read state; the mapped ones are read where
-	// they lie. nullptr for a dead handle.
-	const d3d12Buffer_t * Use( bufferHandle_t buffer );
-	// A STAGED buffer, for a pass that reads it to transition; nullptr for the others and a dead handle.
+	// A STAGED buffer, which decays to COMMON in every list: a pass that reads it (a draw, a shader, an acceleration
+	// structure build) uses it, in its one read state. nullptr for the mapped ones, read where they lie, and a dead handle.
 	[[nodiscard]] d3d12Buffer_t * Staged( bufferHandle_t buffer ) {
 		d3d12Buffer_t * found = table.Find( buffer );
 		return ( found != nullptr && found->placement == d3d12BufferPlacement_t::STAGED ) ? found : nullptr;

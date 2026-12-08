@@ -2962,6 +2962,7 @@ void RB_MotionBlur() {
 
 	// clear the alpha buffer and draw only the hands + weapon into it so
 	// we can avoid blurring them
+	renderBackend->BeginScenePass( "motion blur" );
 	renderBackend->State( GLS_COLORMASK | GLS_DEPTHMASK );
 	renderBackend->Clear( true, false, false, 0, 0, 0, 0, 1 );		// only the alpha: GLS_COLORMASK
 	RB_SetColor( 0, 0, 0, 0 );
@@ -3031,6 +3032,7 @@ void RB_MotionBlur() {
 	globalImages->currentDepthImage->Bind( 1 );
 
 	RB_DrawElementsWithCounters( &backEnd.unitSquareSurface );
+	renderBackend->EndScenePass();
 	renderBackend->CheckErrors();
 
 	renderLog.CloseBlock();
@@ -3367,6 +3369,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 	if ( r_drawEyeColor.GetBool() ) {
 		const idScreenRect & r = backEnd.viewDef->viewport;
 		renderBackend->Scissor( ( r.x1 + r.x2 ) / 2, ( r.y1 + r.y2 ) / 2, 32, 32 );
+		renderBackend->BeginScenePass( "eye colour" );
 		switch ( stereoEye ) {
 			case -1:
 				renderBackend->Clear( true, false, false, 0, 1.0f, 0.0f, 0.0f, 1.0f );
@@ -3378,6 +3381,7 @@ void RB_DrawView( const void *data, const int stereoEye, bool hdrMainView ) {
 				renderBackend->Clear( true, false, false, 0, 0.5f, 0.5f, 0.5f, 1.0f );
 				break;
 		}
+		renderBackend->EndScenePass();
 	}
 }
 
@@ -3405,7 +3409,9 @@ void RB_CopyRender( const void *data ) {
 	}
 
 	if ( cmd->clearColorAfterCopy ) {
+		renderBackend->BeginScenePass( "copy render clear" );
 		renderBackend->Clear( true, false, false, STENCIL_CLEAR_VALUE, 0, 0, 0, 0 );
+		renderBackend->EndScenePass();
 	}
 
 	renderLog.CloseBlock();
@@ -3449,8 +3455,9 @@ void RB_PostProcess( const void * data ) {
 	globalImages->currentRenderImage->Bind( 0 );
 	renderProgManager.BindShader_PostProcess();
 
-	// Draw
+	renderBackend->BeginScenePass( "post process" );
 	RB_DrawElementsWithCounters( &backEnd.unitSquareSurface );
+	renderBackend->EndScenePass();
 
 	renderLog.CloseBlock();
 	renderLog.CloseMainBlock();

@@ -34,6 +34,9 @@ public:
 	[[nodiscard]] d3d12TargetId_t OutputId( bool srgb ) const { return d3d12TargetId_t::Output( srgb, outputFloat ); }
 	// The HDR scene, black, when it is missing: the clear goes into the open list.
 	void EnsureHdr( idD3D12Barriers & barriers, idD3D12Submitter & submitter );
+	// The HDR scene when it is missing: true when made now, for ClearHdr (in RENDER_TARGET) to make it black.
+	[[nodiscard]] bool CreateHdr();
+	void ClearHdr( ID3D12GraphicsCommandList4 & list ) const;
 	// The G-buffer's surfaces when they are missing; false when one could not be made (a lost device).
 	[[nodiscard]] bool EnsureGBuffer();
 	[[nodiscard]] surface_t & GBuffer( size_t target ) { return gbuffer[target]; }
