@@ -814,6 +814,9 @@ void idD3D12RtPasses::CompositeReflections( idD3D12RenderGraph & graph, idD3D12S
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *pso, colorUse, 0, rect, span );
 		} );
+	for ( const d3d12GraphResource_t held : { filtered, rays, normalRoughness } ) {
+		graph.Unhold( held );
+	}
 	graph.FlushPoint( groups );
 }
 
@@ -1195,5 +1198,8 @@ void idD3D12RtPasses::CompositeIndirect( idD3D12RenderGraph & graph, idD3D12Scen
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Draw( *pso, colorUse, 0, rect, span );
 		} );
+	for ( const d3d12GraphResource_t held : { filtered, spread, frame.guides, frame.slope } ) {
+		graph.Unhold( held );
+	}
 	graph.FlushPoint( groups );
 }

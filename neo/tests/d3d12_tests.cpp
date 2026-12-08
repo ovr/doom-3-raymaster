@@ -6383,6 +6383,188 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 }
 
 /*
+	Placed transients (RG5), four frames of two textures that live one after the other and one that is never written:
+
+	  fill a, a out     a = fill, outA = a + 1               a: a target and UAV; aliased in (fresh memory, then b's)
+	  fill b, b out     b = fill, outB = b + 1               b: a UAV only, so another resource at a's offset, aliased in
+	  frames 3 and 4    only a's passes                      aliased in after b, then nothing: it alone held the memory
+	  frame 5, poison   outA = peek + 1, peek never written  peek is the poison
+*/
+void GraphAliasing( idTestGpu & gpu ) {
+	gpu.device.SetGraphAliasing( true );
+	if ( !gpu.device.GraphAliasing() ) {
+		printf( "  no resource heap tier 2: nothing placed\n" );
+		return;
+	}
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = 16;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const std::array<idComPtr<ID3D12Resource>, 2> outputs = { GraphTarget( gpu, textureDesc ), GraphTarget( gpu, textureDesc ) };
+	if ( !Check( computeRoot.Get() && fill && add && outputs[0] && outputs[1], "the pipelines and the outputs" ) ) {
+		return;
+	}
+	std::array<d3d12ResourceState_t, 2> outputStates;
+	std::array<d3d12Descriptor_t, 2> outputUavs;
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = FLOAT4;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	for ( int i = 0; i < 2; i++ ) {
+		outputUavs[i] = gpu.srvPool.Allocate();
+		gpu.srvPool.CreateUav( outputUavs[i], *outputs[i].Get(), uavDesc );
+	}
+	constexpr d3d12PoolDesc_t A = { .format = FLOAT4, .width = 16, .height = 16, .renderTarget = true, .unorderedAccess = true };
+	constexpr d3d12PoolDesc_t B = { .format = FLOAT4, .width = 16, .height = 16, .unorderedAccess = true };
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+	std::array<const ID3D12Resource *, 2> placedAs = {};
+	const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source,
+							  const ID3D12Resource ** seen ) {
+		return [&pipeline, target, source, seen]( idD3D12GraphContext & context ) {
+			if ( seen != nullptr ) {
+				*seen = &context.Resource( target );
+			}
+			const std::array<uint32, 4> parms = { context.Uav( target ), source ? context.Srv( *source ) : 0, 16, 16 };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, 16, 16 );
+		};
+	};
+	const auto build = [&]( bool withB ) {
+		fixture.Bind();
+		const d3d12GraphResource_t a = graph.Create( "test a", A );
+		const d3d12GraphResource_t outA = graph.Import( "test out a", { outputs[0].Get(), &outputStates[0], {}, outputUavs[0], {}, 16, 16 } );
+		graph.AddPass( "fill a", pass::COMPUTE, { { a, access::UAV } }, dispatch( fill, a, std::nullopt, &placedAs[0] ) );
+		graph.AddPass( "a out", pass::COMPUTE, { { a, access::SRV }, { outA, access::UAV } }, dispatch( add, outA, a, nullptr ) );
+		if ( withB ) {
+			const d3d12GraphResource_t b = graph.Create( "test b", B );
+			const d3d12GraphResource_t outB = graph.Import( "test out b", { outputs[1].Get(), &outputStates[1], {}, outputUavs[1], {}, 16, 16 } );
+			graph.AddPass( "fill b", pass::COMPUTE, { { b, access::UAV } }, dispatch( fill, b, std::nullopt, &placedAs[1] ) );
+			graph.AddPass( "b out", pass::COMPUTE, { { b, access::SRV }, { outB, access::UAV } }, dispatch( add, outB, b, nullptr ) );
+		}
+		graph.Execute();
+	};
+	const auto filled = [&]( int output, const idVec4 & plus ) {
+		const std::vector<idVec4> texels = ReadTexels<idVec4>( gpu, *outputs[output].Get(), outputStates[output] );
+		int wrong = 0;
+		for ( int y = 0; y < 16 && texels.size() == 256; y++ ) {
+			for ( int x = 0; x < 16; x++ ) {
+				wrong += ( texels[y * 16 + x] != idVec4( x + 1.0f, y + 1.0f, 2.5f, 2.0f ) + plus ) ? 1 : 0;
+			}
+		}
+		return texels.size() == 256 && wrong == 0;
+	};
+
+	for ( int frame = 1; frame <= 4; frame++ ) {
+		const bool withB = ( frame <= 2 );
+		build( withB );
+		const int activations = graph.LastStats().activations;
+		const int expected = withB ? 2 : ( frame == 3 ) ? 1
+														: 0;
+		Check( activations == expected, va( "frame %d: %d aliased in, not %d", frame, activations, expected ) );
+		Check( filled( 0, idVec4( 0, 0, 0, 0 ) ) && ( !withB || filled( 1, idVec4( 0, 0, 0, 0 ) ) ), va( "frame %d: the outputs", frame ) );
+		Check( pool.CreatedThisFrame() == ( frame == 1 ? 2 : 0 ) && pool.Num() == 2 && pool.Heaps() == 1,
+			va( "frame %d: %d pooled, %d created, %d heaps: not 2, %d, 1", frame, pool.Num(), pool.CreatedThisFrame(), pool.Heaps(), frame == 1 ? 2 : 0 ) );
+		if ( frame == 1 ) {
+			const d3d12PooledResource_t * placedA = pool.Find( placedAs[0] );
+			const d3d12PooledResource_t * placedB = pool.Find( placedAs[1] );
+			Check( placedA != nullptr && placedB != nullptr && placedA != placedB && placedA->heap != nullptr && placedA->heap == placedB->heap
+					&& placedA->offset == placedB->offset,
+				"a and b: two resources at one offset of one heap" );
+		}
+		CheckNoLayerErrors( gpu );
+		pool.EndFrame();
+	}
+
+	idD3D12RenderGraph::frameOptions_t poisoned;
+	poisoned.poison = true;
+	graph.BeginFrame( poisoned );
+	fixture.Bind();
+	const d3d12GraphResource_t peek = graph.Create( "test peek", A );
+	const d3d12GraphResource_t outA = graph.Import( "test out a", { outputs[0].Get(), &outputStates[0], {}, outputUavs[0], {}, 16, 16 } );
+	graph.AddPass( "peek out", pass::COMPUTE, { { peek, access::SRV }, { outA, access::UAV } }, dispatch( add, outA, peek, nullptr ) );
+	graph.Execute();
+	graph.EndFrame();
+	const std::vector<idVec4> poison = ReadTexels<idVec4>( gpu, *outputs[0].Get(), outputStates[0] );
+	Check( poison.size() == 256 && poison[0] == idVec4( 65.0f, 1.0f, 65.0f, 2.0f ) && poison[255] == poison[0],
+		va( "poison: what no pass wrote reads as the poison, ( 0, 0 ) is %s", poison.empty() ? "" : poison[0].ToString() ) );
+	CheckNoLayerErrors( gpu );
+
+	// w, then x and y at once over its two halves: w goes out of use once, at x, not again at y
+	{
+		constexpr d3d12PoolDesc_t W = { .format = FLOAT4, .width = 64, .height = 128, .unorderedAccess = true };
+		constexpr d3d12PoolDesc_t X = { .format = FLOAT4, .width = 64, .height = 64, .unorderedAccess = true };
+		constexpr d3d12PoolDesc_t Y = { .format = FLOAT4, .width = 64, .height = 64, .renderTarget = true, .unorderedAccess = true };
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		const d3d12GraphResource_t w = graph.Create( "test w", W );
+		const d3d12GraphResource_t x = graph.Create( "test x", X );
+		const d3d12GraphResource_t y = graph.Create( "test y", Y );
+		std::array<d3d12GraphResource_t, 2> out;
+		for ( int i = 0; i < 2; i++ ) {
+			out[i] = graph.Import( "test out", { outputs[i].Get(), &outputStates[i], {}, outputUavs[i], {}, 16, 16 } );
+		}
+		std::array<const ID3D12Resource *, 3> seen = {};
+		graph.AddPass( "fill w", pass::COMPUTE, { { w, access::UAV } }, dispatch( fill, w, std::nullopt, &seen[0] ) );
+		graph.AddPass( "w out", pass::COMPUTE, { { w, access::SRV }, { out[0], access::UAV } }, dispatch( add, out[0], w, nullptr ) );
+		graph.AddPass( "fill x", pass::COMPUTE, { { x, access::UAV } }, dispatch( fill, x, std::nullopt, &seen[1] ) );
+		graph.AddPass( "fill y", pass::COMPUTE, { { y, access::UAV } }, dispatch( fill, y, std::nullopt, &seen[2] ) );
+		graph.AddPass( "x out", pass::COMPUTE, { { x, access::SRV }, { out[0], access::UAV } }, dispatch( add, out[0], x, nullptr ) );
+		graph.AddPass( "y out", pass::COMPUTE, { { y, access::SRV }, { out[1], access::UAV } }, dispatch( add, out[1], y, nullptr ) );
+		graph.Execute();
+		graph.EndFrame();
+		const d3d12PooledResource_t * placed[3] = { pool.Find( seen[0] ), pool.Find( seen[1] ), pool.Find( seen[2] ) };
+		const bool halves = placed[0] != nullptr && placed[1] != nullptr && placed[2] != nullptr && placed[1]->heap == placed[0]->heap
+			&& placed[2]->heap == placed[0]->heap && placed[1]->offset >= placed[0]->offset && placed[2]->offset >= placed[0]->offset
+			&& placed[1]->offset + placed[1]->bytes <= placed[0]->offset + placed[0]->bytes && placed[2]->offset + placed[2]->bytes <= placed[0]->offset + placed[0]->bytes;
+		Check( halves, "x and y in w's memory" );
+		Check( filled( 0, idVec4( 0, 0, 0, 0 ) ) && filled( 1, idVec4( 0, 0, 0, 0 ) ), "x and y over w: the outputs" );
+		CheckNoLayerErrors( gpu );
+		pool.EndFrame();
+	}
+
+	// three 16 MB textures at once: two heaps of 32 MB, given up at the frame's end for one of 48 MB, which the
+	// next frame fits in and keeps
+	constexpr d3d12PoolDesc_t BIG = { .format = FLOAT4, .width = 1024, .height = 1024, .unorderedAccess = true };
+	const int consolidations = pool.Consolidations();
+	for ( int frame = 1; frame <= 3; frame++ ) {
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		std::vector<d3d12GraphUse_t> uses = { { graph.Import( "test out a", { outputs[0].Get(), &outputStates[0], {}, outputUavs[0], {}, 16, 16 } ), access::UAV } };
+		for ( int i = 0; i < 3; i++ ) {
+			uses.push_back( { graph.Create( "test big", BIG ), access::UAV, 0 } );
+		}
+		graph.AddPass( "big", pass::COMPUTE, uses, []( idD3D12GraphContext & ) {} );
+		graph.Execute();
+		graph.EndFrame();
+		const int created = pool.CreatedThisFrame();
+		pool.EndFrame();
+		const int heaps = ( frame == 1 ) ? 0 : 1;
+		Check( pool.Consolidations() == consolidations + 1 && pool.Heaps() == heaps && pool.HeapBytes() == ( heaps * 48ull << 20 ) && created == ( frame == 3 ? 0 : 3 ),
+			va( "frame %d of the big ones: %d consolidations, %d heaps of %.0f MB, %d created", frame, pool.Consolidations() - consolidations, pool.Heaps(),
+				pool.HeapBytes() / 1048576.0, created ) );
+	}
+	CheckNoLayerErrors( gpu );
+	gpu.WaitIdle();
+	for ( const d3d12Descriptor_t uav : outputUavs ) {
+		gpu.srvPool.Free( uav );
+	}
+}
+
+/*
 	Split transitions (RG4): one begun after a pass ends at the next Transition of the resource, or when its list is
 	submitted; a decaying resource the list has not used, one already in the state and one with a transition queued
 	get none. One begun and ended in the same batch is a plain transition.
@@ -6541,6 +6723,31 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 		}
 	}
 	Check( wrong == 0 && outputs[0] == outputs[1], va( "%d of 256 texels of batch 2 wrong; immediate gives the same bytes: %s", wrong, ( outputs[0] == outputs[1] ) ? "yes" : "no" ) );
+
+	// Unhold: a Hold of the batch no longer keeps it past its last use there, so the next batch's transient takes it
+	for ( const bool unhold : { false, true } ) {
+		const d3d12PoolDesc_t taller = { .format = FLOAT4, .width = SIZE, .height = SIZE + ( unhold ? 2u : 1u ), .unorderedAccess = true };
+		graph.BeginFrame( { false, false, nullptr } );
+		fixture.Bind();
+		const int before = pool.Num();
+		const d3d12GraphResource_t first = graph.Create( "test first", taller );
+		const d3d12GraphResource_t sum = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
+		graph.AddPass( "fill first", pass::COMPUTE, { { first, access::UAV } }, dispatch( fill, first, std::nullopt ) );
+		graph.AddPass( "add first", pass::COMPUTE, { { first, access::SRV }, { sum, access::UAV } }, dispatch( add, sum, first ) );
+		graph.Hold( first );
+		if ( unhold ) {
+			graph.Unhold( first );
+		}
+		graph.Execute();
+		fixture.Bind();
+		const d3d12GraphResource_t second = graph.Create( "test second", taller );
+		graph.AddPass( "fill second", pass::COMPUTE, { { second, access::UAV } }, dispatch( fill, second, std::nullopt ) );
+		graph.AddPass( "add second", pass::COMPUTE, { { second, access::SRV }, { sum, access::UAV } }, dispatch( add, sum, second ) );
+		graph.Execute();
+		Check( pool.Num() - before == ( unhold ? 1 : 2 ), va( "%s: %d resources for two batches", unhold ? "unheld" : "held", pool.Num() - before ) );
+		graph.EndFrame();
+		pool.EndFrame();
+	}
 
 	// one node per resource while the views agree: a missing view is taken, another state or view makes a new one
 	d3d12ResourceState_t otherState;
@@ -17614,6 +17821,14 @@ void Enhanced( idTestGpu & gpu ) {
 	RULE( gpu );
 }
 
+// The rule with the graph's transients placed in heaps (r_d3d12GraphAliasing) where the device can: the same results.
+template<void ( *RULE )( idTestGpu & )>
+void Aliased( idTestGpu & gpu ) {
+	gpu.device.SetGraphAliasing( true );
+	printf( "  %s\n", gpu.device.GraphAliasing() ? "placed transients" : "committed transients (no resource heap tier 2)" );
+	RULE( gpu );
+}
+
 // The rule with every texture the GPU writes uncompressed (r_d3d12UncompressedTargets): decaying states, same results.
 template<void ( *RULE )( idTestGpu & )>
 void Uncompressed( idTestGpu & gpu ) {
@@ -17758,6 +17973,19 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
 	{ "Warp_GraphSyncPoints", OnWarp<GraphSyncPoints> },
 	{ "Warp_BarrierSplits", OnWarp<BarrierSplits> },
+	{ "Warp_GraphAliasing", OnWarp<GraphAliasing> },
+	{ "Gpu_GraphAliasing", OnGpu<GraphAliasing> },
+	{ "Warp_GraphAliasingEnhanced", OnWarp<Enhanced<GraphAliasing>> },
+	{ "Gpu_GraphAliasingEnhanced", OnGpu<Enhanced<GraphAliasing>> },
+	{ "Warp_GraphAliasingUncompressed", OnWarp<Uncompressed<GraphAliasing>> },
+	{ "Warp_GraphAliasingEnhancedUncompressed", OnWarp<Enhanced<Uncompressed<GraphAliasing>>> },
+	{ "Warp_RenderGraphAliased", OnWarp<Aliased<RenderGraph>> },
+	{ "Warp_GraphTargetsAliased", OnWarp<Aliased<RenderGraphTargets>> },
+	{ "Warp_GraphTargetsAliasedEnhanced", OnWarp<Enhanced<Aliased<RenderGraphTargets>>> },
+	{ "Gpu_GraphTargetsAliasedEnhanced", OnGpu<Enhanced<Aliased<RenderGraphTargets>>> },
+	{ "Warp_GraphFrameAliased", OnWarp<Aliased<RenderGraphFrame>> },
+	{ "Warp_GraphFrameAliasedEnhanced", OnWarp<Enhanced<Aliased<RenderGraphFrame>>> },
+	{ "Gpu_GraphFrameAliasedEnhanced", OnGpu<Enhanced<Aliased<RenderGraphFrame>>> },
 	{ "Warp_BarrierSplitsEnhanced", OnWarp<Enhanced<BarrierSplits>> },
 	{ "Gpu_BarrierSplitsEnhanced", OnGpu<Enhanced<BarrierSplits>> },
 	{ "Warp_GraphTargetsEnhanced", OnWarp<Enhanced<RenderGraphTargets>> },

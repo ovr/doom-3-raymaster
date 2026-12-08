@@ -465,6 +465,7 @@ std::expected<idD3D12Device, idStr> idD3D12Device::Create( const idD3D12Library 
 	D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
 	const bool bindingTier3 = Feature( created.Get(), D3D12_FEATURE_D3D12_OPTIONS, options )
 		&& options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+	created.features.resourceHeapTier = options.ResourceHeapTier;
 	// 12_2 includes ray tracing tier 1.1 (inline ray queries); a driver that says otherwise is refused like the others
 	const bool rayQueries = created.features.raytracingTier >= D3D12_RAYTRACING_TIER_1_1;
 	if ( created.features.shaderModel < REQUIRED_SHADER_MODEL || !bindingTier3 || !rayQueries ) {
@@ -720,9 +721,9 @@ void idD3D12Device::PrintInfo() const {
 		static_cast<unsigned long long>( memory.used >> 20 ), static_cast<unsigned long long>( memory.budget >> 20 ) );
 	common->Printf( "D3D12 driver: %s, runtime: %s, shader model %s\n", VersionText( features.driverVersion ).c_str(), features.runtime.c_str(),
 		ShaderModelText( features.shaderModel ).c_str() );
-	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d, enhanced barriers %d (%s)\n",
+	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d, enhanced barriers %d (%s), resource heap tier %d (graph aliasing %s)\n",
 		features.depthBounds, features.unalignedBlocks, features.gpuUploadHeap, features.dynamicDepthBias, features.anisoPointMip, features.tearing,
-		features.enhancedBarriers, EnhancedBarriers() ? "used" : "not used" );
+		features.enhancedBarriers, EnhancedBarriers() ? "used" : "not used", features.resourceHeapTier, GraphAliasing() ? "on" : "off" );
 	common->Printf( "D3D12 ray tracing: %s\n", RaytracingTierText( features.raytracingTier ) );
 	common->Printf( "D3D12 debug level: %d%s\n", debugLevel, ( debugLevel > 0 && !dxgiInfoQueue ) ? " (no DXGI debug layer)" : "" );
 }

@@ -9,13 +9,16 @@
 	takes transient resources from the pool for the passes that use them and transitions every subresource before
 	the pass that needs it.
 
-	  BeginFrame          the options: immediate (each pass recorded as it is added, for debugging), dump, flushPoints
+	  BeginFrame          the options: immediate (each pass recorded as it is added, for debugging), dump, flushPoints,
+	                      poison
 	  Create / Import     a transient resource (pooled by its description) / one the frame owns (SceneColor, the
 	                      output); an import of a resource the frame has imported gives its node
 	  AddPass             name, type, uses (resource, access, mip) or declared targets, the recording
-	  Execute             a batch: cull → lifetimes → per kept pass: acquire, barriers, debug group, record, release
+	  Execute             a batch: cull → lifetimes → per kept pass: acquire (alias in), barriers, debug group, record,
+	                      release
 	  FlushPoint / Sync   an entry point's end (Execute outside a frame or with flushPoints) / a sync point (Execute)
 	  Hold                a transient outlives its batch (one Execute), its writers kept, until its last use in a later one
+	                      or an Unhold in the same one
 	  EndFrame            what is held back to the pool; the frame's nodes and handles are gone
 
 	A pass is kept when it writes an imported resource, or something a kept pass after it reads (a UAV counts as
@@ -32,12 +35,15 @@
 	The draw recorder's clears and draws up to its EndPass are one raster pass, named and targeted by the scene pass (R29).
 	A raster pass after one with the same targets, all loaded, in the same list keeps them bound (merged).
 	A resource whose next kept use wants another state, with kept passes between, begins that transition after
-	the pass before them and ends it at the use (a split, RG4). Not yet: async compute, aliasing of placed resources.
+	the pass before them and ends it at the use (a split, RG4). With resource heap tier 2 the transients are placed
+	in heaps and share memory when their lifetimes do not overlap (RG5): one taken where another was is aliased in
+	before its first pass, and its contents are undefined. Not yet: async compute.
 */
 
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -81,18 +87,30 @@ struct d3d12PooledResource_t {
 	std::vector<d3d12Descriptor_t> rtvs;	  // per mip, renderTarget
 	d3d12Descriptor_t dsv, dsvReadOnly;		  // depthStencil
 	d3d12Descriptor_t stencilSrv;			  // depthStencil
-	uint64 bytes = 0;
-	uint64 lastUsed = 0; // the pool's frame of the last Release
+	uint64 bytes = 0;						  // placed: its range in the heap
+	uint64 lastUsed = 0;					  // the pool's frame of the last Release
 	bool inUse = false;
+	// RG5, placed: its heap, offset and the serial its memory knows it by. At Acquire: whether the range held another
+	// resource since its last use (activate), and those of them still pooled (aliasedFrom)
+	ID3D12Heap * heap = nullptr;
+	uint64 offset = 0;
+	uint64 serial = 0;
+	bool activate = false;
+	std::vector<d3d12PooledResource_t *> aliasedFrom;
 	// The barrier subresource of a mip: the whole resource when it has one mip.
 	[[nodiscard]] UINT Subresource( int mip ) const { return ( states.size() == 1 ) ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : static_cast<UINT>( mip ); }
 };
 
-// Committed resources kept between frames by description. A resource
-// no graph took for UNUSED_FRAMES frames goes through the graveyard with its views.
+// Transients kept between frames. Placed (RG5, with device.GraphAliasing): each at the lowest offset free while it
+// lives, in heaps of HEAP_BYTES (a bigger resource gets one of its size), so resources whose lifetimes do not overlap
+// share memory. A frame that ends with more than one heap, holding more than the most it placed at once, gives them
+// up: the next places in one heap of that much, where the same order fits. An acceleration structure, and every
+// resource without aliasing, is committed and reused by description. A resource no graph took for UNUSED_FRAMES
+// frames goes through the graveyard with its views, and a heap with nothing placed in it after as long.
 class idD3D12ResourcePool {
 public:
 	static constexpr uint64 UNUSED_FRAMES = 30;
+	static constexpr uint64 HEAP_BYTES = 32ull << 20;
 
 	// dsvPool: nullptr when no description asks for depthStencil.
 	idD3D12ResourcePool( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool,
@@ -107,12 +125,38 @@ public:
 	void EndFrame(); // Present: frees the resources unused for UNUSED_FRAMES frames
 	void FreeAll();	 // none may be in use
 	[[nodiscard]] int Num() const { return static_cast<int>( entries.size() ); }
-	[[nodiscard]] uint64 Bytes() const { return bytes; }
+	[[nodiscard]] uint64 Bytes() const { return bytes; } // the committed resources and the heaps
 	[[nodiscard]] int CreatedThisFrame() const { return created; }
+	[[nodiscard]] bool Placed() const { return placed; }
+	[[nodiscard]] int Heaps() const { return static_cast<int>( heaps.size() ); }
+	[[nodiscard]] uint64 HeapBytes() const { return heapBytes; }
+	[[nodiscard]] uint64 PeakPlacedBytes() const { return lastPeak; } // the most placed at once in the last frame
+	[[nodiscard]] int Consolidations() const { return consolidations; }
+	[[nodiscard]] const d3d12PooledResource_t * Find( const ID3D12Resource * resource ) const;
 	[[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE Dsv( d3d12Descriptor_t slot ) const { return dsvPool->Cpu( slot ); }
 
 private:
-	[[nodiscard]] std::unique_ptr<d3d12PooledResource_t> Create( const d3d12PoolDesc_t & desc );
+	struct occupant_t {
+		uint64 offset;
+		uint64 end;
+		uint64 serial;					  // 0: a resource freed since
+		d3d12PooledResource_t * resource; // nullptr then
+	};
+	struct heap_t {
+		idComPtr<ID3D12Heap> heap;
+		uint64 size = 0;
+		std::vector<std::pair<uint64, uint64>> taken; // offset and end of the resources placed in it now, by offset
+		std::vector<occupant_t> occupants;			  // the resource each range held last, by offset
+		uint64 lastUsed = 0;
+	};
+	[[nodiscard]] d3d12PooledResource_t * AcquireCommitted( const d3d12PoolDesc_t & desc );
+	[[nodiscard]] d3d12PooledResource_t * AcquirePlaced( const d3d12PoolDesc_t & desc );
+	[[nodiscard]] D3D12_RESOURCE_ALLOCATION_INFO AllocationInfo( const d3d12PoolDesc_t & desc );
+	[[nodiscard]] heap_t * AddHeap( uint64 size );
+	[[nodiscard]] heap_t & HeapOf( const d3d12PooledResource_t & pooled );
+	[[nodiscard]] static std::optional<uint64> Fit( const heap_t & heap, const D3D12_RESOURCE_ALLOCATION_INFO & info );
+	static void Occupy( heap_t & heap, d3d12PooledResource_t & pooled );
+	[[nodiscard]] std::unique_ptr<d3d12PooledResource_t> Create( const d3d12PoolDesc_t & desc, heap_t * heap = nullptr, uint64 offset = 0 );
 	void CreateViews( d3d12PooledResource_t & pooled );
 	void Free( d3d12PooledResource_t & pooled );
 
@@ -122,9 +166,20 @@ private:
 	idD3D12DescriptorPool & rtvPool;
 	idD3D12DescriptorPool * dsvPool;
 	std::vector<std::unique_ptr<d3d12PooledResource_t>> entries; // pointers stay valid while the graph holds them
+	std::vector<std::unique_ptr<heap_t>> heaps;
+	std::vector<std::pair<d3d12PoolDesc_t, D3D12_RESOURCE_ALLOCATION_INFO>> infos;
 	uint64 frame = 1;
 	uint64 bytes = 0;
+	uint64 heapBytes = 0;
+	uint64 placedBytes = 0; // placed now
+	uint64 peakPlaced = 0;	// since EndFrame
+	uint64 lastPeak = 0;
+	uint64 nextHeap = 0;	 // after the heaps were given up: the size of the next one
+	uint64 consolidated = 0; // the size it had
+	uint64 nextSerial = 1;
 	int created = 0;
+	int consolidations = 0;
+	bool placed = false;
 };
 
 // A resource of one graph build, valid until Execute returns.
@@ -299,11 +354,12 @@ public:
 		int passes = 0; // kept
 		int culled = 0;
 		int transients = 0;
-		int barriers = 0; // transitions and UAV barriers asked for
-		int clears = 0;	  // of declared targets
-		int executes = 0; // of a frame's stats
-		int merged = 0;	  // raster passes that kept the targets the one before them bound
-		int splits = 0;	  // transitions begun after a pass, ended at the next use of the resource (RG4)
+		int barriers = 0;	 // transitions and UAV barriers asked for
+		int clears = 0;		 // of declared targets
+		int executes = 0;	 // of a frame's stats
+		int merged = 0;		 // raster passes that kept the targets the one before them bound
+		int splits = 0;		 // transitions begun after a pass, ended at the next use of the resource (RG4)
+		int activations = 0; // placed resources aliased in (RG5)
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -317,6 +373,7 @@ public:
 		bool dump = false;					   // the frame's batches into FrameDump at EndFrame
 		idD3D12DebugGroups * groups = nullptr; // the passes' groups, while one is open (r_pix)
 		bool flushPoints = true;			   // FlushPoint executes: each entry point's passes at its end
+		bool poison = false;				   // a target or depth taken from the pool is filled with garbage (RG5)
 	};
 
 	// Without it a graph runs with the default options. With no pass waiting for an Execute.
@@ -357,6 +414,8 @@ public:
 	// Before Execute: resource stays past it (a transient acquired) and its writers are kept, until the last use
 	// of a later Execute that does not hold it again. Invalid: nothing.
 	void Hold( d3d12GraphResource_t resource );
+	// The last pass that needs it is added: a Hold of this batch no longer keeps it past its last use here.
+	void Unhold( d3d12GraphResource_t resource );
 	[[nodiscard]] uint64 Generation() const { return generation; }	   // a frame's: a handle of another is gone
 	[[nodiscard]] bool Recording() const { return context.pass >= 0; } // a pass records: what it calls writes the list
 	[[nodiscard]] const stats_t & LastStats() const { return lastStats; }
@@ -403,6 +462,7 @@ private:
 	void RecordMarkers( size_t before );
 	void Cull();
 	void Release( resource_t & made );
+	void Prepare( d3d12PooledResource_t & pooled );
 	void Transition( const d3d12GraphUse_t & use );
 	void BindTargets( const d3d12GraphTargets_t & bound, bool clear = true );
 	[[nodiscard]] bool KeepsTargets( const d3d12GraphTargets_t & declared ) const;

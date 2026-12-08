@@ -250,6 +250,7 @@ uint64 idD3D12UploadPages::Used() const {
 
 // A decaying resource starts every list in COMMON; a pending barrier never outlives its list (SubmitChunk flushes).
 void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after, UINT subresource ) {
+	const bool fromUndefined = std::exchange( state.undefined, false );
 	if ( state.split >= 0 ) {
 		EndSplit( state ); // current is the split's after
 	}
@@ -260,11 +261,12 @@ void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_
 		state.listSerial = submitter.ListSerial();
 		decayed = true;
 	}
-	if ( decayed && enhanced && D3D12_BarrierFreeAfterList( after ) ) {
+	if ( decayed && enhanced && D3D12_BarrierFreeAfterList( after ) && !fromUndefined ) {
 		state.current = after; // RG4: the work of earlier lists is done and flushed
 		return;
 	}
 	if ( state.pending >= 0 ) {
+		assert( !fromUndefined );
 		D3D12_RESOURCE_TRANSITION_BARRIER & queued = batch[state.pending].Transition;
 		assert( queued.pResource == &resource && queued.Subresource == subresource );
 		if ( queued.StateBefore == after ) {
@@ -275,7 +277,7 @@ void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_
 		state.current = after;
 		return;
 	}
-	if ( state.current == after ) {
+	if ( state.current == after && !fromUndefined ) {
 		return;
 	}
 	D3D12_RESOURCE_BARRIER & barrier = Push( &state );
@@ -286,6 +288,7 @@ void idD3D12Barriers::Transition( ID3D12Resource & resource, d3d12ResourceState_
 	barrier.Transition.StateAfter = after;
 	fresh[count - 1] = decayed;
 	shared[count - 1] = state.decays;
+	undefined[count - 1] = fromUndefined;
 	state.pending = static_cast<int16>( count - 1 );
 	state.current = after;
 }
@@ -297,6 +300,8 @@ D3D12_RESOURCE_BARRIER & idD3D12Barriers::Push( d3d12ResourceState_t * owner ) {
 	owners[count] = owner;
 	fresh[count] = false;
 	shared[count] = false;
+	undefined[count] = false;
+	deactivated[count] = false;
 	D3D12_RESOURCE_BARRIER & barrier = batch[count++];
 	barrier = {};
 	return barrier;
@@ -304,7 +309,8 @@ D3D12_RESOURCE_BARRIER & idD3D12Barriers::Push( d3d12ResourceState_t * owner ) {
 
 // A decaying resource the list has not used yet is in COMMON there, which its first use leaves with no barrier.
 bool idD3D12Barriers::BeginSplit( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after, UINT subresource ) {
-	if ( ( state.decays && state.listSerial != submitter.ListSerial() ) || state.pending >= 0 || state.split >= 0 || state.current == after || numSplits == BATCH ) {
+	if ( ( state.decays && state.listSerial != submitter.ListSerial() ) || state.pending >= 0 || state.split >= 0 || state.current == after || state.undefined
+		|| numSplits == BATCH ) {
 		return false;
 	}
 	D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
@@ -360,6 +366,42 @@ void idD3D12Barriers::EndSplits() {
 	while ( numSplits > 0 ) {
 		EndSplit( *splits[numSplits - 1].state );
 	}
+}
+
+void idD3D12Barriers::Aliasing( ID3D12Resource * before, ID3D12Resource & after ) {
+	if ( enhanced ) {
+		Flush();
+		return;
+	}
+	D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+	barrier.Aliasing.pResourceBefore = before;
+	barrier.Aliasing.pResourceAfter = &after;
+}
+
+// A decaying resource this list has not used has nothing to wait for: the lists before it are done.
+void idD3D12Barriers::Deactivate( ID3D12Resource & resource, d3d12ResourceState_t & state, UINT subresource ) {
+	if ( !enhanced || state.undefined ) { // a second resource over another part of its memory
+		return;
+	}
+	if ( state.split >= 0 ) {
+		EndSplit( state );
+	}
+	if ( state.pending >= 0 ) {
+		Flush();
+	}
+	if ( !( state.decays && state.listSerial != submitter.ListSerial() ) ) {
+		D3D12_RESOURCE_BARRIER & barrier = Push( nullptr );
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		barrier.Transition.pResource = &resource;
+		barrier.Transition.Subresource = subresource;
+		barrier.Transition.StateBefore = state.current;
+		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+		shared[count - 1] = state.decays;
+		deactivated[count - 1] = true;
+	}
+	state.current = D3D12_RESOURCE_STATE_COMMON;
+	state.undefined = true;
 }
 
 // A UAV barrier only follows writes as UAV, and a transition out of UNORDERED_ACCESS waits for them too, so
@@ -432,9 +474,13 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		}
 		const D3D12_RESOURCE_TRANSITION_BARRIER & transition = legacy.Transition;
 		const d3d12EnhancedState_t before = D3D12_EnhancedState( transition.StateBefore, true, fresh[i] );
-		const d3d12EnhancedState_t after = D3D12_EnhancedState( transition.StateAfter, false, false );
+		d3d12EnhancedState_t after = D3D12_EnhancedState( transition.StateAfter, false, false );
 		const D3D12_BARRIER_SYNC syncBefore = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_END_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : before.sync;
-		const D3D12_BARRIER_SYNC syncAfter = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : after.sync;
+		D3D12_BARRIER_SYNC syncAfter = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : after.sync;
+		if ( deactivated[i] ) { // whatever comes next waits for it
+			after = { D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_UNDEFINED };
+			syncAfter = D3D12_BARRIER_SYNC_ALL;
+		}
 		if ( transition.pResource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ) {
 			buffers[numBuffers++] = { syncBefore, syncAfter, before.access, after.access, transition.pResource, 0, UINT64_MAX };
 			continue;
@@ -446,7 +492,13 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		texture.AccessBefore = before.access;
 		texture.AccessAfter = after.access;
 		texture.LayoutBefore = shared[i] ? D3D12_BARRIER_LAYOUT_COMMON : before.layout;
-		texture.LayoutAfter = shared[i] ? D3D12_BARRIER_LAYOUT_COMMON : after.layout;
+		texture.LayoutAfter = ( shared[i] && !deactivated[i] ) ? D3D12_BARRIER_LAYOUT_COMMON : after.layout;
+		if ( undefined[i] ) { // what the memory held is gone: the deactivation waited for it, nothing to keep
+			texture.SyncBefore = D3D12_BARRIER_SYNC_ALL;
+			texture.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+			texture.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
+			texture.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+		}
 		texture.pResource = transition.pResource;
 		// NumMipLevels 0: IndexOrFirstMipLevel is a subresource index, all of them when it is 0xffffffff
 		texture.Subresources.IndexOrFirstMipLevel = transition.Subresource;

@@ -74,6 +74,7 @@ struct d3d12ResourceState_t {
 	int16 pending = -1;											 // this resource's entry in the batch
 	int16 split = -1;											 // its transition begun and not ended (RG4), in the open splits
 	bool decays = false;										 // buffers, simultaneous access: back in COMMON after every list
+	bool undefined = false;										 // RG5, aliased in with enhanced barriers: the next transition is from UNDEFINED and discards
 };
 
 // A texture the GPU writes (a render target or UAV). Compressed, on AMD a quad now and then takes its contribution twice
@@ -118,6 +119,14 @@ public:
 	bool BeginSplit( ID3D12Resource & resource, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES after,
 		UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES );
 	void EndSplits(); // queued: before a list is submitted, and after a graph's batch
+	// RG5: the memory of a placed resource held another since its last use (before, nullptr when not one alone).
+	// Legacy, an aliasing barrier; enhanced, the Deactivate barriers before it go out alone: a DISCARD may not share them.
+	void Aliasing( ID3D12Resource * before, ID3D12Resource & after );
+	// Enhanced: a resource whose memory another takes; its accesses are waited for and its writes flushed, and it has
+	// no layout after (its next use is aliased in again). Nothing with legacy barriers, nor for one out of use already.
+	void Deactivate( ID3D12Resource & resource, d3d12ResourceState_t & state, UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES );
+	// Enhanced, for a texture: its next Transition is from UNDEFINED and discards.
+	void Undefined( d3d12ResourceState_t & state ) { state.undefined = enhanced; }
 	[[nodiscard]] int OpenSplits() const { return numSplits; }
 	[[nodiscard]] int IssuedThisFrame() const { return issued; }
 	[[nodiscard]] int SplitsThisFrame() const { return splitsBegun; }
@@ -148,8 +157,10 @@ private:
 	std::array<split_t, BATCH> splits = {};
 	int numSplits = 0;
 	int splitsBegun = 0;
-	std::array<bool, BATCH> fresh = {};	 // a decayed resource: nothing in this list touched it before
-	std::array<bool, BATCH> shared = {}; // a decaying resource: a texture of it stays in the COMMON layout
+	std::array<bool, BATCH> fresh = {};		  // a decayed resource: nothing in this list touched it before
+	std::array<bool, BATCH> shared = {};	  // a decaying resource: a texture of it stays in the COMMON layout
+	std::array<bool, BATCH> undefined = {};	  // from UNDEFINED, discarding (RG5)
+	std::array<bool, BATCH> deactivated = {}; // to no access (RG5)
 	bool enhanced = false;
 	ID3D12GraphicsCommandList4 * list7Of = nullptr;
 	idComPtr<ID3D12GraphicsCommandList7> list7;

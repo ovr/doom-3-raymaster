@@ -78,7 +78,8 @@ struct d3d12FrameStats_t {
 	int graphCulled = 0;
 	int graphTransients = 0;
 	int graphMerged = 0;
-	int graphSplits = 0; // transitions begun after a pass, ended before the next use (RG4)
+	int graphSplits = 0;	  // transitions begun after a pass, ended before the next use (RG4)
+	int graphActivations = 0; // placed resources aliased in (RG5)
 };
 
 // R25: a run of a view's commands (idD3D12SceneDraws) for ExecuteIndirect, and what they use.
