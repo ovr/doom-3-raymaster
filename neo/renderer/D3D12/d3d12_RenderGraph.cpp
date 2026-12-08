@@ -911,6 +911,7 @@ void idD3D12RenderGraph::Cull() {
 
 // A UAV access after one as UAV waits for its writes; any transition out of UNORDERED_ACCESS does so anyway.
 void idD3D12RenderGraph::Transition( const d3d12GraphUse_t & use ) {
+	const idD3D12BarrierSource scope( *barriers, d3d12BarrierSource_t::GRAPH );
 	resource_t & made = resources[use.resource.index];
 	if ( IsStructureAccess( use.access ) ) {
 		assert( made.imported ? made.import.state->current == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
@@ -1128,6 +1129,7 @@ void idD3D12RenderGraph::Execute( idD3D12DebugGroups * groups ) {
 // RG5: memory another resource held since: the resource is aliased in, and a target's or a depth's contents are
 // discarded before anything else uses it (with enhanced barriers its first transition does that). Poison fills them.
 void idD3D12RenderGraph::Prepare( d3d12PooledResource_t & pooled ) {
+	const idD3D12BarrierSource scope( *barriers, d3d12BarrierSource_t::GRAPH );
 	ID3D12Resource & resource = *pooled.resource.Get();
 	const bool activated = std::exchange( pooled.activate, false );
 	if ( activated ) {
@@ -1276,6 +1278,7 @@ void idD3D12RenderGraph::PlanSplits() {
 
 // RG4: legacy barriers (an External library's) may only take a resource from or into COMMON.
 void idD3D12RenderGraph::ToCommon( const d3d12GraphUse_t & use ) {
+	const idD3D12BarrierSource scope( *barriers, d3d12BarrierSource_t::GRAPH );
 	resource_t & made = resources[use.resource.index];
 	if ( IsStructureAccess( use.access ) ) {
 		return;
@@ -1293,6 +1296,7 @@ void idD3D12RenderGraph::ToCommon( const d3d12GraphUse_t & use ) {
 }
 
 void idD3D12RenderGraph::BeginSplit( const d3d12GraphUse_t & from, const d3d12GraphUse_t & to ) {
+	const idD3D12BarrierSource scope( *barriers, d3d12BarrierSource_t::GRAPH );
 	resource_t & made = resources[to.resource.index];
 	const D3D12_RESOURCE_STATES after = D3D12_GraphState( to.access );
 	if ( made.imported ) {
@@ -1403,6 +1407,7 @@ bool idD3D12RenderGraph::PlanAsync() {
 // RG6, before the fork: every subresource an async pass uses goes to the state of its first async use as the
 // compute queue has it; one a concurrent pass reads too goes to all the read states of both, which neither changes.
 void idD3D12RenderGraph::HandOff() {
+	const idD3D12BarrierSource scope( *barriers, d3d12BarrierSource_t::GRAPH );
 	std::vector<D3D12_RESOURCE_STATES> reads( resources.size(), D3D12_RESOURCE_STATE_COMMON );
 	for ( size_t p = 0; p < passes.size(); p++ ) {
 		if ( placed[p] == place_t::ASYNC || placed[p] == place_t::CONCURRENT ) {

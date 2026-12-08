@@ -96,6 +96,7 @@ void idD3D12TextureStore::CreateDefaults() {
 		for ( int face = 0; face < surface.faces; face++ ) {
 			static_cast<void>( CopyRegion( surface, format, static_cast<UINT>( face ), true, 1, 1, BLACK, sizeof( BLACK ), false ) );
 		}
+		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 		barriers.Transition( *surface.resource.Get(), surface.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 	}
 }
@@ -471,6 +472,7 @@ d3d12TextureCheckResult_t idD3D12TextureCheck::Run( idD3D12TextureStore & store 
 				continue;
 			}
 			placed.Offset = offset;
+			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 			barriers.Transition( *texture.surface.resource.Get(), texture.surface.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
 			barriers.Flush();
 			D3D12_TEXTURE_COPY_LOCATION destination = {};
