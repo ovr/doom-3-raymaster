@@ -152,13 +152,18 @@ struct d3d12Descriptor_t {
 	constexpr bool operator==( const d3d12Descriptor_t & ) const = default;
 };
 
-// The direct queue and its fence timeline: each Execute and Signal signals the next value.
+// A queue (the direct one, or RG6's compute queue) and its fence timeline: each Execute and Signal signals the next value.
 class idD3D12Queue {
 public:
-	explicit idD3D12Queue( const idD3D12Device & device );
+	explicit idD3D12Queue( const idD3D12Device & device, D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT );
 	[[nodiscard]] ID3D12CommandQueue & Get() const { return *queue.Get(); }
+	[[nodiscard]] D3D12_COMMAND_LIST_TYPE Type() const { return type; }
 	uint64 Execute( ID3D12CommandList & list ); // executes and signals; returns the value
-	uint64 Signal();							// after everything queued so far, Present included
+	// RG6: executes with no signal; returns the value the next Signal gives, which covers it
+	uint64 ExecuteUnsignaled( ID3D12CommandList & list );
+	// RG6: what is queued after this waits on the GPU for other's fence to reach value
+	void WaitOn( const idD3D12Queue & other, uint64 value );
+	uint64 Signal(); // after everything queued so far, Present included
 	[[nodiscard]] uint64 LastSignaled() const { return lastSignaled; }
 	// The value of the last explicit Wait. Everything that frees or reuses memory reads this, never the fence.
 	[[nodiscard]] uint64 Waited() const { return waited; }
@@ -167,6 +172,7 @@ public:
 
 private:
 	const idD3D12Device & device;
+	D3D12_COMMAND_LIST_TYPE type;
 	idComPtr<ID3D12CommandQueue> queue;
 	idComPtr<ID3D12Fence> fence;
 	idD3D12Event event;
@@ -205,13 +211,15 @@ private:
 };
 
 // One open graphics list; an allocator is reused when the fence of its last list has been waited for.
+// Lists of the queue's type. An allocator is reused once retire's wait passed the fence it was tagged with: the
+// queue's own (its signal, or its next one when unsignaled), or for RG6's compute lists the direct queue's next.
 class idD3D12CommandStream {
 public:
-	idD3D12CommandStream( const idD3D12Device & device, idD3D12Queue & queue );
+	idD3D12CommandStream( const idD3D12Device & device, idD3D12Queue & queue, const idD3D12Queue * retire = nullptr );
 	[[nodiscard]] bool IsOpen() const { return open; }
 	ID3D12GraphicsCommandList4 & Open();			   // a waited-for allocator or a new one; Reset; Serial()++
 	[[nodiscard]] ID3D12GraphicsCommandList4 & List(); // asserts IsOpen()
-	uint64 CloseAndExecute();						   // returns the fence
+	uint64 CloseAndExecute( bool signal = true );	   // returns the fence: the queue's, or its next unsignaled
 	void Abandon();									   // Shutdown after an error: close without executing
 	[[nodiscard]] uint64 Serial() const { return serial; }
 
@@ -222,6 +230,7 @@ private:
 	};
 	const idD3D12Device & device;
 	idD3D12Queue & queue;
+	const idD3D12Queue & retire;
 	idComPtr<ID3D12GraphicsCommandList4> list;
 	idComPtr<ID3D12CommandAllocator> current;
 	std::deque<allocator_t> retired; // fence order
@@ -240,6 +249,10 @@ public:
 	[[nodiscard]] virtual uint64 PendingFence() const = 0; // what the open or the next list will signal
 	[[nodiscard]] virtual uint64 ListSerial() const = 0;   // changes with every new list
 	[[nodiscard]] virtual uint64 WaitedFence() const = 0;  // queue.Waited(): the only input of eviction and reuse
+	// RG6, between a fork and its join: SubmitChunk executes with no signal, so the next signal (after the join's
+	// wait) is the fence of what the compute list used
+	virtual void SetUnsignaled( bool on ) = 0;
+
 protected:
 	~idD3D12Submitter() = default;
 };

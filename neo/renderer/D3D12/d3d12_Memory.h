@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -95,6 +96,7 @@ struct d3d12EnhancedState_t {
 [[nodiscard]] d3d12EnhancedState_t D3D12_EnhancedState( D3D12_RESOURCE_STATES state, bool before, bool fresh );
 [[nodiscard]] bool D3D12_BarrierFreeAfterList( D3D12_RESOURCE_STATES after ); // how a decayed resource may be used with no barrier
 [[nodiscard]] D3D12_GLOBAL_BARRIER D3D12_EnhancedUavBarrier();
+[[nodiscard]] D3D12_BARRIER_SYNC D3D12_ComputeSync( D3D12_BARRIER_SYNC sync ); // RG6: on a compute queue
 
 // Legacy transitions batched until the next draw, clear, copy, resolve or submit; a reversed pending pair cancels out.
 // A state tracks the whole resource, or one subresource when it is given: never both for one resource. With
@@ -113,6 +115,7 @@ public:
 	void Discard(); // the list was abandoned
 	void SetEnhanced( bool on ) { enhanced = on; }
 	[[nodiscard]] bool Enhanced() const { return enhanced; }
+	void SetCompute( bool on ) { compute = on; } // RG6: a compute queue's lists, which sync on no graphics stage
 	// RG4: the first half of a transition to after, which the next Transition of the resource or EndSplits ends, so
 	// the GPU may finish it while the passes between run. False, and nothing, for a decaying resource, one with a
 	// queued transition or one already in after.
@@ -162,8 +165,51 @@ private:
 	std::array<bool, BATCH> undefined = {};	  // from UNDEFINED, discarding (RG5)
 	std::array<bool, BATCH> deactivated = {}; // to no access (RG5)
 	bool enhanced = false;
+	bool compute = false;
 	ID3D12GraphicsCommandList4 * list7Of = nullptr;
 	idComPtr<ID3D12GraphicsCommandList7> list7;
+};
+
+/*
+	RG6: a compute queue beside the direct one, for a graph's passes that run while the direct queue draws. The
+	graph forks: the direct list so far goes out with a signal, which the compute list waits for on the GPU; the
+	direct lists after it go out with no signal (SetUnsignaled) until the join, where the direct queue waits on the
+	GPU for the compute list. So the direct queue's next signal comes after both, and what the compute list used
+	(its allocator, its constants, the graveyard's) is tagged with that fence and freed by its wait (R3).
+*/
+class idD3D12ComputeQueue final : public idD3D12Submitter {
+public:
+	idD3D12ComputeQueue( const idD3D12Device & device, idD3D12Queue & direct );
+	// The open compute list, opened on demand with Bind's bindings (the heaps).
+	[[nodiscard]] ID3D12GraphicsCommandList4 & List() override;
+	uint64 SubmitChunk() override; // nothing in a compute pass submits: Submit
+	void WaitFor( uint64 fence ) override;
+	void WaitIdle() override;
+	[[nodiscard]] uint64 PendingFence() const override { return direct.LastSignaled() + 1; }
+	[[nodiscard]] uint64 ListSerial() const override { return SERIALS + ( stream.IsOpen() ? stream.Serial() : stream.Serial() + 1 ); }
+	[[nodiscard]] uint64 WaitedFence() const override { return direct.Waited(); }
+	void SetUnsignaled( bool ) override {}
+	void SetBindings( std::function<void( ID3D12GraphicsCommandList4 & )> bind ) { bindings = std::move( bind ); }
+	[[nodiscard]] idD3D12Barriers & Barriers() { return barriers; }
+	// The next list waits on the GPU for the direct queue's fence to reach directFence.
+	void Fork( uint64 directFence ) { forkFence = directFence; }
+	// The open list, its barriers flushed, executed after the fork's wait; the value of its signal (0: none was open).
+	uint64 Submit();
+	// What the direct queue runs after this waits on the GPU for the compute queue's value.
+	void Join( uint64 value );
+	void Abandon(); // Shutdown after an error
+	[[nodiscard]] int ListsThisFrame() const { return lists; }
+	void ResetFrameCounters() { lists = 0; }
+
+private:
+	static constexpr uint64 SERIALS = 1ull << 48; // above the direct lists' serials: a decaying state tells them apart
+	idD3D12Queue & direct;
+	idD3D12Queue queue;
+	idD3D12CommandStream stream;
+	idD3D12Barriers barriers;
+	std::function<void( ID3D12GraphicsCommandList4 & )> bindings;
+	uint64 forkFence = 0;
+	int lists = 0;
 };
 
 class idD3D12RenderGraph;

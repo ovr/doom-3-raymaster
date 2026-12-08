@@ -839,6 +839,8 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 		return false;
 	}
 	const nrd::InstanceDesc & desc = *nrd::GetInstanceDesc( *denoiser.instance );
+	// RG6: the shadows' are read by the direct queue's next passes; the others may run on the compute queue
+	const d3d12GraphPass_t type = ( denoiser.signal == signal_t::SHADOW ) ? d3d12GraphPass_t::COMPUTE : d3d12GraphPass_t::ASYNC_COMPUTE;
 	for ( uint32 d = 0; d < numDispatches; d++ ) {
 		const nrd::DispatchDesc & dispatch = dispatches[d];
 		const nrd::PipelineDesc & pipelineDesc = desc.pipelines[dispatch.pipelineIndex];
@@ -932,7 +934,7 @@ bool idD3D12Nrd::AddDispatches( idD3D12RenderGraph & graph, denoiser_t & denoise
 		const char * passName = denoiser.names.emplace( denoiser.family + ": " + std::string( dispatchName ) ).first->c_str();
 		const uint32 groupsX = dispatch.gridWidth;
 		const uint32 groupsY = dispatch.gridHeight;
-		graph.AddPass( passName, d3d12GraphPass_t::COMPUTE, uses, [root, pso, constants = std::move( constants ), table, groupsX, groupsY]( idD3D12GraphContext & context ) {
+		graph.AddPass( passName, type, uses, [root, pso, constants = std::move( constants ), table, groupsX, groupsY]( idD3D12GraphContext & context ) {
 			std::optional<d3d12UploadSpan_t> span;
 			if ( !constants.empty() ) {
 				span = context.Parms( std::span<const byte>( constants ) );
@@ -977,7 +979,7 @@ std::optional<idD3D12Nrd::reflectionOutput_t> idD3D12Nrd::Reflections( idD3D12Re
 		packBase.flags = settings.checkerboard ? 1u : 0u;
 		packBase.frameIndex = view.sequence;
 		const uint32 threadsX = settings.checkerboard ? ( width + 1 ) / 2 : width;
-		graph.AddPass( "nrd reflect pack", d3d12GraphPass_t::COMPUTE, { { rays, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { normalRoughness, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
+		graph.AddPass( "nrd reflect pack", d3d12GraphPass_t::ASYNC_COMPUTE, { { rays, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { normalRoughness, d3d12GraphAccess_t::SRV }, { input, d3d12GraphAccess_t::UAV, 0 } },
 			[pack, packBase, rays, viewZ, normalRoughness, input, threadsX]( idD3D12GraphContext & context ) {
 				nrdReflectPackParms_t parms = packBase;
 				parms.raysSrv = context.Srv( rays );
@@ -1046,7 +1048,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 		packBase.hitDistParams[2] = hitDistance.C;
 		packBase.size[0] = width;
 		packBase.size[1] = height;
-		graph.AddPass( "nrd indirect pack", d3d12GraphPass_t::COMPUTE, { { amount, d3d12GraphAccess_t::SRV }, { chroma, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { sh0, d3d12GraphAccess_t::UAV, 0 }, { sh1, d3d12GraphAccess_t::UAV, 0 } },
+		graph.AddPass( "nrd indirect pack", d3d12GraphPass_t::ASYNC_COMPUTE, { { amount, d3d12GraphAccess_t::SRV }, { chroma, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { sh0, d3d12GraphAccess_t::UAV, 0 }, { sh1, d3d12GraphAccess_t::UAV, 0 } },
 			[pack, packBase, amount, chroma, viewZ, sh0, sh1]( idD3D12GraphContext & context ) {
 				nrdIndirectPackParms_t parms = packBase;
 				parms.amountSrv = context.Srv( amount );
@@ -1094,7 +1096,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 	output.amount = graph.Create( "rt indirect nrd", desc );
 	output.aux = graph.Create( "rt indirect nrd chroma", desc );
 	const nrdIndirectUnpackParms_t unpackBase = { { width, height }, 0, 0, 0, 0, 0, DENOISING_RANGE };
-	graph.AddPass( "nrd indirect unpack", d3d12GraphPass_t::COMPUTE, { { sh0, d3d12GraphAccess_t::SRV }, { sh1, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { output.amount, d3d12GraphAccess_t::UAV, 0 }, { output.aux, d3d12GraphAccess_t::UAV, 0 } },
+	graph.AddPass( "nrd indirect unpack", d3d12GraphPass_t::ASYNC_COMPUTE, { { sh0, d3d12GraphAccess_t::SRV }, { sh1, d3d12GraphAccess_t::SRV }, { viewZ, d3d12GraphAccess_t::SRV }, { output.amount, d3d12GraphAccess_t::UAV, 0 }, { output.aux, d3d12GraphAccess_t::UAV, 0 } },
 		[unpack, unpackBase, sh0, sh1, viewZ, output]( idD3D12GraphContext & context ) {
 			nrdIndirectUnpackParms_t parms = unpackBase;
 			parms.sh0Srv = context.Srv( sh0 );

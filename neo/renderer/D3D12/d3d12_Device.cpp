@@ -763,12 +763,13 @@ void idD3D12Device::ReportLiveObjects() const {
 #endif
 }
 
-idD3D12Queue::idD3D12Queue( const idD3D12Device & owner ) : device( owner ) {
+idD3D12Queue::idD3D12Queue( const idD3D12Device & owner, D3D12_COMMAND_LIST_TYPE listType ) : device( owner ),
+																							  type( listType ) {
 	D3D12_COMMAND_QUEUE_DESC desc = {};
-	desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+	desc.Type = type;
 	device.Check( device.Get().CreateCommandQueue( &desc, IID_PPV_ARGS( &queue ) ), "CreateCommandQueue" );
 	device.Check( device.Get().CreateFence( 0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS( &fence ) ), "CreateFence" );
-	queue->SetName( L"doom3 direct queue" );
+	queue->SetName( ( type == D3D12_COMMAND_LIST_TYPE_COMPUTE ) ? L"doom3 compute queue" : L"doom3 direct queue" );
 	event.reset( CreateEventW( nullptr, FALSE, FALSE, nullptr ) );
 	if ( !event ) {
 		common->FatalError( "d3d12: CreateEvent failed" );
@@ -780,6 +781,16 @@ uint64 idD3D12Queue::Execute( ID3D12CommandList & list ) {
 	ID3D12CommandList * lists[] = { &list };
 	queue->ExecuteCommandLists( 1, lists );
 	return Signal();
+}
+
+uint64 idD3D12Queue::ExecuteUnsignaled( ID3D12CommandList & list ) {
+	ID3D12CommandList * lists[] = { &list };
+	queue->ExecuteCommandLists( 1, lists );
+	return lastSignaled + 1;
+}
+
+void idD3D12Queue::WaitOn( const idD3D12Queue & other, uint64 value ) {
+	device.Check( queue->Wait( other.fence.Get(), value ), "ID3D12CommandQueue::Wait" );
 }
 
 uint64 idD3D12Queue::Signal() {
@@ -863,22 +874,23 @@ void idD3D12Graveyard::CollectAll() {
 	graves.clear();
 }
 
-idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue ) : device( owner ),
-																										 queue( commandQueue ) {
+idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue, const idD3D12Queue * retireQueue ) : device( owner ),
+																																		   queue( commandQueue ),
+																																		   retire( ( retireQueue != nullptr ) ? *retireQueue : commandQueue ) {
 }
 
 ID3D12GraphicsCommandList4 & idD3D12CommandStream::Open() {
 	assert( !open );
-	if ( !retired.empty() && retired.front().fence <= queue.Waited() ) {
+	if ( !retired.empty() && retired.front().fence <= retire.Waited() ) {
 		current = std::move( retired.front().allocator );
 		retired.pop_front();
 	} else {
-		device.Check( device.Get().CreateCommandAllocator( D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS( &current ) ), "CreateCommandAllocator" );
+		device.Check( device.Get().CreateCommandAllocator( queue.Type(), IID_PPV_ARGS( &current ) ), "CreateCommandAllocator" );
 	}
 	device.Check( current->Reset(), "ID3D12CommandAllocator::Reset" );
 	if ( !list ) {
-		device.Check( device.Get().CreateCommandList( 0, D3D12_COMMAND_LIST_TYPE_DIRECT, current.Get(), nullptr, IID_PPV_ARGS( &list ) ), "CreateCommandList" );
-		list->SetName( L"doom3 frame list" );
+		device.Check( device.Get().CreateCommandList( 0, queue.Type(), current.Get(), nullptr, IID_PPV_ARGS( &list ) ), "CreateCommandList" );
+		list->SetName( ( queue.Type() == D3D12_COMMAND_LIST_TYPE_COMPUTE ) ? L"doom3 compute list" : L"doom3 frame list" );
 	} else {
 		device.Check( list->Reset( current.Get(), nullptr ), "ID3D12GraphicsCommandList::Reset" );
 	}
@@ -893,12 +905,17 @@ ID3D12GraphicsCommandList4 & idD3D12CommandStream::List() {
 }
 
 // A list that failed to close (the device was removed) is not executed; the fence still advances.
-uint64 idD3D12CommandStream::CloseAndExecute() {
+uint64 idD3D12CommandStream::CloseAndExecute( bool signal ) {
 	assert( open );
 	open = false;
 	const bool closed = device.Check( list->Close(), "ID3D12GraphicsCommandList::Close" );
-	const uint64 fence = closed ? queue.Execute( *list.Get() ) : queue.Signal();
-	retired.push_back( { std::move( current ), fence } );
+	uint64 fence = queue.LastSignaled() + 1;
+	if ( closed ) {
+		fence = signal ? queue.Execute( *list.Get() ) : queue.ExecuteUnsignaled( *list.Get() );
+	} else if ( signal ) {
+		fence = queue.Signal();
+	}
+	retired.push_back( { std::move( current ), ( &retire == &queue ) ? fence : retire.LastSignaled() + 1 } );
 	return fence;
 }
 
