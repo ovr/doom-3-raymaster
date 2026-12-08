@@ -777,15 +777,13 @@ idD3D12Queue::idD3D12Queue( const idD3D12Device & owner, D3D12_COMMAND_LIST_TYPE
 }
 
 // The value advances even when Signal fails on a lost device, so that Wait returns.
-uint64 idD3D12Queue::Execute( ID3D12CommandList & list ) {
-	ID3D12CommandList * lists[] = { &list };
-	queue->ExecuteCommandLists( 1, lists );
+uint64 idD3D12Queue::Execute( std::span<ID3D12CommandList * const> lists ) {
+	queue->ExecuteCommandLists( static_cast<UINT>( lists.size() ), lists.data() );
 	return Signal();
 }
 
-uint64 idD3D12Queue::ExecuteUnsignaled( ID3D12CommandList & list ) {
-	ID3D12CommandList * lists[] = { &list };
-	queue->ExecuteCommandLists( 1, lists );
+uint64 idD3D12Queue::ExecuteUnsignaled( std::span<ID3D12CommandList * const> lists ) {
+	queue->ExecuteCommandLists( static_cast<UINT>( lists.size() ), lists.data() );
 	return lastSignaled + 1;
 }
 
@@ -874,9 +872,10 @@ void idD3D12Graveyard::CollectAll() {
 	graves.clear();
 }
 
-idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue, const idD3D12Queue * retireQueue ) : device( owner ),
-																																		   queue( commandQueue ),
-																																		   retire( ( retireQueue != nullptr ) ? *retireQueue : commandQueue ) {
+idD3D12CommandStream::idD3D12CommandStream( const idD3D12Device & owner, idD3D12Queue & commandQueue, const idD3D12Queue * retireQueue, const wchar_t * listName ) : device( owner ),
+																																									 queue( commandQueue ),
+																																									 retire( ( retireQueue != nullptr ) ? *retireQueue : commandQueue ),
+																																									 name( listName ) {
 }
 
 ID3D12GraphicsCommandList4 & idD3D12CommandStream::Open() {
@@ -890,7 +889,7 @@ ID3D12GraphicsCommandList4 & idD3D12CommandStream::Open() {
 	device.Check( current->Reset(), "ID3D12CommandAllocator::Reset" );
 	if ( !list ) {
 		device.Check( device.Get().CreateCommandList( 0, queue.Type(), current.Get(), nullptr, IID_PPV_ARGS( &list ) ), "CreateCommandList" );
-		list->SetName( ( queue.Type() == D3D12_COMMAND_LIST_TYPE_COMPUTE ) ? L"doom3 compute list" : L"doom3 frame list" );
+		list->SetName( ( name != nullptr ) ? name : ( ( queue.Type() == D3D12_COMMAND_LIST_TYPE_COMPUTE ) ? L"doom3 compute list" : L"doom3 frame list" ) );
 	} else {
 		device.Check( list->Reset( current.Get(), nullptr ), "ID3D12GraphicsCommandList::Reset" );
 	}
@@ -904,19 +903,31 @@ ID3D12GraphicsCommandList4 & idD3D12CommandStream::List() {
 	return *list.Get();
 }
 
-// A list that failed to close (the device was removed) is not executed; the fence still advances.
-uint64 idD3D12CommandStream::CloseAndExecute( bool signal ) {
-	assert( open );
-	open = false;
-	const bool closed = device.Check( list->Close(), "ID3D12GraphicsCommandList::Close" );
+// A list that failed to close (the device was removed) is not executed, nor what comes after it; the fence still advances.
+uint64 idD3D12CommandStream::CloseAndExecute( bool signal, std::span<ID3D12CommandList * const> after ) {
+	ID3D12CommandList * const closed = Close();
 	uint64 fence = queue.LastSignaled() + 1;
-	if ( closed ) {
-		fence = signal ? queue.Execute( *list.Get() ) : queue.ExecuteUnsignaled( *list.Get() );
+	if ( closed != nullptr && std::ranges::find( after, nullptr ) == after.end() ) {
+		std::array<ID3D12CommandList *, 1 + idD3D12ParallelLists::MAX_LISTS> lists = { closed };
+		assert( after.size() <= idD3D12ParallelLists::MAX_LISTS );
+		std::ranges::copy( after, lists.begin() + 1 );
+		const std::span<ID3D12CommandList * const> executed( lists.data(), 1 + after.size() );
+		fence = signal ? queue.Execute( executed ) : queue.ExecuteUnsignaled( executed );
 	} else if ( signal ) {
 		fence = queue.Signal();
 	}
-	retired.push_back( { std::move( current ), ( &retire == &queue ) ? fence : retire.LastSignaled() + 1 } );
+	Retire( fence );
 	return fence;
+}
+
+ID3D12CommandList * idD3D12CommandStream::Close() {
+	assert( open );
+	open = false;
+	return device.Check( list->Close(), "ID3D12GraphicsCommandList::Close" ) ? list.Get() : nullptr;
+}
+
+void idD3D12CommandStream::Retire( uint64 fence ) {
+	retired.push_back( { std::move( current ), ( &retire == &queue ) ? fence : retire.LastSignaled() + 1 } );
 }
 
 void idD3D12CommandStream::Abandon() {
@@ -926,4 +937,51 @@ void idD3D12CommandStream::Abandon() {
 	open = false;
 	list->Close();
 	current.Reset();
+}
+
+idD3D12ParallelLists::idD3D12ParallelLists( const idD3D12Device & owner, idD3D12Queue & commandQueue ) : device( owner ),
+																										 queue( commandQueue ) {
+}
+
+std::span<ID3D12GraphicsCommandList4 * const> idD3D12ParallelLists::Open( int count, const char * pass,
+	const std::function<void( ID3D12GraphicsCommandList4 & )> & bind ) {
+	assert( open == 0 );
+	count = Min( count, MAX_LISTS );
+	while ( static_cast<int>( streams.size() ) < count ) {
+		streams.push_back( std::make_unique<idD3D12CommandStream>( device, queue, nullptr, L"doom3 parallel list" ) );
+	}
+	for ( int i = 0; i < count; i++ ) {
+		ID3D12GraphicsCommandList4 & list = streams[i]->Open();
+		if ( device.DebugLevel() >= 3 ) {
+			// DRED's report names the list
+			const idStr named = va( "doom3 %s %d", pass, i + 1 );
+			std::wstring wide( named.c_str(), named.c_str() + named.Length() );
+			list.SetName( wide.c_str() );
+		}
+		bind( list );
+		lists[i] = &list;
+	}
+	open = count;
+	return Lists();
+}
+
+std::span<ID3D12CommandList * const> idD3D12ParallelLists::Close() {
+	for ( int i = 0; i < open; i++ ) {
+		closed[i] = streams[i]->Close();
+	}
+	return { closed.data(), static_cast<size_t>( open ) };
+}
+
+void idD3D12ParallelLists::Retire( uint64 fence ) {
+	for ( int i = 0; i < open; i++ ) {
+		streams[i]->Retire( fence );
+	}
+	open = 0;
+}
+
+void idD3D12ParallelLists::Abandon() {
+	for ( const std::unique_ptr<idD3D12CommandStream> & stream : streams ) {
+		stream->Abandon();
+	}
+	open = 0;
 }

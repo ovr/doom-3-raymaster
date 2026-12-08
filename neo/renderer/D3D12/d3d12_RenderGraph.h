@@ -53,6 +53,9 @@
 	  join                the direct queue waits for the compute list; the async transients go back to the pool
 
 	The markers between the first async pass and the join are recorded after the join.
+
+	A pass may record into lists beside its own on other threads (ParallelLists, RG7): they are bound as its list
+	is, with its targets, and its next submit executes them right after it, in order, in the same call.
 */
 
 #include <algorithm>
@@ -353,6 +356,10 @@ public:
 	// Submits the list in the middle of the pass (a chunk of draws, RG3); the next list starts as the pass did: its
 	// uses transitioned, its targets bound and not cleared again.
 	void SubmitList();
+	// RG7: count lists to record the pass's commands into beside its own, on other threads, each with the list
+	// bindings, the open groups and the pass's targets; SubmitList executes them right after its list. The barriers
+	// are flushed first. None on the compute queue or where the submitter has none: the pass records as one.
+	[[nodiscard]] std::span<ID3D12GraphicsCommandList4 * const> ParallelLists( int count );
 
 private:
 	friend class idD3D12RenderGraph;
@@ -380,6 +387,8 @@ public:
 		int forks = 0;		 // async sections (RG6)
 		int asyncPasses = 0; // passes recorded on the compute queue
 		int concurrent = 0;	 // direct passes between a fork and its join
+		// RG7: CPU time in Execute, of a frame's stats
+		uint64 recordMicroseconds = 0;
 	};
 
 	idD3D12RenderGraph( const idD3D12Device & device, idD3D12Submitter & submitter, idD3D12Barriers & barriers,
@@ -490,7 +499,7 @@ private:
 	void Release( resource_t & made );
 	void Prepare( d3d12PooledResource_t & pooled );
 	void Transition( const d3d12GraphUse_t & use );
-	void BindTargets( const d3d12GraphTargets_t & bound, bool clear = true );
+	void BindTargets( const d3d12GraphTargets_t & bound, bool clear = true, ID3D12GraphicsCommandList4 * into = nullptr ); // the open list
 	[[nodiscard]] bool KeepsTargets( const d3d12GraphTargets_t & declared ) const;
 	void Record( int pass, idD3D12DebugGroups * groups );
 	void PlanSplits();

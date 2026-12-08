@@ -6,6 +6,10 @@
 
 #include "d3d12_Local.h"
 
+#include <array>
+#include <functional>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -158,9 +162,9 @@ public:
 	explicit idD3D12Queue( const idD3D12Device & device, D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT );
 	[[nodiscard]] ID3D12CommandQueue & Get() const { return *queue.Get(); }
 	[[nodiscard]] D3D12_COMMAND_LIST_TYPE Type() const { return type; }
-	uint64 Execute( ID3D12CommandList & list ); // executes and signals; returns the value
+	uint64 Execute( std::span<ID3D12CommandList * const> lists ); // in one call, then signals; returns the value
 	// RG6: executes with no signal; returns the value the next Signal gives, which covers it
-	uint64 ExecuteUnsignaled( ID3D12CommandList & list );
+	uint64 ExecuteUnsignaled( std::span<ID3D12CommandList * const> lists );
 	// RG6: what is queued after this waits on the GPU for other's fence to reach value
 	void WaitOn( const idD3D12Queue & other, uint64 value );
 	uint64 Signal(); // after everything queued so far, Present included
@@ -215,12 +219,15 @@ private:
 // queue's own (its signal, or its next one when unsignaled), or for RG6's compute lists the direct queue's next.
 class idD3D12CommandStream {
 public:
-	idD3D12CommandStream( const idD3D12Device & device, idD3D12Queue & queue, const idD3D12Queue * retire = nullptr );
+	idD3D12CommandStream( const idD3D12Device & device, idD3D12Queue & queue, const idD3D12Queue * retire = nullptr, const wchar_t * name = nullptr );
 	[[nodiscard]] bool IsOpen() const { return open; }
 	ID3D12GraphicsCommandList4 & Open();			   // a waited-for allocator or a new one; Reset; Serial()++
 	[[nodiscard]] ID3D12GraphicsCommandList4 & List(); // asserts IsOpen()
-	uint64 CloseAndExecute( bool signal = true );	   // returns the fence: the queue's, or its next unsignaled
-	void Abandon();									   // Shutdown after an error: close without executing
+	// After is executed right after it in the same call (RG7). Returns the fence: the queue's, or its next unsignaled.
+	uint64 CloseAndExecute( bool signal = true, std::span<ID3D12CommandList * const> after = {} );
+	[[nodiscard]] ID3D12CommandList * Close(); // for another's execute, Retire after it; nullptr: it failed to close
+	void Retire( uint64 fence );			   // the allocator is reused once fence is waited for
+	void Abandon();							   // Shutdown after an error: close without executing
 	[[nodiscard]] uint64 Serial() const { return serial; }
 
 private:
@@ -234,8 +241,30 @@ private:
 	idComPtr<ID3D12GraphicsCommandList4> list;
 	idComPtr<ID3D12CommandAllocator> current;
 	std::deque<allocator_t> retired; // fence order
+	const wchar_t * name = nullptr;
 	uint64 serial = 0;
 	bool open = false;
+};
+
+// RG7: lists recorded beside the open one, on other threads, and executed right after it in the same call.
+class idD3D12ParallelLists {
+public:
+	static constexpr int MAX_LISTS = 8;
+	idD3D12ParallelLists( const idD3D12Device & device, idD3D12Queue & queue );
+	// count of them (at most MAX_LISTS), each bound by bind; with DRED (r_debugContext 3) named after the pass
+	[[nodiscard]] std::span<ID3D12GraphicsCommandList4 * const> Open( int count, const char * pass, const std::function<void( ID3D12GraphicsCommandList4 & )> & bind );
+	[[nodiscard]] std::span<ID3D12GraphicsCommandList4 * const> Lists() const { return { lists.data(), static_cast<size_t>( open ) }; }
+	[[nodiscard]] std::span<ID3D12CommandList * const> Close(); // for the execute of the open one, then Retire
+	void Retire( uint64 fence );
+	void Abandon();
+
+private:
+	const idD3D12Device & device;
+	idD3D12Queue & queue;
+	std::vector<std::unique_ptr<idD3D12CommandStream>> streams;
+	std::array<ID3D12GraphicsCommandList4 *, MAX_LISTS> lists = {};
+	std::array<ID3D12CommandList *, MAX_LISTS> closed = {};
+	int open = 0;
 };
 
 // What a subsystem may ask of submission without knowing the context. Implemented by idD3D12Context.
@@ -252,6 +281,9 @@ public:
 	// RG6, between a fork and its join: SubmitChunk executes with no signal, so the next signal (after the join's
 	// wait) is the fence of what the compute list used
 	virtual void SetUnsignaled( bool on ) = 0;
+	// RG7: count lists to record beside the open one, bound as a new one is; the next SubmitChunk executes them right
+	// after it, in order, in the same call. None where there are none.
+	[[nodiscard]] virtual std::span<ID3D12GraphicsCommandList4 * const> OpenParallel( int count, const char * pass ) = 0;
 
 protected:
 	~idD3D12Submitter() = default;
