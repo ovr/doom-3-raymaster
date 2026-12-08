@@ -430,13 +430,15 @@ bool idD3D12RtPasses::Traceable( idD3D12RenderGraph & graph, idD3D12RayTracing &
 	return true;
 }
 
-// The TLAS has one state for life; the rest are uses of the draw's pass.
+// Uses of the draw's pass, the TLAS too: in the batch that builds it (a subview draws right after `rt tlas`),
+// the build's UAV barrier must come before the draws' ray queries.
 d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RenderGraph & graph, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
 	std::vector<d3d12GraphRead_t> & reads ) {
 	d3d12TraceResources_t trace;
 	if ( !Traceable( graph, rt, gpuScene ) ) {
 		return trace;
 	}
+	reads.push_back( { "rt tlas", { rt.Tlas(), &rt.TlasState(), rt.TlasSrv() }, d3d12GraphAccess_t::AS_READ } );
 	reads.push_back( { "gpu scene records", { gpuScene.Buffer(), &gpuScene.BufferState(), gpuScene.BufferSrv() } } );
 	idD3D12GpuScene::table_t & materials = gpuScene.MaterialTable();
 	reads.push_back( { "gpu scene materials", { materials.buffer.Get(), &materials.state, materials.srv } } );
@@ -889,7 +891,9 @@ idD3D12RtPasses::traceDepth_t idD3D12RtPasses::TraceDepth( idD3D12RenderGraph & 
 	if ( !graph.AsyncCompute() ) {
 		return { depth, d3d12GraphAccess_t::DEPTH_READ };
 	}
-	if ( depthCopied && depthCopied->generation == graph.Generation() && depthCopied->batch == graph.Batch() ) {
+	// a batch spans the views up to a sync point: the next view's depth pass writes the depth again
+	const depthCopied_t key = { graph.Generation(), graph.Batch(), depth, graph.LastWrite( depth ), width, height, {} };
+	if ( depthCopied && depthCopied->Same( key ) ) {
 		return { depthCopied->copy, d3d12GraphAccess_t::SRV };
 	}
 	const d3d12ComputePipeline_t * pipeline = ComputePipeline( depthCopy, "internal_rtDepth", L"doom3 rt depth" );
@@ -913,7 +917,8 @@ idD3D12RtPasses::traceDepth_t idD3D12RtPasses::TraceDepth( idD3D12RenderGraph & 
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( *pipeline, &span, parms.size[0], parms.size[1] );
 		} );
-	depthCopied = depthCopied_t{ graph.Generation(), graph.Batch(), copy };
+	depthCopied = key;
+	depthCopied->copy = copy;
 	return { copy, d3d12GraphAccess_t::SRV };
 }
 

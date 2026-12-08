@@ -281,6 +281,7 @@ public:
 private:
 	[[nodiscard]] std::optional<d3d12UploadSpan_t> Room( uint64 bytes, uint64 align );
 	[[nodiscard]] bool InGraph() const;
+	[[nodiscard]] bool Recording() const; // a pass of the frame's graph records: it alone submits its list
 	void GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceState_t & state, D3D12_RESOURCE_STATES useState,
 		uint64 offset, std::span<const byte> bytes );
 	void Pace( uint64 bytes ); // submits after every PIECE copied into one list: the GPU copies while a level loads

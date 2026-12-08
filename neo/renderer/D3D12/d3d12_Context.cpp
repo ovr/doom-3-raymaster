@@ -370,8 +370,13 @@ uint64 idD3D12Context::SubmitChunk() {
 	}
 	const uint64 fence = commands.CloseAndExecute( !unsignaled, parallel.Close() );
 	parallel.Retire( fence );
-	constants.CloseChunk( fence );
-	staging.CloseChunk( fence );
+	if ( graph.Recording() ) {
+		// inside Execute: passes after it record what was staged before it into a later list
+		graveyard.Defer( fence );
+	} else {
+		constants.CloseChunk( fence );
+		staging.CloseChunk( fence );
+	}
 	frame.submits++;
 	return fence;
 }
@@ -519,10 +524,13 @@ void idD3D12Context::EndFrameStats() {
 	}
 }
 
-// Inside a pass that records, its own commands come next: nothing to flush.
+// Inside a pass that records, its own commands come next: nothing to flush, and the recorder's open pass stays open.
 void idD3D12Context::FlushGraph() {
+	if ( graph.Recording() ) {
+		return;
+	}
 	recorder.EndPass();
-	if ( graph.Pending() && !graph.Recording() ) {
+	if ( graph.Pending() ) {
 		graph.Execute();
 	}
 }
