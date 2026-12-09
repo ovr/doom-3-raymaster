@@ -34,17 +34,19 @@ void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int widt
 	if ( x1 <= x0 || y1 <= y0 ) {
 		return;
 	}
+	// the passes keep the resources and views they had here: a later copy of the frame may swap the target's surface
+	ID3D12Resource * const targetResource = target->resource.Get();
 	if ( hdr && gamma ) {
 		idD3D12SceneTarget::surface_t & sceneColor = scene.Color( true );
 		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvPool.Cpu( target->rtv );
 		const renderRect_t viewport = { x0 - x, y0 - y, x1 - x0, y1 - y0 };
-		const auto record = [this, &sceneColor, target, rtv, viewport, x, y, encoded = *gamma] {
-			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
-			barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
-			barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-			passes.CopyDecodedScene( sceneColor.srv, rtv, viewport, x, y, encoded );
+		const auto record = [this, sceneSrv = sceneColor.srv, rtv, viewport, x, y, encoded = *gamma] {
+			passes.CopyDecodedScene( sceneSrv, rtv, viewport, x, y, encoded );
 		};
 		if ( graph == nullptr ) {
+			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
+			barriers.Transition( *sceneColor.resource.Get(), sceneColor.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
+			barriers.Transition( *targetResource, target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
 			record();
 			return;
 		}
@@ -54,22 +56,22 @@ void idD3D12ScreenCopies::Color( textureHandle_t texture, int x, int y, int widt
 	}
 	idD3D12SceneTarget::surface_t & source = scene.Color( hdr );
 	const D3D12_BOX box = { static_cast<UINT>( x0 ), static_cast<UINT>( y0 ), 0, static_cast<UINT>( x1 ), static_cast<UINT>( y1 ), 1 };
-	const auto record = [this, &source, target, box, x, y] {
-		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
-		barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
-		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_COPY_DEST );
+	const auto record = [this, sourceResource = source.resource.Get(), targetResource, box, x, y] {
 		barriers.Flush();
 		D3D12_TEXTURE_COPY_LOCATION to = {};
-		to.pResource = target->resource.Get();
+		to.pResource = targetResource;
 		to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		to.SubresourceIndex = 0;
 		D3D12_TEXTURE_COPY_LOCATION from = {};
-		from.pResource = source.resource.Get();
+		from.pResource = sourceResource;
 		from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		from.SubresourceIndex = 0;
 		submitter.List().CopyTextureRegion( &to, box.left - static_cast<UINT>( x ), box.top - static_cast<UINT>( y ), 0, &from, &box );
 	};
 	if ( graph == nullptr ) {
+		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
+		barriers.Transition( *source.resource.Get(), source.state, D3D12_RESOURCE_STATE_COPY_SOURCE );
+		barriers.Transition( *targetResource, target->state, D3D12_RESOURCE_STATE_COPY_DEST );
 		record();
 		return;
 	}
@@ -90,13 +92,11 @@ void idD3D12ScreenCopies::Depth( textureHandle_t texture, int x, int y, int widt
 	stats.depth++;
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvPool.Cpu( target->rtv );
-	const auto record = [this, &depth, target, rtv, x, y, width, height] {
+	const auto record = [this, depthSrv = depth.srv, rtv, x, y, width, height] { passes.CopyDepth( depthSrv, rtv, x, y, width, height ); };
+	if ( graph == nullptr ) {
 		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
 		barriers.Transition( *depth.resource.Get(), depth.state, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE );
 		barriers.Transition( *target->resource.Get(), target->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
-		passes.CopyDepth( depth.srv, rtv, x, y, width, height );
-	};
-	if ( graph == nullptr ) {
 		record();
 		return;
 	}

@@ -78,8 +78,8 @@ public:
 	}
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
-	// Before such a draw reads a material's textures: their transitions, queued.
-	void UseDraw( uint32 material );
+	// The reads of a material's textures that the graph must transition (TextureStore::Read), for a draw from the tables.
+	void DrawReads( uint32 material, std::vector<d3d12GraphRead_t> & reads ) const;
 	// The last update's lights (gpuSceneLight_t, views in projection and falloff); no buffer while there were none.
 	[[nodiscard]] ID3D12Resource * LightBuffer() const { return lightBuffer.Get(); }
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
@@ -90,9 +90,9 @@ public:
 	// The last update asked for the acceleration structures.
 	[[nodiscard]] bool Traces() const { return traces; }
 	[[nodiscard]] const stats_t & LastStats() const { return stats; }
-	// Before a pass traces: a texture leaves COPY_DEST only when bound, and a record's may be bound by no draw, or
-	// uploaded again (a video) since. Batched transitions of every texture a record names.
-	void MakeTexturesReadable();
+	// Before a pass traces: a record's texture may be read by no draw, or uploaded again (a video) since. The reads of
+	// every texture a record or light names that the graph must transition.
+	void TextureReads( std::vector<d3d12GraphRead_t> & reads ) const;
 	// What was applied last: a build of the acceleration structures follows each new one.
 	[[nodiscard]] uint32 SceneId() const { return sceneId; }
 	[[nodiscard]] uint32 Sequence() const { return sequence; }
@@ -132,7 +132,7 @@ private:
 	bool traces = false;
 	std::vector<std::array<textureHandle_t, GPU_SCENE_IMAGES>> recordTextures; // by material, the SAMPLED textures it views
 	std::vector<std::array<uint32, GPU_SCENE_IMAGES>> recordSamplers;		   // by material, the slots it holds; NO_SAMPLER none
-	std::map<textureHandle_t, int> textureUses;								   // of recordTextures: what MakeTexturesReadable walks
+	std::map<textureHandle_t, int> textureUses;								   // of recordTextures: what TextureReads walks
 	table_t instanceTable;
 	table_t spaceTable;
 	std::vector<gpuSceneInstance_t> instances;
@@ -145,7 +145,7 @@ private:
 	int lightCapacity = 0;
 	int numLights = 0;
 	std::vector<gpuSceneLight_t> lightScratch;
-	std::vector<textureHandle_t> lightTextures; // SAMPLED ones the lights view, for MakeTexturesReadable
+	std::vector<textureHandle_t> lightTextures; // SAMPLED ones the lights view, for TextureReads
 	bufferHandle_t staticVertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t staticIndexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;

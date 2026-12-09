@@ -93,9 +93,14 @@ public:
 	// r_d3d12EnhancedBarriers, before anything is made: textures are made in COMMON (D3D12_CreatedTextureState)
 	void SetEnhancedBarriers( bool on ) { enhancedBarriers = on && features.enhancedBarriers; }
 	[[nodiscard]] bool EnhancedBarriers() const { return enhancedBarriers; }
-	// r_d3d12GraphAliasing, before the resource pool is made: its transients placed in heaps (RG5); tier 2 only
-	void SetGraphAliasing( bool on ) { graphAliasing = on && features.resourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2; }
+	// r_d3d12GraphAliasing, before the resource pool is made: its transients placed in heaps (RG5), 2 in heaps by kind,
+	// as resource heap tier 1 always has them
+	void SetGraphAliasing( int mode ) {
+		graphAliasing = mode > 0;
+		heapsByKind = mode > 1 || features.resourceHeapTier < D3D12_RESOURCE_HEAP_TIER_2;
+	}
 	[[nodiscard]] bool GraphAliasing() const { return graphAliasing; }
+	[[nodiscard]] bool HeapsByKind() const { return graphAliasing && heapsByKind; }
 
 	// In a frame: false and the lost flag on removal or reset; FatalError on every other failure.
 	bool Check( HRESULT hr, const char * what ) const;
@@ -131,6 +136,7 @@ private:
 	bool uncompressedTargets = false;
 	bool enhancedBarriers = false;
 	bool graphAliasing = false;
+	bool heapsByKind = false;
 	mutable bool lost = false;
 	mutable bool lossReported = false;
 	mutable idD3D12EventLog eventLog;
@@ -191,6 +197,8 @@ class idD3D12SamplerHeap;
 class idD3D12Graveyard {
 public:
 	explicit idD3D12Graveyard( const idD3D12Queue & queue ) : queue( queue ) {}
+	// Told of each object buried, before its owner resets what it kept of it (the frame's graph, RG3).
+	void SetBuried( std::function<void( const ID3D12Pageable & )> told ) { buried = std::move( told ); }
 	void Bury( idComPtr<ID3D12Pageable> object );					   // tagged LastSignaled() + 1: the open list
 	void Bury( idD3D12DescriptorPool & pool, d3d12Descriptor_t slot ); // back into the pool then
 	void BuryRange( idD3D12DescriptorPool & pool, d3d12Descriptor_t first, uint32 count );
@@ -213,6 +221,7 @@ private:
 	static void Release( grave_t & grave );
 	const idD3D12Queue & queue;
 	std::deque<grave_t> graves; // fence order
+	std::function<void( const ID3D12Pageable & )> buried;
 };
 
 // One open graphics list; an allocator is reused when the fence of its last list has been waited for.

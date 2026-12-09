@@ -98,12 +98,18 @@ bool idD3D12ScreenFog::Draw( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	const d3d12GraphResource_t depthUse = graph.Import( "Depth", { depth.resource.Get(), &depth.state, depth.srv, {}, {}, width, height } );
 	const d3d12GraphResource_t idUse = graph.Import( "GBuffer id", { ids.resource.Get(), &ids.state, ids.srv, {}, {}, width, height } );
 	ID3D12PipelineState * state = pso.Get();
-	graph.AddPass( "screen fog", d3d12GraphPass_t::RASTER,
-		{ { target, d3d12GraphAccess_t::RTV, 0 }, { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { idUse, d3d12GraphAccess_t::SRV } },
-		[this, images = std::array{ fog.images[0], fog.images[1] }, state, base, target, depthUse, idUse, rect]( idD3D12GraphContext & context ) {
-			for ( const textureHandle_t image : images ) {
-				textures.MakeReadable( image ); // after the uploads before the pass; Draw flushes the barriers
+	std::vector<d3d12GraphUse_t> uses = { { target, d3d12GraphAccess_t::RTV, 0 }, { depthUse, d3d12GraphAccess_t::DEPTH_READ }, { idUse, d3d12GraphAccess_t::SRV } };
+	for ( const textureHandle_t image : fog.images ) {
+		// what the uploads before the pass left to transition
+		if ( const std::optional<d3d12GraphRead_t> read = textures.Read( image ) ) {
+			const d3d12GraphResource_t resource = graph.Import( read->name, read->import );
+			if ( std::ranges::none_of( uses, [resource]( const d3d12GraphUse_t & use ) { return use.resource == resource; } ) ) {
+				uses.push_back( { resource, read->access } );
 			}
+		}
+	}
+	graph.AddPass( "screen fog", d3d12GraphPass_t::RASTER, uses,
+		[state, base, target, depthUse, idUse, rect]( idD3D12GraphContext & context ) {
 			screenFogParms_t parms = base;
 			parms.depthSrv = context.Srv( depthUse );
 			parms.idSrv = context.Srv( idUse );

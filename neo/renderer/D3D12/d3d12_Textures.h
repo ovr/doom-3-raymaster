@@ -8,13 +8,14 @@
 #include "d3d12_Formats.h"
 #include "d3d12_HandleTable.h"
 #include "d3d12_Memory.h"
+#include "d3d12_RenderGraph.h"
 
 #include <functional>
 
 /*
 	Textures: one committed resource per textureHandle_t, created in COPY_DEST with every level and face
 	(a cube is a 2D array of 6 in GL's face order, subresource = level + face * levels). Uploads are copies
-	recorded in the open list (R4); a texture leaves COPY_DEST only when a draw binds it (MakeReadable).
+	recorded in the open list (R4); a texture leaves COPY_DEST only when a pass samples it (Read).
 	Rows are never flipped: row 0 of an upload is row 0 of the texture, as in GL.
 
 	With RecordUploads( true ) every upload keeps a hash of the bytes it copied after conversion (the
@@ -117,8 +118,11 @@ public:
 	// other kind or an incomplete copy.
 	[[nodiscard]] d3d12Descriptor_t SampledView( textureHandle_t texture, textureKind_t kind );
 	[[nodiscard]] d3d12Descriptor_t Fallback( textureKind_t kind ) const { return fallbacks[static_cast<size_t>( kind )].srv; }
-	// ALL_SHADER_RESOURCE, batched: the ray traced passes read the GPU scene's textures in compute
+	// ALL_SHADER_RESOURCE, batched, for a caller without a graph
 	void MakeReadable( textureHandle_t texture );
+	// What a pass that samples the texture uses so the graph makes it readable (RG3): one a pass of the frame's graph
+	// names, or one out of ALL_SHADER_RESOURCE. nullopt for one that stays readable as it is, and a dead handle.
+	[[nodiscard]] std::optional<d3d12GraphRead_t> Read( textureHandle_t texture );
 	void RecordUploads( bool record ) { recordUploads = record; }
 	// visit( handle, texture ) in handle index order; it must not create or destroy.
 	template<typename F>
@@ -129,12 +133,13 @@ public:
 	[[nodiscard]] int CopySurfacesThisFrame() const { return copySurfaces; } // P1: 0 while the copy sizes repeat
 	// SAMPLED textures destroyed so far: views kept elsewhere (the GPU scene's records) of an older count may be dead.
 	[[nodiscard]] uint64 SampledDestroyed() const { return sampledDestroyed; }
-	// Creations, deaths, uploads, copy targets and readbacks so far: while the count stands, a texture that
-	// MakeReadable saw is still in ALL_SHADER_RESOURCE.
+	// Creations, deaths, uploads, copy targets and readbacks so far: while the count stands, a texture a pass made
+	// readable stays so.
 	[[nodiscard]] uint64 StateChanges() const { return stateChanges; }
 	void NoteStateChange() { stateChanges++; } // for a client that transitions a surface itself
-	// Called before PrepareCopyTarget trades or makes a surface: the passes declared before it go into the list first.
-	void SetSurfaceSwap( std::function<void()> flush ) { surfaceSwap = std::move( flush ); }
+	// The frame's graph, whose passes may name a surface Destroy ends or PrepareCopyTarget moves (RG3), and that
+	// Read asks.
+	void SetGraph( idD3D12RenderGraph * frameGraph ) { graph = frameGraph; }
 	void ResetFrameCounters() { copySurfaces = 0; }
 
 private:
@@ -162,7 +167,7 @@ private:
 	uint64 bytes = 0;
 	uint64 sampledDestroyed = 0;
 	uint64 stateChanges = 0;
-	std::function<void()> surfaceSwap;
+	idD3D12RenderGraph * graph = nullptr;
 	int copySurfaces = 0; // created by PrepareCopyTarget this frame
 };
 

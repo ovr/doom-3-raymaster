@@ -5832,8 +5832,8 @@ public:
 	void AddTrace( std::function<uint32( idD3D12GraphContext & )> scene, std::initializer_list<d3d12GraphUse_t> reads );
 	void CheckResults( const char * label );
 	[[nodiscard]] int Hits(); // of the last trace; -1 when the results cannot be read
-	// The traces, then their composite. With async compute one batch, as the game's frame has them, and between them a
-	// direct pass, as its lighting is, for the compute queue to run beside.
+	// The traces, then their composite, in one batch of a frame as the game's: the traces' outputs live to the
+	// composite (RG3). With async compute between them a direct pass, as its lighting is, for the queue to run beside.
 	void TraceAndComposite( const std::function<void()> & trace, const std::function<void()> & composite );
 
 	idTestGpu & gpu;
@@ -5943,24 +5943,26 @@ idTestRayScene::~idTestRayScene() {
 }
 
 void idTestRayScene::TraceAndComposite( const std::function<void()> & trace, const std::function<void()> & composite ) {
-	if ( !gpu.asyncCompute ) {
-		trace();
-		composite();
-		return;
+	const bool async = gpu.asyncCompute;
+	if ( async ) {
+		graph.EndFrame();
 	}
-	graph.EndFrame();
-	graph.BeginFrame( { .flushPoints = false, .asyncCompute = true } );
+	graph.BeginFrame( { .flushPoints = false, .asyncCompute = async } );
 	trace();
-	constexpr uint32 SIZE = 16;
-	const d3d12GraphResource_t target = graph.Create( "test beside", { .format = DXGI_FORMAT_R32G32B32A32_FLOAT, .width = SIZE, .height = SIZE, .unorderedAccess = true } );
-	graph.AddPass( "test beside", d3d12GraphPass_t::COMPUTE, { { target, d3d12GraphAccess_t::UAV } }, [this, target]( idD3D12GraphContext & context ) {
-			const std::array<uint32, 4> parms = { context.Uav( target ), 0, SIZE, SIZE };
-			const d3d12UploadSpan_t span = context.Parms( parms );
-			context.Dispatch( beside, &span, SIZE, SIZE ); }, true );
+	if ( async ) {
+		constexpr uint32 SIZE = 16;
+		const d3d12GraphResource_t target = graph.Create( "test beside", { .format = DXGI_FORMAT_R32G32B32A32_FLOAT, .width = SIZE, .height = SIZE, .unorderedAccess = true } );
+		graph.AddPass( "test beside", d3d12GraphPass_t::COMPUTE, { { target, d3d12GraphAccess_t::UAV } }, [this, target]( idD3D12GraphContext & context ) {
+				const std::array<uint32, 4> parms = { context.Uav( target ), 0, SIZE, SIZE };
+				const d3d12UploadSpan_t span = context.Parms( parms );
+				context.Dispatch( beside, &span, SIZE, SIZE ); }, true );
+	}
 	composite();
 	graph.Execute();
 	graph.EndFrame();
-	graph.BeginFrame( { .asyncCompute = true } );
+	if ( async ) {
+		graph.BeginFrame( { .asyncCompute = true } );
+	}
 }
 
 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS idTestRayScene::BottomInputs() const {
@@ -6460,9 +6462,9 @@ void RenderGraphTargets( idTestGpu & gpu ) {
 	  frame 5, poison   outA = peek + 1, peek never written  peek is the poison
 */
 void GraphAliasing( idTestGpu & gpu ) {
-	gpu.device.SetGraphAliasing( true );
-	if ( !gpu.device.GraphAliasing() ) {
-		printf( "  no resource heap tier 2: nothing placed\n" );
+	gpu.device.SetGraphAliasing( 1 );
+	if ( gpu.device.HeapsByKind() ) {
+		printf( "  no resource heap tier 2: heaps by kind (GraphHeapsByKind)\n" );
 		return;
 	}
 	idTestCopies fixture( gpu );
@@ -6635,6 +6637,360 @@ void GraphAliasing( idTestGpu & gpu ) {
 }
 
 /*
+	Heaps by kind (RG5: resource heap tier 1, or r_d3d12GraphAliasing 2):
+
+	  target, texture, buffer   at once: a heap each, of its kind
+	  target released, then     another UAV texture: in the textures' heap, never the target's memory
+	  second target             at the first's offset in the targets' heap, aliased in
+*/
+void GraphHeapsByKind( idTestGpu & gpu ) {
+	gpu.device.SetGraphAliasing( 2 );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	if ( !Check( pool.Placed() && pool.ByKind(), "placed in heaps by kind" ) ) {
+		return;
+	}
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	constexpr d3d12PoolDesc_t TARGET = { .format = FLOAT4, .width = 64, .height = 64, .renderTarget = true };
+	constexpr d3d12PoolDesc_t SMALL_TARGET = { .format = FLOAT4, .width = 32, .height = 32, .renderTarget = true };
+	constexpr d3d12PoolDesc_t TEXTURE = { .format = FLOAT4, .width = 64, .height = 64, .unorderedAccess = true };
+	constexpr d3d12PoolDesc_t BUFFER = { .kind = d3d12PoolDesc_t::kind_t::BUFFER, .width = 65536, .unorderedAccess = true };
+	d3d12PooledResource_t * target = pool.Acquire( TARGET, "test target" );
+	d3d12PooledResource_t * texture = pool.Acquire( TEXTURE, "test texture" );
+	d3d12PooledResource_t * buffer = pool.Acquire( BUFFER, "test buffer" );
+	if ( !Check( target != nullptr && texture != nullptr && buffer != nullptr, "three resources" ) ) {
+		return;
+	}
+	Check( pool.Heaps() == 3 && target->heap != texture->heap && texture->heap != buffer->heap && target->heap != buffer->heap,
+		va( "a heap per kind: %d heaps", pool.Heaps() ) );
+	pool.Release( *target );
+	d3d12PooledResource_t * other = pool.Acquire( TEXTURE, "test other texture" );
+	d3d12PooledResource_t * second = pool.Acquire( SMALL_TARGET, "test second target" );
+	if ( Check( other != nullptr && second != nullptr, "two more" ) ) {
+		Check( other->heap == texture->heap && other->offset != texture->offset, "the other texture beside the first, not in the targets' heap" );
+		Check( second->heap == target->heap && second->offset == target->offset && second->activate && pool.Heaps() == 3,
+			"the second target over the first, aliased in" );
+		pool.Release( *other );
+		pool.Release( *second );
+	}
+	pool.Release( *texture );
+	pool.Release( *buffer );
+	pool.EndFrame();
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	Kept transients (RG5), a history a later frame reads:
+
+	  frame 1   fill h, kept: the fill stays though nothing reads it, h stays acquired after the frame
+	  frame 2   h adopted (twice: one node), out = h + 1; g = h + 1 kept in its place: h goes back at its last use,
+	            and a transient after it takes it again
+	  frame 3   g adopted and kept again (a screenshot): out = g + 1, g still acquired
+	  frame 4   g adopted, kept, dropped while the graph holds it: back in the pool at its last use
+	  heaps     placed: a kept one and three big ones over two heaps, given up for one; the kept one's heap retires,
+	            the next frame reads it from there and places the rest in the new heap, and the old one goes after it
+*/
+void GraphKeep( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = 16;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const std::array<idComPtr<ID3D12Resource>, 2> outputs = { GraphTarget( gpu, textureDesc ), GraphTarget( gpu, textureDesc ) };
+	if ( !Check( computeRoot.Get() && fill && add && outputs[0] && outputs[1], "the pipelines and the outputs" ) ) {
+		return;
+	}
+	std::array<d3d12ResourceState_t, 2> outputStates;
+	std::array<d3d12Descriptor_t, 2> outputUavs;
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = FLOAT4;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	for ( int i = 0; i < 2; i++ ) {
+		outputUavs[i] = gpu.srvPool.Allocate();
+		gpu.srvPool.CreateUav( outputUavs[i], *outputs[i].Get(), uavDesc );
+	}
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+	const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source,
+							  const ID3D12Resource ** seen ) {
+		return [&pipeline, target, source, seen]( idD3D12GraphContext & context ) {
+			if ( seen != nullptr ) {
+				*seen = &context.Resource( target );
+			}
+			const std::array<uint32, 4> parms = { context.Uav( target ), source ? context.Srv( *source ) : 0, 16, 16 };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, 16, 16 );
+		};
+	};
+	// the fill's texels plus plus
+	const auto filled = [&]( int output, float plus ) {
+		const std::vector<idVec4> texels = ReadTexels<idVec4>( gpu, *outputs[output].Get(), outputStates[output] );
+		int wrong = 0;
+		for ( int y = 0; y < 16 && texels.size() == 256; y++ ) {
+			for ( int x = 0; x < 16; x++ ) {
+				wrong += ( texels[y * 16 + x] != idVec4( x + plus, y + plus, 1.5f + plus, 1.0f + plus ) ) ? 1 : 0;
+			}
+		}
+		return texels.size() == 256 && wrong == 0;
+	};
+
+	{
+		idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+		idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+		const auto out = [&]( int i ) { return graph.Import( "test out", { outputs[i].Get(), &outputStates[i], {}, outputUavs[i], {}, 16, 16 } ); };
+		const auto frameEnd = [&]() {
+			graph.Execute();
+			graph.EndFrame();
+			pool.EndFrame();
+		};
+		constexpr d3d12PoolDesc_t H = { .format = FLOAT4, .width = 16, .height = 16, .unorderedAccess = true };
+		d3d12KeptResource_t kept;
+
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		const d3d12GraphResource_t h = graph.Create( "test h", H );
+		const ID3D12Resource * seenH = nullptr;
+		graph.AddPass( "fill h", pass::COMPUTE, { { h, access::UAV } }, dispatch( fill, h, std::nullopt, &seenH ) );
+		graph.Keep( h, kept );
+		frameEnd();
+		Check( graph.LastStats().passes == 1 && kept.pooled != nullptr && kept.pooled->inUse && kept.pooled->resource.Get() == seenH,
+			"frame 1: the fill stays, h acquired after the frame" );
+
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		const d3d12GraphResource_t adopted = graph.Adopt( "test h before", kept );
+		Check( adopted.IsValid() && graph.Adopt( "test h again", kept ) == adopted && kept.pooled == nullptr, "frame 2: h adopted, one node" );
+		const d3d12GraphResource_t g = graph.Create( "test g", H );
+		const d3d12GraphResource_t after = graph.Create( "test after", H );
+		const d3d12GraphResource_t out0 = out( 0 );
+		const d3d12GraphResource_t out1 = out( 1 );
+		const ID3D12Resource * seenG = nullptr;
+		const ID3D12Resource * seenAfter = nullptr;
+		graph.AddPass( "h out", pass::COMPUTE, { { adopted, access::SRV }, { out0, access::UAV } }, dispatch( add, out0, adopted, nullptr ) );
+		graph.AddPass( "g", pass::COMPUTE, { { adopted, access::SRV }, { g, access::UAV } }, dispatch( add, g, adopted, &seenG ) );
+		graph.Keep( g, kept );
+		graph.AddPass( "fill after", pass::COMPUTE, { { after, access::UAV } }, dispatch( fill, after, std::nullopt, &seenAfter ) );
+		graph.AddPass( "after out", pass::COMPUTE, { { after, access::SRV }, { out1, access::UAV } }, dispatch( add, out1, after, nullptr ) );
+		frameEnd();
+		const d3d12PooledResource_t * pooledH = pool.Find( seenH );
+		Check( filled( 0, 1.0f ) && filled( 1, 1.0f ), "frame 2: h as frame 1 filled it, and the transient after it" );
+		Check( kept.pooled != nullptr && kept.pooled->inUse && kept.pooled->resource.Get() == seenG && pooledH != nullptr && !pooledH->inUse && seenAfter == seenH,
+			"frame 2: g kept, h back in the pool at its last use and taken again after it" );
+
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		const d3d12GraphResource_t shot = graph.Adopt( "test g before", kept );
+		const d3d12GraphResource_t shotOut = out( 0 );
+		graph.AddPass( "g out", pass::COMPUTE, { { shot, access::SRV }, { shotOut, access::UAV } }, dispatch( add, shotOut, shot, nullptr ) );
+		graph.Keep( shot, kept );
+		frameEnd();
+		Check( filled( 0, 2.0f ) && kept.pooled != nullptr && kept.pooled->inUse && kept.pooled->resource.Get() == seenG, "frame 3: g + 1, g kept again" );
+
+		d3d12PooledResource_t * pooledG = kept.pooled;
+		graph.BeginFrame( {} );
+		fixture.Bind();
+		const d3d12GraphResource_t dropped = graph.Adopt( "test g dropped", kept );
+		const d3d12GraphResource_t droppedOut = out( 1 );
+		graph.AddPass( "g out", pass::COMPUTE, { { dropped, access::SRV }, { droppedOut, access::UAV } }, dispatch( add, droppedOut, dropped, nullptr ) );
+		graph.Keep( dropped, kept );
+		kept.Drop();
+		frameEnd();
+		Check( filled( 1, 2.0f ) && kept.pooled == nullptr && pooledG != nullptr && !pooledG->inUse, "frame 4: dropped while held, g back in the pool after its read" );
+		CheckNoLayerErrors( gpu );
+	}
+
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	if ( !pool.Placed() ) {
+		gpu.WaitIdle();
+		for ( const d3d12Descriptor_t uav : outputUavs ) {
+			gpu.srvPool.Free( uav );
+		}
+		return;
+	}
+	// k 4 MB at offset 0 of a 32 MB heap, a big one beside it, two more in a second heap: 52 MB at most of 64
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	constexpr d3d12PoolDesc_t K = { .format = FLOAT4, .width = 512, .height = 512, .unorderedAccess = true };
+	constexpr d3d12PoolDesc_t BIG = { .format = FLOAT4, .width = 1024, .height = 1024, .unorderedAccess = true };
+	d3d12KeptResource_t kept;
+	const auto big = [&]() {
+		std::vector<d3d12GraphUse_t> uses = { { graph.Import( "test out", { outputs[1].Get(), &outputStates[1], {}, outputUavs[1], {}, 16, 16 } ), access::UAV } };
+		for ( int i = 0; i < 3; i++ ) {
+			uses.push_back( { graph.Create( "test big", BIG ), access::UAV, 0 } );
+		}
+		graph.AddPass( "big", pass::COMPUTE, uses, []( idD3D12GraphContext & ) {} );
+	};
+	graph.BeginFrame( {} );
+	fixture.Bind();
+	const d3d12GraphResource_t k = graph.Create( "test k", K );
+	graph.AddPass( "fill k", pass::COMPUTE, { { k, access::UAV } }, dispatch( fill, k, std::nullopt, nullptr ) );
+	graph.Keep( k, kept );
+	big();
+	graph.Execute();
+	graph.EndFrame();
+	pool.EndFrame();
+	const ID3D12Heap * retired = ( kept.pooled != nullptr ) ? kept.pooled->heap : nullptr;
+	Check( pool.Consolidations() == 1 && pool.Heaps() == 1 && retired != nullptr && kept.pooled->inUse,
+		va( "heaps: given up for one, k's retires (%d consolidations, %d heaps)", pool.Consolidations(), pool.Heaps() ) );
+
+	graph.BeginFrame( {} );
+	fixture.Bind();
+	const d3d12GraphResource_t before = graph.Adopt( "test k before", kept );
+	const d3d12GraphResource_t kOut = graph.Import( "test out", { outputs[0].Get(), &outputStates[0], {}, outputUavs[0], {}, 16, 16 } );
+	graph.AddPass( "k out", pass::COMPUTE, { { before, access::SRV }, { kOut, access::UAV } }, dispatch( add, kOut, before, nullptr ) );
+	big();
+	graph.Execute();
+	graph.EndFrame();
+	const int heapsBefore = pool.Heaps();
+	pool.EndFrame();
+	Check( filled( 0, 1.0f ), "heaps: k read from the retired heap as frame 1 filled it" );
+	Check( heapsBefore == 2 && pool.Heaps() == 1 && pool.HeapBytes() == ( 52ull << 20 ) && kept.pooled == nullptr,
+		va( "heaps: the big ones in a new one of 52 MB, the retired one gone after k (%d heaps, then %d of %.0f MB)", heapsBefore, pool.Heaps(),
+			pool.HeapBytes() / 1048576.0 ) );
+	CheckNoLayerErrors( gpu );
+	gpu.WaitIdle();
+	for ( const d3d12Descriptor_t uav : outputUavs ) {
+		gpu.srvPool.Free( uav );
+	}
+}
+
+/*
+	RG7: a run of parallel passes recorded by three threads into three lists gives the bytes of one list:
+	  fill    t0 = ( x, y, 1.5, 1 ), twice, a UAV barrier between
+	  chain   t1 = t0 + 1 ... t11 = t10 + 1        t(i + 2) may take t(i)'s resource or memory
+	  clear   r = ( 2, 3, 4, 5 ), its declared target's clear, no draw
+	  out     out0 = t11 + 1, out1 = r + 1
+	Passes added outside an idD3D12ParallelPasses scope record as ever.
+*/
+void GraphRuns( idTestGpu & gpu ) {
+	idTestCopies fixture( gpu );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	const d3d12ComputePipeline_t fill = GraphCompute( fixture, computeRoot, "FILL" );
+	const d3d12ComputePipeline_t add = GraphCompute( fixture, computeRoot, "ADD" );
+	constexpr DXGI_FORMAT FLOAT4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	D3D12_RESOURCE_DESC textureDesc = {};
+	textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	textureDesc.Width = textureDesc.Height = 16;
+	textureDesc.DepthOrArraySize = 1;
+	textureDesc.MipLevels = 1;
+	textureDesc.Format = FLOAT4;
+	textureDesc.SampleDesc.Count = 1;
+	textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+	const std::array<idComPtr<ID3D12Resource>, 2> outputs = { GraphTarget( gpu, textureDesc ), GraphTarget( gpu, textureDesc ) };
+	if ( !Check( computeRoot.Get() && fill && add && outputs[0] && outputs[1], "the pipelines and the outputs" ) ) {
+		return;
+	}
+	std::array<d3d12ResourceState_t, 2> outputStates;
+	std::array<d3d12Descriptor_t, 2> outputUavs;
+	D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	uavDesc.Format = FLOAT4;
+	uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+	for ( int i = 0; i < 2; i++ ) {
+		outputUavs[i] = gpu.srvPool.Allocate();
+		gpu.srvPool.CreateUav( outputUavs[i], *outputs[i].Get(), uavDesc );
+	}
+	gpu.opened = [&fixture, &gpu]( ID3D12GraphicsCommandList4 & list ) {
+		ID3D12DescriptorHeap * heaps[] = { gpu.srvPool.ShaderVisibleHeap(), gpu.samplers.Heap() };
+		list.SetDescriptorHeaps( 2, heaps );
+		list.SetGraphicsRootSignature( fixture.root.Get() );
+	};
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, fixture.constants, computeRoot );
+	graph.SetJobs( []( std::span<const d3d12Job_t> jobs ) {
+		std::vector<std::thread> threads;
+		for ( size_t i = 1; i < jobs.size(); i++ ) {
+			threads.emplace_back( jobs[i].run, jobs[i].data );
+		}
+		jobs[0].run( jobs[0].data );
+		for ( std::thread & thread : threads ) {
+			thread.join();
+		}
+	} );
+	using access = d3d12GraphAccess_t;
+	using pass = d3d12GraphPass_t;
+	constexpr int CHAIN = 12;
+	constexpr int PASSES = CHAIN + 3;
+	const auto dispatch = [&]( const d3d12ComputePipeline_t & pipeline, d3d12GraphResource_t target, std::optional<d3d12GraphResource_t> source ) {
+		return [&pipeline, target, source]( idD3D12GraphContext & context ) {
+			const std::array<uint32, 4> parms = { context.Uav( target ), source ? context.Srv( *source ) : 0, 16, 16 };
+			const d3d12UploadSpan_t span = context.Parms( parms );
+			context.Dispatch( pipeline, &span, 16, 16 );
+		};
+	};
+	const auto frame = [&]( int lists, bool scoped ) {
+		graph.BeginFrame( { .passLists = lists } );
+		fixture.Bind();
+		std::optional<idD3D12ParallelPasses> parallel;
+		if ( scoped ) {
+			parallel.emplace( graph );
+		}
+		constexpr d3d12PoolDesc_t T = { .format = FLOAT4, .width = 16, .height = 16, .unorderedAccess = true };
+		std::array<d3d12GraphResource_t, CHAIN> chain;
+		chain[0] = graph.Create( "test t0", T );
+		graph.AddPass( "fill twice", pass::COMPUTE, { { chain[0], access::UAV } }, [t0 = chain[0], once = dispatch( fill, chain[0], std::nullopt )]( idD3D12GraphContext & context ) {
+			once( context );
+			context.UavBarrier( t0 );
+			once( context );
+		} );
+		for ( int i = 1; i < CHAIN; i++ ) {
+			chain[i] = graph.Create( "test t", T );
+			graph.AddPass( "chain", pass::COMPUTE, { { chain[i - 1], access::SRV }, { chain[i], access::UAV } }, dispatch( add, chain[i], chain[i - 1] ) );
+		}
+		const d3d12GraphResource_t r = graph.Create( "test r", { .format = FLOAT4, .width = 16, .height = 16, .renderTarget = true } );
+		d3d12GraphTargets_t cleared;
+		cleared.color[0] = { r, 0, false, d3d12GraphLoad_t::CLEAR, { 2.0f, 3.0f, 4.0f, 5.0f } };
+		cleared.numColor = 1;
+		graph.AddPass( "clear r", cleared, std::span<const d3d12GraphUse_t>(), []( idD3D12GraphContext & ) {} );
+		std::array<d3d12GraphResource_t, 2> out;
+		for ( int i = 0; i < 2; i++ ) {
+			out[i] = graph.Import( "test out", { outputs[i].Get(), &outputStates[i], {}, outputUavs[i], {}, 16, 16 } );
+		}
+		graph.AddPass( "out0", pass::COMPUTE, { { chain[CHAIN - 1], access::SRV }, { out[0], access::UAV } }, dispatch( add, out[0], chain[CHAIN - 1] ) );
+		graph.AddPass( "out1", pass::COMPUTE, { { r, access::SRV }, { out[1], access::UAV } }, dispatch( add, out[1], r ) );
+		parallel.reset();
+		graph.Execute();
+		const idD3D12RenderGraph::stats_t stats = graph.LastStats();
+		graph.EndFrame();
+		pool.EndFrame();
+		const bool run = scoped && lists > 1;
+		Check( stats.passes == PASSES && stats.runs == ( run ? 1 : 0 ) && stats.runPasses == ( run ? PASSES : 0 ) && stats.clears == 1,
+			va( "%d lists%s: %d passes, %d in %d runs, %d clears", lists, scoped ? "" : ", no scope", stats.passes, stats.runPasses, stats.runs, stats.clears ) );
+		return std::make_pair( ReadTexels<idVec4>( gpu, *outputs[0].Get(), outputStates[0] ), ReadTexels<idVec4>( gpu, *outputs[1].Get(), outputStates[1] ) );
+	};
+	const auto one = frame( 1, true );
+	const auto three = frame( 3, true );
+	const auto unscoped = frame( 3, false );
+	int wrong = ( one.first.size() == 256 && one.second.size() == 256 ) ? 0 : 1;
+	for ( int y = 0; y < 16 && wrong == 0; y++ ) {
+		for ( int x = 0; x < 16; x++ ) {
+			wrong += ( one.first[y * 16 + x] != idVec4( x + CHAIN, y + CHAIN, 1.5f + CHAIN, 1.0f + CHAIN ) ) ? 1 : 0;
+			wrong += ( one.second[y * 16 + x] != idVec4( 3.0f, 4.0f, 5.0f, 6.0f ) ) ? 1 : 0;
+		}
+	}
+	Check( wrong == 0, va( "one list: the chain and the clear, %d texels wrong", wrong ) );
+	Check( three == one && unscoped == one, "three lists at once, and the passes outside a scope, give the bytes of one" );
+	gpu.opened = nullptr;
+	CheckNoLayerErrors( gpu );
+	gpu.WaitIdle();
+	for ( const d3d12Descriptor_t uav : outputUavs ) {
+		gpu.srvPool.Free( uav );
+	}
+}
+
+/*
 	Split transitions (RG4): one begun after a pass ends at the next Transition of the resource, or when its list is
 	submitted; a decaying resource the list has not used, one already in the state and one with a transition queued
 	get none. One begun and ended in the same batch is a plain transition.
@@ -6760,13 +7116,15 @@ void BarrierSources( idTestGpu & gpu ) {
 	RG6: async passes on the compute queue beside the direct one, against the same graph on the direct queue alone:
 
 	  fill a     a = fill                  direct, before the fork
+	  early d    d = fill (imported)       concurrent: no async pass needs it, though it comes before them
 	  async b    b = a + 1                 the first async pass; a goes to a state the compute queue reads
 	  copy c     c = a + 1 (imported)      concurrent: reads a with the async pass, which neither changes
 	  fill e     e = fill                  hoisted before the fork: async g reads it
 	  async f    f = b + 1
 	  async g    g = e + 1
-	  join       out = f + 1 (imported)    the first direct pass that reads what an async one wrote
-	  after      out2 = g + 1 (imported)   after the join, on the direct queue
+	  join       out = f + 1 (imported)    reads what an async pass wrote: after the join, on the direct queue
+	  after      out2 = g + 1 (imported)   after the join too
+	  late k     k = e + 1 (imported)      concurrent: depends on nothing after the join, though it comes after it
 */
 void RenderGraphAsync( idTestGpu & gpu ) {
 	idTestCopies fixture( gpu );
@@ -6802,7 +7160,7 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 		d3d12ResourceState_t state;
 		d3d12Descriptor_t uav;
 	};
-	std::array<output_t, 3> outputs; // c, out, out2
+	std::array<output_t, 5> outputs; // c, out, out2, d, k
 	for ( output_t & output : outputs ) {
 		output.resource = GraphTarget( gpu, textureDesc );
 		if ( !output.resource ) {
@@ -6814,7 +7172,7 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 		uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 		gpu.srvPool.CreateUav( output.uav, *output.resource.Get(), uavDesc );
 	}
-	if ( !Check( computeRoot.Get() && fill && add && outputs[2].resource, "the pipelines and the outputs" ) ) {
+	if ( !Check( computeRoot.Get() && fill && add && outputs.back().resource, "the pipelines and the outputs" ) ) {
 		gpu.opened = nullptr;
 		return;
 	}
@@ -6829,13 +7187,13 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 	using access = d3d12GraphAccess_t;
 	using pass = d3d12GraphPass_t;
 
-	std::array<std::array<std::vector<idVec4>, 3>, 2> read;
+	std::array<std::array<std::vector<idVec4>, 5>, 2> read;
 	for ( const bool async : { false, true } ) {
 		const char * mode = async ? "async" : "direct";
 		graph.BeginFrame( { false, async, nullptr, false, false, async } );
 		gpu.computeQueue.ResetFrameCounters();
 		fixture.Bind();
-		std::array<d3d12GraphResource_t, 3> imported;
+		std::array<d3d12GraphResource_t, 5> imported;
 		for ( size_t i = 0; i < outputs.size(); i++ ) {
 			imported[i] = graph.Import( "test output", { outputs[i].resource.Get(), &outputs[i].state, {}, outputs[i].uav, {}, SIZE, SIZE } );
 		}
@@ -6845,6 +7203,7 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 		const d3d12GraphResource_t f = graph.Create( "test f", PLAIN );
 		const d3d12GraphResource_t g = graph.Create( "test g", PLAIN );
 		graph.AddPass( "fill a", pass::COMPUTE, { { a, access::UAV } }, dispatch( fill, a, std::nullopt ) );
+		graph.AddPass( "early d", pass::COMPUTE, { { imported[3], access::UAV } }, dispatch( fill, imported[3], std::nullopt ) );
 		graph.AddPass( "async b", pass::ASYNC_COMPUTE, { { a, access::SRV }, { b, access::UAV } }, dispatch( add, b, a ) );
 		graph.AddPass( "copy c", pass::COMPUTE, { { a, access::SRV }, { imported[0], access::UAV } }, dispatch( add, imported[0], a ) );
 		graph.AddPass( "fill e", pass::COMPUTE, { { e, access::UAV } }, dispatch( fill, e, std::nullopt ) );
@@ -6852,9 +7211,10 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 		graph.AddPass( "async g", pass::ASYNC_COMPUTE, { { e, access::SRV }, { g, access::UAV } }, dispatch( add, g, e ) );
 		graph.AddPass( "join", pass::COMPUTE, { { f, access::SRV }, { imported[1], access::UAV } }, dispatch( add, imported[1], f ) );
 		graph.AddPass( "after", pass::COMPUTE, { { g, access::SRV }, { imported[2], access::UAV } }, dispatch( add, imported[2], g ) );
+		graph.AddPass( "late k", pass::COMPUTE, { { e, access::SRV }, { imported[4], access::UAV } }, dispatch( add, imported[4], e ) );
 		graph.Execute();
 		const idD3D12RenderGraph::stats_t stats = graph.LastStats();
-		Check( stats.passes == 8 && stats.forks == ( async ? 1 : 0 ) && stats.asyncPasses == ( async ? 3 : 0 ) && stats.concurrent == ( async ? 1 : 0 )
+		Check( stats.passes == 10 && stats.forks == ( async ? 1 : 0 ) && stats.asyncPasses == ( async ? 3 : 0 ) && stats.concurrent == ( async ? 3 : 0 )
 				&& gpu.computeQueue.ListsThisFrame() == ( async ? 1 : 0 ),
 			va( "%s: %d passes, %d forks, %d async, %d concurrent, %d compute lists", mode, stats.passes, stats.forks, stats.asyncPasses, stats.concurrent,
 				gpu.computeQueue.ListsThisFrame() ) );
@@ -6865,8 +7225,8 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 				const int at = dump.Find( va( "\"name\": \"%s\"", name ) );
 				return at >= 0 && idStr( dump.c_str() + at ).Find( va( "\"placed\": \"%s\"", where ) ) == idStr( dump.c_str() + at ).Find( "\"placed\"" );
 			};
-			Check( placed( "fill a", "before" ) && placed( "async b", "async" ) && placed( "copy c", "concurrent" ) && placed( "fill e", "hoisted" )
-					&& placed( "join", "after" ),
+			Check( placed( "fill a", "before" ) && placed( "early d", "concurrent" ) && placed( "async b", "async" ) && placed( "copy c", "concurrent" )
+					&& placed( "fill e", "hoisted" ) && placed( "join", "after" ) && placed( "after", "after" ) && placed( "late k", "concurrent" ),
 				"the dump says where each pass ran" );
 		}
 		pool.EndFrame();
@@ -6874,7 +7234,7 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 			read[async ? 1 : 0][i] = ReadTexels<idVec4>( gpu, *outputs[i].resource.Get(), outputs[i].state );
 		}
 	}
-	constexpr float ADDED[] = { 1.0f, 3.0f, 2.0f }; // c, out, out2 over the fill
+	constexpr float ADDED[] = { 1.0f, 3.0f, 2.0f, 0.0f, 1.0f }; // c, out, out2, d, k over the fill
 	int wrong = 0;
 	for ( size_t i = 0; i < outputs.size(); i++ ) {
 		for ( uint32 y = 0; y < SIZE; y++ ) {
@@ -6884,7 +7244,7 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 			}
 		}
 	}
-	Check( wrong == 0 && read[0] == read[1], va( "%d of 768 texels wrong; the compute queue gives the same bytes: %s", wrong, ( read[0] == read[1] ) ? "yes" : "no" ) );
+	Check( wrong == 0 && read[0] == read[1], va( "%d of 1280 texels wrong; the compute queue gives the same bytes: %s", wrong, ( read[0] == read[1] ) ? "yes" : "no" ) );
 	gpu.WaitIdle();
 	gpu.opened = nullptr;
 	CheckNoLayerErrors( gpu );
@@ -6949,34 +7309,36 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 		graph.BeginFrame( { immediate, false, nullptr } );
 		const uint64 generation = graph.Generation();
 		fixture.Bind();
+		// a batch before the frame's end keeps its transients, and their writers: a later batch may read them
 		const d3d12GraphResource_t held = graph.Create( "test held", PLAIN );
-		const d3d12GraphResource_t unused = graph.Create( "test unused", PLAIN );
 		graph.AddPass( "fill held", pass::COMPUTE, { { held, access::UAV } }, dispatch( fill, held, std::nullopt ) );
-		graph.AddPass( "unused", pass::COMPUTE, { { unused, access::UAV } }, [&unusedRecorded]( idD3D12GraphContext & ) {
-			unusedRecorded = true;
-		} );
-		graph.Hold( held );
-		graph.Execute();
-		Check( graph.LastStats().passes == ( immediate ? 2 : 1 ) && graph.LastStats().culled == ( immediate ? 0 : 1 ) && unusedRecorded == immediate,
-			va( "%s, batch 1: %d passes, %d culled; the unread pass %s", mode, graph.LastStats().passes, graph.LastStats().culled,
-				unusedRecorded ? "recorded" : "not recorded" ) );
+		graph.Execute( nullptr, true );
+		Check( graph.LastStats().passes == 1 && graph.LastStats().culled == 0,
+			va( "%s, batch 1: %d passes, %d culled", mode, graph.LastStats().passes, graph.LastStats().culled ) );
 
 		const d3d12GraphResource_t outputs1 = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
 		graph.AddPass( "add", pass::COMPUTE, { { held, access::SRV }, { outputs1, access::UAV } }, dispatch( add, outputs1, held ) );
-		graph.Execute();
+		graph.Execute( nullptr, true );
 		Check( graph.LastStats().passes == 1 && graph.Generation() == generation,
-			va( "%s, batch 2: the held one read, %d passes, the same frame", mode, graph.LastStats().passes ) );
+			va( "%s, batch 2: the kept one read, %d passes, the same frame", mode, graph.LastStats().passes ) );
 		outputs[immediate ? 1 : 0] = ReadTexels<idVec4>( gpu, *output.Get(), outputState );
 
+		// the frame's last batch culls what nothing reads
 		fixture.Bind();
 		const d3d12GraphResource_t other = graph.Create( "test other", PLAIN );
+		const d3d12GraphResource_t unused = graph.Create( "test unused", PLAIN );
 		const d3d12GraphResource_t outputs3 = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
 		graph.AddPass( "fill other", pass::COMPUTE, { { other, access::UAV } }, dispatch( fill, other, std::nullopt ) );
 		graph.AddPass( "add other", pass::COMPUTE, { { other, access::SRV }, { outputs3, access::UAV } }, dispatch( add, outputs3, other ) );
+		graph.AddPass( "unused", pass::COMPUTE, { { unused, access::UAV } }, [&unusedRecorded]( idD3D12GraphContext & ) {
+			unusedRecorded = true;
+		} );
 		graph.Execute();
 		Check( outputs3 == outputs1, va( "%s: an import of the frame's resource gives its node", mode ) );
-		// immediate: the unread pass ran, and its transient took a resource of its own
-		Check( pool.Num() == ( immediate ? 2 : 1 ), va( "%s: %d pooled resources", mode, pool.Num() ) );
+		Check( graph.LastStats().culled == ( immediate ? 0 : 1 ) && unusedRecorded == immediate,
+			va( "%s, the last batch: %d culled; the unread pass %s", mode, graph.LastStats().culled, unusedRecorded ? "recorded" : "not recorded" ) );
+		// the kept one is still taken; immediate: the unread pass ran, and its transient took a resource of its own
+		Check( pool.Num() == ( immediate ? 3 : 2 ), va( "%s: %d pooled resources", mode, pool.Num() ) );
 		graph.EndFrame();
 		Check( graph.Generation() == generation + 1, va( "%s: EndFrame ends the generation", mode ) );
 		pool.EndFrame();
@@ -6990,9 +7352,9 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 	}
 	Check( wrong == 0 && outputs[0] == outputs[1], va( "%d of 256 texels of batch 2 wrong; immediate gives the same bytes: %s", wrong, ( outputs[0] == outputs[1] ) ? "yes" : "no" ) );
 
-	// Unhold: a Hold of the batch no longer keeps it past its last use there, so the next batch's transient takes it
-	for ( const bool unhold : { false, true } ) {
-		const d3d12PoolDesc_t taller = { .format = FLOAT4, .width = SIZE, .height = SIZE + ( unhold ? 2u : 1u ), .unorderedAccess = true };
+	// a batch without a later one frees a transient at its last use, so the next batch's takes it
+	for ( const bool last : { false, true } ) {
+		const d3d12PoolDesc_t taller = { .format = FLOAT4, .width = SIZE, .height = SIZE + ( last ? 2u : 1u ), .unorderedAccess = true };
 		graph.BeginFrame( { false, false, nullptr } );
 		fixture.Bind();
 		const int before = pool.Num();
@@ -7000,17 +7362,13 @@ void RenderGraphFrame( idTestGpu & gpu ) {
 		const d3d12GraphResource_t sum = graph.Import( "test output", { output.Get(), &outputState, {}, outputUav, {}, SIZE, SIZE } );
 		graph.AddPass( "fill first", pass::COMPUTE, { { first, access::UAV } }, dispatch( fill, first, std::nullopt ) );
 		graph.AddPass( "add first", pass::COMPUTE, { { first, access::SRV }, { sum, access::UAV } }, dispatch( add, sum, first ) );
-		graph.Hold( first );
-		if ( unhold ) {
-			graph.Unhold( first );
-		}
-		graph.Execute();
+		graph.Execute( nullptr, !last );
 		fixture.Bind();
 		const d3d12GraphResource_t second = graph.Create( "test second", taller );
 		graph.AddPass( "fill second", pass::COMPUTE, { { second, access::UAV } }, dispatch( fill, second, std::nullopt ) );
 		graph.AddPass( "add second", pass::COMPUTE, { { second, access::SRV }, { sum, access::UAV } }, dispatch( add, sum, second ) );
 		graph.Execute();
-		Check( pool.Num() - before == ( unhold ? 1 : 2 ), va( "%s: %d resources for two batches", unhold ? "unheld" : "held", pool.Num() - before ) );
+		Check( pool.Num() - before == ( last ? 1 : 2 ), va( "%s: %d resources for two batches", last ? "freed" : "kept", pool.Num() - before ) );
 		graph.EndFrame();
 		pool.EndFrame();
 	}
@@ -7152,7 +7510,7 @@ void DrawCommandsFrom( idTestGpu & gpu, d3d12BufferPlacement_t placement ) {
 			const char * mode = va( "%s%s", immediate ? "immediate" : ( flushPoints ? "deferred" : "to a sync point" ), chunkDraws > 0 ? ", chunks" : "" );
 			if ( !flushPoints ) {
 				Check( frameGraph->Pending(), "without flush points the passes wait" );
-				frameGraph->Sync();
+				frameGraph->Execute();
 			}
 			// the masked clear binds its own target: the second scene pass binds the targets again
 			const idD3D12RenderGraph::stats_t frame = frameGraph->TakeFrameStats();
@@ -7314,7 +7672,7 @@ void DrawParallel( idTestGpu & gpu ) {
 			fixture.recorder.Draw( latch, key, dc );
 		}
 		fixture.recorder.EndScenePass();
-		graph.Sync();
+		graph.Execute();
 		graph.EndFrame();
 		fixture.recorder.SetGraph( nullptr, nullptr );
 		const d3d12DrawStats_t stats = fixture.recorder.TakeStats();
@@ -7579,11 +7937,11 @@ void GraphMarkers( idTestGpu & gpu ) {
 }
 
 /*
-	Where a frame's passes execute (RG3), each pass calling Sync as it records:
+	Where a frame's passes execute (RG3):
 
 	  outside a frame          a flush point executes
-	  a frame without them     a flush point leaves the passes waiting, Sync executes them; Sync while one
-	                           records executes nothing, each pass is recorded once
+	  a frame without them     a flush point leaves the passes waiting; the frame's end (or a sync point
+	                           before it) executes them in one batch, each pass once
 	  a frame with them        a flush point executes
 	  after EndFrame           a flush point executes again
 */
@@ -7594,9 +7952,7 @@ void GraphSyncPoints( idTestGpu & gpu ) {
 	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
 	std::vector<std::string> trace;
 	const auto pass = [&graph, &trace]( const char * name ) {
-		graph.AddPass( name, d3d12GraphPass_t::COPY, {}, [&graph, &trace, name]( idD3D12GraphContext & ) {
-			trace.emplace_back( name );
-			graph.Sync(); }, true );
+		graph.AddPass( name, d3d12GraphPass_t::COPY, {}, [&trace, name]( idD3D12GraphContext & ) { trace.emplace_back( name ); }, true );
 	};
 
 	pass( "outside" );
@@ -7609,9 +7965,9 @@ void GraphSyncPoints( idTestGpu & gpu ) {
 	pass( "b" );
 	graph.FlushPoint();
 	Check( graph.Pending() && trace.size() == 1, "a frame without flush points: the passes wait" );
-	graph.Sync();
+	graph.Execute();
 	Check( !graph.Pending() && trace == std::vector<std::string>{ "outside", "a", "b" } && graph.LastStats().passes == 2,
-		"Sync executes them in one batch, each once" );
+		"the frame's end executes them in one batch, each once" );
 	graph.EndFrame();
 
 	graph.BeginFrame( { false, false, nullptr, true } );
@@ -7623,6 +7979,65 @@ void GraphSyncPoints( idTestGpu & gpu ) {
 	pass( "after" );
 	graph.FlushPoint();
 	Check( !graph.Pending() && trace.back() == "after", "after EndFrame a flush point executes again" );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
+/*
+	RG3: a resource dies while a waiting pass names it. The graveyard tells the graph, whose nodes take a copy of
+	the state the owner's record held; the record then serves a new resource, which the passes after name. A
+	texture is a read of a pass while one names it or it is out of ALL_SHADER_RESOURCE.
+*/
+void GraphRetire( idTestGpu & gpu ) {
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	gpu.graveyard.SetBuried( [&graph]( const ID3D12Pageable & object ) { graph.Retire( object ); } );
+	using access = d3d12GraphAccess_t;
+	const auto make = [&gpu]( const wchar_t * name ) { return D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_STATE_COMMON, name ); };
+	idComPtr<ID3D12Resource> buffer = make( L"test retired" );
+	idComPtr<ID3D12Resource> next = make( L"test next" );
+	ID3D12Resource * const first = buffer.Get();
+	d3d12ResourceState_t record; // the owner's
+
+	graph.BeginFrame( { false, false, nullptr, false } );
+	const d3d12ResourceState_t * firstState = nullptr;
+	const d3d12GraphResource_t written = graph.Import( "test retired", { first, &record } );
+	graph.AddPass( "first", d3d12GraphPass_t::COPY, { { written, access::COPY_DEST } }, [&firstState, written]( idD3D12GraphContext & context ) { firstState = &context.State( written ); }, true );
+	Check( graph.Names( *first ), "a waiting pass names it" );
+	gpu.graveyard.Bury( std::move( buffer ) );
+	Check( !graph.Names( *first ), "buried: named no more" );
+	record = d3d12ResourceState_t();
+	const d3d12GraphResource_t read = graph.Import( "test next", { next.Get(), &record } );
+	graph.AddPass( "next", d3d12GraphPass_t::COPY, { { read, access::COPY_SOURCE } }, []( idD3D12GraphContext & ) {}, true );
+	graph.Execute();
+	Check( firstState != nullptr && firstState != &record && firstState->current == D3D12_RESOURCE_STATE_COPY_DEST
+			&& record.current == D3D12_RESOURCE_STATE_COPY_SOURCE,
+		"the dead one's pass transitions a copy of its state; the record holds the next one's alone" );
+	graph.EndFrame();
+
+	gpu.textures.SetGraph( &graph );
+	const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 4, 4, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test read" );
+	if ( Check( handle != textureHandle_t::NONE, "the texture" ) ) {
+		Check( gpu.textures.Read( handle ).has_value(), "a new texture, in COPY_DEST, is a read" );
+		gpu.textures.MakeReadable( handle );
+		gpu.barriers.Flush();
+		graph.BeginFrame( { false, false, nullptr, false } );
+		Check( !gpu.textures.Read( handle ), "a readable one no pass names is none" );
+		d3d12TextureSurface_t & surface = gpu.textures.Find( handle )->surface;
+		ID3D12Resource * const resource = surface.resource.Get();
+		const d3d12GraphResource_t copied = graph.Import( "test copied", { resource, &surface.state } );
+		graph.AddPass( "copy into it", d3d12GraphPass_t::COPY, { { copied, access::COPY_DEST } }, []( idD3D12GraphContext & ) {}, true );
+		const std::optional<d3d12GraphRead_t> named = gpu.textures.Read( handle );
+		Check( named && named->import.resource == resource && named->import.state == &surface.state, "one a waiting pass names is a read" );
+		gpu.textures.Destroy( handle );
+		Check( !graph.Names( *resource ), "destroyed: named no more" );
+		graph.Execute();
+		graph.EndFrame();
+	}
+	gpu.textures.SetGraph( nullptr );
+	gpu.graveyard.SetBuried( nullptr );
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
@@ -9122,7 +9537,7 @@ void GBufferScene( idTestGpu & gpu ) {
 		return;
 	}
 	fixture.recorder.Invalidate();
-	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
+	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record, std::vector<d3d12GraphRead_t> & reads ) { gpuScene.DrawReads( record, reads ); } );
 	const idD3D12DrawRecorder::sceneTables_t tables = { gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index, gpuScene.TableReads() };
 	fixture.recorder.SetSceneTables( tables );
 
@@ -9470,7 +9885,7 @@ void SceneIndirect( idTestGpu & gpu ) {
 		return;
 	}
 	fixture.recorder.Invalidate();
-	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record ) { gpuScene.UseDraw( record ); } );
+	fixture.recorder.SetSceneUse( [&gpuScene]( uint32 record, std::vector<d3d12GraphRead_t> & reads ) { gpuScene.DrawReads( record, reads ); } );
 	fixture.recorder.SetSceneTables( idD3D12DrawRecorder::sceneTables_t{ gpuScene.SpaceTable().srv.index, gpuScene.MaterialTable().srv.index, gpuScene.TableReads() } );
 
 	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
@@ -11506,13 +11921,17 @@ void RtHit( idTestGpu & gpu ) {
 			 va( "the build: %s", RtStats( stats ).c_str() ) ) ) {
 		return;
 	}
-	scene.gpuScene.MakeTexturesReadable();
+	std::vector<d3d12GraphRead_t> textureReads;
+	scene.gpuScene.TextureReads( textureReads );
+	for ( const d3d12GraphRead_t & read : textureReads ) {
+		gpu.barriers.Transition( *read.import.resource, *read.import.state, D3D12_GraphState( read.access ) );
+	}
 	gpu.barriers.Flush();
 	bool readable = true;
 	for ( const textureHandle_t handle : { diffuse, specular, alpha } ) {
 		readable &= gpu.textures.Find( handle )->surface.state.current == D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 	}
-	Check( readable, "MakeTexturesReadable leaves the records' textures in ALL_SHADER_RESOURCE" );
+	Check( readable, "the reads of TextureReads leave the records' textures in ALL_SHADER_RESOURCE" );
 
 	const uint32 bytes = static_cast<uint32>( rays.size() ) * 128 + sizeof( gpuSceneGeometry_t ) + sizeof( gpuSceneMaterial_t );
 	idComPtr<ID3D12Resource> results = D3D12_CreateBuffer( gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COMMON, L"test rt hit results",
@@ -16397,10 +16816,11 @@ void Taa( idTestGpu & gpu ) {
 		hdr.Resolve( graph, fixture.scene, settings, viewport, preExposure, hdrExposureStep_t(), &input, nullptr, nullptr );
 	};
 	const auto read = [&]( idD3D12TaaHistory & history, int eye = 0 ) {
-		idD3D12TaaHistory::surface_t * surface = history.Latest( eye );
+		const idD3D12TaaHistory::latest_t * latest = history.Latest( eye );
 		std::vector<uint64> texels;
-		if ( surface != nullptr ) {
-			texels = ReadTexels<uint64>( gpu, *surface->resource.Get(), surface->state );
+		if ( latest != nullptr ) {
+			d3d12PooledResource_t & color = *latest->color.pooled;
+			texels = ReadTexels<uint64>( gpu, *color.resource.Get(), color.states[0] );
 		}
 		fixture.Bind();
 		return texels;
@@ -16443,7 +16863,7 @@ void Taa( idTestGpu & gpu ) {
 		v.eye = eye;
 		return v;
 	};
-	const auto newHistory = [&]() { return std::make_unique<idD3D12TaaHistory>( gpu.device, gpu.graveyard, gpu.srvPool ); };
+	const auto newHistory = []() { return std::make_unique<idD3D12TaaHistory>(); };
 	const auto at = []( const std::vector<uint64> & texels, int column, int row ) {
 		return HalfTexel( texels[static_cast<size_t>( row ) * SIZE + column] );
 	};
@@ -16555,7 +16975,7 @@ void Taa( idTestGpu & gpu ) {
 		columns( edge );
 		resolve( *shot, settings, screenshot, whole );
 		const std::vector<uint32> taken = shown();
-		const idD3D12TaaHistory::surface_t * kept = shot->Latest( 0 );
+		const idD3D12TaaHistory::latest_t * kept = shot->Latest( 0 );
 		Check( kept != nullptr && kept->sequence == 9, "screenshot: store false writes nothing to the history" );
 		columns( edge );
 		resolve( *plain, settings, view( 1, 10, 8 ), whole );
@@ -16656,7 +17076,7 @@ void Taa( idTestGpu & gpu ) {
 			}
 			before = texels;
 		}
-		const idD3D12TaaHistory::surface_t * latest = upscaled->Latest( 0 );
+		const idD3D12TaaHistory::latest_t * latest = upscaled->Latest( 0 );
 		Check( samples == 32 && latest != nullptr && latest->rect == whole, "TAAU: a cycle of 32, the history holds the output's rectangle" );
 		Check( flatWrong == 0, va( "TAAU: %d texels of a flat colour are not it to the bit", flatWrong ) );
 		Check( outside == 0, va( "TAAU: %d channels of the edge lie outside its sides", outside ) );
@@ -16705,7 +17125,7 @@ void Taa( idTestGpu & gpu ) {
 				}
 			}
 		}
-		const idD3D12TaaHistory::surface_t * offsetLatest = offset->Latest( 0 );
+		const idD3D12TaaHistory::latest_t * offsetLatest = offset->Latest( 0 );
 		Check( !texels.empty() && grey == 0 && left != right, va( "TAAU: the tonemap fills the output, %d texels left grey", grey ) );
 		Check( wrong == 0, va( "TAAU: %d texels of the flat sides are not theirs: the input's rectangle is read", wrong ) );
 		Check( offsetLatest != nullptr && offsetLatest->rect == whole, "TAAU: an offset input, the output's rectangle in the history" );
@@ -16734,7 +17154,7 @@ void Taa( idTestGpu & gpu ) {
 		columns( ramp( SIZE ) );
 		resolve( *moving, visualize, view( 1, sequence++, 8 ), whole );
 		const std::array<int, 3> toWhole = tints( shown(), { 3, 3, SIZE - 6, SIZE - 6 } );
-		const idD3D12TaaHistory::surface_t * wholeLatest = moving->Latest( 0 );
+		const idD3D12TaaHistory::latest_t * wholeLatest = moving->Latest( 0 );
 		const bool wholeRect = wholeLatest != nullptr && wholeLatest->rect == whole;
 		columns( ramp( HALF ) );
 		resolve( *moving, visualize, view( 1, sequence++, samples ), input, 1.0f, std::nullopt, false, false, whole );
@@ -16813,9 +17233,10 @@ void Taa( idTestGpu & gpu ) {
 		};
 		const auto weights = [&]( idD3D12TaaHistory & history ) {
 			std::vector<uint32> texels;
-			idD3D12TaaHistory::surface_t * surface = history.Latest( 0 );
-			if ( surface != nullptr && surface->weightHeld ) {
-				texels = ReadTexels<uint32>( gpu, *surface->weight.resource.Get(), surface->weight.state );
+			const idD3D12TaaHistory::latest_t * latest = history.Latest( 0 );
+			if ( latest != nullptr && latest->weightHeld && latest->weight.pooled != nullptr ) {
+				d3d12PooledResource_t & weight = *latest->weight.pooled;
+				texels = ReadTexels<uint32>( gpu, *weight.resource.Get(), weight.states[0] );
 			}
 			fixture.Bind();
 			return texels;
@@ -17558,7 +17979,7 @@ void TaaSharpen( idTestGpu & gpu ) {
 		fixture.Bind();
 		return texels;
 	};
-	const auto newHistory = [&]() { return std::make_unique<idD3D12TaaHistory>( gpu.device, gpu.graveyard, gpu.srvPool ); };
+	const auto newHistory = []() { return std::make_unique<idD3D12TaaHistory>(); };
 	postProcessSettings_t none;
 	none.hdr = true;
 	none.antiAliasing = antiAliasing_t::TAA;
@@ -17607,8 +18028,9 @@ void TaaSharpen( idTestGpu & gpu ) {
 				resolve( *history, ( i == 0 ) ? none : full, sequence, samples, input, whole );
 			}
 			frames[i] = shown();
-			if ( idD3D12TaaHistory::surface_t * surface = history->Latest( 0 ) ) {
-				histories[i] = ReadTexels<uint64>( gpu, *surface->resource.Get(), surface->state );
+			if ( const idD3D12TaaHistory::latest_t * latest = history->Latest( 0 ) ) {
+				d3d12PooledResource_t & color = *latest->color.pooled;
+				histories[i] = ReadTexels<uint64>( gpu, *color.resource.Get(), color.states[0] );
 				fixture.Bind();
 			}
 		}
@@ -18219,8 +18641,15 @@ void Enhanced( idTestGpu & gpu ) {
 // The rule with the graph's transients placed in heaps (r_d3d12GraphAliasing) where the device can: the same results.
 template<void ( *RULE )( idTestGpu & )>
 void Aliased( idTestGpu & gpu ) {
-	gpu.device.SetGraphAliasing( true );
-	printf( "  %s\n", gpu.device.GraphAliasing() ? "placed transients" : "committed transients (no resource heap tier 2)" );
+	gpu.device.SetGraphAliasing( 1 );
+	printf( "  %s\n", gpu.device.HeapsByKind() ? "placed transients, heaps by kind" : "placed transients" );
+	RULE( gpu );
+}
+
+// The rule with the transients in heaps by kind (r_d3d12GraphAliasing 2, as resource heap tier 1 has them).
+template<void ( *RULE )( idTestGpu & )>
+void ByKind( idTestGpu & gpu ) {
+	gpu.device.SetGraphAliasing( 2 );
 	RULE( gpu );
 }
 
@@ -18382,6 +18811,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphUploads", OnWarp<GraphUploads> },
 	{ "Warp_GraphMarkers", OnWarp<GraphMarkers> },
 	{ "Warp_GraphSyncPoints", OnWarp<GraphSyncPoints> },
+	{ "Warp_GraphRetire", OnWarp<GraphRetire> },
 	{ "Warp_BarrierSplits", OnWarp<BarrierSplits> },
 	{ "Warp_BarrierSources", OnWarp<BarrierSources> },
 	{ "Warp_GraphAliasing", OnWarp<GraphAliasing> },
@@ -18397,6 +18827,21 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GraphFrameAliased", OnWarp<Aliased<RenderGraphFrame>> },
 	{ "Warp_GraphFrameAliasedEnhanced", OnWarp<Enhanced<Aliased<RenderGraphFrame>>> },
 	{ "Gpu_GraphFrameAliasedEnhanced", OnGpu<Enhanced<Aliased<RenderGraphFrame>>> },
+	{ "Warp_GraphHeapsByKind", OnWarp<GraphHeapsByKind> },
+	{ "Warp_GraphKeep", OnWarp<GraphKeep> },
+	{ "Warp_GraphKeepAliased", OnWarp<Aliased<GraphKeep>> },
+	{ "Warp_GraphKeepByKindEnhanced", OnWarp<Enhanced<ByKind<GraphKeep>>> },
+	{ "Gpu_GraphKeepAliased", OnGpu<Aliased<GraphKeep>> },
+	{ "Warp_GraphRuns", OnWarp<GraphRuns> },
+	{ "Warp_GraphRunsEnhanced", OnWarp<Enhanced<GraphRuns>> },
+	{ "Warp_GraphRunsAliased", OnWarp<Aliased<GraphRuns>> },
+	{ "Warp_GraphRunsAliasedEnhanced", OnWarp<Enhanced<Aliased<GraphRuns>>> },
+	{ "Gpu_GraphRunsAliasedEnhanced", OnGpu<Enhanced<Aliased<GraphRuns>>> },
+	{ "Gpu_GraphHeapsByKind", OnGpu<GraphHeapsByKind> },
+	{ "Warp_GraphTargetsByKind", OnWarp<ByKind<RenderGraphTargets>> },
+	{ "Warp_GraphFrameByKindEnhanced", OnWarp<Enhanced<ByKind<RenderGraphFrame>>> },
+	{ "Warp_GraphAsyncByKind", OnWarp<ByKind<RenderGraphAsync>> },
+	{ "Gpu_GraphFrameByKindEnhanced", OnGpu<Enhanced<ByKind<RenderGraphFrame>>> },
 	{ "Warp_BarrierSplitsEnhanced", OnWarp<Enhanced<BarrierSplits>> },
 	{ "Warp_BarrierSourcesEnhanced", OnWarp<Enhanced<BarrierSources>> },
 	{ "Gpu_BarrierSplitsEnhanced", OnGpu<Enhanced<BarrierSplits>> },
@@ -18491,6 +18936,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_LocalExposure", OnGpu<LocalExposure> },
 	{ "Warp_Taa", OnWarp<Taa> },
 	{ "Gpu_Taa", OnGpu<Taa> },
+	{ "Warp_TaaAliased", OnWarp<Aliased<Taa>> },
+	{ "Gpu_TaaAliased", OnGpu<Aliased<Taa>> },
 	{ "Warp_TaaUncompressed", OnWarp<Uncompressed<Taa>> },
 	{ "Gpu_TaaUncompressed", OnGpu<Uncompressed<Taa>> },
 	{ "Warp_TaaSharpen", OnWarp<TaaSharpen> },

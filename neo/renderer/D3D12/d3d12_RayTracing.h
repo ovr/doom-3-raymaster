@@ -255,7 +255,7 @@ private:
 	d3d12Descriptor_t frameVertexSrv;
 	d3d12Descriptor_t frameIndexSrv;
 
-	// the frame's work, kept until the next build: the graph records it in Execute
+	// the build's work; AddPasses hands the inputs to the passes, which the graph records at the frame's end
 	std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs;
 	std::vector<build_t> blasBuilds;
 	std::vector<blas_t *> built;			  // the static BLAS of blasBuilds

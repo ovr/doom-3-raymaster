@@ -6,6 +6,7 @@
 
 #include "d3d12_Descriptors.h"
 #include "d3d12_Memory.h"
+#include "d3d12_RenderGraph.h"
 #include "d3d12_StateMap.h"
 
 // The frame every draw, clear, copy and readback works on, in GL row order: memory row 0 is the bottom of
@@ -14,7 +15,7 @@
 // The HDR scene (R13) is a second colour surface of RGBA16F with the same depth, made at its first phase, with
 // one more that the gamma composite draws into and then trades roles with (OtherHdr, SwapHdr); the
 // G-buffer (R14) five more, d3d12TargetId_t::GBUFFER_FORMATS, made at the first BeginGBuffer; the light target
-// (R16) one more of RGBA16F, made at the first BeginTracedLights.
+// (R16) one more of RGBA16F: a transient of the frame's graph (RG5), the surface here only for a caller without one.
 // For an HDR display the colour is RGBA16F with one view (OutputFloat): encoded as before, white at 1, values above it.
 class idD3D12SceneTarget {
 public:
@@ -47,6 +48,15 @@ public:
 	// The light target when it is missing; false when it could not be made (a lost device).
 	[[nodiscard]] bool EnsureLights();
 	[[nodiscard]] surface_t & Lights() { return lights; }
+	// RG5: in a frame's graph the light target is a transient, made by the light target clear; without it (no graph,
+	// the tests) the passes use Lights().
+	void SetLightsNode( d3d12GraphResource_t node, uint64 graphGeneration ) {
+		lightsNode = node;
+		lightsGeneration = graphGeneration;
+	}
+	[[nodiscard]] d3d12GraphResource_t LightsNode( uint64 graphGeneration ) const {
+		return ( graphGeneration == lightsGeneration ) ? lightsNode : d3d12GraphResource_t();
+	}
 	// The HDR scene and the light target, d3d12TargetId_t::Lights.
 	[[nodiscard]] std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> LightsRtvs() const { return { Rtv( false, true ), rtvPool.Cpu( rtvLights ) }; }
 	// The light target to zero inside rect, which lies inside the scene; leaves it in RENDER_TARGET.
@@ -80,11 +90,13 @@ private:
 	idD3D12DescriptorPool & rtvPool;
 	idD3D12DescriptorPool & dsvPool;
 	surface_t color, depth;
-	d3d12Descriptor_t stencilSrv;						 // of depth, made and buried with it
-	std::array<surface_t, 2> hdrSurfaces;				 // R13: the scene none until EnsureHdr, the other until OtherHdr
-	int hdrScene = 0;									 // which of them is the scene
-	std::array<surface_t, GBUFFER_TARGETS> gbuffer;		 // R14: none until EnsureGBuffer
-	surface_t lights;									 // R16: none until EnsureLights
+	d3d12Descriptor_t stencilSrv;					// of depth, made and buried with it
+	std::array<surface_t, 2> hdrSurfaces;			// R13: the scene none until EnsureHdr, the other until OtherHdr
+	int hdrScene = 0;								// which of them is the scene
+	std::array<surface_t, GBUFFER_TARGETS> gbuffer; // R14: none until EnsureGBuffer
+	surface_t lights;								// R16: none until EnsureLights
+	d3d12GraphResource_t lightsNode;
+	uint64 lightsGeneration = UINT64_MAX;
 	d3d12Descriptor_t rtvUnorm, rtvSrgb, rtvLights, dsv; // stable: Create rewrites the views, the SRVs are new
 	std::array<d3d12Descriptor_t, 2> rtvHdr;			 // of hdrSurfaces
 	std::array<d3d12Descriptor_t, GBUFFER_TARGETS> rtvGBuffer;

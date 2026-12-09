@@ -67,7 +67,7 @@ idD3D12LightClusters::idD3D12LightClusters( const idD3D12Device & owner, const i
 																srvPool( srvs ) {
 }
 
-bool idD3D12LightClusters::Reserve( idD3D12RenderGraph & graph, uint64 bytes ) {
+bool idD3D12LightClusters::Reserve( uint64 bytes ) {
 	if ( bytes <= capacity ) {
 		return true;
 	}
@@ -78,8 +78,7 @@ bool idD3D12LightClusters::Reserve( idD3D12RenderGraph & graph, uint64 bytes ) {
 		return false;
 	}
 	if ( buffer ) {
-		graph.Sync(); // a view before may have named the old buffer by its state, which the new one takes
-		graveyard.Bury( std::move( buffer ) );
+		graveyard.Bury( std::move( buffer ) ); // the graph keeps the state a view before may name it by
 		graveyard.Bury( srvPool, srv );
 		graveyard.Bury( srvPool, uav );
 	}
@@ -113,7 +112,7 @@ bool idD3D12LightClusters::Build( idD3D12RenderGraph & graph, idD3D12GpuScene & 
 		const d3d12HlslStage_t & stage = passes.Stage( "internal_lightClusters" );
 		pipeline = D3D12_CreateComputePipeline( device, computeRoot, stage.code, stage.reflection, L"doom3 light clusters" );
 	}
-	if ( !pipeline || gpuScene.LightBuffer() == nullptr || !Reserve( graph, next.Bytes() ) ) {
+	if ( !pipeline || gpuScene.LightBuffer() == nullptr || !Reserve( next.Bytes() ) ) {
 		return false;
 	}
 

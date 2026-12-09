@@ -7,6 +7,8 @@
 #include "d3d12_HandleTable.h"
 #include "d3d12_Memory.h"
 
+class idD3D12RenderGraph;
+
 // Where FRAME buffers live is r_d3d12FrameBuffers: 0 UPLOAD, 1 STAGED, 2 GPU_UPLOAD. STATIC ones are always STAGED.
 enum class d3d12BufferPlacement_t : uint8 {
 	UPLOAD,	   // a persistently mapped UPLOAD heap (system memory) the GPU reads in place
@@ -59,6 +61,8 @@ public:
 	// Stride 0, (0,0,0,1) as four floats: GL's current value of an attribute the layout lacks.
 	[[nodiscard]] D3D12_VERTEX_BUFFER_VIEW DefaultAttribs() const;
 	void DestroyAll(); // Shutdown, the GPU idle
+	// The frame's graph, whose passes may name a buffer Destroy or Resize ends (RG3).
+	void SetGraph( idD3D12RenderGraph * frameGraph ) { graph = frameGraph; }
 	[[nodiscard]] uint64 Bytes( bufferUsage_t usage ) const { return bytes[static_cast<size_t>( usage )]; }
 	[[nodiscard]] uint64 MirrorBytes() const { return mirrorBytes; }
 	[[nodiscard]] int Num() const { return table.Num(); }
@@ -71,6 +75,7 @@ private:
 	idD3D12Graveyard & graveyard;
 	idD3D12Uploader & uploader;
 	idD3D12Barriers & barriers;
+	idD3D12RenderGraph * graph = nullptr;
 	d3d12BufferPlacement_t framePlacement;
 	idD3D12HandleTable<d3d12Buffer_t, bufferHandle_t> table;
 	idComPtr<ID3D12Resource> zeroParms;

@@ -780,8 +780,17 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		}
 	};
 
+	// the passes own the build's inputs: stereo's other eye builds again before they record
+	struct recorded_t {
+		std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometryDescs; // a moved vector keeps its storage: the inputs point into it
+		std::vector<build_t> blasBuilds;
+		std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instanceDescs;
+		build_t tlas;
+	};
+	const auto recorded = std::make_shared<const recorded_t>( recorded_t{ std::move( geometryDescs ), std::move( blasBuilds ), std::move( instanceDescs ), tlasBuild } );
+
 	std::vector<d3d12GraphUse_t> tlasUses = { { tlasUse, access::AS_WRITE }, { scratchUse, access::UAV } };
-	if ( !blasBuilds.empty() ) {
+	if ( !recorded->blasBuilds.empty() ) {
 		std::vector<d3d12GraphUse_t> uses = { { scratchUse, access::UAV } };
 		for ( const blas_t * entry : built ) {
 			Add( uses, Use( *entry->arena, entry->range.chunk ), access::AS_WRITE );
@@ -799,9 +808,9 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		for ( const d3d12GraphRead_t & read : inputReads ) {
 			Add( uses, graph.Import( read.name, read.import ), read.access );
 		}
-		graph.AddPass( "rt blas", pass::AS_BUILD, uses, [this, scratchUse]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt blas", pass::AS_BUILD, uses, [this, scratchUse, recorded]( idD3D12GraphContext & context ) {
 			uint32 batch = 0;
-			for ( const build_t & build : blasBuilds ) {
+			for ( const build_t & build : recorded->blasBuilds ) {
 				// the builds before are done with the scratch the next batch takes
 				if ( build.batch != batch ) {
 					context.UavBarrier( scratchUse );
@@ -838,34 +847,32 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		} );
 	}
 
-	graph.AddPass( "rt tlas", pass::AS_BUILD, tlasUses, [this, tlasUse, scratchUse]( idD3D12GraphContext & context ) {
+	graph.AddPass( "rt tlas", pass::AS_BUILD, tlasUses, [tlasUse, scratchUse, recorded]( idD3D12GraphContext & context ) {
 		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
-		desc.Inputs = tlasBuild.inputs;
-		if ( !instanceDescs.empty() ) {
-			const d3d12UploadSpan_t descs = context.Parms( std::span( reinterpret_cast<const byte *>( instanceDescs.data() ),
-				instanceDescs.size() * sizeof( D3D12_RAYTRACING_INSTANCE_DESC ) ) );
+		desc.Inputs = recorded->tlas.inputs;
+		if ( !recorded->instanceDescs.empty() ) {
+			const d3d12UploadSpan_t descs = context.Parms( std::span( reinterpret_cast<const byte *>( recorded->instanceDescs.data() ),
+				recorded->instanceDescs.size() * sizeof( D3D12_RAYTRACING_INSTANCE_DESC ) ) );
 			desc.Inputs.InstanceDescs = descs.gpu;
 		}
 		desc.DestAccelerationStructureData = context.Address( tlasUse );
-		desc.ScratchAccelerationStructureData = context.Address( scratchUse ) + tlasBuild.scratchOffset;
+		desc.ScratchAccelerationStructureData = context.Address( scratchUse ) + recorded->tlas.scratchOffset;
 		context.List().BuildRaytracingAccelerationStructure( &desc, 0, nullptr );
 	} );
 
 	if ( !asking.empty() ) {
 		std::vector<d3d12GraphUse_t> uses = { { sizesUse, access::UAV } };
+		std::vector<D3D12_GPU_VIRTUAL_ADDRESS> sources;
 		for ( const blas_t * entry : asking ) {
 			Add( uses, Use( *entry->arena, entry->range.chunk ), access::AS_READ );
+			sources.push_back( entry->arena->Address( entry->range ) );
 		}
-		graph.AddPass( "rt blas sizes", pass::AS_BUILD, uses, [this, sizesUse]( idD3D12GraphContext & context ) {
-			std::vector<D3D12_GPU_VIRTUAL_ADDRESS> sources;
-			sources.reserve( asking.size() );
-			for ( const blas_t * entry : asking ) {
-				sources.push_back( entry->arena->Address( entry->range ) );
-			}
+		graph.AddPass( "rt blas sizes", pass::AS_BUILD, uses, [sizesUse, sources]( idD3D12GraphContext & context ) {
 			const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC desc = { context.Address( sizesUse ),
 				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE };
 			context.List().EmitRaytracingAccelerationStructurePostbuildInfo( &desc, static_cast<UINT>( sources.size() ), sources.data() );
 		} );
-		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, asking.size() * sizeof( uint64 ) ); }, true );
+		const uint64 bytes = sources.size() * sizeof( uint64 );
+		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse, bytes]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, bytes ); }, true );
 	}
 }

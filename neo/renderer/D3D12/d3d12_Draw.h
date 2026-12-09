@@ -25,11 +25,12 @@ class idD3D12Skinning;
 	            parameters and DrawIndexedInstanced, each sent only when it differs from d3d12BoundState_t
 
 	Prepare and Reserve run when shared code draws: a command_t keeps what Record needs, since the latch and
-	drawCall_t::parms change with the next call. With a render graph (SetGraph) the run of draws and clears
-	between two EndPass calls is one of its RASTER passes, named and targeted by the open scene pass (R29), or
-	the phase's colour target outside one: the graph transitions and binds them, and the pass records the
-	commands. What the draws read that the frame writes (the GPU scene's tables, what the rays read, skinned
-	vertices, staged buffers, a run's commands) the pass uses, and the graph transitions it. Without a graph a
+	drawCall_t::parms change with the next call, and names no handle, so a texture, buffer or program may die before
+	the frame records it (RG3). With a render graph (SetGraph) the run of draws and clears between two EndPass calls
+	is one of its RASTER passes, named and targeted by the open scene pass (R29), or the phase's colour target outside
+	one: the graph transitions and binds them, and the pass records the commands. What the draws read that the frame
+	writes or that is out of its read state (the GPU scene's tables, what the rays read, skinned vertices, staged
+	buffers, a run's commands, sampled textures) the pass uses, and the graph transitions it. Without a graph a
 	command is recorded when it is made, into targets BeginPass binds, after the transitions of its reads.
 
 	A list is submitted before the 65th draw of a frame (the Nth, r_d3d12SubmitDraws N, if fewer), then before
@@ -37,18 +38,9 @@ class idD3D12Skinning;
 	before Prepare; with one the pass submits where it records that draw, and the frame's graph stays whole (RG3).
 
 	RG7, a graph pass of at least 2 x PARALLEL_COMMANDS commands with jobs (SetJobs) and lists to spare: the
-	textures' transitions and the GPU scene's uses of all of them first, in order, then the commands in chunks,
-	each recorded with a bound state of its own, the first into the pass's list, the others at once into lists
-	beside it, which its submit executes right after it. A chunk's submit is not made.
+	commands in chunks, each recorded with a bound state of its own, the first into the pass's list, the others at
+	once into lists beside it, which its submit executes right after it. A chunk's submit is not made.
 */
-
-// RG7: a job runs run( data ).
-struct d3d12Job_t {
-	void ( *run )( void * ) = nullptr;
-	void * data = nullptr;
-};
-// Runs jobs[0] on the calling thread and the others beside it; returns when all are done.
-using d3d12RunJobs_t = std::function<void( std::span<const d3d12Job_t> jobs )>;
 
 struct d3d12DrawStats_t {
 	int draws = 0;
@@ -96,7 +88,9 @@ struct d3d12FrameStats_t {
 	int graphActivations = 0; // placed resources aliased in (RG5)
 	int graphForks = 0;		  // async sections (RG6)
 	int graphAsyncPasses = 0; // passes on the compute queue
-	// RG7: CPU time in its Executes
+	// RG7: runs of passes recorded on the job threads, their passes, and the CPU time in the Executes
+	int graphRuns = 0;
+	int graphRunPasses = 0;
 	uint64 graphRecordMicroseconds = 0;
 	// RG0: transitions queued, by who asked for them
 	d3d12BarrierSources_t transitions = {};
@@ -132,9 +126,9 @@ struct d3d12BoundState_t {
 	std::optional<std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2>> parms; // b0, b1
 	std::optional<d3d12DrawResources_t> resources;				   // b3
 	std::optional<d3d12TraceResources_t> trace;					   // b4
-	std::optional<std::pair<bufferHandle_t, uint8>> vertexBuffer;  // and its layout, which gives the stride
-	std::optional<bufferHandle_t> indexBuffer;
-	bool defaultAttribs = false; // slot 1
+	std::optional<std::array<uint64, 2>> vertexBuffer;			   // the view: its address, its size and stride
+	std::optional<std::array<uint64, 2>> indexBuffer;			   // its address and size
+	bool defaultAttribs = false;								   // slot 1
 };
 
 // The latch and the calls of the contract → commands into the open pass.
@@ -181,13 +175,13 @@ public:
 	using traceSource_t = std::function<d3d12TraceResources_t( std::vector<d3d12GraphRead_t> & reads )>;
 	void SetTraceSource( traceSource_t source ) { traceSource = std::move( source ); }
 	// The views of the tables a program that draws from the GPU scene reads (R21), none while they may not be read:
-	// such a draw is then skipped. The use queues the transitions of a material's textures.
+	// such a draw is then skipped. The use adds the reads of a material's textures.
 	struct sceneTables_t {
 		uint32 spaces = 0;
 		uint32 materials = 0;
 		std::array<d3d12GraphRead_t, 2> reads = {}; // the tables
 	};
-	using sceneUse_t = std::function<void( uint32 material )>;
+	using sceneUse_t = std::function<void( uint32 material, std::vector<d3d12GraphRead_t> & reads )>;
 	void SetSceneTables( std::optional<sceneTables_t> tables ) { sceneTables = tables; }
 	void SetSceneUse( sceneUse_t use ) { sceneUse = std::move( use ); }
 	[[nodiscard]] bool SceneTables() const { return sceneTables.has_value(); }
@@ -202,7 +196,7 @@ public:
 	void Invalidate();							   // after an internal pass
 	void NewList();								   // the submitter opened a list
 	void BeginFrame( int submitDraws );			   // r_d3d12SubmitDraws
-	void ForgetBuffer( bufferHandle_t buffer );	   // before it dies: a new one may get its handle
+	void ForgetBuffer( bufferHandle_t buffer );	   // before it dies: a new one may get its address
 	void ForgetProgram( programHandle_t program ); // before it dies: a new one may get its dense index
 	[[nodiscard]] d3d12DrawStats_t TakeStats();	   // the frame's, and zero again
 	// RG7: the lists a pass's chunks may go to at once, its own one of them (1: no chunks), and what records them
@@ -225,6 +219,8 @@ private:
 		prepared_t prepared;
 		drawCall_t dc = {}; // its parms packed into "constants": null
 		programHandle_t program = programHandle_t::NONE;
+		D3D12_VERTEX_BUFFER_VIEW vertexView = {};
+		D3D12_INDEX_BUFFER_VIEW indexView = {};
 		std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2> parms = {}; // b0, b1: new spans, or what R7 keeps
 		std::optional<d3d12DrawResources_t> resources;		 // b3, none for a program that does not read it
 		std::array<int, 4> viewport = {};
@@ -240,17 +236,11 @@ private:
 		uint8 stencilValue = 0;
 		bool submitBefore = false; // a chunk: the pass submits the list before it records this one
 	};
-	struct used_t {								// the draw's geometry, its textures' transitions queued
-		const d3d12Buffer_t * vertex = nullptr; // none for LAYOUT_SKINNED_VERT
-		D3D12_VERTEX_BUFFER_VIEW vertexView = {};
-		const d3d12Buffer_t * index = nullptr;
-	};
-	// RG7: commands of a pass into a list on a job thread, with what Use gave each (none: not recorded)
+	// RG7: commands of a pass into a list on a job thread
 	struct chunk_t {
 		const idD3D12DrawRecorder * recorder = nullptr;
 		ID3D12GraphicsCommandList4 * list = nullptr;
 		std::span<const command_t> commands;
-		std::span<const std::optional<used_t>> used;
 		d3d12DrawStats_t stats;
 	};
 	static constexpr size_t PARALLEL_COMMANDS = 128; // the fewest a chunk takes
@@ -265,15 +255,15 @@ private:
 	// What Draw and DrawScene check first; false: the draw is skipped.
 	[[nodiscard]] bool Drawable( const renderLatch_t & latch, const d3d12Program_t * program ) const;
 	void NextDraw(); // a full chunk is submitted before the draw
-	// What the draw reads that the frame writes, into the open pass's reads; b4 of a program that traces.
+	// What the draw reads that the frame writes or that is out of its read state, into the open pass's reads; b4 of
+	// a program that traces.
 	void Declare( command_t & command, const d3d12Program_t & program );
 	void Read( const d3d12GraphRead_t & read ); // one use per resource and pass
 	void ReadStaged( bufferHandle_t buffer, d3d12GraphAccess_t access );
 	void Emit( const command_t & command ); // into the open pass, or recorded now without a graph
 	void Record( ID3D12GraphicsCommandList4 & list, const command_t & command );
-	// The draw after Use and the flush of its barriers, against cache; only the list, cache and counted change.
-	void RecordUsed( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache,
-		d3d12DrawStats_t & counted ) const;
+	// The draw, its barriers flushed, against cache; only the list, cache and counted change.
+	void RecordBound( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const;
 	void RecordClear( ID3D12GraphicsCommandList4 & list, const command_t & command );
 	void ClearInPass( ID3D12GraphicsCommandList4 & list, const command_t & command ) const;
 	// RG7, a graph pass's commands in chunks (see the overview); false: recorded as one.
@@ -284,12 +274,9 @@ private:
 	[[nodiscard]] std::array<int, 4> SceneScissor( const renderLatch_t & latch ) const;
 	void BindDynamicState( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
 	void BindParms( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
-	// Queues the textures' transitions, which Record flushes before it binds anything: the layer takes the state of a
-	// root CBV's buffer when SetGraphicsRootConstantBufferView is recorded, so a barrier after it mismatches (#527).
-	[[nodiscard]] used_t Use( const command_t & command, const d3d12Program_t & program );
 	void BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const;
 	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace, d3d12BoundState_t & cache ) const;
-	void BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache ) const;
+	void BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
 	[[nodiscard]] int ChunkLimit() const; // the draws the open list takes before it is submitted
 
 	const idD3D12Device & device;
@@ -318,7 +305,7 @@ private:
 	bool unnamedReported = false;
 	std::vector<command_t> pending;				// of the open pass, with a graph
 	std::vector<d3d12GraphRead_t> pendingReads; // of the open pass; without a graph, of the command made
-	std::vector<d3d12GraphRead_t> traceReads;	// what the trace source added for a draw
+	std::vector<d3d12GraphRead_t> traceReads;	// what the trace source or the scene use added for a draw
 	// what the last draw's parms went to, for R7: reset where the bound ones were before commands
 	std::optional<std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2>> declaredParms;
 	programHandle_t declaredParmsProgram = programHandle_t::NONE;

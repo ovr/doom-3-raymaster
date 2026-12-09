@@ -173,7 +173,7 @@ private:
 	idD3D12TextureStore & textures;
 	idD3D12Barriers & barriers;
 	textureHandle_t noise = textureHandle_t::NONE;
-	// scene id, sequence and the store's state changes at the last MakeTexturesReadable: a draw asks per draw
+	// scene id, sequence and the store's state changes at the last "rt textures readable": a draw asks per draw
 	std::optional<std::array<uint64, 3>> readable;
 	std::array<idComPtr<ID3D12PipelineState>, 2> debug;		// [the float output]; on first use, as all of them
 	std::array<idComPtr<ID3D12PipelineState>, 4> composite; // by NRD's output, then add

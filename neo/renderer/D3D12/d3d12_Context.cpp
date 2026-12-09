@@ -30,18 +30,22 @@ idCVar r_d3d12UncompressedTargets( "r_d3d12UncompressedTargets", "0", CVAR_RENDE
 idCVar r_d3d12EnhancedBarriers( "r_d3d12EnhancedBarriers", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
 	"1 = enhanced barriers (sync, access, texture layouts) where the device has them; 0 = legacy resource states; the same "
 	"frames" );
-idCVar r_d3d12GraphAliasing( "r_d3d12GraphAliasing", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
+idCVar r_d3d12GraphAliasing( "r_d3d12GraphAliasing", "1", CVAR_RENDERER | CVAR_INTEGER | CVAR_INIT,
 	"1 = the render graph's transients are placed resources in heaps, and those whose lifetimes do not overlap share memory "
-	"(resource heap tier 2); 0 = committed resources, reused by description; the same frames" );
+	"(render targets, other textures and buffers in heaps of their own with resource heap tier 1); 2 = heaps by kind with "
+	"tier 2 too; 0 = committed resources, reused by description; the same frames",
+	0, 2 );
 idCVar r_d3d12GraphPoison( "r_d3d12GraphPoison", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = a render target or depth the render graph takes from its pool is filled with garbage first: a pass that reads what "
 	"no pass wrote shows it" );
 idCVar r_d3d12AsyncCompute( "r_d3d12AsyncCompute", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = the ray traced reflections and indirect light, with their denoisers, run on a compute queue beside the "
 	"direct one (not with r_pix 4 or r_d3d12GraphImmediate 1); 0 = on the direct queue; the same frames" );
-idCVar r_d3d12GraphParallel( "r_d3d12GraphParallel", "0", CVAR_RENDERER | CVAR_BOOL,
+idCVar r_d3d12GraphParallel( "r_d3d12GraphParallel", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"1 = a render graph pass of many draws records them in chunks at once, on the job threads (jobs_numThreads) and its own, "
-	"into lists executed in order in one call; 0 = into one list; the same frames" );
+	"into lists executed in order in one call; 2 = also runs of whole passes (the ray traced, denoiser and HDR ones); "
+	"0 = into one list; the same frames",
+	0, 2 );
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
@@ -135,7 +139,7 @@ std::expected<std::unique_ptr<idD3D12Context>, idStr> idD3D12Context::Create( co
 	}
 	created->SetUncompressedTargets( r_d3d12UncompressedTargets.GetBool() );
 	created->SetEnhancedBarriers( r_d3d12EnhancedBarriers.GetBool() );
-	created->SetGraphAliasing( r_d3d12GraphAliasing.GetBool() );
+	created->SetGraphAliasing( r_d3d12GraphAliasing.GetInteger() );
 	std::unique_ptr<idD3D12Context> context( new idD3D12Context( std::move( *loaded ), std::move( *created ) ) );
 	if ( auto output = context->CreateOutput( static_cast<HWND>( init.nativeWindow ), init.width, init.height ); !output ) {
 		return std::unexpected( output.error() );
@@ -189,16 +193,17 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
 																									nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
-																									taaHistory( device, graveyard, srvPool ),
 																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( graph, rayTracing, gpuScene, reads ); } );
-	recorder.SetSceneUse( [this]( uint32 material ) { gpuScene.UseDraw( material ); } );
+	recorder.SetSceneUse( [this]( uint32 material, std::vector<d3d12GraphRead_t> & reads ) { gpuScene.DrawReads( material, reads ); } );
 	recorder.SetSkinning( &skinning );
 	recorder.SetGraph( &graph, &groups );
 	gpuScene.SetGraph( &graph, &groups );
 	copies.SetGraph( &graph, &groups );
-	textures.SetSurfaceSwap( [this] { FlushGraph(); } );
+	textures.SetGraph( &graph );
+	buffers.SetGraph( &graph );
+	graveyard.SetBuried( [this]( const ID3D12Pageable & object ) { graph.Retire( object ); } );
 	rayTracing.SetSkinning( &skinning );
 	graph.SetPassTimer( &passTimer );
 	barriers.SetEnhanced( device.EnhancedBarriers() );
@@ -212,19 +217,22 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	rtPasses.SetNrd( &nrd );
 	groups.SetLog( device.EventLog() );
 	recordJobs = parallelJobManager->AllocJobList( JOBLIST_RENDERER_BACKEND, JOBLIST_PRIORITY_HIGH, idD3D12ParallelLists::MAX_LISTS + 1, 0, nullptr );
-	recorder.SetJobs( [this]( std::span<const d3d12Job_t> jobs ) {
+	const d3d12RunJobs_t runJobs = [this]( std::span<const d3d12Job_t> jobs ) {
 		for ( size_t i = 1; i < jobs.size(); i++ ) {
 			recordJobs->AddJob( jobs[i].run, jobs[i].data );
 		}
 		recordJobs->Submit();
 		jobs[0].run( jobs[0].data );
 		recordJobs->Wait();
-	} );
+	};
+	recorder.SetJobs( runJobs );
+	graph.SetJobs( runJobs );
 }
 
 // Safe after a mid-frame error: the open list is closed without running. The library is written while
 // its PSOs live. The members then die in reverse order, the DLLs last.
 idD3D12Context::~idD3D12Context() {
+	graveyard.SetBuried( nullptr ); // the graph dies before the members that bury
 	parallelJobManager->FreeJobList( recordJobs );
 	computeQueue.Abandon();
 	parallel.Abandon();
@@ -409,21 +417,22 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame( r_d3d12SubmitDraws.GetInteger() );
-	recorder.SetParallelLists( r_d3d12GraphParallel.GetBool() ? 1 + cvarSystem->GetCVarInteger( "jobs_numThreads" ) : 1 );
+	const int lists = 1 + cvarSystem->GetCVarInteger( "jobs_numThreads" );
+	recorder.SetParallelLists( r_d3d12GraphParallel.GetBool() ? lists : 1 );
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();
 	graphDumping = r_d3d12GraphDump.GetBool();
 	graph.BeginFrame( { r_d3d12GraphImmediate.GetBool(), graphDumping, &groups, r_d3d12GraphFlushPoints.GetBool(), r_d3d12GraphPoison.GetBool(),
-		r_d3d12AsyncCompute.GetBool() } );
+		r_d3d12AsyncCompute.GetBool(), ( r_d3d12GraphParallel.GetInteger() >= 2 ) ? lists : 1 } );
 	if ( !device.IsLost() ) {
 		timers.BeginFrame( List() );
 		passTimer.BeginFrame( Sys_Milliseconds() );
 	}
 }
 
-// The resolves go into the list submitted here, so the Present that follows waits for them too.
+// The frame's graph and the resolves go into the list submitted here, so the Present that follows waits for them too.
 void idD3D12Context::EndFrame() {
-	FlushGraph();
+	FlushGraph( true );
 	uploader.SetInFrame( false );
 	if ( !device.IsLost() ) {
 		timers.EndFrame( List() );
@@ -499,6 +508,8 @@ void idD3D12Context::EndFrameStats() {
 	frame.graphActivations = graphed.activations;
 	frame.graphForks = graphed.forks;
 	frame.graphAsyncPasses = graphed.asyncPasses;
+	frame.graphRuns = graphed.runs;
+	frame.graphRunPasses = graphed.runPasses;
 	frame.graphRecordMicroseconds = graphed.recordMicroseconds;
 	lastFrame = frame;
 	frame = {};
@@ -525,13 +536,13 @@ void idD3D12Context::EndFrameStats() {
 }
 
 // Inside a pass that records, its own commands come next: nothing to flush, and the recorder's open pass stays open.
-void idD3D12Context::FlushGraph() {
+void idD3D12Context::FlushGraph( bool frameEnd ) {
 	if ( graph.Recording() ) {
 		return;
 	}
 	recorder.EndPass();
 	if ( graph.Pending() ) {
-		graph.Execute();
+		graph.Execute( nullptr, !frameEnd );
 	}
 }
 
@@ -770,11 +781,20 @@ bool idD3D12Context::BeginTracedLights( const renderRect_t & rect ) {
 		return false;
 	}
 	recorder.EndPass();
-	if ( !scene.EnsureLights() ) {
-		return false;
-	}
-	RecordPass( "light target clear", d3d12GraphPass_t::RASTER, { { SceneImport( "Light target", scene.Lights() ), d3d12GraphAccess_t::RTV, 0, true } },
-		[this, rect = *clear] { scene.ClearLights( barriers, List(), rect ); } );
+	// RG5: a transient, cleared where the lights draw, which is all its readers read
+	d3d12PoolDesc_t desc;
+	desc.format = d3d12TargetId_t::HDR_FORMAT;
+	desc.width = static_cast<uint32>( scene.Width() );
+	desc.height = static_cast<uint32>( scene.Height() );
+	desc.renderTarget = true;
+	const d3d12GraphResource_t lights = graph.Create( "Light target", desc );
+	scene.SetLightsNode( lights, graph.Generation() );
+	const d3d12GraphUse_t uses[] = { { lights, d3d12GraphAccess_t::RTV, 0 } };
+	graph.AddPass( "light target clear", d3d12GraphPass_t::RASTER, uses, [lights, rect = *clear]( idD3D12GraphContext & pass ) {
+		constexpr float BLACK[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		pass.List().ClearRenderTargetView( pass.Rtv( lights ), BLACK, 1, &rect );
+	} );
+	graph.FlushPoint( ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.BeginScenePass( "traced lights", d3d12PassTarget_t::LIGHTS );
 	return true;
 }
@@ -802,7 +822,7 @@ std::optional<D3D12_RECT> idD3D12Context::SceneRect( const renderRect_t & rect )
 // A failed build leaves nothing to trace this frame; a full update would not help it, so the update stands.
 // An update that does not trace builds nothing; the BLAS cache stays for the frame that traces again.
 bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneStats_t & stats ) {
-	FlushGraph(); // the passes before it name the tables and structures it replaces
+	recorder.EndPass();
 	recorder.SetSceneTables( std::nullopt );
 	lightClusters.Drop();
 	const bool applied = gpuScene.Update( update );
@@ -979,8 +999,9 @@ void idD3D12Context::SetSrgb( bool enable ) {
 	recorder.SetSrgb( enable );
 }
 
+// The ramp's upload is a pass of the frame's graph, after the passes that read the old one.
 void idD3D12Context::SetGamma( const d3d12GammaRamp_t & ramp ) {
-	FlushGraph();
+	recorder.EndPass();
 	if ( !device.IsLost() ) {
 		passes.SetGamma( ramp );
 	}
@@ -1053,11 +1074,11 @@ void idD3D12Context::PrintInfo() const {
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), D3D12_PlacementName( buffers.FramePlacement() ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),
 		Megabytes( buffers.MirrorBytes() ) );
 	common->Printf( "D3D12 render graph: %d pooled resources, %.1f MB%s\n", resourcePool.Num(), Megabytes( resourcePool.Bytes() ),
-		resourcePool.Placed() ? va( " (%d heaps, %.1f MB; at most %.1f MB placed at once in the last frame; given up for one %d times)",
-									resourcePool.Heaps(), Megabytes( resourcePool.HeapBytes() ), Megabytes( resourcePool.PeakPlacedBytes() ),
-									resourcePool.Consolidations() )
+		resourcePool.Placed() ? va( " (%d heaps%s, %.1f MB; at most %.1f MB placed at once in the last frame; given up for one %d times)",
+									resourcePool.Heaps(), resourcePool.ByKind() ? " by kind" : "", Megabytes( resourcePool.HeapBytes() ),
+									Megabytes( resourcePool.PeakPlacedBytes() ), resourcePool.Consolidations() )
 							  : " (committed)" );
-	common->Printf( "D3D12 ray tracing filters: NRD %.1f MB, r_rtReference means %.1f MB; TAA history %.1f MB\n", Megabytes( nrd.Bytes() ),
+	common->Printf( "D3D12 ray tracing filters: NRD %.1f MB, r_rtReference means %.1f MB; TAA history %.1f MB of the graph's\n", Megabytes( nrd.Bytes() ),
 		Megabytes( rtHistory.Bytes() ), Megabytes( taaHistory.Bytes() ) );
 	common->Printf( "D3D12 textures: %d, %.1f MB; shader-visible SRVs %d of %u, samplers %d of %u; unaligned BC %s, anisotropic point mips %s\n",
 		textures.Num(), textures.Bytes() / ( 1024.0 * 1024.0 ), srvPool.Used(), SHADER_VISIBLE_SRVS, samplers.Used(), idD3D12SamplerHeap::SIZE,
