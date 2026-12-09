@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "d3d12_Device.h"
@@ -109,6 +110,24 @@ enum class d3d12BarrierSource_t : uint8 {
 };
 using d3d12BarrierSources_t = std::array<int, static_cast<size_t>( d3d12BarrierSource_t::COUNT )>;
 
+// RG7: flushes held for a list another thread records: per flush its barriers, and the discards asked for after it.
+struct d3d12BarrierRecord_t {
+	enum : uint8 {
+		FRESH = 1,
+		SHARED = 2,
+		UNDEFINED = 4,
+		DEACTIVATED = 8
+	};
+	struct step_t {
+		uint32 first = 0; // into barriers
+		uint32 count = 0;
+		ID3D12Resource * discard = nullptr; // after them
+	};
+	std::vector<D3D12_RESOURCE_BARRIER> barriers;
+	std::vector<uint8> flags; // per barrier
+	std::vector<step_t> steps;
+};
+
 // Legacy transitions batched until the next draw, clear, copy, resolve or submit; a reversed pending pair cancels out.
 // A state tracks the whole resource, or one subresource when it is given: never both for one resource. With
 // enhanced barriers (RG4) a flush translates them into sync, access and layout; a decayed resource used first in a
@@ -122,8 +141,16 @@ public:
 	void Uav( ID3D12Resource & resource );
 	// What the resource is in for the next command: a decaying one starts every list in COMMON.
 	[[nodiscard]] D3D12_RESOURCE_STATES Current( const d3d12ResourceState_t & state ) const;
-	void Flush();	// into submitter.List(); a no-op when empty
+	void Flush();	// into submitter.List(), or the capture; a no-op when empty
 	void Discard(); // the list was abandoned
+	// RG7: Flush appends to into instead of the list (nullptr: the list again); a target's discard goes there too.
+	void Capture( d3d12BarrierRecord_t * into ) { capture = into; }
+	[[nodiscard]] bool Capturing() const { return capture != nullptr; }
+	void CaptureDiscard( ID3D12Resource & resource );
+	// What a capture holds, into list. It writes nothing of the batcher: another thread may call it.
+	void Record( ID3D12GraphicsCommandList4 & list, const d3d12BarrierRecord_t & record ) const;
+	// A UAV barrier straight into list, as Uav and Flush would record it; likewise for another thread.
+	void RecordUav( ID3D12GraphicsCommandList4 & list, ID3D12Resource & resource ) const;
 	void SetEnhanced( bool on ) { enhanced = on; }
 	[[nodiscard]] bool Enhanced() const { return enhanced; }
 	void SetCompute( bool on ) { compute = on; } // RG6: a compute queue's lists, which sync on no graphics stage
@@ -167,6 +194,8 @@ private:
 	D3D12_RESOURCE_BARRIER & Push( d3d12ResourceState_t * owner ); // owner nullptr: never merged or cancelled
 	void ClearBatch();
 	void FlushEnhanced( ID3D12GraphicsCommandList4 & list );
+	// At most BATCH barriers, flags as d3d12BarrierRecord_t's.
+	static void RecordEnhanced( ID3D12GraphicsCommandList7 & list, std::span<const D3D12_RESOURCE_BARRIER> legacy, const uint8 * flags, bool compute );
 	void EndSplit( d3d12ResourceState_t & state );
 
 	idD3D12Submitter & submitter;
@@ -187,6 +216,7 @@ private:
 	bool compute = false;
 	ID3D12GraphicsCommandList4 * list7Of = nullptr;
 	idComPtr<ID3D12GraphicsCommandList7> list7;
+	d3d12BarrierRecord_t * capture = nullptr;
 };
 
 // The source of the transitions asked for in a scope; the one before comes back at its end.

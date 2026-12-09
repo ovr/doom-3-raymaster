@@ -446,13 +446,62 @@ void idD3D12Barriers::Flush() {
 	if ( count == 0 ) {
 		return;
 	}
-	if ( enhanced ) {
+	if ( capture != nullptr ) {
+		capture->steps.push_back( { static_cast<uint32>( capture->barriers.size() ), static_cast<uint32>( count ), nullptr } );
+		for ( int i = 0; i < count; i++ ) {
+			capture->barriers.push_back( batch[i] );
+			capture->flags.push_back( static_cast<uint8>( ( fresh[i] ? d3d12BarrierRecord_t::FRESH : 0 ) | ( shared[i] ? d3d12BarrierRecord_t::SHARED : 0 )
+				| ( undefined[i] ? d3d12BarrierRecord_t::UNDEFINED : 0 ) | ( deactivated[i] ? d3d12BarrierRecord_t::DEACTIVATED : 0 ) ) );
+		}
+	} else if ( enhanced ) {
 		FlushEnhanced( submitter.List() );
 	} else {
 		submitter.List().ResourceBarrier( static_cast<UINT>( count ), batch.data() );
 	}
 	issued += count;
 	ClearBatch();
+}
+
+void idD3D12Barriers::CaptureDiscard( ID3D12Resource & resource ) {
+	assert( capture != nullptr && count == 0 );
+	capture->steps.push_back( { static_cast<uint32>( capture->barriers.size() ), 0, &resource } );
+}
+
+void idD3D12Barriers::Record( ID3D12GraphicsCommandList4 & list, const d3d12BarrierRecord_t & record ) const {
+	idComPtr<ID3D12GraphicsCommandList7> enhancedList;
+	if ( enhanced && FAILED( list.QueryInterface( IID_PPV_ARGS( &enhancedList ) ) ) ) {
+		return;
+	}
+	for ( const d3d12BarrierRecord_t::step_t & step : record.steps ) {
+		if ( step.count > 0 ) {
+			const std::span<const D3D12_RESOURCE_BARRIER> legacy( record.barriers.data() + step.first, step.count );
+			if ( enhanced ) {
+				RecordEnhanced( *enhancedList.Get(), legacy, record.flags.data() + step.first, compute );
+			} else {
+				list.ResourceBarrier( step.count, legacy.data() );
+			}
+		}
+		if ( step.discard != nullptr ) {
+			list.DiscardResource( step.discard, nullptr );
+		}
+	}
+}
+
+void idD3D12Barriers::RecordUav( ID3D12GraphicsCommandList4 & list, ID3D12Resource & resource ) const {
+	if ( !enhanced ) {
+		D3D12_RESOURCE_BARRIER barrier = {};
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+		barrier.UAV.pResource = &resource;
+		list.ResourceBarrier( 1, &barrier );
+		return;
+	}
+	idComPtr<ID3D12GraphicsCommandList7> enhancedList;
+	if ( SUCCEEDED( list.QueryInterface( IID_PPV_ARGS( &enhancedList ) ) ) ) {
+		const D3D12_GLOBAL_BARRIER global = D3D12_EnhancedUavBarrier();
+		D3D12_BARRIER_GROUP group = { D3D12_BARRIER_TYPE_GLOBAL, 1 };
+		group.pGlobalBarriers = &global;
+		enhancedList->Barrier( 1, &group );
+	}
 }
 
 void idD3D12Barriers::ClearBatch() {
@@ -464,7 +513,6 @@ void idD3D12Barriers::ClearBatch() {
 	count = 0;
 }
 
-// One group per kind, each in the batch's order, so a split's end comes before the transition after it.
 void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 	if ( &list != list7Of ) {
 		list7.Reset();
@@ -473,24 +521,39 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 	if ( !list7 ) {
 		return;
 	}
+	std::array<uint8, BATCH> flags;
+	for ( int i = 0; i < count; i++ ) {
+		flags[i] = static_cast<uint8>( ( fresh[i] ? d3d12BarrierRecord_t::FRESH : 0 ) | ( shared[i] ? d3d12BarrierRecord_t::SHARED : 0 )
+			| ( undefined[i] ? d3d12BarrierRecord_t::UNDEFINED : 0 ) | ( deactivated[i] ? d3d12BarrierRecord_t::DEACTIVATED : 0 ) );
+	}
+	RecordEnhanced( *list7.Get(), std::span( batch.data(), static_cast<size_t>( count ) ), flags.data(), compute );
+}
+
+// One group per kind, each in the batch's order, so a split's end comes before the transition after it.
+void idD3D12Barriers::RecordEnhanced( ID3D12GraphicsCommandList7 & list, std::span<const D3D12_RESOURCE_BARRIER> queued, const uint8 * flags, bool onCompute ) {
+	assert( queued.size() <= BATCH );
 	std::array<D3D12_TEXTURE_BARRIER, BATCH> textures;
 	std::array<D3D12_BUFFER_BARRIER, BATCH> buffers;
 	std::array<D3D12_GLOBAL_BARRIER, BATCH> globals;
 	UINT numTextures = 0;
 	UINT numBuffers = 0;
 	UINT numGlobals = 0;
-	for ( int i = 0; i < count; i++ ) {
-		const D3D12_RESOURCE_BARRIER & legacy = batch[i];
+	for ( size_t i = 0; i < queued.size(); i++ ) {
+		const D3D12_RESOURCE_BARRIER & legacy = queued[i];
 		if ( legacy.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ) {
 			globals[numGlobals++] = D3D12_EnhancedUavBarrier();
 			continue;
 		}
+		const bool isFresh = ( flags[i] & d3d12BarrierRecord_t::FRESH ) != 0;
+		const bool isShared = ( flags[i] & d3d12BarrierRecord_t::SHARED ) != 0;
+		const bool isUndefined = ( flags[i] & d3d12BarrierRecord_t::UNDEFINED ) != 0;
+		const bool isDeactivated = ( flags[i] & d3d12BarrierRecord_t::DEACTIVATED ) != 0;
 		const D3D12_RESOURCE_TRANSITION_BARRIER & transition = legacy.Transition;
-		const d3d12EnhancedState_t before = D3D12_EnhancedState( transition.StateBefore, true, fresh[i] );
+		const d3d12EnhancedState_t before = D3D12_EnhancedState( transition.StateBefore, true, isFresh );
 		d3d12EnhancedState_t after = D3D12_EnhancedState( transition.StateAfter, false, false );
 		const D3D12_BARRIER_SYNC syncBefore = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_END_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : before.sync;
 		D3D12_BARRIER_SYNC syncAfter = ( legacy.Flags == D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ) ? D3D12_BARRIER_SYNC_SPLIT : after.sync;
-		if ( deactivated[i] ) { // whatever comes next waits for it
+		if ( isDeactivated ) { // whatever comes next waits for it
 			after = { D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_UNDEFINED };
 			syncAfter = D3D12_BARRIER_SYNC_ALL;
 		}
@@ -504,9 +567,9 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		texture.SyncAfter = syncAfter;
 		texture.AccessBefore = before.access;
 		texture.AccessAfter = after.access;
-		texture.LayoutBefore = shared[i] ? D3D12_BARRIER_LAYOUT_COMMON : before.layout;
-		texture.LayoutAfter = ( shared[i] && !deactivated[i] ) ? D3D12_BARRIER_LAYOUT_COMMON : after.layout;
-		if ( undefined[i] ) { // what the memory held is gone: the deactivation waited for it, nothing to keep
+		texture.LayoutBefore = isShared ? D3D12_BARRIER_LAYOUT_COMMON : before.layout;
+		texture.LayoutAfter = ( isShared && !isDeactivated ) ? D3D12_BARRIER_LAYOUT_COMMON : after.layout;
+		if ( isUndefined ) { // what the memory held is gone: the deactivation waited for it, nothing to keep
 			texture.SyncBefore = D3D12_BARRIER_SYNC_ALL;
 			texture.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
 			texture.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
@@ -516,7 +579,7 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		// NumMipLevels 0: IndexOrFirstMipLevel is a subresource index, all of them when it is 0xffffffff
 		texture.Subresources.IndexOrFirstMipLevel = transition.Subresource;
 	}
-	if ( compute ) {
+	if ( onCompute ) {
 		for ( D3D12_TEXTURE_BARRIER & texture : std::span( textures.data(), numTextures ) ) {
 			texture.SyncBefore = D3D12_ComputeSync( texture.SyncBefore );
 			texture.SyncAfter = D3D12_ComputeSync( texture.SyncAfter );
@@ -540,7 +603,7 @@ void idD3D12Barriers::FlushEnhanced( ID3D12GraphicsCommandList4 & list ) {
 		groups[numGroups] = { D3D12_BARRIER_TYPE_GLOBAL, numGlobals };
 		groups[numGroups++].pGlobalBarriers = globals.data();
 	}
-	list7->Barrier( numGroups, groups.data() );
+	list.Barrier( numGroups, groups.data() );
 }
 
 void idD3D12Barriers::Discard() {
@@ -707,14 +770,15 @@ void idD3D12Uploader::GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceSt
 		done += piece;
 	}
 	const d3d12GraphResource_t target = graph->Import( "upload", { &buffer, &state } );
-	graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [this, &buffer, &state, useState, offset, pieces = std::move( pieces )]( idD3D12GraphContext & context ) {
+	// the state as the graph holds it: a buffer that dies before the pass runs leaves the owner's to the new one
+	graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [this, &buffer, target, useState, offset, pieces = std::move( pieces )]( idD3D12GraphContext & context ) {
 			uint64 at = offset;
 			for ( const auto & [span, piece] : pieces ) {
 				context.List().CopyBufferRegion( &buffer, at, span.buffer, span.offset, piece );
 				at += piece;
 			}
 			const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
-			barriers.Transition( buffer, state, useState ); }, true );
+			barriers.Transition( buffer, context.State( target ), useState ); }, true );
 	graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	Pace( bytes.size() );
 }

@@ -168,6 +168,8 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 	sum.graphActivations += last.graphActivations;
 	sum.graphForks += last.graphForks;
 	sum.graphAsyncPasses += last.graphAsyncPasses;
+	sum.graphRuns += last.graphRuns;
+	sum.graphRunPasses += last.graphRunPasses;
 	sum.graphRecordMicroseconds += last.graphRecordMicroseconds;
 	maxUploadBytes = Max( maxUploadBytes, last.uploadBytes );
 	maxConstantsPeak = Max( maxConstantsPeak, last.constantsPeak );
@@ -189,7 +191,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 					"%.1f submits (%.1f after their draws), %.1f waits, "
 					"%.1f barriers (transitions queued by the graph %.1f, the recorder %.1f, copies %.1f, the context %.1f), %.1f samplers made; copies %.1f colour + %.1f depth, %d new surfaces; "
 					"buffers %d: FRAME %.1f MB, STATIC %.1f MB + %.1f MB mirror; textures %d: %.1f MB; "
-					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled, %.1f merged, %.1f unnamed), %.1f transients, %.1f split barriers%s, %.1f aliased in, %.1f async passes in %.1f forks, %.1f lists beside, record %.3f ms, "
+					"staging peak %.1f of %.0f MB in %d pages, constants peak %.1f of %.0f MB in %d pages, %d pages added; graph %.1f executes, %.1f passes (%.1f culled, %.1f merged, %.1f unnamed), %.1f transients, %.1f split barriers%s, %.1f aliased in, %.1f async passes in %.1f forks, %.1f lists beside, %.1f passes in %.1f runs, record %.3f ms, "
 					"pool %d: %.1f MB; GPU %.2f ms (max %.2f ms), %.1f timestamps; "
 					"%d PSOs created by draws in these frames, %d warmed since Init\n",
 		frames, draw.draws * perFrame, draw.skipped * perFrame, draw.unboundSlots * perFrame, draw.incompleteBinds * perFrame, draw.sceneDraws * perFrame,
@@ -206,7 +208,7 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		context.staging.Pages(), Megabytes( maxConstantsPeak ), Megabytes( context.constants.Size() ), context.constants.Pages(), sum.pagesAdded, sum.graphExecutes * perFrame, sum.graphPasses * perFrame,
 		sum.graphCulled * perFrame, sum.graphMerged * perFrame, draw.unnamedPasses * perFrame, sum.graphTransients * perFrame, sum.graphSplits * perFrame,
 		context.barriers.Enhanced() ? " (enhanced)" : "", sum.graphActivations * perFrame, sum.graphAsyncPasses * perFrame, sum.graphForks * perFrame, draw.parallelLists * perFrame,
-		Milliseconds( sum.graphRecordMicroseconds ) * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
+		sum.graphRunPasses * perFrame, sum.graphRuns * perFrame, Milliseconds( sum.graphRecordMicroseconds ) * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
 		Milliseconds( sum.gpuMicroseconds ) * perFrame, Milliseconds( maxGpuMicroseconds ), sum.timestamps * perFrame, sum.psoCreated,
 		context.pipelines.TotalStats().warmed );
 	idStr::snPrintf( overlay, sizeof( overlay ), "draws %.0f  pso %.0f  F %.1f  S %.1f  up %.2f MB", draw.draws * perFrame, draw.psoBinds * perFrame,

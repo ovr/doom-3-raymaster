@@ -723,7 +723,8 @@ void idD3D12Device::PrintInfo() const {
 		ShaderModelText( features.shaderModel ).c_str() );
 	common->Printf( "D3D12 features: depth bounds %d, unaligned BC blocks %d, GPU upload heap %d, dynamic depth bias %d, aniso with point mip %d, tearing %d, enhanced barriers %d (%s), resource heap tier %d (graph aliasing %s)\n",
 		features.depthBounds, features.unalignedBlocks, features.gpuUploadHeap, features.dynamicDepthBias, features.anisoPointMip, features.tearing,
-		features.enhancedBarriers, EnhancedBarriers() ? "used" : "not used", features.resourceHeapTier, GraphAliasing() ? "on" : "off" );
+		features.enhancedBarriers, EnhancedBarriers() ? "used" : "not used", features.resourceHeapTier,
+		GraphAliasing() ? ( HeapsByKind() ? "on, heaps by kind" : "on" ) : "off" );
 	common->Printf( "D3D12 ray tracing: %s\n", RaytracingTierText( features.raytracingTier ) );
 	common->Printf( "D3D12 debug level: %d%s\n", debugLevel, ( debugLevel > 0 && !dxgiInfoQueue ) ? " (no DXGI debug layer)" : "" );
 }
@@ -820,6 +821,9 @@ uint64 idD3D12Queue::TimestampFrequency() const {
 
 void idD3D12Graveyard::Bury( idComPtr<ID3D12Pageable> object ) {
 	if ( object ) {
+		if ( buried ) {
+			buried( *object.Get() );
+		}
 		graves.push_back( { queue.LastSignaled() + 1, std::move( object ) } );
 	}
 }

@@ -959,6 +959,7 @@ std::optional<idD3D12Nrd::reflectionOutput_t> idD3D12Nrd::Reflections( idD3D12Re
 	}
 	std::unordered_map<const texture_t *, d3d12GraphResource_t> imported;
 	const std::array<float, 3> limits = { settings.maxRoughness, rtReflectionSettings_t::FADE, settings.glossy ? settings.mirrorRoughness : 2.0f };
+	const idD3D12ParallelPasses parallel( graph ); // RG7
 	if ( !WriteGuides( graph, scene, *eyeGuides, PIXELS, view, rect, limits, imported ) ) {
 		return std::nullopt;
 	}
@@ -1025,6 +1026,7 @@ std::optional<idD3D12Nrd::indirectOutput_t> idD3D12Nrd::Indirect( idD3D12RenderG
 	denoiser_t * denoiser = ( grid != nullptr ) ? Denoiser( signal_t::INDIRECT, eye, size[0], size[1], stride, settings.validation ) : nullptr;
 	const d3d12ComputePipeline_t * pack = ComputePipeline( indirectPack, "internal_nrdIndirectPack", L"doom3 nrd indirect pack" );
 	const d3d12ComputePipeline_t * unpack = ComputePipeline( indirectUnpack, "internal_nrdIndirectUnpack", L"doom3 nrd indirect unpack" );
+	const idD3D12ParallelPasses parallel( graph ); // RG7
 	if ( denoiser == nullptr || pack == nullptr || unpack == nullptr ) {
 		return std::nullopt;
 	}
@@ -1122,6 +1124,7 @@ std::optional<d3d12GraphResource_t> idD3D12Nrd::Shadows( idD3D12RenderGraph & gr
 	if ( denoiser == nullptr || pack == nullptr ) {
 		return std::nullopt;
 	}
+	const idD3D12ParallelPasses parallel( graph ); // RG7
 	std::unordered_map<const texture_t *, d3d12GraphResource_t> imported;
 	if ( !WriteGuides( graph, scene, *eyeGuides, PIXELS, view, rect, std::nullopt, imported ) ) {
 		return std::nullopt;

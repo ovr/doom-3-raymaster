@@ -381,6 +381,15 @@ idD3D12DrawRecorder::command_t idD3D12DrawRecorder::Command( const prepared_t & 
 	command.dc = dc;
 	command.dc.parms = nullptr;
 	command.program = latch.program;
+	// Prepare found both buffers; the skinned vertices are one buffer whatever the geometry names (R26)
+	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
+		command.vertexView = skinning->VertexView();
+	} else {
+		const d3d12Buffer_t & vertex = buffers.Get( dc.vertexBuffer );
+		command.vertexView = { vertex.gpu, static_cast<UINT>( vertex.size ), vertexLayouts[dc.layout].stride };
+	}
+	const d3d12Buffer_t & index = buffers.Get( dc.indexBuffer );
+	command.indexView = { index.gpu, static_cast<UINT>( index.size ), DXGI_FORMAT_R32_UINT };
 	// a program that neither samples nor reads the colour or the scene constants does not read b3
 	if ( program.info.samplerMask != 0 || program.colorConstants || program.sceneRecords ) {
 		command.resources = prepared.resources;
@@ -408,8 +417,25 @@ void idD3D12DrawRecorder::Declare( command_t & command, const d3d12Program_t & p
 		ReadStaged( dc.vertexBuffer, d3d12GraphAccess_t::VERTEX );
 	}
 	ReadStaged( dc.indexBuffer, d3d12GraphAccess_t::INDEX );
+	for ( const textureHandle_t texture : command.prepared.textures ) {
+		if ( texture != textureHandle_t::NONE ) {
+			if ( const std::optional<d3d12GraphRead_t> read = textures.Read( texture ) ) {
+				Read( *read );
+			}
+		}
+	}
 	if ( program.sceneRecords ) {
 		for ( const d3d12GraphRead_t & read : sceneTables->reads ) {
+			Read( read );
+		}
+		traceReads.clear();
+		sceneUse( gpuSceneDraw_t::MaterialOf( dc.sceneRecord[1] ), traceReads );
+		if ( command.run ) {
+			for ( const uint32 material : command.run->materials ) {
+				sceneUse( material, traceReads );
+			}
+		}
+		for ( const d3d12GraphRead_t & read : traceReads ) {
 			Read( read );
 		}
 	}
@@ -515,7 +541,8 @@ void idD3D12DrawRecorder::AddGraphPass() {
 		targets.numColor = idD3D12SceneTarget::GBUFFER_TARGETS + 1;
 	} else if ( Lights() ) {
 		targets.color[0].resource = import( "SceneColor", scene.Color( true ), scene.Rtv( false, true ), scene.Rtv( true, true ) );
-		targets.color[1].resource = import( "Light target", scene.Lights(), scene.LightsRtvs()[1], {} );
+		const d3d12GraphResource_t lights = scene.LightsNode( graph->Generation() );
+		targets.color[1].resource = lights.IsValid() ? lights : import( "Light target", scene.Lights(), scene.LightsRtvs()[1], {} );
 		targets.numColor = 2;
 	} else {
 		targets.color[0].resource = hdr ? import( "SceneColor", scene.Color( true ), scene.Rtv( false, true ), scene.Rtv( true, true ) )
@@ -566,11 +593,11 @@ void D3D12_RecordChunk( void * data ) {
 	idD3D12DrawRecorder::chunk_t & chunk = *static_cast<idD3D12DrawRecorder::chunk_t *>( data );
 	d3d12BoundState_t cache;
 	cache.passOpen = true;
-	for ( size_t i = 0; i < chunk.commands.size(); i++ ) {
-		if ( chunk.commands[i].clearRect ) {
-			chunk.recorder->ClearInPass( *chunk.list, chunk.commands[i] );
-		} else if ( chunk.used[i] ) {
-			chunk.recorder->RecordUsed( *chunk.list, chunk.commands[i], *chunk.used[i], cache, chunk.stats );
+	for ( const idD3D12DrawRecorder::command_t & command : chunk.commands ) {
+		if ( command.clearRect ) {
+			chunk.recorder->ClearInPass( *chunk.list, command );
+		} else {
+			chunk.recorder->RecordBound( *chunk.list, command, cache, chunk.stats );
 		}
 	}
 }
@@ -585,26 +612,13 @@ bool idD3D12DrawRecorder::RecordParallel( idD3D12GraphContext & context, std::sp
 	if ( beside.empty() ) {
 		return false;
 	}
-	std::vector<std::optional<used_t>> used( commands.size() );
-	for ( size_t i = 0; i < commands.size(); i++ ) {
-		if ( commands[i].clearRect ) {
-			continue;
-		}
-		const d3d12Program_t * program = shaders.FindProgram( commands[i].program );
-		assert( program != nullptr ); // DestroyProgram ends the pass
-		if ( program != nullptr ) {
-			used[i] = Use( commands[i], *program );
-		}
-	}
-	barriers.Flush(); // into the pass's list, before all of them
 	const size_t lists = 1 + beside.size();
 	std::array<chunk_t, 1 + idD3D12ParallelLists::MAX_LISTS> chunks;
 	std::array<d3d12Job_t, 1 + idD3D12ParallelLists::MAX_LISTS> jobs;
 	for ( size_t c = 0; c < lists; c++ ) {
 		const size_t first = commands.size() * c / lists;
 		const size_t end = commands.size() * ( c + 1 ) / lists;
-		chunks[c] = { this, ( c == 0 ) ? &submitter.List() : beside[c - 1], commands.subspan( first, end - first ),
-			std::span<const std::optional<used_t>>( used ).subspan( first, end - first ) };
+		chunks[c] = { this, ( c == 0 ) ? &submitter.List() : beside[c - 1], commands.subspan( first, end - first ) };
 		jobs[c] = { D3D12_RecordChunk, &chunks[c] };
 	}
 	runJobs( std::span<const d3d12Job_t>( jobs.data(), lists ) );
@@ -635,23 +649,17 @@ void idD3D12DrawRecorder::ClearInPass( ID3D12GraphicsCommandList4 & list, const 
 	}
 }
 
-// The draw's barriers go into the list with the pass's, in one batch, before anything is bound.
+// The draw's reads were transitioned before anything is bound: the layer takes the state of a root CBV's buffer when
+// SetGraphicsRootConstantBufferView is recorded, so a barrier after it mismatches (#527).
 void idD3D12DrawRecorder::Record( ID3D12GraphicsCommandList4 & list, const command_t & command ) {
-	const d3d12Program_t * program = shaders.FindProgram( command.program );
-	assert( program != nullptr ); // DestroyProgram ends the pass
-	if ( program == nullptr ) {
-		return;
-	}
-	const used_t used = Use( command, *program );
 	if ( !bound.passOpen ) {
 		BeginPass( list );
 	}
 	barriers.Flush();
-	RecordUsed( list, command, used, bound, stats );
+	RecordBound( list, command, bound, stats );
 }
 
-void idD3D12DrawRecorder::RecordUsed( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache,
-	d3d12DrawStats_t & counted ) const {
+void idD3D12DrawRecorder::RecordBound( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const {
 	const prepared_t & prepared = command.prepared;
 	if ( cache.key != prepared.key ) {
 		list.SetPipelineState( prepared.pso );
@@ -662,7 +670,7 @@ void idD3D12DrawRecorder::RecordUsed( ID3D12GraphicsCommandList4 & list, const c
 	BindParms( list, command, cache );
 	BindResources( list, command, cache, counted );
 	BindTrace( list, command.trace, cache );
-	BindGeometry( list, command, used, cache );
+	BindGeometry( list, command, cache );
 	if ( command.run ) {
 		const d3d12SceneRun_t & run = *command.run;
 		list.ExecuteIndirect( run.signature, run.count, run.commands, run.offset, nullptr, 0 );
@@ -722,36 +730,6 @@ void idD3D12DrawRecorder::BindParms( ID3D12GraphicsCommandList4 & list, const co
 	cache.parms = command.parms;
 }
 
-// An upload may have put a texture back into COPY_DEST; the buffers are the pass's reads.
-idD3D12DrawRecorder::used_t idD3D12DrawRecorder::Use( const command_t & command, const d3d12Program_t & program ) {
-	const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::RECORDER );
-	const drawCall_t & dc = command.dc;
-	used_t used;
-	if ( dc.layout == LAYOUT_SKINNED_VERT ) {
-		used.vertexView = skinning->VertexView();
-	} else {
-		used.vertex = buffers.Find( dc.vertexBuffer );
-		assert( used.vertex != nullptr );
-		used.vertexView = { used.vertex->gpu, static_cast<UINT>( used.vertex->size ), vertexLayouts[dc.layout].stride };
-	}
-	used.index = buffers.Find( dc.indexBuffer );
-	assert( used.index != nullptr );
-	for ( const textureHandle_t texture : command.prepared.textures ) {
-		if ( texture != textureHandle_t::NONE ) {
-			textures.MakeReadable( texture );
-		}
-	}
-	if ( program.sceneRecords ) {
-		sceneUse( gpuSceneDraw_t::MaterialOf( dc.sceneRecord[1] ) );
-	}
-	if ( command.run ) {
-		for ( const uint32 material : command.run->materials ) {
-			sceneUse( material );
-		}
-	}
-	return used;
-}
-
 // A program that does not read b3 keeps what the last one set.
 void idD3D12DrawRecorder::BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const {
 	if ( command.resources && cache.resources != command.resources ) {
@@ -769,13 +747,11 @@ void idD3D12DrawRecorder::BindTrace( ID3D12GraphicsCommandList4 & list, const st
 	}
 }
 
-void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, const used_t & used, d3d12BoundState_t & cache ) const {
-	const drawCall_t & dc = command.dc;
-	// the skinned vertices are one buffer whatever the geometry names (R26)
-	const bufferHandle_t named = ( dc.layout == LAYOUT_SKINNED_VERT ) ? bufferHandle_t::NONE : dc.vertexBuffer;
-	const std::pair<bufferHandle_t, uint8> vertexBuffer( named, static_cast<uint8>( dc.layout ) );
+void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const {
+	const D3D12_VERTEX_BUFFER_VIEW & vertex = command.vertexView;
+	const std::array<uint64, 2> vertexBuffer = { vertex.BufferLocation, ( static_cast<uint64>( vertex.SizeInBytes ) << 32 ) | vertex.StrideInBytes };
 	if ( cache.vertexBuffer != vertexBuffer ) {
-		list.IASetVertexBuffers( 0, 1, &used.vertexView );
+		list.IASetVertexBuffers( 0, 1, &vertex );
 		cache.vertexBuffer = vertexBuffer;
 	}
 	if ( command.prepared.defaultAttribs && !cache.defaultAttribs ) {
@@ -783,22 +759,19 @@ void idD3D12DrawRecorder::BindGeometry( ID3D12GraphicsCommandList4 & list, const
 		list.IASetVertexBuffers( 1, 1, &defaults );
 		cache.defaultAttribs = true;
 	}
-	if ( cache.indexBuffer != dc.indexBuffer ) {
-		const D3D12_INDEX_BUFFER_VIEW view = { used.index->gpu, static_cast<UINT>( used.index->size ), DXGI_FORMAT_R32_UINT };
-		list.IASetIndexBuffer( &view );
-		cache.indexBuffer = dc.indexBuffer;
+	const D3D12_INDEX_BUFFER_VIEW & index = command.indexView;
+	const std::array<uint64, 2> indexBuffer = { index.BufferLocation, index.SizeInBytes };
+	if ( cache.indexBuffer != indexBuffer ) {
+		list.IASetIndexBuffer( &index );
+		cache.indexBuffer = indexBuffer;
 	}
 }
 
-// Before the buffer dies: the open pass's commands still name it.
-void idD3D12DrawRecorder::ForgetBuffer( bufferHandle_t buffer ) {
+// Before the buffer dies: the open pass's commands still name it, and a new one may take its address.
+void idD3D12DrawRecorder::ForgetBuffer( bufferHandle_t ) {
 	EndPass();
-	if ( bound.vertexBuffer && bound.vertexBuffer->first == buffer ) {
-		bound.vertexBuffer.reset();
-	}
-	if ( bound.indexBuffer == buffer ) {
-		bound.indexBuffer.reset();
-	}
+	bound.vertexBuffer.reset();
+	bound.indexBuffer.reset();
 }
 
 void idD3D12DrawRecorder::ForgetProgram( programHandle_t program ) {

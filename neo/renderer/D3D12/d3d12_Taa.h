@@ -21,13 +21,15 @@
 	  surface): up to a box half as wide and postProcessSettings_t::taaResponsive of this frame ───────────┤
 	                                         [blend, the weights by luma]─→ output: the next frame's history
 
-	idD3D12TaaHistory holds the outputs, per eye a pair of RGBA16F surfaces of the scene's size: a frame reads the
-	one the frame before of its TAA epoch wrote (rtView_t::taaEpoch, taaSequence - 1) and writes the other, which
-	remembers the rectangle, the preExposure, the epoch and the sequence it holds. A screenshot (store false) writes a
-	transient of the graph and leaves both. Drop buries everything: Resize, EndLevelLoad, Shutdown.
+	idD3D12TaaHistory holds the outputs, per eye the latest, an RGBA16F transient of the scene's size the render graph
+	keeps (RG5): a frame reads it when the frame before of its TAA epoch wrote it (rtView_t::taaEpoch, taaSequence - 1),
+	and it goes back to the pool after that read; the frame's own output is kept in its place with the rectangle, the
+	preExposure, the epoch and the sequence. A second resolve of the same frame in the same graph gets the same two. A
+	screenshot (store false) writes a transient that is not kept and keeps what it read. Drop gives everything back:
+	Resize, EndLevelLoad, Shutdown.
 
-	A weighted frame (TAAU; natively with d3d12Taa::NATIVE_WEIGHT) also reads and writes each surface's weight
-	(RG16F, made the first time a frame asks): the history's accumulated weight W, in frames whose samples cover the
+	A weighted frame (TAAU; natively with d3d12Taa::NATIVE_WEIGHT) also reads and writes the output's weight
+	(RG16F, kept beside it): the history's accumulated weight W, in frames whose samples cover the
 	pixel whole, and the frames since its box last held a still thin feature (the lock). This frame's weight w, its
 	coverage (1 natively), blends at w / (W' + w) with W' = min( W, (1 - a) / a ), a the current frame's weight: a
 	pixel every frame covers whole blends at a once converged, a reset or a rare sample takes a larger share. Where the
@@ -38,69 +40,61 @@
 #include <optional>
 
 #include "../RayTracingSettings.h"
-#include "d3d12_Descriptors.h"
-#include "d3d12_Memory.h"
+#include "d3d12_RenderGraph.h"
 
 class idD3D12TaaHistory {
 public:
-	struct texture_t {
-		idComPtr<ID3D12Resource> resource;
-		d3d12ResourceState_t state;
-		d3d12Descriptor_t srv;
-		d3d12Descriptor_t uav;
-	};
-	struct surface_t {
-		idComPtr<ID3D12Resource> resource;
-		d3d12ResourceState_t state;
-		d3d12Descriptor_t srv;
-		d3d12Descriptor_t uav;
-		texture_t weight;		// no resource until a weighted frame asks
-		renderRect_t rect = {}; // the output's rectangle it holds
+	// An eye's latest output, kept by the render graph.
+	struct latest_t {
+		d3d12KeptResource_t color;
+		d3d12KeptResource_t weight; // with a weighted frame
+		renderRect_t rect = {};		// the output's rectangle it holds
 		float preExposure = 1.0f;
+		uint32 width = 0;
+		uint32 height = 0;
 		uint32 epoch = 0;
 		uint32 sequence = 0;
 		bool held = false;
 		bool weightHeld = false; // weight holds the frame's too
 	};
+	// Nodes of the graph Use was given.
 	struct use_t {
-		surface_t * previous = nullptr; // the frame before's; nullptr: nothing to read
-		surface_t * next = nullptr;		// this frame's; nullptr: it could not be made (a lost device)
+		d3d12GraphResource_t previous;		 // the frame before's output; invalid: nothing to read
+		d3d12GraphResource_t previousWeight; // its weight, to a weighted frame that holds it
+		renderRect_t previousRect = {};
+		float previousPreExposure = 1.0f;
+		d3d12GraphResource_t next;		 // this frame's output, kept with view.store
+		d3d12GraphResource_t nextWeight; // its weight: weighted, view.store
 	};
 
-	idD3D12TaaHistory( const idD3D12Device & device, idD3D12Graveyard & graveyard, idD3D12DescriptorPool & srvPool );
+	idD3D12TaaHistory() = default;
 	~idD3D12TaaHistory() { Drop(); }
 	idD3D12TaaHistory( const idD3D12TaaHistory & ) = delete;
 	idD3D12TaaHistory & operator=( const idD3D12TaaHistory & ) = delete;
 
-	// The pair of view's eye, made when it is missing or of another size (then nothing to read); weighted makes its
-	// weights when they are missing.
-	[[nodiscard]] use_t Use( const rtView_t & view, uint32 width, uint32 height, bool weighted );
+	// What view's eye reads and writes, in graph: the frame before's output when it is of this size (else nothing).
+	[[nodiscard]] use_t Use( idD3D12RenderGraph & graph, const rtView_t & view, uint32 width, uint32 height, bool weighted );
 	// The next of the eye's last Use holds view's frame now: rect of the output, drawn with preExposure; its weight
 	// too when weighted.
 	void Written( const rtView_t & view, const renderRect_t & rect, float preExposure, bool weighted );
 	void Drop();
-	// What the eye's last Written filled; nullptr when it holds nothing.
-	[[nodiscard]] surface_t * Latest( int eye );
-	[[nodiscard]] uint64 Bytes() const { return bytes; }
+	// What the eye's last Written filled, once its graph executed; nullptr when it holds nothing.
+	[[nodiscard]] latest_t * Latest( int eye );
+	[[nodiscard]] uint64 Bytes() const; // in the render graph's pool, between its frames
 
 private:
-	struct pair_t {
-		std::array<surface_t, 2> surfaces;
-		uint32 width = 0;
-		uint32 height = 0;
-		int next = 0;
-		int latest = -1;
+	struct eye_t {
+		latest_t latest;
+		// the last Use, to a second of the same frame in the same graph
+		const idD3D12RenderGraph * graph = nullptr;
+		uint64 generation = 0;
+		uint32 epoch = 0;
+		uint32 sequence = 0;
+		bool store = false;
+		bool weighted = false;
+		use_t use;
 	};
-	void Bury( pair_t & pair );
-	[[nodiscard]] bool Create( pair_t & pair );
-	[[nodiscard]] bool CreateWeights( pair_t & pair );
-	[[nodiscard]] bool CreateTexture( texture_t & texture, DXGI_FORMAT format, uint32 width, uint32 height, const wchar_t * name );
-
-	const idD3D12Device & device;
-	idD3D12Graveyard & graveyard;
-	idD3D12DescriptorPool & srvPool;
-	std::array<pair_t, 2> eyes;
-	uint64 bytes = 0;
+	std::array<eye_t, 2> eyes;
 };
 
 namespace d3d12Taa {

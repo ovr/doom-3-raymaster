@@ -40,12 +40,17 @@ idD3D12GpuScene::~idD3D12GpuScene() {
 	DropRecordTextures();
 }
 
-void idD3D12GpuScene::MakeTexturesReadable() {
+void idD3D12GpuScene::TextureReads( std::vector<d3d12GraphRead_t> & reads ) const {
+	const auto add = [this, &reads]( textureHandle_t handle ) {
+		if ( const std::optional<d3d12GraphRead_t> read = textures.Read( handle ) ) {
+			reads.push_back( *read );
+		}
+	};
 	for ( const auto & [handle, uses] : textureUses ) {
-		textures.MakeReadable( handle );
+		add( handle );
 	}
 	for ( const textureHandle_t handle : lightTextures ) {
-		textures.MakeReadable( handle );
+		add( handle );
 	}
 }
 
@@ -64,10 +69,7 @@ bool idD3D12GpuScene::WriteLights( std::span<const gpuSceneLightWrite_t> lights 
 			return false;
 		}
 		if ( lightBuffer ) {
-			if ( graph != nullptr ) {
-				graph->Sync(); // the passes before name the old buffer by its state, which the new one takes
-			}
-			graveyard.Bury( std::move( lightBuffer ) );
+			graveyard.Bury( std::move( lightBuffer ) ); // the graph keeps the state the passes before name it by
 			graveyard.Bury( srvPool, lightSrv );
 		}
 		lightBuffer = std::move( grown );
@@ -122,18 +124,18 @@ bool idD3D12GpuScene::WriteSpaces( std::span<const gpuSceneSpace_t> spaces ) {
 	return true;
 }
 
-// A texture leaves COPY_DEST only when bound, as for a draw that samples it through a slot.
 std::array<d3d12GraphRead_t, 2> idD3D12GpuScene::TableReads() {
 	return { d3d12GraphRead_t{ "gpu scene spaces", { spaceTable.buffer.Get(), &spaceTable.state, spaceTable.srv } },
 		d3d12GraphRead_t{ "gpu scene materials", { materialTable.buffer.Get(), &materialTable.state, materialTable.srv } } };
 }
 
-void idD3D12GpuScene::UseDraw( uint32 material ) {
-	if ( material < recordTextures.size() ) {
-		for ( const textureHandle_t handle : recordTextures[material] ) {
-			if ( handle != textureHandle_t::NONE ) {
-				textures.MakeReadable( handle );
-			}
+void idD3D12GpuScene::DrawReads( uint32 material, std::vector<d3d12GraphRead_t> & reads ) const {
+	if ( material >= recordTextures.size() ) {
+		return;
+	}
+	for ( const textureHandle_t handle : recordTextures[material] ) {
+		if ( const std::optional<d3d12GraphRead_t> read = textures.Read( handle ) ) {
+			reads.push_back( *read );
 		}
 	}
 }
@@ -204,20 +206,17 @@ bool idD3D12GpuScene::Reserve( table_t & table, int records, size_t stride, cons
 	}
 	d3d12ResourceState_t grownState;
 	grownState.decays = true;
-	if ( table.buffer && graph != nullptr ) {
-		graph->Sync(); // the passes before name the old table by its state, which the grown one takes
-	}
 	if ( table.buffer ) {
 		if ( keep && graph != nullptr ) {
-			// the old table's state leaves the slot with it and lives as long as the pass; the grown one takes the slot
+			// the old table's nodes, the copy's source too, keep its state in the graph (RG3); the grown one takes the slot
 			const uint64 kept = static_cast<uint64>( table.capacity ) * stride;
 			ID3D12Resource * source = table.buffer.Get();
 			ID3D12Resource * target = grown.Get();
-			const std::shared_ptr<d3d12ResourceState_t> oldState = std::make_shared<d3d12ResourceState_t>( table.state );
+			const d3d12GraphResource_t from = graph->Import( "gpu scene table", { source, &table.state } );
+			graph->Retire( *source );
 			table.state = grownState;
-			const d3d12GraphResource_t from = graph->Import( "gpu scene table", { source, oldState.get() } );
 			const d3d12GraphResource_t to = graph->Import( "gpu scene grown table", { target, &table.state } );
-			graph->AddPass( "gpu scene grow", d3d12GraphPass_t::COPY, { { from, d3d12GraphAccess_t::COPY_SOURCE }, { to, d3d12GraphAccess_t::COPY_DEST } }, [source, target, kept, oldState]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( target, 0, source, 0, kept ); }, true );
+			graph->AddPass( "gpu scene grow", d3d12GraphPass_t::COPY, { { from, d3d12GraphAccess_t::COPY_SOURCE }, { to, d3d12GraphAccess_t::COPY_DEST } }, [source, target, kept]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( target, 0, source, 0, kept ); }, true );
 			graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 			grownState = table.state;
 		} else if ( keep ) {

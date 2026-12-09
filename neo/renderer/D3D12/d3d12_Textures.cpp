@@ -14,6 +14,7 @@
 #pragma warning( disable : 4458 )
 #include "../DXT/DXTCodec.h"
 #pragma warning( pop )
+#include "d3d12_RenderGraph.h"
 #include "d3d12_StateMap.h"
 #include "d3d12_Textures.h"
 
@@ -203,6 +204,13 @@ void idD3D12TextureStore::Destroy( textureHandle_t handle ) {
 	if ( texture->surface.state.pending >= 0 || texture->spare.state.pending >= 0 ) {
 		barriers.Flush();
 	}
+	if ( graph != nullptr ) {
+		for ( const d3d12TextureSurface_t * surface : { &texture->surface, &texture->spare } ) {
+			if ( surface->resource ) {
+				graph->Retire( *surface->resource.Get() );
+			}
+		}
+	}
 	d3d12Texture_t dead = table.Remove( handle );
 	sampledDestroyed += ( dead.role == textureRole_t::SAMPLED ) ? 1 : 0;
 	stateChanges++;
@@ -223,7 +231,8 @@ bool idD3D12TextureStore::IsLinear( textureHandle_t handle ) const {
 	return texture != nullptr && texture->surface.Linear();
 }
 
-// Swapping surfaces moves their states, which a batched barrier points at: the batch goes into the list first.
+// Swapping surfaces moves their states, which a batched barrier points at: the batch goes into the list first. The
+// frame's graph nodes follow the states.
 d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t handle, d3d12CopyKind_t copy, int width, int height, d3d12CopyColor_t color ) {
 	d3d12Texture_t * texture = table.Find( handle );
 	if ( texture == nullptr || width <= 0 || height <= 0 ) {
@@ -240,14 +249,18 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 		return surface.width == width && surface.height == height && surface.Float() == wide;
 	};
 	if ( !matches( texture->surface ) ) {
-		if ( surfaceSwap ) {
-			surfaceSwap();
-		}
 		if ( texture->surface.state.pending >= 0 || texture->spare.state.pending >= 0 ) {
 			barriers.Flush();
 		}
+		const auto follow = [this]( d3d12TextureSurface_t & surface ) {
+			if ( graph != nullptr && surface.resource ) {
+				graph->Moved( *surface.resource.Get(), surface.state );
+			}
+		};
 		if ( texture->spare.resource && matches( texture->spare ) ) {
 			std::swap( texture->surface, texture->spare );
+			follow( texture->surface );
+			follow( texture->spare );
 		} else {
 			d3d12TextureSurface_t created;
 			d3d12FormatInfo_t format = texture->format;
@@ -264,6 +277,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			copySurfaces++;
 			BurySurface( texture->spare );
 			texture->spare = std::move( texture->surface );
+			follow( texture->spare );
 			texture->surface = std::move( created );
 		}
 	}
@@ -418,6 +432,20 @@ void idD3D12TextureStore::MakeReadable( textureHandle_t handle ) {
 	if ( d3d12Texture_t * texture = table.Find( handle ) ) {
 		barriers.Transition( *texture->surface.resource.Get(), texture->surface.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE );
 	}
+}
+
+// A texture no pass of the frame names keeps the state it has until the pass that samples it records.
+std::optional<d3d12GraphRead_t> idD3D12TextureStore::Read( textureHandle_t handle ) {
+	d3d12Texture_t * texture = table.Find( handle );
+	if ( texture == nullptr ) {
+		return std::nullopt;
+	}
+	d3d12TextureSurface_t & surface = texture->surface;
+	ID3D12Resource & resource = *surface.resource.Get();
+	if ( graph != nullptr && !graph->Names( resource ) && barriers.Current( surface.state ) == D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE ) {
+		return std::nullopt;
+	}
+	return d3d12GraphRead_t{ "texture", { &resource, &surface.state, surface.srv } };
 }
 
 // Shared code destroys its images before the backend; the fallbacks and the rest die here.

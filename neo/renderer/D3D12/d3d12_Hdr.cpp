@@ -590,6 +590,7 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		|| ( taaInput != nullptr && !TaaReady() ) || ( fsrInput != nullptr && !FsrReady() ) ) {
 		return false;
 	}
+	const idD3D12ParallelPasses parallel( graph ); // RG7: but FSR's library and the readback
 	const uint32 width = static_cast<uint32>( scene.Width() );
 	const uint32 height = static_cast<uint32>( scene.Height() );
 	const float invPreExposure = 1.0f / Max( preExposure, 1e-20f );
@@ -669,11 +670,14 @@ bool idD3D12HdrPipeline::Resolve( idD3D12RenderGraph & graph, idD3D12SceneTarget
 		} );
 	const uint32 slot = static_cast<uint32>( resolves % EYE_READBACKS );
 	readbacks[slot] = { 0, resolves++, preExposure }; // read once the list that records its copy is waited for
-	graph.AddPass( "EyeAdaptation readback", d3d12GraphPass_t::COPY, { { eye, d3d12GraphAccess_t::COPY_SOURCE } }, [this, eye, slot]( idD3D12GraphContext & context ) {
-		context.List().CopyBufferRegion( eyeReadback.Get(), slot * d3d12Exposure::EYE_BYTES, &context.Resource( eye ), 0, d3d12Exposure::EYE_BYTES );
-		readbacks[slot].fence = submitter.PendingFence(); // a submit later in the pass's Execute signals it
-	},
-		true );
+	{
+		const idD3D12ParallelPasses serial( graph, false ); // the fence of the list it records into
+		graph.AddPass( "EyeAdaptation readback", d3d12GraphPass_t::COPY, { { eye, d3d12GraphAccess_t::COPY_SOURCE } }, [this, eye, slot]( idD3D12GraphContext & context ) {
+			context.List().CopyBufferRegion( eyeReadback.Get(), slot * d3d12Exposure::EYE_BYTES, &context.Resource( eye ), 0, d3d12Exposure::EYE_BYTES );
+			readbacks[slot].fence = submitter.PendingFence(); // a submit later in the pass's Execute signals it
+		},
+			true );
+	}
 
 	const uint32 bloomLevels = ( bloomDownsample && bloomBlur ) ? d3d12Bloom::Levels( settings, rect.width, rect.height ) : 0;
 	const d3d12GraphResource_t bloom = ( bloomLevels > 0 ) ? AddBloom( graph, settings, sceneColor, width, height, rect, bloomLevels ) : d3d12GraphResource_t();
@@ -725,21 +729,18 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	const uint32 height = static_cast<uint32>( scene.Height() );
 	const bool upscale = outputRect.width != inputRect.width || outputRect.height != inputRect.height;
 	const bool weighted = upscale || input.nativeWeight;
-	const idD3D12TaaHistory::use_t use = input.history.Use( view, width, height, weighted );
-	const bool store = view.store && use.next != nullptr;
+	const idD3D12TaaHistory::use_t use = input.history.Use( graph, view, width, height, weighted );
+	const bool store = view.store;
 
 	d3d12PoolDesc_t desc;
 	desc.format = d3d12TargetId_t::HDR_FORMAT;
 	desc.width = width;
 	desc.height = height;
 	desc.unorderedAccess = true;
-	const d3d12GraphResource_t output = store ? graph.Import( "TAA history", { use.next->resource.Get(), &use.next->state, use.next->srv, use.next->uav, {}, width, height } ) : graph.Create( "TAA output", desc );
-	const d3d12GraphResource_t previous = ( use.previous != nullptr ) ? graph.Import( "TAA history before", { use.previous->resource.Get(), &use.previous->state, use.previous->srv, {}, {}, width, height } ) : d3d12GraphResource_t();
-	// a screenshot leaves the weights as it leaves the history
-	idD3D12TaaHistory::texture_t * weightNext = ( weighted && store && use.next->weight.resource ) ? &use.next->weight : nullptr;
-	idD3D12TaaHistory::texture_t * weightBefore = ( weighted && previous.IsValid() && use.previous->weightHeld ) ? &use.previous->weight : nullptr;
-	const d3d12GraphResource_t weightOutput = ( weightNext != nullptr ) ? graph.Import( "TAA weight", { weightNext->resource.Get(), &weightNext->state, weightNext->srv, weightNext->uav, {}, width, height } ) : d3d12GraphResource_t();
-	const d3d12GraphResource_t weightPrevious = ( weightBefore != nullptr ) ? graph.Import( "TAA weight before", { weightBefore->resource.Get(), &weightBefore->state, weightBefore->srv, {}, {}, width, height } ) : d3d12GraphResource_t();
+	const d3d12GraphResource_t output = use.next;
+	const d3d12GraphResource_t previous = use.previous;
+	const d3d12GraphResource_t weightOutput = use.nextWeight;
+	const d3d12GraphResource_t weightPrevious = use.previousWeight;
 	const bool visualize = settings.taaVisualize != 0;
 	const d3d12GraphResource_t shown = visualize ? graph.Create( "TAA visualize", desc ) : output;
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
@@ -765,7 +766,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	};
 	toFloats( inputRect, base.inputRect );
 	toFloats( outputRect, base.outputRect );
-	toFloats( ( use.previous != nullptr ) ? use.previous->rect : outputRect, base.historyRect );
+	toFloats( previous.IsValid() ? use.previousRect : outputRect, base.historyRect );
 	if ( input.encoded ) {
 		const renderRect_t gamma = SceneRect( scene, *input.encoded );
 		base.gammaRect[0] = gamma.x;
@@ -779,7 +780,7 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddTaa( idD3D12RenderGraph & graph, idD
 	base.currentWeight = idMath::ClampFloat( 0.001f, 1.0f, settings.taaCurrentFrameWeight );
 	base.responsiveWeight = responsive ? idMath::ClampFloat( 0.001f, 1.0f, settings.taaResponsive ) : 0.0f;
 	base.stencilSrv = responsive ? scene.StencilSrv().index : 0;
-	base.historyScale = ( use.previous != nullptr ) ? preExposure / Max( use.previous->preExposure, 1e-20f ) : 1.0f;
+	base.historyScale = previous.IsValid() ? preExposure / Max( use.previousPreExposure, 1e-20f ) : 1.0f;
 	base.lumaScale = lumaScale;
 	base.lockFrames = d3d12Taa::LOCK_FRAMES;
 	base.flags = ( previous.IsValid() ? d3d12Taa::HISTORY : 0u ) | ( input.encoded ? d3d12Taa::ENCODED : 0u ) | ( gbuffer ? d3d12Taa::GBUFFER : 0u )
@@ -936,18 +937,21 @@ d3d12GraphResource_t idD3D12HdrPipeline::AddFsr( idD3D12RenderGraph & graph, idD
 	const int eyeIndex = view.eye;
 	// a failed dispatch leaves upscaled as the pool had it: the output then takes the colour FSR was given
 	const auto failed = std::make_shared<bool>( false );
-	graph.AddPass( "FSR", d3d12GraphPass_t::COMPUTE, ffxUses, [&fsr, eyeIndex, dispatchBase, color, depth, motion, exposure, reactive, upscaled, failed]( idD3D12GraphContext & context ) {
-		idD3D12Fsr::dispatch_t dispatch = dispatchBase;
-		dispatch.color = &context.Resource( color );
-		dispatch.depth = &context.Resource( depth );
-		dispatch.motion = &context.Resource( motion );
-		dispatch.exposure = &context.Resource( exposure );
-		dispatch.reactive = reactive.IsValid() ? &context.Resource( reactive ) : nullptr;
-		dispatch.output = &context.Resource( upscaled );
-		context.External( [&fsr, eyeIndex, &dispatch, &failed]( ID3D12GraphicsCommandList4 & list ) {
-			*failed = !fsr.Dispatch( list, eyeIndex, dispatch );
+	{
+		const idD3D12ParallelPasses serial( graph, false ); // a library: External
+		graph.AddPass( "FSR", d3d12GraphPass_t::COMPUTE, ffxUses, [&fsr, eyeIndex, dispatchBase, color, depth, motion, exposure, reactive, upscaled, failed]( idD3D12GraphContext & context ) {
+			idD3D12Fsr::dispatch_t dispatch = dispatchBase;
+			dispatch.color = &context.Resource( color );
+			dispatch.depth = &context.Resource( depth );
+			dispatch.motion = &context.Resource( motion );
+			dispatch.exposure = &context.Resource( exposure );
+			dispatch.reactive = reactive.IsValid() ? &context.Resource( reactive ) : nullptr;
+			dispatch.output = &context.Resource( upscaled );
+			context.External( [&fsr, eyeIndex, &dispatch, &failed]( ID3D12GraphicsCommandList4 & list ) {
+				*failed = !fsr.Dispatch( list, eyeIndex, dispatch );
+			} );
 		} );
-	} );
+	}
 
 	const d3d12FsrOutputParms_t outputBase = { { outputRect.x, outputRect.y, outputRect.width, outputRect.height },
 		{ inputRect.x, inputRect.y, inputRect.width, inputRect.height }, 0, 0, 0, 0 };

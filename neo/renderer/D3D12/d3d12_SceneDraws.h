@@ -47,7 +47,7 @@ public:
 	[[nodiscard]] std::optional<d3d12SceneRun_t> Run( int first, int num, bufferHandle_t vertexBuffer, bufferHandle_t indexBuffer );
 
 private:
-	[[nodiscard]] bool Reserve( idD3D12RenderGraph & graph, uint64 bytes );
+	[[nodiscard]] bool Reserve( uint64 bytes );
 
 	const idD3D12Device & device;
 	const idD3D12RootSignature & root;

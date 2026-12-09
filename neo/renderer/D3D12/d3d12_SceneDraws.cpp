@@ -38,7 +38,7 @@ idD3D12SceneDraws::idD3D12SceneDraws( const idD3D12Device & owner, const idD3D12
 																   uploader( copies ) {
 }
 
-bool idD3D12SceneDraws::Reserve( idD3D12RenderGraph & graph, uint64 needed ) {
+bool idD3D12SceneDraws::Reserve( uint64 needed ) {
 	if ( needed <= capacity ) {
 		return true;
 	}
@@ -49,9 +49,8 @@ bool idD3D12SceneDraws::Reserve( idD3D12RenderGraph & graph, uint64 needed ) {
 		return false;
 	}
 	if ( buffer ) {
-		graph.Sync(); // the passes before name the old buffer by its state, which the new one takes
 		barriers.Flush();
-		graveyard.Bury( std::move( buffer ) );
+		graveyard.Bury( std::move( buffer ) ); // the graph keeps the state the passes before name it by
 		graveyard.Bury( srvPool, uav );
 	}
 	buffer = std::move( grown );
@@ -94,7 +93,7 @@ bool idD3D12SceneDraws::Begin( idD3D12RenderGraph & graph, idD3D12GpuScene & gpu
 	const uint64 commandBytes = draws.size() * sizeof( d3d12SceneCommand_t );
 	const uint64 boundsOffset = ( commandBytes + 15 ) & ~15ull;
 	const uint64 total = boundsOffset + draws.size() * BOUNDS_BYTES;
-	if ( !signature || !pipeline || total > UINT32_MAX || !Reserve( graph, total ) ) {
+	if ( !signature || !pipeline || total > UINT32_MAX || !Reserve( total ) ) {
 		return false;
 	}
 

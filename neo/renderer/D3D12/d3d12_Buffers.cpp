@@ -7,6 +7,7 @@
 
 #include "../tr_local.h"
 #include "d3d12_Buffers.h"
+#include "d3d12_RenderGraph.h"
 
 namespace {
 
@@ -139,8 +140,8 @@ bufferHandle_t idD3D12BufferStore::Create( bufferType_t type, bufferUsage_t usag
 	return handle;
 }
 
-// The memory dies after the fence of the open list (R3). A batched barrier points at the state inside the
-// record, so it goes into the list before the record moves.
+// The memory dies after the fence of the open list (R3), which the frame's passes that name it go into. A batched
+// barrier points at the state inside the record, so it goes into the list before the record moves.
 void idD3D12BufferStore::Destroy( bufferHandle_t handle ) {
 	const d3d12Buffer_t * buffer = table.Find( handle );
 	if ( buffer == nullptr ) {
@@ -148,6 +149,9 @@ void idD3D12BufferStore::Destroy( bufferHandle_t handle ) {
 	}
 	if ( buffer->state.pending >= 0 ) {
 		barriers.Flush();
+	}
+	if ( graph != nullptr ) {
+		graph->Retire( *buffer->resource.Get() );
 	}
 	d3d12Buffer_t dead = table.Remove( handle );
 	bytes[static_cast<size_t>( dead.usage )] -= dead.bytes;
@@ -178,6 +182,9 @@ bufferHandle_t idD3D12BufferStore::Resize( bufferHandle_t handle, int newSize ) 
 	grown.state.decays = true;
 	if ( old->state.pending >= 0 ) {
 		barriers.Flush();
+	}
+	if ( graph != nullptr ) {
+		graph->Retire( *old->resource.Get() );
 	}
 	d3d12Buffer_t dead = table.Remove( handle );
 	grown.pages = std::move( dead.pages );
