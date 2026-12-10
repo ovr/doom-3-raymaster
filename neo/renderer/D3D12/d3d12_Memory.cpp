@@ -558,7 +558,12 @@ void idD3D12Barriers::RecordEnhanced( ID3D12GraphicsCommandList7 & list, std::sp
 			syncAfter = D3D12_BARRIER_SYNC_ALL;
 		}
 		if ( transition.pResource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ) {
-			buffers[numBuffers++] = { syncBefore, syncAfter, before.access, after.access, transition.pResource, 0, UINT64_MAX };
+			D3D12_BUFFER_BARRIER & buffer = buffers[numBuffers++];
+			buffer = { syncBefore, syncAfter, before.access, after.access, transition.pResource, 0, UINT64_MAX };
+			if ( isUndefined && !isFresh ) { // deactivated in this list, which left it with no access
+				buffer.SyncBefore = D3D12_BARRIER_SYNC_ALL;
+				buffer.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+			}
 			continue;
 		}
 		D3D12_TEXTURE_BARRIER & texture = textures[numTextures++];
@@ -770,6 +775,7 @@ void idD3D12Uploader::GraphBufferRange( ID3D12Resource & buffer, d3d12ResourceSt
 		done += piece;
 	}
 	const d3d12GraphResource_t target = graph->Import( "upload", { &buffer, &state } );
+	const idD3D12ParallelPasses serial( *graph, false ); // it transitions through the shared batch
 	// the state as the graph holds it: a buffer that dies before the pass runs leaves the owner's to the new one
 	graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [this, &buffer, target, useState, offset, pieces = std::move( pieces )]( idD3D12GraphContext & context ) {
 			uint64 at = offset;
@@ -788,6 +794,7 @@ void idD3D12Uploader::TextureRegion( ID3D12Resource & texture, d3d12ResourceStat
 	const D3D12_SUBRESOURCE_FOOTPRINT & footprint, UINT rows ) {
 	if ( InGraph() ) {
 		const d3d12GraphResource_t target = graph->Import( "upload", { &texture, &state } );
+		const idD3D12ParallelPasses serial( *graph, false ); // with the buffers' uploads, out of a run's segments
 		graph->AddPass( "upload", d3d12GraphPass_t::COPY, { { target, d3d12GraphAccess_t::COPY_DEST } }, [&texture, subresource, span, footprint]( idD3D12GraphContext & context ) { CopyTexture( context.List(), texture, subresource, span, footprint ); }, true );
 		graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
 	} else {

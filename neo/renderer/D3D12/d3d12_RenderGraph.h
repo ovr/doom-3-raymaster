@@ -47,7 +47,9 @@
 	to the compute queue, and the direct passes that neither depends on run beside them (concurrent). Two passes
 	depend on each other when they share a resource that one of them writes, or a depth. What an async pass depends
 	on, with what that depends on, is before the fork; what depends on an async pass, and what depends on that, is
-	after the join, with any async pass that depends on it. Each part keeps the batch's order.
+	after the join, with any async pass that depends on it. Each part keeps the batch's order. A pass with no uses,
+	or one that takes a texture out of the state passes sample it in unnamed (the texture store's), is a fence: the
+	passes added before it record before it, those after it after.
 
 	  before the fork     the direct passes the async ones need (hoisted: those after the first async pass), the
 	                      async transients acquired, every resource an async pass uses in a state the compute queue
@@ -56,7 +58,8 @@
 	  async / concurrent  the compute list records the async passes; the direct lists after it go unsignaled
 	  join                the direct queue waits for the compute list; the async transients go back to the pool
 
-	The markers are recorded with the passes before the fork and after the join, each after the passes added before it.
+	The markers are recorded with the passes before the fork and after the join, each after the passes added before
+	it: a group or a pair of timestamps around hoisted, async or concurrent passes holds none of them.
 
 	A pass may record into lists beside its own on other threads (ParallelLists, RG7): they are bound as its list
 	is, with its targets, and its next submit executes them right after it, in order, in the same call.
@@ -203,7 +206,7 @@ private:
 		uint64 peak = 0;		 // since EndFrame
 		uint64 lastPeak = 0;	 // in the last frame
 		uint64 nextHeap = 0;	 // after the heaps were given up: the size of the next one
-		uint64 consolidated = 0; // the size it had
+		uint64 consolidated = 0; // the size it had, HEAP_BYTES at least
 	};
 	[[nodiscard]] heapKind_t KindOf( const d3d12PoolDesc_t & desc ) const;
 	[[nodiscard]] d3d12PooledResource_t * AcquireCommitted( const d3d12PoolDesc_t & desc );
@@ -467,6 +470,8 @@ public:
 	void BeginFrame( const frameOptions_t & options );
 	// Every held resource back to the pool: the frame's handles are gone.
 	void EndFrame();
+	// Shutdown after an error: the passes that wait are dropped unrecorded, one that was recording too.
+	void Abandon();
 	// Names are literals: the graph keeps the pointers.
 	[[nodiscard]] d3d12GraphResource_t Create( const char * name, const d3d12PoolDesc_t & desc );
 	// The frame's node of the resource when the latest one has the same state, size and no other view; else a new one.

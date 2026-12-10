@@ -77,6 +77,7 @@ struct d3d12ResourceState_t {
 	int16 split = -1;											 // its transition begun and not ended (RG4), in the open splits
 	bool decays = false;										 // buffers, simultaneous access: back in COMMON after every list
 	bool undefined = false;										 // RG5, aliased in with enhanced barriers: the next transition is from UNDEFINED and discards
+	bool sampledUnnamed = false;								 // the texture store's: graph passes sample it readable without naming it (RG6)
 };
 
 // A texture the GPU writes (a render target or UAV). Compressed, on AMD a quad now and then takes its contribution twice

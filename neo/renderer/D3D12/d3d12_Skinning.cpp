@@ -99,7 +99,6 @@ d3d12Descriptor_t idD3D12Skinning::BufferSrv( bufferHandle_t handle ) {
 
 void idD3D12Skinning::End() {
 	targets.clear();
-	dispatches.clear();
 	numVerts = 0;
 }
 
@@ -117,6 +116,7 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 	}
 	uint32 total = 0;
 	std::vector<d3d12GraphRead_t> reads; // the STAGED sources and joints
+	std::vector<dispatch_t> dispatches;	 // the pass owns them: it records at the frame's end, after a later Begin
 	for ( const skinJob_t & job : jobs ) {
 		const key_t key = { job.vertexBuffer, job.baseVertex, job.jointBuffer, job.jointOffset };
 		if ( job.numVerts <= 0 || targets.contains( key ) ) {
@@ -155,7 +155,7 @@ bool idD3D12Skinning::Begin( idD3D12RenderGraph & graph, std::span<const skinJob
 			uses.push_back( { input, read.access } );
 		}
 	}
-	graph.AddPass( "skin", d3d12GraphPass_t::COMPUTE, uses, [this]( idD3D12GraphContext & context ) {
+	graph.AddPass( "skin", d3d12GraphPass_t::COMPUTE, uses, [this, dispatches = std::move( dispatches )]( idD3D12GraphContext & context ) {
 		for ( const dispatch_t & dispatch : dispatches ) {
 			context.Dispatch( pipeline, nullptr, dispatch.numVerts, 1, 1, dispatch.constants );
 		}

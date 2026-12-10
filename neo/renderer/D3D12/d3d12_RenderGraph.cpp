@@ -516,7 +516,7 @@ void idD3D12ResourcePool::Consolidate( heapKind_t kind ) {
 	}
 	const auto first = std::ranges::find_if( heaps, placing );
 	const bool overflowed = sizes.consolidated != 0 && ( *first )->size == sizes.consolidated;
-	sizes.consolidated = overflowed ? sizes.heaps : sizes.peak;
+	sizes.consolidated = Max( HEAP_BYTES, overflowed ? sizes.heaps : sizes.peak ); // as AcquirePlaced sizes the heap
 	std::erase_if( entries, [this, &ofKind]( std::unique_ptr<d3d12PooledResource_t> & entry ) {
 		if ( !ofKind( *entry ) || entry->inUse ) {
 			return false;
@@ -857,6 +857,15 @@ void idD3D12RenderGraph::EndFrame() {
 		frameDump += "]\n}\n";
 		batchDump.Clear();
 	}
+	Clear();
+	inFrame = false;
+}
+
+void idD3D12RenderGraph::Abandon() {
+	context.pass = -1; // an error left it recording
+	forking = false;
+	inRun = false;
+	runReleased.clear();
 	Clear();
 	inFrame = false;
 }
@@ -1642,8 +1651,8 @@ bool idD3D12RenderGraph::AsyncCompute() const {
 }
 
 // RG6: where the kept passes record (see the overview). Two passes depend on each other when they share a resource
-// one of them writes, or a depth one of them is async in (its read layout is the direct queue's); a pass with no uses
-// depends on every pass. False, and all of them direct, without a concurrent pass: the queues would only wait.
+// one of them writes, or a depth one of them is async in (its read layout is the direct queue's); a fence depends on
+// every pass. False, and all of them direct, without a concurrent pass: the queues would only wait.
 bool idD3D12RenderGraph::PlanAsync() {
 	placed.clear();
 	if ( !AsyncCompute() ) {
@@ -1671,8 +1680,15 @@ bool idD3D12RenderGraph::PlanAsync() {
 		}
 	};
 	const auto depends = [this, &strong]( const marks_t & set, const pass_t & pass ) {
-		return pass.numUses == 0 || std::ranges::any_of( Uses( pass ), [&]( const d3d12GraphUse_t & use ) {
+		return std::ranges::any_of( Uses( pass ), [&]( const d3d12GraphUse_t & use ) {
 			return set.strongly[use.resource.index] || ( set.used[use.resource.index] && strong( pass, use.access ) );
+		} );
+	};
+	// a pass with no uses, or one that takes a texture out of the state passes sample it in unnamed: none knows which
+	const auto fence = [this]( const pass_t & pass ) {
+		return pass.numUses == 0 || std::ranges::any_of( Uses( pass ), [this]( const d3d12GraphUse_t & use ) {
+			const resource_t & made = resources[use.resource.index];
+			return use.access != d3d12GraphAccess_t::SRV && made.imported && made.import.state->sampledUnnamed;
 		} );
 	};
 
@@ -1681,7 +1697,7 @@ bool idD3D12RenderGraph::PlanAsync() {
 	placed.assign( passes.size(), place_t::CONCURRENT );
 	marks_t afterJoin = marks();
 	marks_t asyncOrAfter = marks();
-	bool fenced = false; // a pass with no uses: every pass from it on is after the join
+	bool fenced = false; // a fence: every pass from it on is after the join
 	for ( size_t p = 0; p < passes.size(); p++ ) {
 		const pass_t & pass = passes[p];
 		if ( !pass.kept ) {
@@ -1692,7 +1708,7 @@ bool idD3D12RenderGraph::PlanAsync() {
 			continue;
 		}
 		const bool async = pass.type == d3d12GraphPass_t::ASYNC_COMPUTE;
-		fenced = fenced || pass.numUses == 0;
+		fenced = fenced || fence( pass );
 		if ( fenced || depends( async ? afterJoin : asyncOrAfter, pass ) ) {
 			placed[p] = place_t::AFTER;
 			mark( afterJoin, pass );
@@ -1703,7 +1719,7 @@ bool idD3D12RenderGraph::PlanAsync() {
 		}
 	}
 	// backward: before the fork, what an async pass or a pass before the fork depends on (hoisted when it comes after
-	// the first async pass); a pass with no uses before the first async one keeps every pass before it there
+	// the first async pass); a fence before the first async one keeps every pass before it there
 	marks_t beforeFork = marks();
 	bool held = false;
 	for ( size_t p = passes.size(); p-- > 0; ) {
@@ -1715,7 +1731,7 @@ bool idD3D12RenderGraph::PlanAsync() {
 			mark( beforeFork, pass );
 			continue;
 		}
-		held = held || pass.numUses == 0;
+		held = held || fence( pass );
 		if ( held || depends( beforeFork, pass ) ) {
 			placed[p] = ( p < first ) ? place_t::BEFORE : place_t::HOISTED;
 			mark( beforeFork, pass );

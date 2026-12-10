@@ -502,6 +502,13 @@ void idD3D12DrawRecorder::Invalidate() {
 	declaredParms.reset();
 }
 
+void idD3D12DrawRecorder::Abandon() {
+	pending.clear();
+	pendingReads.clear();
+	bound = {};
+	declaredParms.reset();
+}
+
 void idD3D12DrawRecorder::NewList() {
 	bound = {};
 	if ( graph != nullptr && graph->Recording() ) {
