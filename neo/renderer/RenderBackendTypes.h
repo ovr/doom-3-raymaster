@@ -276,6 +276,7 @@ struct renderLatch_t {
 	float				lodBias = 0.0f;			// added to the bias of every sampler with mips (TAAU, R13)
 	programHandle_t		program = programHandle_t::NONE;
 	textureHandle_t		textures[MAX_TEXTURE_SLOTS][2] = {};	// [slot][textureKind_t]; what a draw samples
+	float				emissive = 1.0f;		// scales the light a draw adds to the HDR scene (hdrEmissive)
 };
 
 // packs the parms a stage reads, in its order; the only implementation of constant packing

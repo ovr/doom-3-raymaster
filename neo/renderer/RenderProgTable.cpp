@@ -44,6 +44,7 @@ constexpr renderProgDef_t renderProgs[] = {
 	{ .name = "texture", .builtin = TEXTURED },
 	{ .name = "texture_color", .builtin = TEXTURE_VERTEXCOLOR },
 	{ .name = "texture_color_texgen", .builtin = TEXTURE_TEXGEN_VERTEXCOLOR },
+	{ .name = "texture_color_soft", .builtin = TEXTURE_VERTEXCOLOR_SOFT },
 	{ .name = "interaction", .builtin = INTERACTION },
 	{ .name = "interactionAmbient", .builtin = INTERACTION_AMBIENT },
 	{ .name = "environment", .builtin = ENVIRONMENT },
@@ -83,6 +84,8 @@ constexpr renderProgDef_t renderProgs[] = {
 
 	// the programs our own materials name
 	{ .name = "hdrCalibration" },
+	// the game's effect system (idFxSystem)
+	{ .name = "fx_emissive" },
 };
 
 // the uniform names of the render parms, in renderParm_t order
@@ -168,7 +171,9 @@ constexpr const char * renderParmNames[] = {
 	"rpPbrParms",
 
 	"rpOutput",
-	"rpSceneParms"
+	"rpSceneParms",
+
+	"rpSoftParticle"
 };
 static_assert( std::size( renderParmNames ) == RENDERPARM_TOTAL );
 
