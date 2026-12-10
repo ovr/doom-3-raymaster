@@ -59,6 +59,8 @@ public:
 	void	BindShader_Color( ) { BindShader_Builtin( renderProgBuiltin_t::COLOR ); }
 	void	BindShader_Texture( ) { BindShader_Builtin( renderProgBuiltin_t::TEXTURED ); }
 	void	BindShader_TextureVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_VERTEXCOLOR ); };
+	void	BindShader_Particle() { BindShader_Builtin( renderProgBuiltin_t::PARTICLE ); }
+	void	BindShader_Lava() { BindShader_Builtin( renderProgBuiltin_t::LAVA ); }
 	void	BindShader_TextureTexGenVertexColor() { BindShader_Builtin( renderProgBuiltin_t::TEXTURE_TEXGEN_VERTEXCOLOR ); };
 	void	BindShader_Interaction()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION ); }
 	void	BindShader_InteractionAmbient()  { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_AMBIENT ); }
@@ -94,6 +96,9 @@ public:
 	void	BindShader_InteractionRtHard() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD ); }
 	void	BindShader_InteractionRtHardPbr() { BindShader_Builtin( renderProgBuiltin_t::INTERACTION_RT_HARD_PBR ); }
 
+	// by the program's own vertex stage: a program a material names has another index than its stages
+	bool	ShaderReadsViewDepth() const { return vertexShaders[renderProgs[currentRenderProgram].vertexShaderIndex].viewDepth; }
+
 	// unbind the currently bound render program
 	void	Unbind();
 
@@ -128,6 +133,7 @@ protected:
 		idStr				name;
 		shaderHandle_t		handle = shaderHandle_t::NONE;
 		shaderStageInfo_t	info = {};
+		bool				viewDepth = false;			// the program table's: the pixel stage reads the view's depth copy
 	};
 	void	LoadBuiltin( const renderProgDef_t & program, bool skinned );
 	struct fragmentShader_t {

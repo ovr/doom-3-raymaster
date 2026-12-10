@@ -1,0 +1,41 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 38_fire_motion: fire that moves on our own map (tools/rt/make_firelab.py), 24 s. In the lane testProjectile throws an imp's
+# fireball from the eye: seen from behind, then from the side (the view cuts there one tic after the throw) as it lands on
+# the mirror strip; a hellknight's from behind; a fast one into the target wall. Then the barrel on the pad goes off, and
+# the camera strafes 99 units a second past the lit flame row.
+map rt/firelab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# an imp's fireball at its own speed, from behind
+at 1 setviewpos 64 2272 80 0
+at 60 testProjectile projectile_impfireball
+capture 64 124 every=12 fps=60
+# the same from the side
+at 240 testProjectile projectile_impfireball
+at 241 setviewpos 420 1840 96 90
+capture 244 298 every=6 fps=60
+# a hellknight's fireball, from behind
+at 361 setviewpos 64 2272 80 0
+at 420 testProjectile projectile_fireball_hellknight
+capture 424 484 every=12 fps=60
+# 2500 units a second, 4 degrees up: into the target wall
+at 541 setviewpos 64 2272 80 0
+move 541 542 pitch=-240
+at 600 testProjectile projectile_impfireball 2500
+capture 604 664 every=15 fps=60
+# the barrel on the pad
+at 721 setviewpos 512 2840 100 90
+move 721 722 pitch=480
+at 800 damage pad_barrel 100
+capture 800 860 every=12 fps=60
+# a strafe past the flame row before the lit walls
+at 961 setviewpos 1900 200 110 90
+move 962 1442 right=22
+capture 1000 1420 every=70 fps=60
+end 1450

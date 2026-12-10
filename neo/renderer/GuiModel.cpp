@@ -152,6 +152,8 @@ void idGuiModel::EmitSurfaces( float modelMatrix[16], float modelViewMatrix[16],
 		drawSurf->extraGLState = guiSurf.glState;
 		drawSurf->scissorRect = tr.viewDef->scissor;
 		drawSurf->sort = shader->GetSort();
+		drawSurf->particleSize = 0.0f;
+		drawSurf->particleGrid = 0;
 		// process the shader expressions for conditionals / color / texcoords
 		const float	*constRegs = shader->ConstantRegisters();
 		if ( constRegs ) {

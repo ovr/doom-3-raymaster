@@ -121,6 +121,8 @@ protected:
 
 	renderLight_t			renderLight;
 	qhandle_t				lightDefHandle;				// handle to renderer light def
+	// what the rays see of a fireball in flight ("proxy_size", "proxy_color"): its particles are not in their scene
+	qhandle_t				proxyHandle;
 	idVec3					lightOffset;
 	int						lightStartTime;
 	int						lightEndTime;

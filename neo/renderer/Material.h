@@ -546,6 +546,10 @@ public:
 						// particle system to emit from surface and table for turbulent
 	const idDecl		*GetDeformDecl() const { return deformDecl; }
 
+						// "deform particle <decl> vertexColor | inverseVertexColor": 1 or -1, the particles rise only
+						// where the vertex colour (or its inverse) is over a half; 0 everywhere
+	int					GetDeformColorWeight() const { return deformColorWeight; }
+
 						// currently a surface can only have one unique texgen for all the stages
 	texgen_t			Texgen() const;
 
@@ -566,6 +570,32 @@ public:
 	int					Spectrum() const { return spectrum; }
 
 	float				GetPolygonOffset() const { return polygonOffset; }
+
+	// "hdrEmissive <scale>": in the HDR scene a stage colour above 1 is kept (up to 16) and the light the old
+	// style stages add is scaled by it; 0 = off, the LDR frames never change
+	float				GetHdrEmissive() const { return hdrEmissive; }
+
+	// "emissiveRamp <image> [boost]": the particle program reads the stage texture's red times the vertex colour
+	// as a heat, takes its colour from the image's row and makes the hottest 1 + boost times brighter
+	idImage *			GetEmissiveRamp() const { return emissiveRamp; }
+	float				GetEmissiveRampBoost() const { return emissiveRampBoost; }
+
+	// "flipbookMotion <image> <reach>": where each frame of the flipbook goes by the next (RG, 0.5 at rest, the
+	// ends reach cells); the particle program moves the two frames of a blend along it
+	idImage *			GetFlipbookMotion() const { return flipbookMotion; }
+	float				GetFlipbookMotionReach() const { return flipbookMotionReach; }
+
+	// "particleNearFade <distance>": a stage of the particle program fades out from that view depth to a quarter
+	// of it, so a fire or a smoke the eye is inside does not fill the screen
+	float				GetParticleNearFade() const { return particleNearFade; }
+	// "particleLit <ambient>": the particle program lights the stages by the point lights around the surface, over
+	// that much light of their own; below 0: not lit
+	float				GetParticleLit() const { return particleLit; }
+
+	// "lavaFlow <image> <reach> <speed>": the material's adds go through the lava program, which carries the
+	// stage's texture along the image's field (RG) by up to reach repeats a cycle; its emissiveRamp colours the heat
+	idImage *			GetLavaFlow() const { return lavaFlow; }
+	const idVec2 &		GetLavaFlowParms() const { return lavaFlowParms; }	// reach, speed
 
 	float				GetSurfaceArea() const { return surfaceArea; }
 	void				AddToSurfaceArea( float area ) { surfaceArea += area; }
@@ -672,6 +702,15 @@ private:
 	int					spectrum;			// for invisible writing, used for both lights and surfaces
 
 	float				polygonOffset;
+	float				hdrEmissive;
+	idImage *			emissiveRamp;
+	float				emissiveRampBoost;
+	idImage *			flipbookMotion;
+	float				flipbookMotionReach;
+	float				particleNearFade;
+	float				particleLit;
+	idImage *			lavaFlow;
+	idVec2				lavaFlowParms;
 
 	int					contentFlags;		// content flags
 	int					surfaceFlags;		// surface flags	
@@ -685,6 +724,7 @@ private:
 	deform_t			deform;
 	int					deformRegisters[4];		// numeric parameter for deforms
 	const idDecl		*deformDecl;			// for surface emitted particle deforms and tables
+	int					deformColorWeight;
 
 	int					texGenRegisters[MAX_TEXGEN_REGISTERS];	// for wobbleSky
 

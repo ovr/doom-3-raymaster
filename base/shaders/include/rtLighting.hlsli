@@ -187,7 +187,8 @@ float3 RtEmitted( RtLighting lighting, RtShaded shaded ) {
 	if ( !any( shaded.g.colors[2].rgb > 0.0 ) ) {
 		return float3( 0.0, 0.0, 0.0 );
 	}
-	return SRGBToLinear( RtSample( shaded.g, RT_TEXTURE_EMISSIVE, shaded.s, shaded.footprint, lighting.linearSampler ).rgb * shaded.g.colors[2].rgb );
+	// colors[2].a: the material's hdrEmissive, 1 without
+	return SRGBToLinear( RtSample( shaded.g, RT_TEXTURE_EMISSIVE, shaded.s, shaded.footprint, lighting.linearSampler ).rgb * shaded.g.colors[2].rgb ) * shaded.g.colors[2].a;
 }
 
 // The radiance of a hit toward the ray's origin, unexposed.

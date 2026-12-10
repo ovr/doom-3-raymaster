@@ -767,11 +767,16 @@ R_ParticleDeform
 Emit particles from the surface.
 =====================
 */
+// a shore stage's traces on a surface without a colour weight: this far to each side, this high over the surface
+static const float SHORE_TRACE_REACH = 28.0f;
+static const float SHORE_TRACE_LIFT = 4.0f;
+
 static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 	const renderEntity_t * renderEntity = &surf->space->entityDef->parms;
 	const viewDef_t * viewDef = tr.viewDef;
 	const idDeclParticle * particleSystem = (const idDeclParticle *)surf->material->GetDeformDecl();
 	const srfTriangles_t * srcTri = surf->frontEndGeo;
+	const int colorWeight = surf->material->GetDeformColorWeight();
 
 	if ( r_skipParticles.GetBool() ) {
 		return NULL;
@@ -938,6 +943,32 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 				f2 *= ft;
 				f3 *= ft;
 
+				// a blend into rock: nothing rises from the rock, and a stage of the shore only where the two meet
+				if ( colorWeight != 0 ) {
+					const float colour = ( v1.color[0] * f1 + v2.color[0] * f2 + v3.color[0] * f3 ) * ( 1.0f / 255.0f );
+					const float shown = ( colorWeight > 0 ) ? colour : 1.0f - colour;
+					if ( stage->shoreOnly ? ( shown < 0.3f || shown > 0.7f ) : ( shown < 0.5f ) ) {
+						continue;
+					}
+				} else if ( stage->shoreOnly ) {
+					// a plain surface: the shore is where the map's solid stands within reach, by two crossed traces
+					// along the surface, lifted off it
+					const idVec3 normal = v1.GetNormal() * f1 + v2.GetNormal() * f2 + v3.GetNormal() * f3;
+					const idVec3 across = v1.GetTangent() * f1 + v2.GetTangent() * f2 + v3.GetTangent() * f3;
+					const idVec3 local = v1.xyz * f1 + v2.xyz * f2 + v3.xyz * f3 + normal * SHORE_TRACE_LIFT;
+					idVec3 spot, right, forward;
+					R_LocalPointToGlobal( surf->space->modelMatrix, local, spot );
+					R_LocalVectorToGlobal( surf->space->modelMatrix, across, right );
+					R_LocalVectorToGlobal( surf->space->modelMatrix, normal.Cross( across ), forward );
+					right *= SHORE_TRACE_REACH;
+					forward *= SHORE_TRACE_REACH;
+					modelTrace_t hit;
+					if ( !viewDef->renderWorld->FastWorldTrace( hit, spot - right, spot + right )
+						&& !viewDef->renderWorld->FastWorldTrace( hit, spot - forward, spot + forward ) ) {
+						continue;
+					}
+				}
+
 				g.origin = v1.xyz * f1 + v2.xyz * f2 + v3.xyz * f3;
 				g.axis[0] = v1.GetTangent() * f1 + v2.GetTangent() * f2 + v3.GetTangent() * f3;
 				g.axis[1] = v1.GetBiTangent() * f1 + v2.GetBiTangent() * f2 + v3.GetBiTangent() * f3;
@@ -977,6 +1008,8 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 		newTri->numIndexes = numIndexes;
 		newTri->ambientCache = vertexCache.AllocVertex( newVerts, ALIGN( numVerts * sizeof( idDrawVert ), VERTEX_CACHE_ALIGN ) );
 		newTri->indexCache = vertexCache.AllocIndex( newIndexes, ALIGN( numIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
+		newTri->particleSize = stage->SoftParticleSize();
+		newTri->particleGrid = stage->FlipbookGrid();
 
 		drawSurf_t * drawSurf = (drawSurf_t *)R_FrameAlloc( sizeof( *drawSurf ), FRAME_ALLOC_DRAW_SURFACE );
 		drawSurf->frontEndGeo = newTri;
@@ -987,6 +1020,8 @@ static drawSurf_t * R_ParticleDeform( drawSurf_t *surf, bool useArea ) {
 		drawSurf->space = surf->space;
 		drawSurf->scissorRect = surf->scissorRect;
 		drawSurf->extraGLState = GLS_TAA_RESPONSIVE;	// R13: particles move on their own
+		drawSurf->particleSize = newTri->particleSize;
+		drawSurf->particleGrid = newTri->particleGrid;
 
 		R_SetupDrawSurfShader( drawSurf, stage->material, renderEntity );
 

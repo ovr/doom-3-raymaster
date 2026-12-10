@@ -1,0 +1,53 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 40_lava_lab: every station of our own map (tools/rt/make_lavalab.py), 32 s. Still stops of 2.5 s: the pool with its rocks
+# and bridge lit by the lava alone, under a weak light and before lit white walls, the fall and its channel, the row of
+# retail lava beside ours, the pool before the mirror and the gloss strips, the long pool at a grazing angle. Between
+# them a flight of 99 units a second down the channel to the fall. A stop's two frames come 100 and 140 tics after the cut.
+map rt/lavalab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# the pool with no light but its own, under a weak light, in the bright room
+at 1 setviewpos 512 48 110 90
+move 1 2 pitch=720
+capture 101 141 every=40 fps=60
+at 151 setviewpos 1536 48 110 90
+move 151 152 pitch=720
+capture 251 291 every=40 fps=60
+at 301 setviewpos 2560 48 110 90
+move 301 302 pitch=720
+capture 401 441 every=40 fps=60
+# the fall from the channel, then both from over a bank
+at 451 setviewpos 448 1600 96 180
+capture 551 591 every=40 fps=60
+at 601 setviewpos 600 1376 130 150
+move 601 602 pitch=1080
+capture 701 741 every=40 fps=60
+# down the channel to the fall, 8 degrees down
+at 751 setviewpos 1100 1600 150 180
+move 751 752 pitch=480
+move 780 1140 forward=22
+capture 800 1120 every=40 fps=60
+# the retail row: lava1 and lava1move, then lavascroll, lava21hell_hub and ours
+at 1151 setviewpos 1760 1248 160 90
+move 1151 1152 pitch=900
+capture 1251 1291 every=40 fps=60
+at 1301 setviewpos 2592 1248 160 90
+move 1301 1302 pitch=900
+capture 1401 1441 every=40 fps=60
+# the pool before the mirror: over the three glossy strips, then the three rough ones
+at 1451 setviewpos 384 2728 110 90
+move 1451 1452 pitch=720
+capture 1551 1591 every=40 fps=60
+at 1601 setviewpos 1152 2728 110 90
+move 1601 1602 pitch=720
+capture 1701 1741 every=40 fps=60
+# along the long pool, 40 units over it
+at 1751 setviewpos 1960 3200 24 0
+capture 1851 1891 every=40 fps=60
+end 1900

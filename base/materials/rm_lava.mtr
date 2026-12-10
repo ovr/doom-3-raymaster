@@ -1,0 +1,912 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_lava_decls.py: change the script, never this file
+
+textures/rm_lava/lava
+{
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+	}
+}
+
+textures/rm_lava/lava_fall
+{
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.2 2
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		translate time * 0 , time * -0.1
+	}
+}
+
+patch material textures/hell/lava1 {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	deform particle rm_lava_rise
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+	}
+}
+
+patch material textures/hell/lava1move {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	deform particle lava1move
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.2 2
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		translate time * 0 , time * -0.1
+	}
+}
+
+patch material textures/hell/lava1movenoshadow {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.2 2
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		translate time * 0 , time * -0.1
+	}
+}
+
+patch material textures/hell/lavatube {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.2 2
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		translate time * 0 , time * -0.1
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		translate time * 0 , time * -0.1
+		red 1
+		green .5
+		blue .65
+	}
+}
+
+patch material textures/hell/lavascroll {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	deform particle rm_lava_rise
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		red parm0
+		green parm1
+		blue parm2
+	}
+}
+
+patch material textures/hell/lavascroll_ns {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+}
+
+patch material textures/hell/lava21hell_hub {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	noimpact
+	deform particle rm_lava_rise
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+}
+
+patch material textures/hell/lavasharpyblend {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/hell/sharprock2_local.tga, heightmap( textures/hell/sharprock2_h.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/hell/sharprock2.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/hell/sharprock2_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/hell/lavasharpyblend2 {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/hell/sharprock2_local.tga, heightmap( textures/hell/sharprock2_h.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/hell/sharprock2.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/hell/sharprock2_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/hell/lavasharpydarkblend {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/sharprock_dark.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/sharprock_dark_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/david/lavasharprock_dark {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/sharprock_dark.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/sharprock_dark_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/hell/lavaboneyblend {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	stone
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .5 , .5
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .5 , .5
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .5 , .5
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .5 , .5
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/hell/boney_local.tga, heightmap( textures/hell/boney_h.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/hell/boney.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/hell/boney_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/hell/lavahelltower {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale .7 , .7
+		translate time * 0 , time * -0.02
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( models/mapobjects/skullgate/helltower_local.tga, heightmap( models/mapobjects/skullgate/helltower_h.tga, 18 ) )
+	}
+	{
+		blend diffusemap
+		map models/mapobjects/skullgate/helltower.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map models/mapobjects/skullgate/helltower_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/david/sharprock_dark_lavascroll_xp {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	stone
+	deform particle rm_lava_rise inverseVertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/sharprock_dark.tga
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/sharprock_dark_s.tga
+		vertexColor
+	}
+}
+
+patch material textures/rock/sharprock_dark_lavascroll {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	stone
+	deform particle rm_lava_rise inverseVertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/sharprock_dark.tga
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/sharprock_dark_s.tga
+		vertexColor
+	}
+}
+
+patch material textures/rock/sharprock_dark_lavascroll_ns {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	stone
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise inverseVertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/sharprock_local, heightmap( textures/rock/newdarkrock_bmp.tga, 10 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/sharprock_dark.tga
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/sharprock_dark_s.tga
+		vertexColor
+	}
+}
+
+patch material textures/rock/greenrocks2_lavascroll {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	deform particle rm_lava_rise inverseVertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		red parm0
+		green parm1
+		blue parm2
+		inverseVertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/hell/greenrocks_local, heightmap( textures/hell/greenrocks_bmp.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/hell/greenrocks.tga
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/hell/greenrocks_s.tga
+		vertexColor
+	}
+}
+
+patch material textures/david/g2_lavascroll {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	deform particle rm_lava_rise inverseVertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		inverseVertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		scale 2 , 2
+		translate time * .01 , time * -0.025
+		red parm0
+		green parm1
+		blue parm2
+		inverseVertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/hell/greenrocks_local, heightmap( textures/hell/greenrocks_bmp.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/hell/greenrocks.tga
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/hell/greenrocks_s.tga
+		vertexColor
+	}
+}
+
+patch material textures/hell/lavalanrockblend {
+	replace
+	qer_editorimage textures/lava/lava.tga
+	stone
+	noSelfShadow
+	noshadows
+	deform particle rm_lava_rise vertexColor
+	hdrEmissive 2
+	emissiveRamp textures/lava/ramp_lava.tga 4
+	lavaFlow textures/lava/flow.tga 0.5 0.5
+	{
+		blend bumpmap
+		map textures/lava/lava_local.tga
+		translate time * 0 , time * 0.01
+	}
+	{
+		blend diffusemap
+		map textures/lava/lava_d.tga
+		translate time * 0 , time * 0.01
+		vertexColor
+	}
+	{
+		blend specularmap
+		map textures/lava/lava_s.tga
+		translate time * 0 , time * 0.01
+		vertexColor
+	}
+	{
+		blend add
+		map textures/lava/lava.tga
+		translate time * 0 , time * 0.01
+		vertexColor
+	}
+	{
+		blend bumpmap
+		map addnormals( textures/rock/lanrock1_local.tga, heightmap( textures/rock/lanrock1_h.tga, 8 ) )
+	}
+	{
+		blend diffusemap
+		map textures/rock/lanrock1_d.tga
+		inverseVertexColor
+	}
+	{
+		blend specularmap
+		map textures/rock/lanrock1_s.tga
+		inverseVertexColor
+	}
+}
+
+patch material textures/hell/cracked2lava {
+	hdrEmissive 6
+}

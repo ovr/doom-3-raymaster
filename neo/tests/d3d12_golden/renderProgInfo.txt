@@ -48,3 +48,4 @@
 54 gbuffer_scene_skinned vs=gbuffer_scene_skinned.vfp fs=gbuffer_scene_skinned.vfp loaded=1 samplerMask=0x0000 cubeMask=0x0000 attribMask=0x0705 vsParms=20 fsParms=56,61
 55 interaction_rt_hard vs=interaction_rt_hard.vfp fs=interaction_rt_hard.vfp loaded=1 samplerMask=0x001f cubeMask=0x0000 attribMask=0x030d vsParms=4,5,6,7,8,9,10,11,12,13,14,15,16,17,21,22,23,24,25,26,27 fsParms=2,3,57,58 traces=1
 56 interaction_rt_hard_pbr vs=interaction_rt_hard_pbr.vfp fs=interaction_rt_hard_pbr.vfp loaded=1 samplerMask=0x00ff cubeMask=0x0000 attribMask=0x030d vsParms=4,5,6,7,8,9,10,11,12,13,14,15,16,17,21,22,23,24,25,26,27 fsParms=2,3,57,58,59 traces=1
+57 particle vs=particle.vfp fs=particle.vfp loaded=1 samplerMask=0x000f cubeMask=0x0000 attribMask=0x0119 vsParms=16,17,18,21,22,23,24,37,38,64,67,68,69,70,71,72,73,74 fsParms=31,51,62,63

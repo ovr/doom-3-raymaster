@@ -54,6 +54,8 @@ enum class renderProgBuiltin_t : uint8 {
 	TEXTURED,
 	TEXTURE_VERTEXCOLOR,
 	TEXTURE_TEXGEN_VERTEXCOLOR,
+	PARTICLE,
+	LAVA,
 	INTERACTION,
 	INTERACTION_AMBIENT,
 	ENVIRONMENT,
@@ -94,6 +96,7 @@ struct renderProgDef_t {
 	renderProgBuiltin_t	builtin = renderProgBuiltin_t::NONE;		// NONE: a program only materials name
 	renderProgBuiltin_t	skinned = renderProgBuiltin_t::NONE;		// <name>_skinned, for skinned surfaces; NONE: no such variant
 	bool				own = false;								// ours, made last: the game data has no such program
+	bool				viewDepth = false;							// its pixel stage reads the view's depth copy (texture 2, rpSoftParticle)
 	bool				traces = false;								// its pixel stage reads the GPU scene (R15) through b4
 };
 

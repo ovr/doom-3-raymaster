@@ -1939,7 +1939,7 @@ void Test_HlslProgramInterfaces() {
 		Check( exact ? info.attribMask == glAttribs : ( info.attribMask & glAttribs ) == glAttribs, va( "%s|%s: attribMask 0x%04x %s the file's 0x%04x", vertexName.c_str(), fragmentName.c_str(), info.attribMask, exact ? "is not" : "lacks some of", glAttribs ) );
 	}
 	printf( "  %d programs\n", programs );
-	Check( programs == 43, va( "renderProgInfo.txt has %d programs, 43 expected", programs ) );
+	Check( programs == 44, va( "renderProgInfo.txt has %d programs, 44 expected", programs ) );
 }
 
 // The program table against base/shaders and the interface file: each program has its file with exactly the
@@ -4926,6 +4926,582 @@ void HeatHazeViewports( idTestGpu & gpu ) {
 	fixture.buffers.Destroy( indexBuffer );
 	gpu.textures.Destroy( copy );
 	gpu.textures.Destroy( flat );
+	CheckNoLayerErrors( gpu );
+}
+
+static_assert( GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) == softParticleMode_t::COLOR
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE ) == softParticleMode_t::COLOR
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE_MINUS_SRC_COLOR ) == softParticleMode_t::COLOR
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) == softParticleMode_t::ALPHA
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) == softParticleMode_t::PREMULTIPLIED
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) == softParticleMode_t::FILTER
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) == softParticleMode_t::FILTER
+	&& GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) == softParticleMode_t::NONE );
+
+// The particle program's soft fade at window z 0.8 over a depth copy of eight row bands: the particle's own depth (fade 0), a quarter,
+// half and three quarters of the fade depth behind it, twice, the far clear (past the plane of GL's infinite projection)
+// and two z of the weapon's squeezed range (both fade 1); a column per GLS_SoftParticleMode. The bands are rows of the
+// copy in GL's order, as the depth-copy pass writes them.
+void SoftParticle( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int BANDS = 8;
+	constexpr float PARTICLE_Z = 0.6f; // clip z: window z 0.8
+	constexpr int MODES = 4;
+	constexpr double NEAR_Z = 3.0;
+	constexpr double FADE = 8.0; // the fade depth in view units
+	constexpr double PROJECTION_Z = -0.999;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t program = fixture.Program( "particle" );
+	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
+	if ( !Check( linked != nullptr && linked->info.samplerMask == 15 && linked->info.cubeMask == 0,
+			 "particle reads 2D slots 0 to 3" ) ) {
+		return;
+	}
+	const auto viewDepth = [&]( double windowZ ) {
+		const double denominator = -PROJECTION_Z - ( windowZ * 2.0 - 1.0 );
+		const bool weapon = windowZ * 2.0 - 1.0 <= 0.25 * -PROJECTION_Z;
+		return ( denominator > 0.0 && !weapon ) ? 2.0 * NEAR_Z / denominator : 1e30;
+	};
+	const double particleDepth = 2.0 * NEAR_Z / ( -PROJECTION_Z - PARTICLE_Z );
+	const auto windowZ = [&]( double depth ) {
+		return static_cast<float>( ( -PROJECTION_Z - 2.0 * NEAR_Z / depth + 1.0 ) * 0.5 );
+	};
+	const std::array<float, BANDS> bandZ = { ( PARTICLE_Z + 1.0f ) * 0.5f, windowZ( particleDepth + 0.25 * FADE ), windowZ( particleDepth + 0.5 * FADE ),
+		windowZ( particleDepth + 0.75 * FADE ), windowZ( particleDepth + 2.0 * FADE ), 1.0f, 0.5f, 0.6f };
+
+	const textureHandle_t texel = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test particle" );
+	constexpr byte TEXEL[4] = { 200, 100, 50, 204 };
+	gpu.textures.Upload( texel, 0, 0, 1, 1, TEXEL, 0 );
+	const textureHandle_t depth = gpu.textures.Create( Opts( FMT_DEPTH, SIZE, SIZE, 1 ), textureRole_t::DEPTH_COPY, POINT_CLAMP, "test soft depth" );
+
+	std::array<idDrawVert, 4 * MODES> verts;
+	std::array<triIndex_t, 6 * MODES> indexes;
+	for ( int mode = 0; mode < MODES; mode++ ) {
+		const float left = -1.0f + 2.0f * mode / MODES;
+		const float right = left + 2.0f / MODES;
+		const float corners[4][2] = { { left, -1.0f }, { right, -1.0f }, { right, 1.0f }, { left, 1.0f } };
+		for ( int i = 0; i < 4; i++ ) {
+			idDrawVert & vert = verts[mode * 4 + i];
+			vert.Clear();
+			vert.xyz.Set( corners[i][0], corners[i][1], PARTICLE_Z );
+			vert.SetTexCoord( 0.5f, 0.5f );
+		}
+		constexpr triIndex_t QUAD[6] = { 0, 1, 2, 0, 2, 3 };
+		for ( int i = 0; i < 6; i++ ) {
+			indexes[mode * 6 + i] = static_cast<triIndex_t>( mode * 4 + QUAD[i] );
+		}
+	}
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( indexes ) ), indexes.data() );
+	d3d12TextureSurface_t * copy = ( depth != textureHandle_t::NONE ) ? gpu.textures.PrepareCopyTarget( depth, d3d12CopyKind_t::DEPTH, SIZE, SIZE ) : nullptr;
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && texel != textureHandle_t::NONE && copy != nullptr,
+			 "the buffers and the textures" ) ) {
+		return;
+	}
+	gpu.barriers.Transition( *copy->resource.Get(), copy->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	for ( int band = 0; band < BANDS; band++ ) {
+		const float clear[4] = { bandZ[band], 0.0f, 0.0f, 0.0f };
+		const D3D12_RECT rows = { 0, band * SIZE / BANDS, SIZE, ( band + 1 ) * SIZE / BANDS };
+		gpu.List().ClearRenderTargetView( gpu.rtvPool.Cpu( copy->rtv ), clear, 1, &rows );
+	}
+
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	parms[RENDERPARM_TEXTUREMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_TEXTUREMATRIX_T].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_VERTEXCOLOR_ADD].Set( 1.0f, 1.0f, 1.0f, 1.0f ); // modulate 0: a white vertex colour
+	parms[RENDERPARM_COLOR].Set( 1.0f, 1.0f, 1.0f, 1.0f );
+	parms[RENDERPARM_PROJMATRIX_Z].Set( 0.0f, 0.0f, static_cast<float>( PROJECTION_Z ), static_cast<float>( -2.0 * NEAR_Z ) );
+	renderLatch_t latch;
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK; // no blend: the shader's result as it is
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = program;
+	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = texel;
+	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = depth;
+	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = texel; // no ramp: any texture
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	for ( int mode = 0; mode < MODES; mode++ ) {
+		parms[RENDERPARM_SOFTPARTICLE].Set( static_cast<float>( 1.0 / FADE ), static_cast<float>( mode ), 0.0f, 0.0f );
+		dc.indexOffset = mode * 6 * static_cast<int>( sizeof( triIndex_t ) );
+		fixture.recorder.Draw( latch, key, dc );
+	}
+
+	const std::vector<uint32> texels = fixture.ReadColor();
+	if ( Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+		int wrong = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			const int band = row * BANDS / SIZE;
+			const double fade = idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( ( viewDepth( bandZ[band] ) - particleDepth ) / FADE ) );
+			for ( int column = 0; column < SIZE; column++ ) {
+				const int mode = column * MODES / SIZE;
+				std::array<double, 4> want;
+				for ( int c = 0; c < 4; c++ ) {
+					const double value = TEXEL[c] / 255.0;
+					const bool rgb = c < 3;
+					want[c] = ( mode == 0 && rgb ) || ( mode == 1 && !rgb ) || mode == 2 ? value * fade : ( mode == 3 && rgb ) ? 1.0 + ( value - 1.0 ) * fade
+																															   : value;
+				}
+				const uint32 got = texels[static_cast<size_t>( row ) * SIZE + column];
+				bool matches = true;
+				for ( int c = 0; c < 4; c++ ) {
+					matches = matches && std::abs( static_cast<int>( ( got >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want[c] * 255.0 + 0.5 ) ) <= 1;
+				}
+				if ( !matches && wrong++ == 0 ) {
+					first = va( "row %d column %d (fade %.3f, mode %d): 0x%08x", row, column, fade, mode, got );
+				}
+			}
+		}
+		Check( wrong == 0, va( "%d pixels unlike their mode's fade, first %s", wrong, first.c_str() ) );
+	}
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	gpu.textures.Destroy( texel );
+	gpu.textures.Destroy( depth );
+	CheckNoLayerErrors( gpu );
+}
+
+// The heat haze that reads depth, a quad at window z 0.8 that reads a quarter of the target to its right, over a depth copy
+// of four row bands: far (the full read), the haze's own depth (no read aside), half the fade depth behind it (half the
+// way), and far with an occluder before the haze over the right half (a read that would land on it stays at home).
+void HeatHazeDepth( idTestGpu & gpu ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	constexpr int BANDS = 4;
+	constexpr float HAZE_Z = 0.6f; // clip z: window z 0.8
+	constexpr double NEAR_Z = 3.0;
+	constexpr double FADE = 8.0;
+	constexpr double PROJECTION_Z = -0.999;
+	constexpr double DEFORM = 12.5; // times the shader's 0.02 and the mask's 0.99: 0.2475 of the target
+	constexpr byte LEFT[4] = { 200, 100, 50, 255 };
+	constexpr byte RIGHT[4] = { 50, 100, 200, 255 };
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	const programHandle_t program = fixture.Program( "heatHazeSoft" );
+	if ( program == programHandle_t::NONE ) {
+		return;
+	}
+	const double hazeDepth = 2.0 * NEAR_Z / ( -PROJECTION_Z - HAZE_Z );
+	const auto windowZ = [&]( double depth ) {
+		return static_cast<float>( ( -PROJECTION_Z - 2.0 * NEAR_Z / depth + 1.0 ) * 0.5 );
+	};
+	const float occluderZ = windowZ( hazeDepth * 0.5 );
+	const std::array<float, BANDS> bandZ = { 1.0f, ( HAZE_Z + 1.0f ) * 0.5f, windowZ( hazeDepth + 0.5 * FADE ), 1.0f };
+	const std::array<double, BANDS> bandFade = { 1.0, 0.0, 0.5, 1.0 };
+
+	const textureHandle_t scene = gpu.textures.Create( Opts( FMT_RGBA8, 2, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze scene" );
+	const textureHandle_t bump = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze bump" );
+	const textureHandle_t mask = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test haze mask" );
+	const textureHandle_t depth = gpu.textures.Create( Opts( FMT_DEPTH, SIZE, SIZE, 1 ), textureRole_t::DEPTH_COPY, POINT_CLAMP, "test haze depth" );
+	if ( !Check( scene != textureHandle_t::NONE && bump != textureHandle_t::NONE && mask != textureHandle_t::NONE && depth != textureHandle_t::NONE,
+			 "the textures" ) ) {
+		return;
+	}
+	const byte sceneTexels[8] = { LEFT[0], LEFT[1], LEFT[2], LEFT[3], RIGHT[0], RIGHT[1], RIGHT[2], RIGHT[3] };
+	gpu.textures.Upload( scene, 0, 0, 2, 1, sceneTexels, 0 );
+	constexpr byte BUMP[4] = { 128, 128, 128, 255 }; // w 1: all the way to the right
+	gpu.textures.Upload( bump, 0, 0, 1, 1, BUMP, 0 );
+	constexpr byte MASK[4] = { 255, 255, 255, 255 };
+	gpu.textures.Upload( mask, 0, 0, 1, 1, MASK, 0 );
+
+	std::array<idDrawVert, 4> verts;
+	const float corners[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+	for ( int i = 0; i < 4; i++ ) {
+		verts[i].Clear();
+		verts[i].xyz.Set( corners[i][0], corners[i][1], HAZE_Z );
+		verts[i].SetTexCoord( 0.5f, 0.5f );
+		verts[i].color[0] = verts[i].color[1] = verts[i].color[2] = verts[i].color[3] = 255;
+	}
+	constexpr std::array<triIndex_t, 6> QUAD = { 0, 1, 2, 0, 2, 3 };
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( verts ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( sizeof( QUAD ) ), QUAD.data() );
+	d3d12TextureSurface_t * copy = gpu.textures.PrepareCopyTarget( depth, d3d12CopyKind_t::DEPTH, SIZE, SIZE );
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE && copy != nullptr, "the buffers and the depth copy" ) ) {
+		return;
+	}
+	gpu.barriers.Transition( *copy->resource.Get(), copy->state, D3D12_RESOURCE_STATE_RENDER_TARGET );
+	gpu.barriers.Flush();
+	for ( int band = 0; band < BANDS; band++ ) {
+		const float clear[4] = { bandZ[band], 0.0f, 0.0f, 0.0f };
+		const D3D12_RECT rows = { 0, band * SIZE / BANDS, SIZE, ( band + 1 ) * SIZE / BANDS };
+		gpu.List().ClearRenderTargetView( gpu.rtvPool.Cpu( copy->rtv ), clear, 1, &rows );
+	}
+	const float occluder[4] = { occluderZ, 0.0f, 0.0f, 0.0f };
+	const D3D12_RECT before = { SIZE / 2, 3 * SIZE / BANDS, SIZE, SIZE };
+	gpu.List().ClearRenderTargetView( gpu.rtvPool.Cpu( copy->rtv ), occluder, 1, &before );
+
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	parms[RENDERPARM_PROJMATRIX_Y].Set( 0.0f, 1.0f, 0.0f, 0.0f ); // 0.43 over w 1: the shader's limit of 0.02
+	parms[RENDERPARM_PROJMATRIX_Z].Set( 0.0f, 0.0f, static_cast<float>( PROJECTION_Z ), static_cast<float>( -2.0 * NEAR_Z ) );
+	parms[RENDERPARM_WINDOWCOORD].Set( 1.0f / SIZE, 1.0f / SIZE, 0.0f, 0.0f );
+	parms[RENDERPARM_SOFTPARTICLE].Set( static_cast<float>( 1.0 / FADE ), 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_USER + 1].Set( static_cast<float>( DEFORM ), 0.0f, 0.0f, 0.0f );
+	renderLatch_t latch;
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK;
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = program;
+	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = scene;
+	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = bump;
+	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = depth;
+	latch.textures[3][static_cast<size_t>( textureKind_t::TEX_2D )] = mask;
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	fixture.recorder.Draw( latch, key, dc );
+
+	const std::vector<uint32> texels = fixture.ReadColor();
+	if ( Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+		int wrong = 0;
+		int checked = 0;
+		idStr first;
+		for ( int row = 0; row < SIZE; row++ ) {
+			const int band = row * BANDS / SIZE;
+			for ( int column = 0; column < SIZE; column++ ) {
+				const double own = ( column + 0.5 ) / SIZE;
+				const bool behind = band == 3 && column >= SIZE / 2; // the occluder is before the haze: no fade in
+				const double there = own + ( behind ? 0.0 : bandFade[band] * 0.99 * 0.02 * DEFORM );
+				if ( std::abs( there - 0.5 ) < 0.03 ) {
+					continue; // within the rounding of the edge between the two texels
+				}
+				const bool leak = band == 3 && !behind && there >= 0.5;
+				const byte * want = ( ( leak ? own : there ) >= 0.5 ) ? RIGHT : LEFT;
+				const uint32 got = texels[static_cast<size_t>( row ) * SIZE + column];
+				bool matches = true;
+				for ( int c = 0; c < 4; c++ ) {
+					matches = matches && std::abs( static_cast<int>( ( got >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want[c] ) ) <= 1;
+				}
+				checked++;
+				if ( !matches && wrong++ == 0 ) {
+					first = va( "row %d column %d (band %d): 0x%08x", row, column, band, got );
+				}
+			}
+		}
+		Check( checked > SIZE * SIZE * 3 / 4 && wrong == 0, va( "%d of %d pixels read the wrong side, first %s", wrong, checked, first.c_str() ) );
+	}
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	gpu.textures.Destroy( scene );
+	gpu.textures.Destroy( bump );
+	gpu.textures.Destroy( mask );
+	gpu.textures.Destroy( depth );
+	CheckNoLayerErrors( gpu );
+}
+
+// The particle program without its soft fade, a column of the target per case: what ParticleColumns draws.
+struct particleCase_t {
+	byte color[4];	// the vertex colour
+	byte color2[4]; // the flipbook's step and blend
+	float st[2];
+};
+
+// Draws the cases as columns with the texture in slot 0 and the ramp in slot 2 and returns the target's top row.
+// The lava program takes the same quads: its flow image is `second`, in slot 1.
+static std::vector<uint32> ParticleColumns( idTestGpu & gpu, idTestRecorder & fixture, const particleCase_t * cases, int numCases, textureHandle_t texture,
+	textureHandle_t ramp, const idVec4 & particle, const idVec4 & grid, const char * program = "particle", textureHandle_t second = textureHandle_t::NONE,
+	const idVec4 & lava = vec4_zero, textureHandle_t motion = textureHandle_t::NONE ) {
+	constexpr int SIZE = idTestRecorder::SIZE;
+	std::vector<idDrawVert> verts( static_cast<size_t>( numCases ) * 4 );
+	std::vector<triIndex_t> indexes( static_cast<size_t>( numCases ) * 6 );
+	for ( int n = 0; n < numCases; n++ ) {
+		const float left = -1.0f + 2.0f * n / numCases;
+		const float right = left + 2.0f / numCases;
+		const float corners[4][2] = { { left, -1.0f }, { right, -1.0f }, { right, 1.0f }, { left, 1.0f } };
+		for ( int i = 0; i < 4; i++ ) {
+			idDrawVert & vert = verts[static_cast<size_t>( n ) * 4 + i];
+			vert.Clear();
+			vert.xyz.Set( corners[i][0], corners[i][1], 0.5f );
+			vert.SetTexCoord( cases[n].st[0], cases[n].st[1] );
+			memcpy( vert.color, cases[n].color, 4 );
+			memcpy( vert.color2, cases[n].color2, 4 );
+		}
+		constexpr triIndex_t QUAD[6] = { 0, 1, 2, 0, 2, 3 };
+		for ( int i = 0; i < 6; i++ ) {
+			indexes[static_cast<size_t>( n ) * 6 + i] = static_cast<triIndex_t>( n * 4 + QUAD[i] );
+		}
+	}
+	fixture.NewList();
+	const bufferHandle_t vertexBuffer = fixture.buffers.Create( bufferType_t::VERTEX, bufferUsage_t::FRAME, static_cast<int>( verts.size() * sizeof( idDrawVert ) ), verts.data() );
+	const bufferHandle_t indexBuffer = fixture.buffers.Create( bufferType_t::INDEX, bufferUsage_t::FRAME, static_cast<int>( indexes.size() * sizeof( triIndex_t ) ), indexes.data() );
+	if ( !Check( vertexBuffer != bufferHandle_t::NONE && indexBuffer != bufferHandle_t::NONE, "the buffers" ) ) {
+		return {};
+	}
+	std::array<idVec4, MAX_RENDER_PARMS> parms;
+	parms.fill( vec4_zero );
+	for ( int row = 0; row < 4; row++ ) {
+		parms[RENDERPARM_MVPMATRIX_X + row][row] = 1.0f;
+	}
+	parms[RENDERPARM_TEXTUREMATRIX_S].Set( 1.0f, 0.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_TEXTUREMATRIX_T].Set( 0.0f, 1.0f, 0.0f, 0.0f );
+	parms[RENDERPARM_VERTEXCOLOR_MODULATE].Set( 1.0f, 1.0f, 1.0f, 1.0f );
+	parms[RENDERPARM_COLOR].Set( 1.0f, 1.0f, 1.0f, 1.0f );
+	parms[RENDERPARM_SOFTPARTICLE].Set( 0.0f, -1.0f, 0.0f, 0.0f ); // no fade: slot 1 is not read
+	parms[RENDERPARM_PARTICLE] = particle;
+	parms[RENDERPARM_PARTICLE_GRID] = grid;
+	parms[RENDERPARM_LAVA] = lava;
+	renderLatch_t latch;
+	latch.stateBits = GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK; // no blend: the shader's result as it is
+	latch.viewport = { 0, 0, SIZE, SIZE };
+	latch.scissor = latch.viewport;
+	latch.program = fixture.Program( program );
+	latch.textures[0][static_cast<size_t>( textureKind_t::TEX_2D )] = texture;
+	latch.textures[1][static_cast<size_t>( textureKind_t::TEX_2D )] = ( second != textureHandle_t::NONE ) ? second : texture;
+	latch.textures[2][static_cast<size_t>( textureKind_t::TEX_2D )] = ramp;
+	latch.textures[3][static_cast<size_t>( textureKind_t::TEX_2D )] = ( motion != textureHandle_t::NONE ) ? motion : texture;
+	pipelineKey_t key = {};
+	key.stateBits = latch.stateBits & GLS_PIPELINE_BITS;
+	key.layout = LAYOUT_DRAW_VERT;
+	drawCall_t dc = {};
+	dc.vertexBuffer = vertexBuffer;
+	dc.indexBuffer = indexBuffer;
+	dc.numIndexes = numCases * 6;
+	dc.layout = LAYOUT_DRAW_VERT;
+	dc.topology = primitive_t::TRIANGLES;
+	dc.parms = parms.data();
+	fixture.recorder.Draw( latch, key, dc );
+	std::vector<uint32> texels = fixture.ReadColor();
+	fixture.buffers.Destroy( vertexBuffer );
+	fixture.buffers.Destroy( indexBuffer );
+	if ( !Check( texels.size() == static_cast<size_t>( SIZE ) * SIZE, "the scene is read" ) ) {
+		return {};
+	}
+	std::vector<uint32> columns( numCases );
+	for ( int n = 0; n < numCases; n++ ) {
+		columns[n] = texels[static_cast<size_t>( SIZE / 2 ) * SIZE + ( n * 2 + 1 ) * SIZE / ( numCases * 2 )];
+	}
+	return columns;
+}
+
+// A flipbook of 4 x 2 one-texel frames: the quad names frame A by its coordinates, COLOR1 the step to frame B in
+// cells and the blend. A step across the row's end, the wrap from the last frame to the first, and no flipbook.
+void ParticleFlipbook( idTestGpu & gpu ) {
+	constexpr int COLUMNS = 4;
+	constexpr int ROWS = 2;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	byte sheet[COLUMNS * ROWS][4];
+	for ( int i = 0; i < COLUMNS * ROWS; i++ ) {
+		sheet[i][0] = static_cast<byte>( 20 + 30 * i );
+		sheet[i][1] = static_cast<byte>( 240 - 25 * i );
+		sheet[i][2] = static_cast<byte>( ( i * 97 ) & 255 );
+		sheet[i][3] = static_cast<byte>( 255 - 20 * i );
+	}
+	const textureHandle_t texture = gpu.textures.Create( Opts( FMT_RGBA8, COLUMNS, ROWS, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test flipbook" );
+	if ( !Check( texture != textureHandle_t::NONE, "the sheet" ) ) {
+		return;
+	}
+	gpu.textures.Upload( texture, 0, 0, COLUMNS, ROWS, sheet[0], 0 );
+	struct flip_t {
+		int from, to, blend;
+		bool marked;
+	};
+	const flip_t flips[] = { { 0, 1, 0, true }, { 0, 1, 128, true }, { 3, 4, 255, true }, { 7, 0, 64, true }, { 5, 6, 77, true }, { 2, 3, 200, false } };
+	constexpr int CASES = static_cast<int>( std::size( flips ) );
+	particleCase_t cases[CASES];
+	for ( int n = 0; n < CASES; n++ ) {
+		const flip_t & f = flips[n];
+		cases[n] = { { 255, 255, 255, 255 }, { static_cast<byte>( 128 + f.to % COLUMNS - f.from % COLUMNS ), static_cast<byte>( 128 + f.to / COLUMNS - f.from / COLUMNS ), static_cast<byte>( f.blend ), static_cast<byte>( f.marked ? 255 : 0 ) }, { ( f.from % COLUMNS + 0.5f ) / COLUMNS, ( f.from / COLUMNS + 0.5f ) / ROWS } };
+	}
+	const std::vector<uint32> got = ParticleColumns( gpu, fixture, cases, CASES, texture, texture, vec4_zero, idVec4( 1.0f / COLUMNS, 1.0f / ROWS, 0.0f, 0.0f ) );
+	for ( int n = 0; n < static_cast<int>( got.size() ); n++ ) {
+		const flip_t & f = flips[n];
+		const double blend = f.marked ? f.blend / 255.0 : 0.0;
+		bool matches = true;
+		for ( int c = 0; c < 4; c++ ) {
+			const double want = sheet[f.from][c] + ( sheet[f.to][c] - sheet[f.from][c] ) * blend;
+			matches = matches && std::abs( static_cast<int>( ( got[n] >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want + 0.5 ) ) <= 1;
+		}
+		Check( matches, va( "frame %d to %d at %d/255%s: 0x%08x", f.from, f.to, f.blend, f.marked ? "" : " (not a flipbook)", got[n] ) );
+	}
+	// a flipbookMotion of a whole cell to the right: at a quarter of the way frame A is read a quarter of a cell
+	// back (itself) and B three quarters ahead (the cell after it); at three quarters A is the cell before it
+	constexpr byte RIGHT[4] = { 255, 128, 0, 255 };
+	const textureHandle_t motion = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test flipbook motion" );
+	if ( !Check( motion != textureHandle_t::NONE, "the motion" ) ) {
+		return;
+	}
+	gpu.textures.Upload( motion, 0, 0, 1, 1, RIGHT, 0 );
+	struct moved_t {
+		int from, to, blend, readA, readB;
+	};
+	const moved_t moves[] = { { 0, 1, 64, 0, 2 }, { 1, 2, 191, 0, 2 }, { 5, 6, 64, 5, 7 } };
+	constexpr int MOVES = static_cast<int>( std::size( moves ) );
+	particleCase_t moved[MOVES];
+	for ( int n = 0; n < MOVES; n++ ) {
+		const moved_t & m = moves[n];
+		moved[n] = { { 255, 255, 255, 255 }, { static_cast<byte>( 128 + m.to % COLUMNS - m.from % COLUMNS ), 128, static_cast<byte>( m.blend ), 255 }, { ( m.from % COLUMNS + 0.5f ) / COLUMNS, ( m.from / COLUMNS + 0.5f ) / ROWS } };
+	}
+	const std::vector<uint32> flowed = ParticleColumns( gpu, fixture, moved, MOVES, texture, texture, vec4_zero, idVec4( 1.0f / COLUMNS, 1.0f / ROWS, 0.0f, 1.0f ), "particle", textureHandle_t::NONE, vec4_zero, motion );
+	for ( int n = 0; n < static_cast<int>( flowed.size() ); n++ ) {
+		const moved_t & m = moves[n];
+		bool matches = true;
+		for ( int c = 0; c < 4; c++ ) {
+			const double want = sheet[m.readA][c] + ( sheet[m.readB][c] - sheet[m.readA][c] ) * ( m.blend / 255.0 );
+			matches = matches && std::abs( static_cast<int>( ( flowed[n] >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want + 0.5 ) ) <= 1;
+		}
+		Check( matches, va( "moved: frame %d to %d at %d/255 reads %d and %d: 0x%08x", m.from, m.to, m.blend, m.readA, m.readB, flowed[n] ) );
+	}
+	gpu.textures.Destroy( motion );
+	gpu.textures.Destroy( texture );
+	CheckNoLayerErrors( gpu );
+}
+
+// A material's emissiveRamp: the texture's red times the brightest channel of the vertex colour is a heat, the ramp's
+// texel at the heat the colour, 1 + boost * heat^3 its gain; alpha is the texture's times the vertex colour's times the
+// cover, which follows the heat (particle.hlsl's COVER and COVER_HEAT): a covering stage hides as much as it glows.
+void ParticleRamp( idTestGpu & gpu ) {
+	constexpr int RAMP = 256;
+	constexpr double BOOST = 2.0;
+	constexpr double COVER = 0.7;
+	constexpr double COVER_HEAT = 2.4;
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	constexpr byte TEXEL[4] = { 200, 10, 250, 204 }; // green and blue are not the heat
+	std::vector<byte> ramp( RAMP * 4 );
+	for ( int i = 0; i < RAMP; i++ ) {
+		ramp[i * 4 + 0] = static_cast<byte>( i / 3 );
+		ramp[i * 4 + 1] = static_cast<byte>( ( 255 - i ) / 3 );
+		ramp[i * 4 + 2] = static_cast<byte>( i / 6 );
+		ramp[i * 4 + 3] = 255;
+	}
+	const textureHandle_t texture = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test heat" );
+	const textureHandle_t rampTexture = gpu.textures.Create( Opts( FMT_RGBA8, RAMP, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test ramp" );
+	if ( !Check( texture != textureHandle_t::NONE && rampTexture != textureHandle_t::NONE, "the textures" ) ) {
+		return;
+	}
+	gpu.textures.Upload( texture, 0, 0, 1, 1, TEXEL, 0 );
+	gpu.textures.Upload( rampTexture, 0, 0, RAMP, 1, ramp.data(), 0 );
+	const particleCase_t cases[] = {
+		{ { 255, 255, 255, 255 }, { 0, 0, 0, 0 }, { 0.5f, 0.5f } },
+		{ { 128, 64, 0, 255 }, { 0, 0, 0, 0 }, { 0.5f, 0.5f } },
+		{ { 0, 0, 0, 128 }, { 0, 0, 0, 0 }, { 0.5f, 0.5f } },
+		{ { 32, 255, 64, 51 }, { 0, 0, 0, 0 }, { 0.5f, 0.5f } },
+		{ { 10, 20, 90, 255 }, { 0, 0, 0, 0 }, { 0.5f, 0.5f } },
+	};
+	constexpr int CASES = static_cast<int>( std::size( cases ) );
+	const std::vector<uint32> got = ParticleColumns( gpu, fixture, cases, CASES, texture, rampTexture, idVec4( 1.0f, static_cast<float>( BOOST ), 0.0f, 0.0f ), vec4_zero );
+	for ( int n = 0; n < static_cast<int>( got.size() ); n++ ) {
+		const byte * color = cases[n].color;
+		const double heat = TEXEL[0] / 255.0 * Max( color[0], Max( color[1], color[2] ) ) / 255.0;
+		const double gain = 1.0 + BOOST * heat * heat * heat;
+		// the heat may fall either side of a texel's edge: the ramp's neighbours pass too
+		bool matches = false;
+		for ( int offset = -1; offset <= 1 && !matches; offset++ ) {
+			const int index = idMath::ClampInt( 0, RAMP - 1, static_cast<int>( heat * RAMP ) + offset );
+			const double cover = COVER * Min( 1.0, heat * COVER_HEAT );
+			matches = std::abs( static_cast<int>( ( got[n] >> 24 ) & 0xFF ) - static_cast<int>( TEXEL[3] * color[3] / 255.0 * cover + 0.5 ) ) <= 1;
+			for ( int c = 0; c < 3; c++ ) {
+				const int want = Min( 255, static_cast<int>( ramp[index * 4 + c] * gain + 0.5 ) );
+				matches = matches && std::abs( static_cast<int>( ( got[n] >> ( 8 * c ) ) & 0xFF ) - want ) <= 2;
+			}
+		}
+		Check( matches, va( "vertex colour %d %d %d %d (heat %.3f): 0x%08x", color[0], color[1], color[2], color[3], heat, got[n] ) );
+	}
+	gpu.textures.Destroy( texture );
+	gpu.textures.Destroy( rampTexture );
+	CheckNoLayerErrors( gpu );
+}
+
+// The lava program without a ramp: a reading at each phase of the flow, cross faded (one alone in the middle of its
+// phase, the other alone where the first wraps), the crust field's dimming and reddening, the pulse, the boost by
+// luminance. The phase starts by the flow image's alpha, so each run's clock is set against it.
+void LavaFlow( idTestGpu & gpu ) {
+	idTestRecorder fixture( gpu, d3d12BufferPlacement_t::UPLOAD );
+	if ( !fixture.Ready() ) {
+		return;
+	}
+	// the second reading is 0.37 and a cycle's jump further along: from 0.25 it lands in the other texel
+	constexpr byte TEXELS[2][4] = { { 120, 60, 20, 255 }, { 40, 100, 160, 255 } };
+	// no direction; B the crust (thin, thick), A the pulse's phase (a quarter and three quarters of a turn)
+	constexpr byte THIN[4] = { 128, 128, 255, 64 };
+	constexpr byte THICK[4] = { 128, 128, 0, 191 };
+	const textureHandle_t texture = gpu.textures.Create( Opts( FMT_RGBA8, 2, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test lava" );
+	const textureHandle_t thin = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test thin crust" );
+	const textureHandle_t thick = gpu.textures.Create( Opts( FMT_RGBA8, 1, 1, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test thick crust" );
+	if ( !Check( texture != textureHandle_t::NONE && thin != textureHandle_t::NONE && thick != textureHandle_t::NONE, "the textures" ) ) {
+		return;
+	}
+	gpu.textures.Upload( texture, 0, 0, 2, 1, TEXELS[0], 0 );
+	gpu.textures.Upload( thin, 0, 0, 1, 1, THIN, 0 );
+	gpu.textures.Upload( thick, 0, 0, 1, 1, THICK, 0 );
+	const particleCase_t cases[] = {
+		{ { 255, 255, 255, 255 }, { 0, 0, 0, 0 }, { 0.25f, 0.5f } },
+		{ { 128, 255, 64, 255 }, { 0, 0, 0, 0 }, { 0.25f, 0.5f } },
+	};
+	constexpr int CASES = static_cast<int>( std::size( cases ) );
+	struct lavaRun_t {
+		const char * name;
+		float phase;
+		float boost;
+		bool thick;
+	};
+	const lavaRun_t runs[] = {
+		{ "the first reading alone", 0.5f, 0.0f, false },
+		{ "the second reading alone", 0.001f, 0.0f, false },
+		{ "half of each", 0.25f, 0.0f, false },
+		{ "a thick crust", 0.5f, 0.0f, true },
+		{ "the boost", 0.5f, 2.0f, true },
+	};
+	for ( const lavaRun_t & run : runs ) {
+		const float start = ( run.thick ? THICK[3] : THIN[3] ) / 255.0f;
+		const idVec4 lava( run.phase - start + 1.0f, 1.0f, run.boost, 0.0f );
+		const std::vector<uint32> got = ParticleColumns( gpu, fixture, cases, CASES, texture, texture, vec4_zero, vec4_zero, "lava", run.thick ? thick : thin, lava );
+		const double weight = idMath::Fabs( 1.0f - 2.0f * run.phase );
+		// thin: the field and the pulse both at their top, 1.25 times; thick: both at their bottom, 0.42 times and redder
+		const double heat = run.thick ? 0.42 : 1.25;
+		const double tint[3] = { 1.0, run.thick ? 0.72 + 0.28 * heat : 1.0, run.thick ? 0.5 + 0.5 * heat : 1.0 };
+		for ( int n = 0; n < static_cast<int>( got.size() ); n++ ) {
+			double rgb[3];
+			for ( int c = 0; c < 3; c++ ) {
+				rgb[c] = ( TEXELS[0][c] * ( 1.0 - weight ) + TEXELS[1][c] * weight ) / 255.0 * heat * tint[c];
+			}
+			const double luminance = Min( 1.0, 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] );
+			bool matches = true;
+			for ( int c = 0; c < 3; c++ ) {
+				const double want = Min( 1.0, rgb[c] * ( 1.0 + run.boost * luminance * luminance ) * cases[n].color[c] / 255.0 );
+				matches = matches && std::abs( static_cast<int>( ( got[n] >> ( 8 * c ) ) & 0xFF ) - static_cast<int>( want * 255.0 + 0.5 ) ) <= 2;
+			}
+			Check( matches, va( "%s, column %d: 0x%08x", run.name, n, got[n] ) );
+		}
+	}
+	gpu.textures.Destroy( texture );
+	gpu.textures.Destroy( thin );
+	gpu.textures.Destroy( thick );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -8127,7 +8703,8 @@ void GraphRetire( idTestGpu & gpu ) {
 	  2  ONE ONE: colour 1, alpha 0.75 x2  alpha by MAX: 0.75, where a UNORM target would clamp the sum at 1
 	  3  ONE ZERO 1, then DST_COLOR ZERO   a factor of 0.5 multiplies the scene and is no radiance: 0.25
 	  then stripe 0 copied into a float texture and drawn over stripe 3 by texture.vfp: SceneColor and
-	  SceneOutput give back the 2 the scene held
+	  SceneOutput give back the 2 the scene held; then the same with the latch's emissive 4 (hdrEmissive), which
+	  exposes an add and a replace, not a factor; the float copy drawn keeps its value; then the gamma composite
 */
 void HdrScene( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
@@ -8256,6 +8833,21 @@ void HdrScene( idTestGpu & gpu ) {
 		checkStripe( texels, 3, idVec4( 2.0f, 2.0f, 2.0f, 1.0f ), "copy, SceneColor, SceneOutput: the scene's value again" );
 	}
 
+	fixture.recorder.Clear( clearLatch, clear );
+	latch.emissive = 4.0f;
+	draw( 0, color, ADD, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	draw( 1, color, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	draw( 1, color, GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	draw( 3, texture, GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO, idVec4( 1.0f, 1.0f, 1.0f, 1.0f ) );
+	texels = readScene();
+	if ( !texels.empty() ) {
+		checkStripe( texels, 0, idVec4( 1.0f, 1.0f, 1.0f, 1.0f ), "emissive 4: an add of 0.5 times 0.5 times 4" );
+		checkStripe( texels, 1, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ), "emissive 4: the replace is exposed, the factor is not" );
+		checkStripe( texels, 2, idVec4( 0.0f, 0.0f, 0.0f, 0.0f ), "emissive 4: the clear is not" );
+		checkStripe( texels, 3, idVec4( 2.0f, 2.0f, 2.0f, 1.0f ), "emissive 4: the float copy drawn keeps its value" );
+	}
+	latch.emissive = 1.0f;
+
 	// the gamma composite, preExposure 0.5: the clear is enc( 0.5 * dec( c ) ), an alpha blend mixes in gamma,
 	// a factor is not exposed
 	fixture.recorder.SetHdrGamma( true );
@@ -8264,14 +8856,19 @@ void HdrScene( idTestGpu & gpu ) {
 	fixture.recorder.Clear( clearLatch, clear );
 	draw( 0, color, GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA, idVec4( 1.0f, 1.0f, 1.0f, 0.25f ) );
 	draw( 1, color, GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	latch.emissive = 4.0f;
+	draw( 3, color, ADD, idVec4( 0.5f, 0.5f, 0.5f, 1.0f ) );
+	latch.emissive = 1.0f;
 	texels = readScene();
 	const float cleared = R_LinearToSRGB( R_SRGBToLinear( 0.5f ) * PRE_EXPOSURE );
 	const float white = R_LinearToSRGB( PRE_EXPOSURE );
 	if ( !texels.empty() ) {
 		const float mixed = 0.25f * white + 0.75f * cleared;
+		const float hot = cleared + R_LinearToSRGB( R_SRGBToLinear( 0.5f ) * PRE_EXPOSURE * 4.0f );
 		checkStripe( texels, 0, idVec4( mixed, mixed, mixed, 0.8125f ), "an alpha blend in gamma" );
 		checkStripe( texels, 1, idVec4( 0.5f * cleared, 0.5f * cleared, 0.5f * cleared, 1.0f ), "a factor in gamma is not exposed" );
 		checkStripe( texels, 2, idVec4( cleared, cleared, cleared, 1.0f ), "a clear in gamma" );
+		checkStripe( texels, 3, idVec4( hot, hot, hot, 1.0f ), "emissive 4 in gamma scales the linear light of an add" );
 	}
 	fixture.recorder.SetHdr( false, PRE_EXPOSURE );
 	Check( !fixture.recorder.HdrGamma(), "the end of the HDR scene ends the gamma composite" );
@@ -18872,6 +19469,16 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_DrawBindless", OnGpu<DrawBindless> },
 	{ "Warp_HeatHazeViewports", OnWarp<HeatHazeViewports> },
 	{ "Gpu_HeatHazeViewports", OnGpu<HeatHazeViewports> },
+	{ "Warp_SoftParticle", OnWarp<SoftParticle> },
+	{ "Gpu_SoftParticle", OnGpu<SoftParticle> },
+	{ "Warp_HeatHazeDepth", OnWarp<HeatHazeDepth> },
+	{ "Gpu_HeatHazeDepth", OnGpu<HeatHazeDepth> },
+	{ "Warp_ParticleFlipbook", OnWarp<ParticleFlipbook> },
+	{ "Gpu_ParticleFlipbook", OnGpu<ParticleFlipbook> },
+	{ "Warp_ParticleRamp", OnWarp<ParticleRamp> },
+	{ "Gpu_ParticleRamp", OnGpu<ParticleRamp> },
+	{ "Warp_LavaFlow", OnWarp<LavaFlow> },
+	{ "Gpu_LavaFlow", OnGpu<LavaFlow> },
 	{ "Gpu_DrawFrameBuffers", OnGpu<DrawFrameBufferPlacements> },
 	{ "Warp_RenderGraph", OnWarp<RenderGraph> },
 	{ "Warp_GraphExternal", OnWarp<RenderGraphExternal> },

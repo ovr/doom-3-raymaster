@@ -81,6 +81,9 @@ struct srfTriangles_t {
 
 	dominantTri_t *				dominantTris;			// [numVerts] for deformed surface fast tangent calculation
 
+	float						particleSize;			// a particle stage's largest quad half-width, for the soft fade; 0: none
+	int							particleGrid;			// idParticleStage::FlipbookGrid: the vertices carry two frames; 0: none
+
 	srfTriangles_t *			ambientSurface;			// for light interactions, point back at the original surface that generated
 														// the interaction, which we will get the ambientCache from
 

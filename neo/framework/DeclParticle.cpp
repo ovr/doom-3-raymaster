@@ -30,9 +30,14 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 idCVar binaryLoadParticles( "binaryLoadParticles", "1", 0, "enable binary load/write of particle decls" );
+extern idCVar com_enhancedEffects;
+idCVar r_particleFlipbook( "r_particleFlipbook", "1", CVAR_RENDERER | CVAR_BOOL, "an animated particle is one quad whose two frames the particle program blends; 0: two cross faded quads, as before" );
 
-static const byte BPRT_VERSION = 101;
-static const unsigned int BPRT_MAGIC = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 ) | BPRT_VERSION;
+// 102 adds animationGridRows, 103 the light, 104 the proxy, 105 a stage's shore, 106 the proxy's colour; the retail
+// files are 101 and still load
+static const byte BPRT_VERSION = 106;
+static const unsigned int BPRT_MAGIC_BASE = ( 'B' << 24 ) | ( 'P' << 16 ) | ( 'R' << 8 );
+static const unsigned int BPRT_MAGIC = BPRT_MAGIC_BASE | BPRT_VERSION;
 
 struct ParticleParmDesc {
 	const char *name;
@@ -56,7 +61,8 @@ const ParticleParmDesc ParticleOrientationDesc[] = {
 	{ "aimed", 2, "" },
 	{ "x", 0, "" },
 	{ "y", 0, "" },
-	{ "z", 0, "" } 
+	{ "z", 0, "" },
+	{ "dome", 2, "" }
 };
 
 const ParticleParmDesc ParticleCustomDesc[] = {
@@ -308,6 +314,8 @@ idParticleStage *idDeclParticle::ParseParticleStage( idLexer &src ) {
 				stage->orientation = POR_Y;
 			} else if ( !token.Icmp( "z" ) ) {
 				stage->orientation = POR_Z;
+			} else if ( !token.Icmp( "dome" ) ) {
+				stage->orientation = POR_DOME;
 			} else {
 				src.Error( "bad orientation type: %s\n", token.c_str() );
 			}
@@ -346,6 +354,10 @@ idParticleStage *idDeclParticle::ParseParticleStage( idLexer &src ) {
 		}
 		if ( !token.Icmp( "entityColor" ) ) { 
 			stage->entityColor = src.ParseBool();
+			continue;
+		}
+		if ( !token.Icmp( "shore" ) ) {
+			stage->shoreOnly = src.ParseBool();
 			continue;
 		}
 		if ( !token.Icmp( "size" ) ) {
@@ -394,6 +406,12 @@ idParticleStage *idDeclParticle::ParseParticleStage( idLexer &src ) {
 		}
 		if ( !token.Icmp( "animationRate" ) ) {
 			stage->animationRate = src.ParseFloat();
+			continue;
+		}
+		if ( !token.Icmp( "animationGrid" ) ) {
+			const int columns = Max( 1, src.ParseInt() );
+			stage->animationGridRows = Max( 1, src.ParseInt() );
+			stage->animationFrames = columns * stage->animationGridRows;
 			continue;
 		}
 		if ( !token.Icmp( "boundsExpansion" ) ) {
@@ -458,6 +476,12 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	src.SkipUntilString( "{" );
 
 	depthHack = 0.0f;
+	lightRadius = 0.0f;
+	lightColor.Zero();
+	lightHeight = 0.0f;
+	proxyWidth = 0.0f;
+	proxyHeight = 0.0f;
+	proxyColor.Set( 1.0f, 1.0f, 1.0f );
 
 	while (1) {
 		if ( !src.ReadToken( &token ) ) {
@@ -489,13 +513,35 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 			continue;
 		}
 
+		if ( !token.Icmp( "light" ) ) {
+			lightRadius = Max( 0.0f, src.ParseFloat() );
+			lightColor.x = src.ParseFloat();
+			lightColor.y = src.ParseFloat();
+			lightColor.z = src.ParseFloat();
+			lightHeight = src.ParseFloat();
+			continue;
+		}
+
+		if ( !token.Icmp( "proxy" ) ) {
+			proxyWidth = Max( 0.0f, src.ParseFloat() );
+			proxyHeight = Max( 0.0f, src.ParseFloat() );
+			idToken red;
+			if ( src.ReadTokenOnLine( &red ) ) {
+				proxyColor.x = red.GetFloatValue();
+				proxyColor.y = src.ParseFloat();
+				proxyColor.z = src.ParseFloat();
+			}
+			continue;
+		}
+
 		src.Warning( "bad token %s", token.c_str() );
 		MakeDefault();
 		return false;
 	}
 
-	// don't calculate bounds or write binary files for defaulted ( non-existent ) particles in resource builds
-	if ( fileSystem->UsingResourceFiles() ) {
+	// don't calculate bounds or write binary files for defaulted ( non-existent ) particles in resource builds;
+	// com_enhancedEffects bounds the text of a patch or of a loose file too, which a model would be culled by
+	if ( fileSystem->UsingResourceFiles() && !com_enhancedEffects.GetBool() ) {
 		bounds = idBounds( vec3_origin ).Expand( 8.0f );
 		return true;
 	}
@@ -512,7 +558,7 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 		bounds = idBounds( vec3_origin ).Expand( 8.0f );
 	}
 
-	if ( allowBinaryVersion && binaryLoadParticles.GetBool() ) {
+	if ( allowBinaryVersion && binaryLoadParticles.GetBool() && !fileSystem->UsingResourceFiles() ) {
 		idLib::Printf( "Writing %s\n", generatedFileName.c_str() );
 		idFileLocal outputFile( fileSystem->OpenFileWrite( generatedFileName, "fs_basepath" ) );
 		WriteBinary( outputFile, sourceChecksum );
@@ -549,9 +595,11 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 
 	unsigned int magic = 0;
 	file->ReadBig( magic );
-	if ( magic != BPRT_MAGIC ) {
+	const int version = magic & 0xff;
+	if ( ( magic & ~0xffu ) != BPRT_MAGIC_BASE || version < 101 || version > BPRT_VERSION ) {
 		return false;
 	}
+	const bool hasGrid = version >= 102;
 
 	unsigned int loadedChecksum;
 	file->ReadBig( loadedChecksum );
@@ -595,6 +643,12 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 		file->ReadBigArray( s->customPathParms, sizeof( s->customPathParms ) / sizeof ( s->customPathParms[0] ) );
 		file->ReadVec3( s->offset );
 		file->ReadBig( s->animationFrames );
+		if ( hasGrid ) {
+			file->ReadBig( s->animationGridRows );
+		}
+		if ( version >= 105 ) {
+			file->ReadBig( s->shoreOnly );
+		}
 		file->ReadFloat( s->animationRate );
 		file->ReadFloat( s->initialAngle );
 		local::LoadParticleParm( file, s->rotationSpeed );
@@ -616,6 +670,24 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 	file->ReadVec3( bounds[0] );
 	file->ReadVec3( bounds[1] );
 	file->ReadFloat( depthHack );
+	lightRadius = 0.0f;
+	lightColor.Zero();
+	lightHeight = 0.0f;
+	if ( version >= 103 ) {
+		file->ReadFloat( lightRadius );
+		file->ReadVec3( lightColor );
+		file->ReadFloat( lightHeight );
+	}
+	proxyWidth = 0.0f;
+	proxyHeight = 0.0f;
+	proxyColor.Set( 1.0f, 1.0f, 1.0f );
+	if ( version >= 104 ) {
+		file->ReadFloat( proxyWidth );
+		file->ReadFloat( proxyHeight );
+	}
+	if ( version >= 106 ) {
+		file->ReadVec3( proxyColor );
+	}
 
 	return true;
 }
@@ -675,6 +747,8 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 		file->WriteBigArray( s->customPathParms, sizeof( s->customPathParms ) / sizeof ( s->customPathParms[0] ) );
 		file->WriteVec3( s->offset );
 		file->WriteBig( s->animationFrames );
+		file->WriteBig( s->animationGridRows );
+		file->WriteBig( s->shoreOnly );
 		file->WriteFloat( s->animationRate );
 		file->WriteFloat( s->initialAngle );
 		local::WriteParticleParm( file, s->rotationSpeed );
@@ -696,6 +770,12 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteVec3( bounds[0] );
 	file->WriteVec3( bounds[1] );
 	file->WriteFloat( depthHack );
+	file->WriteFloat( lightRadius );
+	file->WriteVec3( lightColor );
+	file->WriteFloat( lightHeight );
+	file->WriteFloat( proxyWidth );
+	file->WriteFloat( proxyHeight );
+	file->WriteVec3( proxyColor );
 }
 
 /*
@@ -755,7 +835,9 @@ void idDeclParticle::WriteStage( idFile *f, idParticleStage *stage ) {
 	f->WriteFloatString( "\t{\n" );
 	f->WriteFloatString( "\t\tcount\t\t\t\t%i\n", stage->totalParticles );
 	f->WriteFloatString( "\t\tmaterial\t\t\t%s\n", stage->material->GetName() );
-	if ( stage->animationFrames ) {
+	if ( stage->animationGridRows > 1 ) {
+		f->WriteFloatString( "\t\tanimationGrid \t\t%i %i\n", stage->AnimationColumns(), stage->animationGridRows );
+	} else if ( stage->animationFrames ) {
 		f->WriteFloatString( "\t\tanimationFrames \t%i\n", stage->animationFrames );
 	}
 	if ( stage->animationRate ) {
@@ -799,6 +881,9 @@ void idDeclParticle::WriteStage( idFile *f, idParticleStage *stage ) {
 
 	if ( stage->entityColor ) {
 		f->WriteFloatString( "\t\tentityColor\t\t\t1\n" );
+	}
+	if ( stage->shoreOnly ) {
+		f->WriteFloatString( "\t\tshore\t\t\t\t1\n" );
 	}
 
 	WriteParticleParm( f, &stage->speed, "speed" );
@@ -850,6 +935,12 @@ bool idDeclParticle::RebuildTextSource() {
 
 	if ( depthHack ) {
 		f.WriteFloatString( "\tdepthHack\t%f\n", depthHack );
+	}
+	if ( lightRadius > 0.0f ) {
+		f.WriteFloatString( "\tlight\t%f %f %f %f %f\n", lightRadius, lightColor.x, lightColor.y, lightColor.z, lightHeight );
+	}
+	if ( proxyWidth > 0.0f ) {
+		f.WriteFloatString( "\tproxy\t%f %f %f %f %f\n", proxyWidth, proxyHeight, proxyColor.x, proxyColor.y, proxyColor.z );
 	}
 
 	for ( int i = 0; i < stages.Num(); i++ ) {
@@ -934,9 +1025,11 @@ idParticleStage::idParticleStage() {
 	customPathParms[4] = customPathParms[5] = customPathParms[6] = customPathParms[7] = 0.0f;
 	offset.Zero();
 	animationFrames = 0;
+	animationGridRows = 0;
 	animationRate = 0.0f;
 	randomDistribution = true;
 	entityColor = false;
+	shoreOnly = false;
 	initialAngle = 0.0f;
 	// idParticleParm		rotationSpeed;
 	orientation = POR_VIEW;
@@ -998,6 +1091,7 @@ void idParticleStage::Default() {
 	customPathParms[7] = 0.0f;
 	offset.Zero();
 	animationFrames = 0;
+	animationGridRows = 0;
 	animationRate = 0.0f;
 	initialAngle = 0.0f;
 	rotationSpeed.from = 0.0f;
@@ -1023,6 +1117,7 @@ void idParticleStage::Default() {
 	boundsExpansion = 0.0f;
 	randomDistribution = true;
 	entityColor = false;
+	shoreOnly = false;
 	cycleMsec = ( particleLife + deadTime ) * 1000;
 }
 
@@ -1040,6 +1135,8 @@ int idParticleStage::NumQuadsPerParticle() const {
 		int	trails = idMath::Ftoi( orientationParms[0] );
 		// each trail stage will add an extra quad
 		count *= ( 1 + trails );
+	} else if ( orientation == POR_DOME ) {
+		count = DomeSegments() * DomeRings();
 	}
 
 	// if we are doing strip-animation, we need to double the number and cross fade them
@@ -1241,6 +1338,37 @@ void idParticleStage::ParticleOrigin( particleGen_t *g, idVec3 &origin ) const {
 	}
 }
 
+bool idParticleStage::GpuFlipbook() const {
+	// color2 carries the step to the next frame as 128 + cells: a sheet of at most 128 a side
+	if ( animationFrames <= 1 || !r_particleFlipbook.GetBool() || AnimationColumns() > 128 || AnimationRows() > 128
+		|| material == nullptr || material->GetLavaFlow() != nullptr ) {
+		return false;
+	}
+	// only the particle program blends the two frames: a stage drawn by any other keeps the cross faded quads
+	for ( int i = 0; i < material->GetNumStages(); i++ ) {
+		const shaderStage_t * stage = material->GetStage( i );
+		if ( stage->newStage != nullptr || stage->texture.cinematic || stage->texture.texgen != TG_EXPLICIT ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+float idParticleStage::SoftParticleSize() const {
+	if ( orientation == POR_X || orientation == POR_Y || orientation == POR_Z ) {
+		return 0.0f;
+	}
+	if ( size.table == nullptr ) {
+		return Max( size.from, size.to );	// Eval is linear in frac
+	}
+	idRandom unused;
+	float largest = 0.0f;
+	for ( int i = 0; i <= 16; i++ ) {
+		largest = Max( largest, size.Eval( i / 16.0f, unused ) );
+	}
+	return largest;
+}
+
 /*
 ==================
 idParticleStage::ParticleVerts
@@ -1330,8 +1458,44 @@ int	idParticleStage::ParticleVerts( particleGen_t *g, idVec3 origin, idDrawVert 
 		return 4 * (numTrails+1);
 	}
 
+	if ( orientation == POR_DOME ) {
+		// the quads of a half sphere about the surface's normal; the texture is its skin seen from above, the top at
+		// the centre of the frame and the foot on a circle of 0.45 of it
+		idVec3 normal = g->axis[2];
+		if ( normal.Normalize() < 1e-4f ) {
+			normal.Set( 0.0f, 0.0f, 1.0f );
+		}
+		idVec3 across, forward;
+		normal.NormalVectors( across, forward );
+		forward = normal.Cross( across );	// counter-clockwise from above: the quads face out as a view quad faces the eye
+		const idVec2 centre = ( verts[0].GetTexCoord() + verts[3].GetTexCoord() ) * 0.5f;
+		const idVec2 reach = ( verts[3].GetTexCoord() - verts[0].GetTexCoord() ) * 0.45f;
+		const idDrawVert proto = verts[0];
+		const int segments = DomeSegments();
+		const int rings = DomeRings();
+		const auto corner = [&]( idDrawVert & v, int ring, int segment ) {
+			const float lat = idMath::HALF_PI * ring / rings;
+			const float lon = idMath::TWO_PI * segment / segments;
+			const float c = idMath::Cos( lon ) * idMath::Cos( lat );
+			const float s = idMath::Sin( lon ) * idMath::Cos( lat );
+			v = proto;
+			v.xyz = origin + ( across * c + forward * s ) * width + normal * ( idMath::Sin( lat ) * height );
+			v.SetTexCoord( centre.x + reach.x * c, centre.y + reach.y * s );
+		};
+		idDrawVert * v = verts;
+		for ( int ring = 0; ring < rings; ring++ ) {
+			for ( int segment = 0; segment < segments; segment++, v += 4 ) {
+				corner( v[0], ring + 1, segment );
+				corner( v[1], ring + 1, segment + 1 );
+				corner( v[2], ring, segment );
+				corner( v[3], ring, segment + 1 );
+			}
+		}
+		return 4 * segments * rings;
+	}
+
 	//
-	// constant rotation 
+	// constant rotation
 	//
 	float	angle;
 
@@ -1404,8 +1568,9 @@ void idParticleStage::ParticleTexCoords( particleGen_t *g, idDrawVert *verts ) c
 	float	s, width;
 	float	t, height;
 
+	g->animationFrame = 0;
 	if ( animationFrames > 1 ) {
-		width = 1.0f / animationFrames;
+		width = 1.0f / AnimationColumns();
 		float	floatFrame;
 		if ( animationRate ) {
 			// explicit, cycling animation
@@ -1416,7 +1581,10 @@ void idParticleStage::ParticleTexCoords( particleGen_t *g, idDrawVert *verts ) c
 		}
 		int	intFrame = (int)floatFrame;
 		g->animationFrameFrac = floatFrame - intFrame;
-		s = width * intFrame;
+		g->animationFrame = intFrame;
+		// a strip relies on the sampler's repeat, a grid names its column
+		// the same wrap as CreateParticle's row and next frame
+		s = width * ( ( animationGridRows > 1 ) ? ( Max( 0, intFrame ) % animationFrames ) % AnimationColumns() : intFrame );
 	} else {
 		s = 0.0f;
 		width = 1.0f;
@@ -1510,8 +1678,39 @@ int idParticleStage::CreateParticle( particleGen_t *g, idDrawVert *verts ) const
 		return numVerts;
 	}
 
+	// the frame and the one it fades into: a cycling animation wraps, one over the particle's life stays on its last
+	const int rows = AnimationRows();
+	const int columns = AnimationColumns();
+	const int frame = Max( 0, g->animationFrame ) % animationFrames;
+	const int next = ( animationRate != 0.0f ) ? ( frame + 1 ) % animationFrames : Min( frame + 1, animationFrames - 1 );
+	const int stepColumn = next % columns - frame % columns;
+	const int stepRow = next / columns - frame / columns;
+	if ( rows > 1 ) {
+		for ( int i = 0; i < numVerts; i++ ) {
+			const idVec2 st = verts[i].GetTexCoord();
+			verts[i].SetTexCoord( st.x, ( frame / columns + st.y ) / rows );
+		}
+	}
+
+	if ( GpuFlipbook() ) {
+		// one quad: color2 is the step to the next frame in cells (128 = none), the blend, and 255 to mark it
+		const float unwrap = ( rows > 1 ) ? 0.0f : static_cast<float>( frame - g->animationFrame ) / columns;
+		for ( int i = 0; i < numVerts; i++ ) {
+			if ( unwrap != 0.0f ) {
+				const idVec2 st = verts[i].GetTexCoord();
+				verts[i].SetTexCoord( st.x + unwrap, st.y );
+			}
+			verts[i].color2[0] = static_cast<byte>( 128 + stepColumn );
+			verts[i].color2[1] = static_cast<byte>( 128 + stepRow );
+			verts[i].color2[2] = static_cast<byte>( idMath::Ftoi( g->animationFrameFrac * 255.0f ) );
+			verts[i].color2[3] = 255;
+		}
+		return numVerts;
+	}
+
 	// if we are doing strip-animation, we need to double the quad and cross fade it
-	float	width = 1.0f / animationFrames;
+	float	width = ( rows > 1 ) ? static_cast<float>( stepColumn ) / columns : 1.0f / animationFrames;
+	const float rowStep = ( rows > 1 ) ? static_cast<float>( stepRow ) / rows : 0.0f;
 	float	frac = g->animationFrameFrac;
 	float	iFrac = 1.0f - frac;
 
@@ -1520,7 +1719,7 @@ int idParticleStage::CreateParticle( particleGen_t *g, idDrawVert *verts ) const
 		verts[numVerts + i] = verts[i];
 
 		tempST = verts[numVerts + i].GetTexCoord();
-		verts[numVerts + i].SetTexCoord( tempST.x + width, tempST.y );
+		verts[numVerts + i].SetTexCoord( tempST.x + width, tempST.y + rowStep );
 
 		verts[numVerts + i].color[0] *= frac;
 		verts[numVerts + i].color[1] *= frac;
@@ -1610,6 +1809,7 @@ void idParticleStage::operator=( const idParticleStage &src ) {
 	worldGravity = src.worldGravity;
 	randomDistribution = src.randomDistribution;
 	entityColor = src.entityColor;
+	shoreOnly = src.shoreOnly;
 	customPathType = src.customPathType;
 	customPathParms[0] = src.customPathParms[0];
 	customPathParms[1] = src.customPathParms[1];
@@ -1621,6 +1821,7 @@ void idParticleStage::operator=( const idParticleStage &src ) {
 	customPathParms[7] = src.customPathParms[7];
 	offset = src.offset;
 	animationFrames = src.animationFrames;
+	animationGridRows = src.animationGridRows;
 	animationRate = src.animationRate;
 	initialAngle = src.initialAngle;
 	rotationSpeed = src.rotationSpeed;

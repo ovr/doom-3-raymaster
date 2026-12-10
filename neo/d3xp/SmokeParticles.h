@@ -75,9 +75,10 @@ public:
 	void						Init();
 	void						Shutdown();
 
-	// spits out a particle, returning false if the system will not emit any more particles in the future
+	// spits out a particle, returning false if the system will not emit any more particles in the future;
+	// velocity: the emitter's, its particles are then born along the way it came this tic
 	bool						EmitSmoke( const idDeclParticle *smoke, const int startTime, const float diversity,
-											const idVec3 &origin, const idMat3 &axis, int timeGroup /*_D3XP*/ );
+											const idVec3 &origin, const idMat3 &axis, int timeGroup /*_D3XP*/, const idVec3 *velocity = nullptr );
 
 	// free old smokes
 	void						FreeSmokes();

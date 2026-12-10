@@ -1,0 +1,566 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_fire_decls.py: change the script, never this file
+
+textures/fire/flame
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_fire.tga 2.5
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flame_hell
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_hell.tga 5.5
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flame_edge
+{
+	qer_editorimage textures/fire/flame.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_hell.tga 1
+	flipbookMotion textures/fire/flame_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/flame.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_fire.tga 3.5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball_hell
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/fireball_blue
+{
+	qer_editorimage textures/fire/fireball.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_blue.tga 3.5
+	flipbookMotion textures/fire/fireball_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/fireball.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/explosion
+{
+	qer_editorimage textures/fire/explosion.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_fire.tga 3
+	flipbookMotion textures/fire/explosion_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/explosion.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/explosion_blue
+{
+	qer_editorimage textures/fire/explosion.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 2
+	emissiveRamp textures/fire/ramp_blue.tga 3
+	flipbookMotion textures/fire/explosion_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/explosion.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/glow
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1.5
+	emissiveRamp textures/fire/ramp_fire.tga 2
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/glow_hell
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1.5
+	emissiveRamp textures/fire/ramp_hell.tga 2
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flash
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 5
+	emissiveRamp textures/fire/ramp_fire.tga 8
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/flash_blue
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 5
+	emissiveRamp textures/fire/ramp_blue.tga 8
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/ring
+{
+	qer_editorimage textures/fire/ring.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_fire.tga 1
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/ring.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/ring_blue
+{
+	qer_editorimage textures/fire/ring.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 1
+	emissiveRamp textures/fire/ramp_blue.tga 1
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/ring.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/embers
+{
+	qer_editorimage textures/fire/embers.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 4
+	emissiveRamp textures/fire/ramp_fire.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/embers.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/embers_blue
+{
+	qer_editorimage textures/fire/embers.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 4
+	emissiveRamp textures/fire/ramp_blue.tga 6
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/embers.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/lava_splash
+{
+	qer_editorimage textures/fire/splash.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 6
+	flipbookMotion textures/fire/splash_motion.tga 0.0625
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/splash.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/lava_bubble
+{
+	qer_editorimage textures/fire/bubble.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 4
+	particleNearFade 96
+	{
+		blend gl_one, gl_one_minus_src_alpha
+		map textures/fire/bubble.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/lava_wound
+{
+	qer_editorimage textures/fire/glow.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	hdrEmissive 3
+	emissiveRamp textures/fire/ramp_hell.tga 5
+	particleNearFade 96
+	{
+		blend add
+		map textures/fire/glow.tga
+		vertexColor
+		uncompressed
+	}
+}
+
+textures/fire/smoke
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	particleLit 0.3
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
+	{
+		blend blend
+		map textures/fire/smoke.tga
+		vertexColor
+	}
+}
+
+table rm_fire_flicker { { 0.86, 1, 0.9, 0.78, 0.95, 0.84, 1, 0.88, 0.97, 0.8, 0.92, 1, 0.83, 0.9, 0.98, 0.87 } }
+
+lights/rm_fire
+{
+	{
+		map lights/squarelight1.tga
+		colored
+		zeroClamp
+		red parm0 * rm_fire_flicker[ time * 1.3 + parm4 ]
+		green parm1 * rm_fire_flicker[ time * 1.3 + parm4 ]
+		blue parm2 * rm_fire_flicker[ time * 1.3 + parm4 ]
+	}
+}
+
+textures/fire/haze
+{
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	{
+		vertexProgram heatHazeSoft.vfp
+		vertexParm 0 time * 0.8 , time * 0.5
+		vertexParm 1 3
+		fragmentProgram heatHazeSoft.vfp
+		fragmentMap 0 _currentRender
+		fragmentMap 1 textures/sfx/vp1.tga
+		fragmentMap 3 textures/sfx/vp1_alpha.tga
+	}
+}
+
+textures/fire/shock
+{
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	{
+		vertexProgram heatHazeSoft.vfp
+		vertexParm 0 time * 0.8 , time * 0.5
+		vertexParm 1 10
+		fragmentProgram heatHazeSoft.vfp
+		fragmentMap 0 _currentRender
+		fragmentMap 1 textures/sfx/vp1.tga
+		fragmentMap 3 textures/fire/ring.tga
+	}
+}
+
+textures/fire/haze_lava
+{
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	{
+		vertexProgram heatHazeSoft.vfp
+		vertexParm 0 time * 0.8 , time * 0.5
+		vertexParm 1 2
+		fragmentProgram heatHazeSoft.vfp
+		fragmentMap 0 _currentRender
+		fragmentMap 1 textures/sfx/vp1.tga
+		fragmentMap 3 textures/sfx/vp1_alpha.tga
+	}
+}
+
+textures/fire/proxy
+{
+	qer_editorimage textures/fire/proxy.tga
+	noSelfShadow
+	noShadows
+	nonsolid
+	noimpact
+	twoSided
+	hdrEmissive 6
+	{
+		blend diffusemap
+		map textures/fire/proxy.tga
+		alphaTest 0.5
+		rgb 0
+	}
+	{
+		blend add
+		map textures/fire/proxy.tga
+		red parm0
+		green parm1
+		blue parm2
+	}
+}
+
+textures/fire/proxy_ball
+{
+	qer_editorimage textures/fire/proxy_ball.tga
+	noSelfShadow
+	noShadows
+	nonsolid
+	noimpact
+	twoSided
+	hdrEmissive 8
+	{
+		blend diffusemap
+		map textures/fire/proxy_ball.tga
+		alphaTest 0.3
+		rgb 0
+	}
+	{
+		blend add
+		map textures/fire/proxy_ball.tga
+		red parm0
+		green parm1
+		blue parm2
+	}
+}
+
+textures/fire/fumes
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
+	{
+		blend blend
+		map textures/fire/smoke.tga
+		vertexColor
+	}
+}
+
+textures/fire/mist
+{
+	qer_editorimage textures/fire/smoke.tga
+	noSelfShadow
+	noShadows
+	translucent
+	nonsolid
+	noimpact
+	particleNearFade 96
+	flipbookMotion textures/fire/smoke_motion.tga 0.0625
+	{
+		blend gl_src_alpha, gl_one
+		map textures/fire/smoke.tga
+		vertexColor
+	}
+}
+
+patch material textures/particles/pfirebig {
+	hdrEmissive 2
+}
+
+patch material textures/particles/pfirebig2 {
+	hdrEmissive 2
+}
+
+patch material textures/particles/pfirebig2_sort10 {
+	hdrEmissive 2
+}
+
+patch material textures/particles/firestrip {
+	hdrEmissive 2
+}
+
+patch material textures/sfx/flamesparks {
+	hdrEmissive 3
+}
+
+patch material textures/particles/ember_small {
+	hdrEmissive 3
+}
