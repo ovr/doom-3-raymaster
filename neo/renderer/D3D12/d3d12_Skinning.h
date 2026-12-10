@@ -77,7 +77,6 @@ private:
 	d3d12Descriptor_t uav;
 	uint64 capacity = 0;
 	std::unordered_map<key_t, uint32, keyHash_t> targets;
-	std::vector<dispatch_t> dispatches;
 	std::vector<std::pair<bufferHandle_t, d3d12Descriptor_t>> bufferSrvs; // raw views of the vertex and joint buffers
 	int numVerts = 0;
 };

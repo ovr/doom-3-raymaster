@@ -97,8 +97,18 @@ std::optional<idD3D12BlasArena::range_t> idD3D12BlasArena::Allocate( uint64 byte
 }
 
 void idD3D12BlasArena::Free( const range_t & range ) {
+	frees++;
 	if ( range.bytes > 0 && range.chunk < chunks.size() ) {
-		freed.push_back( { submitter.PendingFence(), range } );
+		freed.push_back( { 0, frees, range } );
+	}
+}
+
+void idD3D12BlasArena::Stamp( uint64 upTo ) {
+	const uint64 fence = submitter.PendingFence();
+	for ( freed_t & entry : freed ) {
+		if ( entry.fence == 0 && entry.serial <= upTo ) {
+			entry.fence = fence;
+		}
 	}
 }
 
@@ -106,7 +116,7 @@ void idD3D12BlasArena::Retire() {
 	const uint64 waited = submitter.WaitedFence();
 	size_t kept = 0;
 	for ( const freed_t & entry : freed ) {
-		if ( entry.fence > waited ) {
+		if ( entry.fence == 0 || entry.fence > waited ) {
 			freed[kept++] = entry;
 		} else {
 			Merge( entry.range );
@@ -727,14 +737,15 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 			std::span( reinterpret_cast<const byte *>( instances.data() ), instances.size() * sizeof( d3d12RtInstance_t ) ) );
 	}
 
-	AddPasses( graph );
-	graph.FlushPoint( groups );
+	// the passes record at the frame's end: they stamp the frees and take the readback's fence then
 	for ( const compaction_t & compaction : compactions ) {
 		builtArena.Free( compaction.source );
 	}
 	if ( !asking.empty() ) {
-		pendingFence = submitter.PendingFence();
+		pendingFence = UINT64_MAX;
 	}
+	AddPasses( graph );
+	graph.FlushPoint( groups );
 
 	stats.tlasInstances = static_cast<int>( instances.size() );
 	stats.blas = static_cast<int>( cache.size() );
@@ -759,6 +770,7 @@ bool idD3D12RayTracing::Build( idD3D12RenderGraph & graph, const idD3D12GpuScene
 void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 	using access = d3d12GraphAccess_t;
 	using pass = d3d12GraphPass_t;
+	const idD3D12ParallelPasses serial( graph, false ); // they flush the shared batch and take fences
 	const d3d12GraphResource_t scratchUse = graph.Import( "rt scratch", { scratch.Get(), &scratchState, {}, {}, {}, 0, 0 } );
 	const d3d12GraphResource_t skinnedUse = skinnedBuilds
 		? graph.Import( "skinned vertices", { skinning->Buffer(), &skinning->State(), skinning->Srv(), {}, {}, 0, 0 } )
@@ -847,7 +859,12 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 		} );
 	}
 
-	graph.AddPass( "rt tlas", pass::AS_BUILD, tlasUses, [tlasUse, scratchUse, recorded]( idD3D12GraphContext & context ) {
+	const std::array<uint64, 3> frees = { builtArena.Frees(), compactedArena.Frees(), ownArena.Frees() };
+	graph.AddPass( "rt tlas", pass::AS_BUILD, tlasUses, [this, tlasUse, scratchUse, recorded, frees]( idD3D12GraphContext & context ) {
+		// what the build freed was last used by the passes recorded before this one
+		builtArena.Stamp( frees[0] );
+		compactedArena.Stamp( frees[1] );
+		ownArena.Stamp( frees[2] );
 		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
 		desc.Inputs = recorded->tlas.inputs;
 		if ( !recorded->instanceDescs.empty() ) {
@@ -873,6 +890,10 @@ void idD3D12RayTracing::AddPasses( idD3D12RenderGraph & graph ) {
 			context.List().EmitRaytracingAccelerationStructurePostbuildInfo( &desc, static_cast<UINT>( sources.size() ), sources.data() );
 		} );
 		const uint64 bytes = sources.size() * sizeof( uint64 );
-		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse, bytes]( idD3D12GraphContext & context ) { context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, bytes ); }, true );
+		graph.AddPass( "rt blas readback", pass::COPY, { { sizesUse, access::COPY_SOURCE } }, [this, sizesUse, bytes]( idD3D12GraphContext & context ) {
+			context.List().CopyBufferRegion( sizesReadback.Get(), 0, &context.Resource( sizesUse ), 0, bytes );
+			pendingFence = submitter.PendingFence(); // a submit later in the pass's Execute signals it
+		},
+			true );
 	}
 }

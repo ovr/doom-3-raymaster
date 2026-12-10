@@ -125,6 +125,7 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	surface.resource->SetName( WideName( "doom3 texture ", name ).c_str() );
 	surface.state = {};
 	surface.state.current = initial;
+	surface.state.sampledUnnamed = true; // Read
 	surface.width = width;
 	surface.height = height;
 	surface.levels = levels;
@@ -434,7 +435,8 @@ void idD3D12TextureStore::MakeReadable( textureHandle_t handle ) {
 	}
 }
 
-// A texture no pass of the frame names keeps the state it has until the pass that samples it records.
+// A texture no pass of the frame names keeps the state it has until the pass that samples it records; the graph keeps
+// a pass that takes it out of that state in its place among the others (sampledUnnamed).
 std::optional<d3d12GraphRead_t> idD3D12TextureStore::Read( textureHandle_t handle ) {
 	d3d12Texture_t * texture = table.Find( handle );
 	if ( texture == nullptr ) {

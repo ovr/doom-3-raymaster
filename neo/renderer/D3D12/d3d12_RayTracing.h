@@ -56,7 +56,8 @@ static_assert( sizeof( d3d12RtInstance_t ) == 16 );
 
 // Ranges of a few large buffers for the static BLAS: a committed buffer each cost the main thread 0.35-0.5 ms to
 // make, 11-26 ms on a camera cut into a new area and as much again for its compactions the frame after. A freed
-// range is taken again once the list of its last use has been waited for (WaitedFence), so two runs place alike.
+// range is taken again once the list of its last use has been waited for (WaitedFence), so two runs place alike:
+// the list open at the Stamp after the Free, which a pass that records after that use makes (RG3).
 class idD3D12BlasArena {
 public:
 	static constexpr uint64 CHUNK = 32ull << 20; // a structure larger than that has a buffer of its own
@@ -72,9 +73,11 @@ public:
 
 	// The first free range that holds bytes, else a new buffer; nullopt when none could be made.
 	[[nodiscard]] std::optional<range_t> Allocate( uint64 bytes );
-	void Free( const range_t & range ); // free once the list open now has been waited for
-	void Retire();						// the frees whose list has been waited for
-	void Drop();						// every buffer through the graveyard
+	void Free( const range_t & range ); // free once the list open at its Stamp has been waited for
+	[[nodiscard]] uint64 Frees() const { return frees; }
+	void Stamp( uint64 upTo ); // the first upTo frees wait for the list open now
+	void Retire();			   // the stamped frees whose list has been waited for
+	void Drop();			   // every buffer through the graveyard
 	[[nodiscard]] const idComPtr<ID3D12Resource> & Buffer( uint32 chunk ) const { return chunks[chunk].resource; }
 	[[nodiscard]] d3d12ResourceState_t & State( uint32 chunk ) { return chunks[chunk].state; }
 	[[nodiscard]] D3D12_GPU_VIRTUAL_ADDRESS Address( const range_t & range ) const {
@@ -92,7 +95,8 @@ private:
 		std::map<uint64, uint64> holes; // offset to bytes, neighbours merged
 	};
 	struct freed_t {
-		uint64 fence;
+		uint64 fence; // 0: not stamped yet
+		uint64 serial;
 		range_t range;
 	};
 	void Merge( const range_t & range );
@@ -102,7 +106,8 @@ private:
 	idD3D12Graveyard & graveyard;
 	const wchar_t * name;
 	std::deque<chunk_t> chunks; // a deque: a placed instance holds the address of a buffer's pointer
-	std::vector<freed_t> freed; // fence order
+	std::vector<freed_t> freed; // in the order of the calls
+	uint64 frees = 0;			// calls so far: a Drop does not start them again
 };
 
 class idD3D12RayTracing {
@@ -268,7 +273,7 @@ private:
 	build_t tlasBuild;
 	uint64 scratchBytes = 0;			// taken this frame
 	std::vector<pendingSize_t> pending; // sizes in the readback, written by the list of pendingFence
-	uint64 pendingFence = 0;
+	uint64 pendingFence = 0;			// UINT64_MAX until the readback's pass records
 	gpuSceneStats_t lastStats;
 
 	// persistent buffers: they only grow, the old one through the graveyard

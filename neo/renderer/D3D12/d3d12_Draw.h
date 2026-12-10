@@ -194,6 +194,7 @@ public:
 	// the pass's commands are recorded here.
 	void EndPass();
 	void Invalidate();							   // after an internal pass
+	void Abandon();								   // Shutdown after an error: the commands no pass took are dropped
 	void NewList();								   // the submitter opened a list
 	void BeginFrame( int submitDraws );			   // r_d3d12SubmitDraws
 	void ForgetBuffer( bufferHandle_t buffer );	   // before it dies: a new one may get its address

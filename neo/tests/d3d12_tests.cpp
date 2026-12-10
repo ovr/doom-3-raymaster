@@ -6629,6 +6629,33 @@ void GraphAliasing( idTestGpu & gpu ) {
 			va( "frame %d of the big ones: %d consolidations, %d heaps of %.0f MB, %d created", frame, pool.Consolidations() - consolidations, pool.Heaps(),
 				pool.HeapBytes() / 1048576.0, created ) );
 	}
+
+	// 12 and 12 MB, the first released, then 16 MB: two heaps for a peak of 28 MB, under one heap's 32. Given up for
+	// one of 32 MB, which the same order overflows, then for one of both heaps' 64 MB, which is kept
+	{
+		idD3D12ResourcePool lean( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+		constexpr d3d12PoolDesc_t TWELVE = { .format = FLOAT4, .width = 1024, .height = 768, .unorderedAccess = true };
+		for ( int frame = 1; frame <= 4; frame++ ) {
+			d3d12PooledResource_t * first = lean.Acquire( TWELVE, "test first" );
+			d3d12PooledResource_t * second = lean.Acquire( TWELVE, "test second" );
+			if ( !Check( first != nullptr && second != nullptr, "the two of 12 MB" ) ) {
+				break;
+			}
+			lean.Release( *first );
+			d3d12PooledResource_t * third = lean.Acquire( BIG, "test third" );
+			if ( !Check( third != nullptr, "the one of 16 MB" ) ) {
+				break;
+			}
+			lean.Release( *second );
+			lean.Release( *third );
+			const int created = lean.CreatedThisFrame();
+			lean.EndFrame();
+			const int heaps = ( frame <= 2 ) ? 0 : 1;
+			Check( lean.Consolidations() == Min( frame, 2 ) && lean.Heaps() == heaps && lean.HeapBytes() == ( heaps * 64ull << 20 ) && created == ( frame == 4 ? 0 : 3 ),
+				va( "frame %d of a peak under one heap: %d consolidations, %d heaps of %.0f MB, %d created", frame, lean.Consolidations(), lean.Heaps(),
+					lean.HeapBytes() / 1048576.0, created ) );
+		}
+	}
 	CheckNoLayerErrors( gpu );
 	gpu.WaitIdle();
 	for ( const d3d12Descriptor_t uav : outputUavs ) {
@@ -7186,6 +7213,12 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 	};
 	using access = d3d12GraphAccess_t;
 	using pass = d3d12GraphPass_t;
+	// where the last frame's dump says the pass ran
+	const auto placed = [&graph]( const char * name, const char * where ) {
+		const idStr & dump = graph.FrameDump();
+		const int at = dump.Find( va( "\"name\": \"%s\"", name ) );
+		return at >= 0 && idStr( dump.c_str() + at ).Find( va( "\"placed\": \"%s\"", where ) ) == idStr( dump.c_str() + at ).Find( "\"placed\"" );
+	};
 
 	std::array<std::array<std::vector<idVec4>, 5>, 2> read;
 	for ( const bool async : { false, true } ) {
@@ -7220,11 +7253,6 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 				gpu.computeQueue.ListsThisFrame() ) );
 		graph.EndFrame();
 		if ( async ) {
-			const idStr & dump = graph.FrameDump();
-			const auto placed = [&dump]( const char * name, const char * where ) {
-				const int at = dump.Find( va( "\"name\": \"%s\"", name ) );
-				return at >= 0 && idStr( dump.c_str() + at ).Find( va( "\"placed\": \"%s\"", where ) ) == idStr( dump.c_str() + at ).Find( "\"placed\"" );
-			};
 			Check( placed( "fill a", "before" ) && placed( "early d", "concurrent" ) && placed( "async b", "async" ) && placed( "copy c", "concurrent" )
 					&& placed( "fill e", "hoisted" ) && placed( "join", "after" ) && placed( "after", "after" ) && placed( "late k", "concurrent" ),
 				"the dump says where each pass ran" );
@@ -7245,6 +7273,41 @@ void RenderGraphAsync( idTestGpu & gpu ) {
 		}
 	}
 	Check( wrong == 0 && read[0] == read[1], va( "%d of 1280 texels wrong; the compute queue gives the same bytes: %s", wrong, ( read[0] == read[1] ) ? "yes" : "no" ) );
+
+	// A fence: d is a texture passes sample unnamed (the texture store's), and a pass writes it. Before the first async
+	// pass it holds what was added before it ahead of the fork; after it, it and what follows wait for the join.
+	outputs[3].state.sampledUnnamed = true;
+	for ( const bool early : { true, false } ) {
+		graph.BeginFrame( { false, true, nullptr, false, false, true } );
+		fixture.Bind();
+		std::array<d3d12GraphResource_t, 5> imported;
+		for ( size_t i = 0; i < outputs.size(); i++ ) {
+			imported[i] = graph.Import( "test output", { outputs[i].resource.Get(), &outputs[i].state, {}, outputs[i].uav, {}, SIZE, SIZE } );
+		}
+		const d3d12GraphResource_t a = graph.Create( "test a", PLAIN );
+		const d3d12GraphResource_t b = graph.Create( "test b", PLAIN );
+		const auto fence = [&] { graph.AddPass( "fence d", pass::COMPUTE, { { imported[3], access::UAV } }, dispatch( fill, imported[3], std::nullopt ) ); };
+		graph.AddPass( "fill a", pass::COMPUTE, { { a, access::UAV } }, dispatch( fill, a, std::nullopt ) );
+		graph.AddPass( "free c", pass::COMPUTE, { { imported[0], access::UAV } }, dispatch( fill, imported[0], std::nullopt ) );
+		if ( early ) {
+			fence();
+		}
+		graph.AddPass( "async b", pass::ASYNC_COMPUTE, { { a, access::SRV }, { b, access::UAV } }, dispatch( add, b, a ) );
+		if ( !early ) {
+			fence();
+		}
+		graph.AddPass( "late k", pass::COMPUTE, { { a, access::SRV }, { imported[4], access::UAV } }, dispatch( add, imported[4], a ) );
+		graph.AddPass( "join", pass::COMPUTE, { { b, access::SRV }, { imported[1], access::UAV } }, dispatch( add, imported[1], b ) );
+		graph.Execute();
+		const int forks = graph.LastStats().forks;
+		graph.EndFrame();
+		pool.EndFrame();
+		Check( forks == 1 && placed( "fill a", "before" ) && placed( "async b", "async" ) && placed( "join", "after" )
+				&& placed( "free c", early ? "before" : "concurrent" ) && placed( "fence d", early ? "before" : "after" )
+				&& placed( "late k", early ? "concurrent" : "after" ),
+			va( "a fence %s the first async pass keeps its place (%d forks)", early ? "before" : "after", forks ) );
+	}
+	outputs[3].state.sampledUnnamed = false;
 	gpu.WaitIdle();
 	gpu.opened = nullptr;
 	CheckNoLayerErrors( gpu );
@@ -7944,6 +8007,7 @@ void GraphMarkers( idTestGpu & gpu ) {
 	                           before it) executes them in one batch, each pass once
 	  a frame with them        a flush point executes
 	  after EndFrame           a flush point executes again
+	  a frame abandoned        its waiting passes are dropped: a sync point records none, the next frame its own
 */
 void GraphSyncPoints( idTestGpu & gpu ) {
 	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
@@ -7979,6 +8043,19 @@ void GraphSyncPoints( idTestGpu & gpu ) {
 	pass( "after" );
 	graph.FlushPoint();
 	Check( !graph.Pending() && trace.back() == "after", "after EndFrame a flush point executes again" );
+
+	graph.BeginFrame( { false, false, nullptr, false } );
+	pass( "dropped" );
+	graph.FlushPoint();
+	graph.Abandon();
+	Check( !graph.Pending(), "abandoned: nothing waits" );
+	graph.Execute(); // as the shutdown's wait would
+	Check( trace.back() == "after", "and a sync point records none of the dropped passes" );
+	graph.BeginFrame( { false, false, nullptr, false } );
+	pass( "next" );
+	graph.Execute();
+	Check( trace.back() == "next" && graph.LastStats().passes == 1, "the frame after records its own" );
+	graph.EndFrame();
 	gpu.WaitIdle();
 	CheckNoLayerErrors( gpu );
 }
@@ -11325,7 +11402,7 @@ void RtTlas( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
-// idD3D12BlasArena: ranges side by side, a freed one taken again only after the wait for the list open at its Free,
+// idD3D12BlasArena: ranges side by side, a freed one taken again only after the wait for the list open at its stamp,
 // free neighbours merged, a buffer of its own past CHUNK, an empty buffer but the first released and its slot reused.
 void RtBlasArena( idTestGpu & gpu ) {
 	constexpr uint64 CHUNK = idD3D12BlasArena::CHUNK;
@@ -11340,8 +11417,11 @@ void RtBlasArena( idTestGpu & gpu ) {
 		return;
 	}
 	arena.Free( *first );
+	gpu.WaitIdle();
+	arena.Retire(); // not stamped: the pass after its last use has not recorded
+	arena.Stamp( arena.Frees() );
 	arena.Retire();
-	Check( range( arena.Allocate( 1000 ), 0, 1536, 1024 ), "a freed range waits for its list" );
+	Check( range( arena.Allocate( 1000 ), 0, 1536, 1024 ), "a freed range waits for its stamp, then for the list open at it" );
 	gpu.WaitIdle();
 	arena.Retire();
 	Check( range( arena.Allocate( 1000 ), 0, 0, 1024 ), "and is taken again after the wait" );
@@ -11354,6 +11434,7 @@ void RtBlasArena( idTestGpu & gpu ) {
 		return;
 	}
 	arena.Free( *whole );
+	arena.Stamp( arena.Frees() );
 	gpu.WaitIdle();
 	arena.Retire();
 	Check( arena.NumBuffers() == 2, va( "an empty buffer is released: %d", arena.NumBuffers() ) );
@@ -11365,9 +11446,24 @@ void RtBlasArena( idTestGpu & gpu ) {
 			  idD3D12BlasArena::range_t{ 0, 2560, 4096 } } ) {
 		arena.Free( back );
 	}
+	arena.Stamp( arena.Frees() );
 	gpu.WaitIdle();
 	arena.Retire();
 	Check( range( arena.Allocate( CHUNK ), 0, 0, CHUNK ), "freed neighbours merge" );
+
+	// two frees, a stamp with the count between them: the second waits for the next one, so the tail of the large
+	// one's buffer (64 KB-aligned) is the only space left
+	arena.Free( { 0, 0, 1024 } );
+	const uint64 counted = arena.Frees();
+	arena.Free( { 0, 1024, 1024 } );
+	arena.Stamp( counted );
+	gpu.WaitIdle();
+	arena.Retire();
+	Check( range( arena.Allocate( 1024 ), 0, 0, 1024 ) && range( arena.Allocate( 1024 ), 2, CHUNK + 256, 1024 ), "a stamp takes the frees counted before it" );
+	arena.Stamp( arena.Frees() );
+	gpu.WaitIdle();
+	arena.Retire();
+	Check( range( arena.Allocate( 1024 ), 0, 1024, 1024 ), "the other after the stamp that counts it" );
 	arena.Drop();
 	Check( arena.NumBuffers() == 0, "dropped" );
 	gpu.WaitIdle();

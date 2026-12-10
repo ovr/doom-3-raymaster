@@ -26,7 +26,6 @@ idCVar r_d3d12UncompressedTargets( "r_d3d12UncompressedTargets", "0", CVAR_RENDE
 	"1 = the textures the GPU writes (the scene's targets, the histories, the graph's) allow simultaneous access, which keeps "
 	"them uncompressed: the same frames to the bit, and two runs repeat on AMD (the visual gate), for some 10 % more GPU time at "
 	"3840x2160" );
-// at most VERTCACHE_NUM_FRAMES - 1: the vertex cache maps the set the frame before the one in flight read
 idCVar r_d3d12EnhancedBarriers( "r_d3d12EnhancedBarriers", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT,
 	"1 = enhanced barriers (sync, access, texture layouts) where the device has them; 0 = legacy resource states; the same "
 	"frames" );
@@ -40,12 +39,14 @@ idCVar r_d3d12GraphPoison( "r_d3d12GraphPoison", "0", CVAR_RENDERER | CVAR_BOOL,
 	"no pass wrote shows it" );
 idCVar r_d3d12AsyncCompute( "r_d3d12AsyncCompute", "0", CVAR_RENDERER | CVAR_BOOL,
 	"1 = the ray traced reflections and indirect light, with their denoisers, run on a compute queue beside the "
-	"direct one (not with r_pix 4 or r_d3d12GraphImmediate 1); 0 = on the direct queue; the same frames" );
+	"direct one (not with r_pix 4 or r_d3d12GraphImmediate 1; the r_pix 1 blocks and r_pix 2 groups around the passes "
+	"between the fork and the join hold none of them); 0 = on the direct queue; the same frames" );
 idCVar r_d3d12GraphParallel( "r_d3d12GraphParallel", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"1 = a render graph pass of many draws records them in chunks at once, on the job threads (jobs_numThreads) and its own, "
 	"into lists executed in order in one call; 2 = also runs of whole passes (the ray traced, denoiser and HDR ones); "
 	"0 = into one list; the same frames",
 	0, 2 );
+// at most VERTCACHE_NUM_FRAMES - 1: the vertex cache maps the set the frame before the one in flight read
 idCVar r_d3d12FramesInFlight( "r_d3d12FramesInFlight", "2", CVAR_RENDERER | CVAR_INTEGER,
 	"frames the GPU may draw while the CPU records the next one: 1 = Present waits for the frame it shows, 2 = for the "
 	"frame before it, so the GPU never waits for the CPU between frames (a frame more between input and screen)",
@@ -229,11 +230,13 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	graph.SetJobs( runJobs );
 }
 
-// Safe after a mid-frame error: the open list is closed without running. The library is written while
-// its PSOs live. The members then die in reverse order, the DLLs last.
+// Safe after a mid-frame error: the open list is closed without running, and the passes that wait are dropped before
+// WaitIdle, a sync point, would record them. The library is written while its PSOs live. The members then die in
+// reverse order, the DLLs last.
 idD3D12Context::~idD3D12Context() {
 	graveyard.SetBuried( nullptr ); // the graph dies before the members that bury
-	parallelJobManager->FreeJobList( recordJobs );
+	recorder.Abandon();
+	graph.Abandon();
 	computeQueue.Abandon();
 	parallel.Abandon();
 	commands.Abandon();
@@ -241,6 +244,7 @@ idD3D12Context::~idD3D12Context() {
 	if ( !device.IsLost() ) {
 		WaitIdle();
 	}
+	parallelJobManager->FreeJobList( recordJobs );
 	SavePipelines( !device.IsLost() );
 	rtHistory.Drop();
 	nrd.Drop();
