@@ -518,6 +518,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 
 	// globals we really should pass in...
 	const viewDef_t * viewDef = tr.viewDef;
+	const texViewSpread_t texView = R_TexViewSpread( *viewDef );
 
 	idRenderEntityLocal * entityDef = vEntity->entityDef;
 	const renderEntity_t * renderEntity = &entityDef->parms;
@@ -801,6 +802,9 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			const bool ownMotion = ( renderEntity->hModel != nullptr && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS ) || shader->Deform() != DFRM_NONE;
 			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
 			baseDrawSurf->particleSize = tri->particleSize;
+			idBounds surfaceBounds;
+			surfaceBounds.FromTransformedBounds( tri->bounds, renderEntity->origin, renderEntity->axis );
+			baseDrawSurf->texSpan = R_SurfaceTexSpan( texView, *tri, renderEntity->axis, surfaceBounds, *shader );
 
 			R_SetupDrawSurfShader( baseDrawSurf, shader, renderEntity );
 
@@ -900,6 +904,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 					lightDrawSurf->scissorRect = vLight->scissorRect; // interactionScissor;
 					lightDrawSurf->sort = 0.0f;
 					lightDrawSurf->shaderRegisters = baseDrawSurf->shaderRegisters;
+					lightDrawSurf->texSpan = baseDrawSurf->texSpan;
 
 					R_SetupDrawSurfJoints( lightDrawSurf, tri, shader );
 
@@ -935,6 +940,72 @@ R_LinkDrawSurfToView
 Als called directly by GuiModel
 =================
 */
+/*
+===================
+R_TexFootprint
+
+A pixel spans the depth times the view's spread on the plane facing the eye, its cosine less off the axis; a ray
+of the scene the distance times the spread at least (rtReflect, rtIndirect's floor). Clamped near the eye.
+===================
+*/
+texViewSpread_t R_TexViewSpread( const viewDef_t & view ) {
+	texViewSpread_t out;
+	out.eye = view.renderView.vieworg;
+	out.forward = view.renderView.viewaxis[0];
+	const float tanX = idMath::Tan( DEG2RAD( view.renderView.fov_x ) * 0.5f );
+	const float tanY = idMath::Tan( DEG2RAD( view.renderView.fov_y ) * 0.5f );
+	out.spread = 2.0f * tanY / static_cast<float>( Max( 1, static_cast<int>( view.viewport.GetHeight() ) ) );
+	out.widest = idMath::InvSqrt( 1.0f + tanX * tanX + tanY * tanY );
+	return out;
+}
+
+float R_TexFootprint( const texViewSpread_t & view, const idBounds & world ) {
+	const idVec3 & eye = view.eye;
+	const idVec3 & forward = view.forward;
+	const idVec3 center = world.GetCenter();
+	const idVec3 half = world[1] - center;
+	const float depth = ( center - eye ) * forward
+		- ( idMath::Fabs( forward.x ) * half.x + idMath::Fabs( forward.y ) * half.y + idMath::Fabs( forward.z ) * half.z );
+	idVec3 outside;
+	for ( int a = 0; a < 3; a++ ) {
+		outside[a] = Max( 0.0f, Max( world[0][a] - eye[a], eye[a] - world[1][a] ) );
+	}
+	return view.spread * Min( outside.Length(), Max( depth, 1.0f ) * view.widest );
+}
+
+/*
+===================
+R_MaterialPlainCoords
+===================
+*/
+bool R_MaterialPlainCoords( const idMaterial & material ) {
+	if ( material.Deform() != DFRM_NONE ) {
+		return false;
+	}
+	for ( int i = 0; i < material.GetNumStages(); i++ ) {
+		const shaderStage_t & stage = *material.GetStage( i );
+		if ( stage.newStage != nullptr || stage.texture.hasMatrix || stage.texture.texgen != TG_EXPLICIT || stage.texture.cinematic != nullptr ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+===================
+R_SurfaceTexSpan
+===================
+*/
+float R_SurfaceTexSpan( const texViewSpread_t & view, const srfTriangles_t & tri, const idMat3 & axis, const idBounds & world,
+	const idMaterial & material ) {
+	if ( tri.texDensity <= 0.0f || tri.staticModelWithJoints != nullptr || !R_MaterialPlainCoords( material ) ) {
+		return 0.0f;
+	}
+	// a unit of the model is this many of the world at most
+	const float scale = Max( axis[0].Length(), Max( axis[1].Length(), axis[2].Length() ) );
+	return tri.texDensity / Max( scale, 1e-6f ) * R_TexFootprint( view, world );
+}
+
 void R_LinkDrawSurfToView( drawSurf_t * drawSurf, viewDef_t * viewDef ) {
 	// if it doesn't fit, resize the list
 	if ( viewDef->numDrawSurfs == viewDef->maxDrawSurfs ) {

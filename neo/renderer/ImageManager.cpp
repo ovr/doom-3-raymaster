@@ -70,6 +70,10 @@ void R_ReloadImages_f( const idCmdArgs &args ) {
 	globalImages->ReloadImages( all );
 }
 
+static void R_TexStreaming_f( const idCmdArgs & args ) {
+	globalImages->PrintStreaming();
+}
+
 typedef struct {
 	idImage	*image;
 	int		size;
@@ -620,6 +624,7 @@ void idImageManager::Init() {
 
 	cmdSystem->AddCommand( "reloadImages", R_ReloadImages_f, CMD_FL_RENDERER, "reloads images" );
 	cmdSystem->AddCommand( "listImages", R_ListImages_f, CMD_FL_RENDERER, "lists images" );
+	cmdSystem->AddCommand( "texStreaming", R_TexStreaming_f, CMD_FL_RENDERER, "what the streamed textures hold against all their levels" );
 	cmdSystem->AddCommand( "exportImage", R_ExportImage_f, CMD_FL_RENDERER, "writes an image's pixels, its .bimage decoded, as a TGA into fs_savepath" );
 	cmdSystem->AddCommand( "reloadImage", R_ReloadImage_f, CMD_FL_RENDERER, "reads again the images of a name whose source file changed" );
 	cmdSystem->AddCommand( "combineCubeImages", R_CombineCubeImages_f, CMD_FL_RENDERER, "combines six images for roq compression" );
@@ -791,6 +796,35 @@ void idImageManager::PumpStreaming() {
 	for ( const std::unique_ptr<imageBakeJob_t> & job : streamer->TakeBaked( sync ) ) {
 		job->image->ApplyBaked( *job );
 	}
+}
+
+/*
+===============
+idImageManager::PrintStreaming
+===============
+*/
+void idImageManager::PrintStreaming() const {
+	int streamed = 0, fewer = 0;
+	uint64 held = 0, whole = 0;
+	for ( int i = 0; i < images.Num(); i++ ) {
+		const idImage & image = *images[i];
+		if ( !image.IsLoaded() || image.StreamTail() <= 0 ) {
+			continue;
+		}
+		const idImageOpts & opts = image.GetOpts();
+		const bool block = IsBlockFormat( opts.format );
+		for ( int level = 0; level < opts.numLevels; level++ ) {
+			const uint64 width = Max( 1, opts.width >> level ), height = Max( 1, opts.height >> level );
+			const uint64 pixels = block ? ( ( width + 3 ) & ~3ull ) * ( ( height + 3 ) & ~3ull ) : width * height;
+			const uint64 bytes = pixels * BitsForFormat( opts.format ) / 8;
+			whole += bytes;
+			held += ( level >= image.ResidentLevel() ) ? bytes : 0;
+		}
+		streamed++;
+		fewer += ( image.ResidentLevel() > 0 ) ? 1 : 0;
+	}
+	common->Printf( "texture streaming: %d of %d streamed textures hold fewer levels, %.1f of %.1f MB\n", fewer, streamed,
+		held / ( 1024.0 * 1024.0 ), whole / ( 1024.0 * 1024.0 ) );
 }
 
 /*

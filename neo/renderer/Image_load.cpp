@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "tr_local.h"
 #include "ImageStreamer.h"
+#include "TexMetric.h"
 
 idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
 	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
@@ -723,11 +724,11 @@ Touch
 Plan D: a texture with its tail only asks for the rest when a frame uses it
 ===============
 */
-void idImage::Touch( bool view ) {
+void idImage::Touch( bool view, int level ) {
 	// what the first view after a load draws is waited for, as under the loading screen, even when the
 	// scene's records asked for it first
 	const bool firstView = view && globalImages->firstView;
-	if ( baking || residentLevel == 0 || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+	if ( baking || level >= residentLevel || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
 		return;
 	}
 	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || firstView ) {
@@ -737,7 +738,7 @@ void idImage::Touch( bool view ) {
 			globalImages->streamer->Cancel( this );
 		}
 		globalImages->firstViewRaised += firstView ? 1 : 0;
-		RaiseLevels( nullptr );
+		RaiseLevels( nullptr, level );
 		return;
 	}
 	auto request = std::make_unique<imageStreamRequest_t>();
@@ -745,12 +746,24 @@ void idImage::Touch( bool view ) {
 	request->generation = streamGeneration;
 	request->osPath = streamPath;
 	for ( int i = 0; i < streamPlaces.Num(); i++ ) {
-		if ( streamPlaces[i].level < residentLevel ) {
+		if ( streamPlaces[i].level >= level && streamPlaces[i].level < residentLevel ) {
 			request->reads.push_back( { streamPlaces[i], {} } );
 		}
 	}
 	streamPending = true;
 	globalImages->streamer->Request( std::move( request ) );
+}
+
+/*
+===============
+NeededLevel
+
+Plan D's metric: the sampler reads from log2 of the texels a pixel spans plus the LOD biases, a negative one
+nearer; anisotropic filtering and the traced cone read no finer than the span says (R_TriTexDensity)
+===============
+*/
+int idImage::NeededLevel( float span, float viewLodBias ) const {
+	return R_SpanLevel( span, opts.width, opts.height, opts.numLevels, Min( 0.0f, r_lodBias.GetFloat() ) + Min( 0.0f, viewLodBias ) );
 }
 
 // on the streamer's thread
@@ -889,17 +902,19 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 ===============
 RaiseLevels
 
-All the levels at once on the main thread, from memory or, with NULL, from the generated file
+The levels from level on at once on the main thread, from memory or, with NULL, from the generated file
 ===============
 */
-void idImage::RaiseLevels( const idBinaryImage * inMemory ) {
-	if ( handle == textureHandle_t::NONE || residentLevel == 0 ) {
+void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
+	if ( handle == textureHandle_t::NONE || level >= residentLevel ) {
 		return;
 	}
 	idBinaryImage upper( streamName );
 	const idBinaryImage * source = inMemory;
 	if ( source == nullptr ) {
-		if ( upper.LoadFromGeneratedFile( sourceFileTime, 0, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
+		// the file's levels larger than level's are skipped
+		const int largest = ( level > 0 ) ? Max( 1, Max( opts.width >> level, opts.height >> level ) ) : 0;
+		if ( upper.LoadFromGeneratedFile( sourceFileTime, largest, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
 			idLib::Warning( "%s: the levels above the tail could not be read", GetName() );
 			streamPending = true; // not asked again until it loads again
 			return;
@@ -907,11 +922,11 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory ) {
 		source = &upper;
 	}
 	const int tailLevel = residentLevel;
-	renderBackend->SetTextureLevels( handle, 0 );
-	residentLevel = 0;
+	renderBackend->SetTextureLevels( handle, level );
+	residentLevel = level;
 	for ( int i = 0; i < source->NumImages(); i++ ) {
 		const bimageImage_t & img = source->GetImageHeader( i );
-		if ( img.level < tailLevel ) {
+		if ( img.level >= level && img.level < tailLevel ) {
 			SubImageUpload( img.level, img.destZ, img.width, img.height, source->GetImageData( i ) );
 		}
 	}
@@ -940,7 +955,7 @@ void idImage::Bind( int slot ) {
 	if ( handle == textureHandle_t::NONE ) {
 		return;
 	}
-	Touch( true );
+	Touch( true, NeededLevel( backEnd.texSpan, renderBackend->GetTextureLodBias() ) );
 
 	// bind the texture
 	if ( opts.textureType == TT_2D ) {

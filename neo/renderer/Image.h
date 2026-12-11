@@ -153,8 +153,13 @@ public:
 	// What the texture is for, read by the next AllocImage: a copy target says so before it is created.
 	void		SetRole( textureRole_t r ) { role = r; }
 
-	// Plan D: a frame uses the texture; one with its tail only asks for the rest. view: a draw binds it.
-	void		Touch( bool view );
+	// Plan D: a frame reads the texture from level on; one that holds less asks for the rest. view: a draw binds it.
+	void		Touch( bool view, int level );
+	// The finest level a read reaches where a pixel spans span texture coordinates (0: unknown, level 0) under
+	// the view's LOD bias; a level finer than the sampler's, for the rounding of derivatives.
+	int			NeededLevel( float span, float viewLodBias ) const;
+	int			wantGather = 0;	// the front end's: idGpuScene's gather that wanted it last, its entry there
+	int			wantIndex = 0;
 	int			ResidentLevel() const { return residentLevel; }
 	void		ApplyStreamed( imageStreamRequest_t & request );
 	void		ApplyBaked( imageBakeJob_t & job );
@@ -168,7 +173,7 @@ private:
 	void				DeriveOpts();
 	void				KeepIdFormat();
 	int					StreamTail() const;
-	void				RaiseLevels( const idBinaryImage * inMemory );
+	void				RaiseLevels( const idBinaryImage * inMemory, int level = 0 );
 	bool				BakesInBackground() const;
 	void				StartBake( const char * generatedName, byte * pic );
 
@@ -293,6 +298,8 @@ public:
 
 	// Plan D: hands what the streaming thread read to the backend, at the start of a backend frame
 	void				PumpStreaming();
+	// What the streamed textures hold against their files' every level, to the console.
+	void				PrintStreaming() const;
 	idImageStreamer *	streamer = nullptr;
 	bool				firstView = false;			// no 3D view drawn since a level load
 	int					firstViewRaised = 0;

@@ -552,6 +552,7 @@ static void RB_FillDepthBufferGeneric( const drawSurf_t * const * drawSurfs, int
 	for ( int i = 0; i < numDrawSurfs; i++ ) {
 		const drawSurf_t * drawSurf = drawSurfs[i];
 		const idMaterial * shader = drawSurf->material;
+		const idTexSpanScope texSpan( drawSurf->texSpan );
 
 		// translucent surfaces don't put anything in the depth buffer and don't
 		// test against it, which makes them fail the mirror clip plane operation
@@ -767,6 +768,7 @@ static void RB_FillDepthBufferFast( drawSurf_t **drawSurfs, int numDrawSurfs ) {
 	for ( ; surfNum < numDrawSurfs; surfNum++ ) {
 		const drawSurf_t * surf = drawSurfs[ surfNum ];
 		const idMaterial * shader = surf->material;
+		const idTexSpanScope texSpan( surf->texSpan );
 
 		// translucent surfaces don't put anything in the depth buffer
 		if ( shader->Coverage() == MC_TRANSLUCENT ) {
@@ -1232,6 +1234,7 @@ static void RB_FillGBuffer( drawSurf_t ** drawSurfs, int numDrawSurfs ) {
 	for ( int i = 0; i < numDrawSurfs; i++ ) {
 		const drawSurf_t * surf = drawSurfs[i];
 		const idMaterial & shader = *surf->material;
+		const idTexSpanScope texSpan( surf->texSpan );
 		if ( shader.Coverage() == MC_TRANSLUCENT ) {
 			continue;
 		}
@@ -1569,6 +1572,7 @@ static void RB_RenderInteractions( const drawSurf_t *surfList, const viewLight_t
 
 		for ( int sortedSurfNum = 0; sortedSurfNum < allSurfaces.Num(); sortedSurfNum++ ) {
 			const drawSurf_t * const surf = allSurfaces[ sortedSurfNum ];
+			const idTexSpanScope texSpan( surf->texSpan );
 
 			// select the render prog
 			// the occlusion is the G-buffer's alone: it dims the traced indirect light
@@ -2073,6 +2077,7 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 	for ( ; i < numDrawSurfs; i++ ) {
 		const drawSurf_t * surf = drawSurfs[i];
 		const idMaterial * shader = surf->material;
+		const idTexSpanScope texSpan( surf->texSpan );
 
 		if ( !shader->HasAmbient() ) {
 			continue;
@@ -3166,6 +3171,18 @@ static renderRect_t RB_TaaOutput( const viewDef_t & viewDef ) {
 	return { o.x1, o.y1, o.GetWidth(), o.GetHeight() };
 }
 
+// RB_BeginMainViewHistory's LOD bias of the view, before it: for the levels of the scene's wants.
+static float RB_MainViewLodBias( const viewDef_t & viewDef ) {
+	const postProcessSettings_t & settings = viewDef.postProcess;
+	const idScreenRect & v = viewDef.viewport;
+	const renderRect_t output = RB_TaaOutput( viewDef );
+	if ( settings.Fsr() ) {
+		return R_FsrLodBias( v.GetWidth(), output.width );
+	}
+	const bool upscale = output.width != v.GetWidth() || output.height != v.GetHeight();
+	return ( settings.TemporalAa() && upscale ) ? R_TaaLodBias( v.GetWidth(), v.GetHeight(), output.width, output.height ) : 0.0f;
+}
+
 // The HDR main view's place in its eye's history (R14, R18): it follows the frame before when that drew the same
 // view at the same size and no later time, with no cut between; else a new epoch starts, and nothing of before is read.
 // TAA's history follows by the size before the resolution scale, of the same world; its sequence picks the jitter
@@ -3206,6 +3223,7 @@ static void RB_BeginMainViewHistory( const viewDef_t & viewDef ) {
 		backEnd.jitterClip[i] = clip[i];
 	}
 	backEnd.currentSpace = nullptr;
+	assert( lodBias == RB_MainViewLodBias( viewDef ) );
 	renderBackend->TextureLodBias( lodBias );
 }
 
@@ -3321,6 +3339,7 @@ void RB_UpdateFrameScene( const viewDef_t * mainView ) {
 	}
 	renderLog.OpenMainBlock( MRB_RT_SCENE );
 	backEnd.frameSceneTraceable = RB_UpdateGpuScene( *mainView->gpuScene, backEnd.frameSceneApplied );
+	RB_GpuSceneWants( *mainView->gpuScene, RB_MainViewLodBias( *mainView ) );
 	renderLog.CloseMainBlock();
 	backEnd.frameScene = mainView->gpuScene;
 	backEnd.frameSceneWorld = mainView->renderWorld;
