@@ -18,6 +18,12 @@ uint64 imageStreamRequest_t::Bytes() const {
 	return bytes;
 }
 
+imageBakeJob_t::~imageBakeJob_t() {
+	if ( pic != nullptr ) {
+		Mem_Free( pic );
+	}
+}
+
 // off the main thread: plain C files, never fileSystem
 static bool R_ReadLevels( imageStreamRequest_t & request ) {
 	FILE * file = nullptr;
@@ -73,15 +79,68 @@ int idImageStreamer::Pending() const {
 	return static_cast<int>( queued.size() + read.size() ) + reading;
 }
 
+void idImageStreamer::Bake( std::unique_ptr<imageBakeJob_t> job ) {
+	{
+		std::scoped_lock lock( mutex );
+		if ( !baker.joinable() ) {
+			baker = std::jthread( [this]( std::stop_token stop ) { BakeWork( stop ); } );
+		}
+		bakes.push_back( std::move( job ) );
+	}
+	bakeWake.notify_one();
+}
+
+std::vector<std::unique_ptr<imageBakeJob_t>> idImageStreamer::TakeBaked( bool wait ) {
+	std::unique_lock lock( mutex );
+	if ( wait ) {
+		bakeFinished.wait( lock, [this] { return bakes.empty() && baking == 0; } );
+	}
+	std::vector<std::unique_ptr<imageBakeJob_t>> taken;
+	while ( !baked.empty() ) {
+		taken.push_back( std::move( baked.front() ) );
+		baked.pop_front();
+	}
+	return taken;
+}
+
 void idImageStreamer::Stop() {
-	if ( thread.joinable() ) {
-		thread.request_stop();
-		thread.join();
+	for ( std::jthread * worker : { &thread, &baker } ) {
+		if ( worker->joinable() ) {
+			worker->request_stop();
+			worker->join();
+		}
 	}
 	std::scoped_lock lock( mutex );
 	queued.clear();
 	read.clear();
 	reading = 0;
+	bakes.clear();
+	baked.clear();
+	baking = 0;
+}
+
+void idImageStreamer::BakeWork( std::stop_token stop ) {
+	while ( true ) {
+		std::unique_ptr<imageBakeJob_t> job;
+		{
+			std::unique_lock lock( mutex );
+			if ( !bakeWake.wait( lock, stop, [this] { return !bakes.empty(); } ) ) {
+				return;
+			}
+			job = std::move( bakes.front() );
+			bakes.pop_front();
+			baking++;
+		}
+		if ( job->run != nullptr ) {
+			job->run( *job );
+		}
+		{
+			std::scoped_lock lock( mutex );
+			baking--;
+			baked.push_back( std::move( job ) );
+		}
+		bakeFinished.notify_all();
+	}
 }
 
 void idImageStreamer::Work( std::stop_token stop ) {
