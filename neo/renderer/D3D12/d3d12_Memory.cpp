@@ -28,6 +28,19 @@ void CopyTexture( ID3D12GraphicsCommandList4 & list, ID3D12Resource & texture, U
 	list.CopyTextureRegion( &destination, 0, 0, 0, &source, nullptr );
 }
 
+void CopySubresource( ID3D12GraphicsCommandList4 & list, ID3D12Resource & target, UINT targetSubresource, ID3D12Resource & source,
+	UINT sourceSubresource ) {
+	D3D12_TEXTURE_COPY_LOCATION destination = {};
+	destination.pResource = &target;
+	destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	destination.SubresourceIndex = targetSubresource;
+	D3D12_TEXTURE_COPY_LOCATION from = {};
+	from.pResource = &source;
+	from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	from.SubresourceIndex = sourceSubresource;
+	list.CopyTextureRegion( &destination, 0, 0, 0, &from, nullptr );
+}
+
 } // namespace
 
 idComPtr<ID3D12Resource> D3D12_CreateBuffer( const idD3D12Device & device, D3D12_HEAP_TYPE heap, uint64 bytes,
@@ -804,4 +817,21 @@ void idD3D12Uploader::TextureRegion( ID3D12Resource & texture, d3d12ResourceStat
 		CopyTexture( submitter.List(), texture, subresource, span, footprint );
 	}
 	Pace( static_cast<uint64>( footprint.RowPitch ) * rows );
+}
+
+void idD3D12Uploader::TextureCopy( ID3D12Resource & target, d3d12ResourceState_t & targetState, UINT targetSubresource, ID3D12Resource & source,
+	d3d12ResourceState_t & sourceState, UINT sourceSubresource ) {
+	if ( InGraph() ) {
+		const d3d12GraphResource_t to = graph->Import( "texture levels", { &target, &targetState } );
+		const d3d12GraphResource_t from = graph->Import( "texture levels", { &source, &sourceState } );
+		const idD3D12ParallelPasses serial( *graph, false );
+		graph->AddPass( "texture levels", d3d12GraphPass_t::COPY, { { to, d3d12GraphAccess_t::COPY_DEST }, { from, d3d12GraphAccess_t::COPY_SOURCE } }, [&target, &source, targetSubresource, sourceSubresource]( idD3D12GraphContext & context ) { CopySubresource( context.List(), target, targetSubresource, source, sourceSubresource ); }, true );
+		graph->FlushPoint( ( groups != nullptr && groups->Depth() > 0 ) ? groups : nullptr );
+	} else {
+		const idD3D12BarrierSource scope( barriers, d3d12BarrierSource_t::COPIES );
+		barriers.Transition( target, targetState, D3D12_RESOURCE_STATE_COPY_DEST );
+		barriers.Transition( source, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE );
+		barriers.Flush();
+		CopySubresource( submitter.List(), target, targetSubresource, source, sourceSubresource );
+	}
 }

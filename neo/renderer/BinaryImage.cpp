@@ -353,14 +353,14 @@ idBinaryImage::LoadFromGeneratedFile
 Load the preprocessed image from the generated folder.
 ==========================
 */
-ID_TIME_T idBinaryImage::LoadFromGeneratedFile( ID_TIME_T sourceFileTime ) {
+ID_TIME_T idBinaryImage::LoadFromGeneratedFile( ID_TIME_T sourceFileTime, int tailSize, int endLevel ) {
 	idStr binaryFileName;
 	MakeGeneratedFileName( binaryFileName );
 	idFileLocal bFile = fileSystem->OpenFileRead( binaryFileName );
 	if ( bFile == NULL ) {
 		return FILE_NOT_FOUND_TIMESTAMP;
 	}
-	if ( LoadFromGeneratedFile( bFile, sourceFileTime ) ) {
+	if ( LoadFromGeneratedFile( bFile, sourceFileTime, tailSize, endLevel ) ) {
 		return bFile->Timestamp();
 	}
 	return FILE_NOT_FOUND_TIMESTAMP;
@@ -373,7 +373,7 @@ idBinaryImage::LoadFromGeneratedFile
 Load the preprocessed image from the generated folder.
 ==========================
 */
-bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileTime ) {
+bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileTime, int tailSize, int endLevel ) {
 	if ( bFile->Read( &fileData, sizeof( fileData ) ) <= 0 ) {
 		return false;
 	}
@@ -403,9 +403,12 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 	}
 
 	images.SetNum( numImages );
+	firstLevel = -1;
+	const bool ranged = fileData.textureType == TT_2D && ( tailSize > 0 || endLevel < fileData.numLevels );
 
+	int kept = 0;
 	for ( int i = 0; i < numImages; i++ ) {
-		idBinaryImageData &img = images[ i ];
+		idBinaryImageData &img = images[ kept ];
 		if ( bFile->Read( &img, sizeof( bimageImage_t ) ) <= 0 ) {
 			return false;
 		}
@@ -422,6 +425,21 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 		// sizes are still retained, so the stored data size may be larger than
 		// just the multiplication of dimensions
 		assert( img.dataSize >= img.width * img.height * BitsForFormat( (textureFormat_t)fileData.format ) / 8 );
+		if ( ranged && img.level >= endLevel ) {
+			break;
+		}
+		// the last level always stays, whatever its size
+		if ( ranged && tailSize > 0 && Max( img.width, img.height ) > tailSize && img.level < fileData.numLevels - 1 ) {
+			if ( bFile->Seek( img.dataSize, FS_SEEK_CUR ) != 0 ) {
+				return false;
+			}
+			img.dataSize = 0;
+			continue;
+		}
+		if ( firstLevel < 0 ) {
+			firstLevel = img.level;
+		}
+		kept++;
 		img.Alloc( img.dataSize );
 		if ( img.data == NULL ) {
 			return false;
@@ -431,6 +449,8 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 			return false;
 		}
 	}
+	images.SetNum( kept );
+	firstLevel = Max( 0, firstLevel );
 
 	return true;
 }

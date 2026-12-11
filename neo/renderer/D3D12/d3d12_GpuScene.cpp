@@ -291,6 +291,29 @@ void idD3D12GpuScene::WriteGeometries( const gpuSceneFrame_t & frame ) {
 	}
 }
 
+void idD3D12GpuScene::TextureViewChanged( textureHandle_t texture ) {
+	if ( !textureUses.contains( texture ) || !materialTable.buffer ) {
+		return;
+	}
+	const uint32 view = textures.SampledView( texture, textureKind_t::TEX_2D ).index;
+	for ( size_t index = 0; index < recordTextures.size() && index < materialMirror.size(); index++ ) {
+		bool named = false;
+		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
+			if ( recordTextures[index][t] == texture ) {
+				materialMirror[index].textures[t] = view;
+				named = true;
+			}
+		}
+		if ( named ) {
+			const gpuSceneMaterial_t & record = materialMirror[index];
+			uploader.BufferRange( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+				static_cast<uint64>( index ) * sizeof( gpuSceneMaterial_t ), std::span( reinterpret_cast<const byte *>( &record ), sizeof( record ) ) );
+			stats.copies++;
+			stats.bytes += sizeof( record );
+		}
+	}
+}
+
 void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 	for ( int first = 0; first < frame.numMaterialWrites; ) {
 		int end = first + 1;

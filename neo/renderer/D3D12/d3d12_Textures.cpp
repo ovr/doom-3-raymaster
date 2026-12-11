@@ -176,7 +176,8 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	return true;
 }
 
-textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name ) {
+textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name,
+	int firstLevel ) {
 	const char * debugName = ( name != nullptr ) ? name : "";
 	const textureKind_t kind = ( opts.textureType == TT_CUBIC ) ? textureKind_t::TEX_CUBE : textureKind_t::TEX_2D;
 	const int width = Max( 1, opts.width );
@@ -194,7 +195,10 @@ textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRo
 	texture.sampler = D3D12_PackSampler( sampler );
 	texture.name = debugName;
 	const int levels = idMath::ClampInt( 1, MaxLevels( width, height ), opts.numLevels );
-	if ( !CreateSurface( texture.surface, format, kind, width, height, levels, debugName ) ) {
+	texture.allLevels = levels;
+	texture.firstLevel = ( kind == textureKind_t::TEX_2D && role == textureRole_t::SAMPLED ) ? idMath::ClampInt( 0, levels - 1, firstLevel ) : 0;
+	const int first = texture.firstLevel;
+	if ( !CreateSurface( texture.surface, format, kind, Max( 1, width >> first ), Max( 1, height >> first ), levels - first, debugName ) ) {
 		return textureHandle_t::NONE;
 	}
 	texture.samplerSlot = samplers.Acquire( texture.sampler );
@@ -336,6 +340,7 @@ void idD3D12TextureStore::Upload( textureHandle_t handle, int mipLevel, int face
 		return;
 	}
 	d3d12TextureSurface_t & surface = texture->surface;
+	mipLevel -= texture->firstLevel;
 	if ( mipLevel < 0 || mipLevel >= surface.levels || face < 0 || face >= surface.faces || surface.Float() ) {
 		return; // a float copy has no level of the texture's format
 	}
@@ -430,6 +435,51 @@ d3d12UploadRecord_t idD3D12TextureStore::CopyRegion( d3d12TextureSurface_t & sur
 	uploader.TextureRegion( *surface.resource.Get(), surface.state, subresource, *span, footprint, rows );
 	stateChanges++;
 	return result;
+}
+
+bool idD3D12TextureStore::SetLevels( textureHandle_t handle, int firstLevel ) {
+	d3d12Texture_t * texture = table.Find( handle );
+	if ( texture == nullptr || texture->kind != textureKind_t::TEX_2D || texture->role != textureRole_t::SAMPLED || texture->surface.Float() ) {
+		return false;
+	}
+	firstLevel = idMath::ClampInt( 0, texture->allLevels - 1, firstLevel );
+	const int oldFirst = texture->firstLevel;
+	if ( firstLevel == oldFirst || !texture->surface.resource ) {
+		return false;
+	}
+	d3d12TextureSurface_t created;
+	const int width = Max( 1, Max( 1, texture->opts.width ) >> firstLevel );
+	const int height = Max( 1, Max( 1, texture->opts.height ) >> firstLevel );
+	if ( !CreateSurface( created, texture->format, textureKind_t::TEX_2D, width, height, texture->allLevels - firstLevel, texture->name.c_str() ) ) {
+		return false;
+	}
+	Count( created, true );
+	if ( texture->surface.state.pending >= 0 ) {
+		barriers.Flush();
+	}
+	// the old surface moves out of the record first: the copies name it where it stays until it is buried
+	d3d12TextureSurface_t old = std::move( texture->surface );
+	if ( graph != nullptr ) {
+		graph->Moved( *old.resource.Get(), old.state );
+	}
+	texture->surface = std::move( created );
+	for ( int level = Max( firstLevel, oldFirst ); level < texture->allLevels; level++ ) {
+		uploader.TextureCopy( *texture->surface.resource.Get(), texture->surface.state, static_cast<UINT>( level - firstLevel ), *old.resource.Get(), old.state,
+			static_cast<UINT>( level - oldFirst ) );
+	}
+	if ( !texture->uploads.empty() ) {
+		// the records of the copied levels follow them; a new level has none until uploaded
+		std::vector<d3d12UploadRecord_t> moved( static_cast<size_t>( texture->surface.levels ) );
+		for ( int level = Max( firstLevel, oldFirst ); level < texture->allLevels; level++ ) {
+			moved[static_cast<size_t>( level - firstLevel )] = texture->uploads[static_cast<size_t>( level - oldFirst )];
+		}
+		texture->uploads = std::move( moved );
+	}
+	BurySurface( old );
+	texture->firstLevel = firstLevel;
+	levelChanges++;
+	stateChanges++;
+	return true;
 }
 
 void idD3D12TextureStore::SetSampler( textureHandle_t handle, const samplerDesc_t & sampler ) {

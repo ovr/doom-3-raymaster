@@ -9731,6 +9731,131 @@ struct gpuSceneTestFrame_t {
 	}
 };
 
+// Plan D, S1: a texture made with its tail only takes the rest under the same handle in a new slot; the levels it held
+// are copied (their hashes still match), an upload of a level it lacks is dropped, and the scene's record follows.
+void TextureResidency( idTestGpu & gpu ) {
+	idTestSampler sampler( gpu );
+	if ( !sampler.Ready() ) {
+		return;
+	}
+	gpu.textures.RecordUploads( true );
+	const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 128, 128, 8 ), textureRole_t::SAMPLED, POINT_CLAMP, "test residency", 5 );
+	if ( !Check( handle != textureHandle_t::NONE, "Create from level 5" ) ) {
+		return;
+	}
+	const auto levelColour = []( int level ) { return idVec4( 30 * level / 255.0f, 7 / 255.0f, 9 / 255.0f, 1.0f ); };
+	const auto upload = [&]( int firstLevel, int endLevel ) {
+		for ( int level = firstLevel; level < endLevel; level++ ) {
+			const int size = Max( 1, 128 >> level );
+			const byte colour[4] = { static_cast<byte>( 30 * level ), 7, 9, 255 };
+			std::vector<byte> texels;
+			for ( int i = 0; i < size * size; i++ ) {
+				texels.insert( texels.end(), colour, colour + 4 );
+			}
+			gpu.textures.Upload( handle, level, 0, size, size, texels.data(), 0 );
+		}
+	};
+	// the base of the view is the texture's first resident level
+	const auto sampleLevels = [&]( int firstLevel, const char * what ) {
+		gpu.textures.MakeReadable( handle );
+		std::vector<idVec4> points;
+		for ( int level = firstLevel; level < 8; level++ ) {
+			points.emplace_back( 0.5f, 0.5f, 0.0f, static_cast<float>( level - firstLevel ) );
+		}
+		const std::vector<idVec4> sampled = sampler.Sample( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ), textureKind_t::TEX_2D,
+			SamplerOf( samplerFilter_t::LINEAR_MIP_NEAREST, samplerAddress_t::CLAMP ), points );
+		for ( size_t i = 0; i < sampled.size(); i++ ) {
+			const int level = firstLevel + static_cast<int>( i );
+			Check( Near( sampled[i], levelColour( level ), 0.5f / 255.0f ), va( "%s: level %d reads %s", what, level, Text( sampled[i] ) ) );
+		}
+	};
+	idD3D12TextureCheck check( gpu.device, gpu, gpu.barriers, gpu.graveyard );
+
+	const d3d12Texture_t & tail = gpu.textures.Get( handle );
+	Check( tail.firstLevel == 5 && tail.allLevels == 8 && tail.surface.width == 4 && tail.surface.height == 4 && tail.surface.levels == 3,
+		va( "the tail: levels %d of %d, %d x %d", tail.surface.levels, tail.allLevels, tail.surface.width, tail.surface.height ) );
+	upload( 0, 8 );
+	sampleLevels( 5, "the tail" );
+	const d3d12TextureCheckResult_t tailCheck = check.Run( gpu.textures );
+	Check( tailCheck.subresources == 3 && tailCheck.mismatches == 0, va( "the levels it lacks are dropped: %d subresources", tailCheck.subresources ) );
+
+	const uint32 tailView = gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index;
+	const uint64 tailBytes = gpu.textures.Bytes();
+	const int graves = gpu.graveyard.Pending();
+	Check( gpu.textures.SetLevels( handle, 0 ), "raise to level 0" );
+	const d3d12Texture_t * whole = gpu.textures.Find( handle );
+	if ( !Check( whole != nullptr && whole->firstLevel == 0 && whole->surface.width == 128 && whole->surface.levels == 8, "the same handle holds all 8 levels" ) ) {
+		return;
+	}
+	Check( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index != tailView, "a new view slot" );
+	Check( gpu.graveyard.Pending() > graves, va( "the old surface is buried: %d graves after %d", gpu.graveyard.Pending(), graves ) );
+	Check( gpu.textures.Bytes() > tailBytes && gpu.textures.LevelChanges() == 1, va( "%llu bytes after %llu", static_cast<unsigned long long>( gpu.textures.Bytes() ), static_cast<unsigned long long>( tailBytes ) ) );
+	Check( !gpu.textures.SetLevels( handle, 0 ), "the same levels again change nothing" );
+	upload( 0, 5 );
+	sampleLevels( 0, "raised" );
+	const d3d12TextureCheckResult_t raised = check.Run( gpu.textures );
+	Check( raised.subresources == 8 && raised.mismatches == 0 && raised.unrecorded == 0,
+		va( "the copied levels keep their hashes: %d subresources, %d mismatches", raised.subresources, raised.mismatches ) );
+
+	Check( gpu.textures.SetLevels( handle, 2 ), "lower to level 2" );
+	sampleLevels( 2, "lowered" );
+	const d3d12TextureCheckResult_t lowered = check.Run( gpu.textures );
+	Check( lowered.subresources == 6 && lowered.mismatches == 0, va( "lowered: %d subresources, %d mismatches", lowered.subresources, lowered.mismatches ) );
+
+	// a scene record that names the texture takes its new view
+	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	gpuSceneTestFrame_t frame( 7, 1, true, 4 );
+	frame.Write( 0, handle, textureHandle_t::NONE );
+	frame.Write( 1, textureHandle_t::NONE, textureHandle_t::NONE );
+	Check( scene.Update( frame.Update() ) && scene.Valid(), "a scene naming the texture" );
+	const int diffuse = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
+	const uint32 fallback = gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+	Check( gpu.textures.SetLevels( handle, 0 ), "raise again" );
+	const uint32 view = gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index;
+	Check( scene.Materials()[0].textures[diffuse] != view, "the record still holds the old view" );
+	scene.TextureViewChanged( handle );
+	idD3D12GpuScene::table_t & table = scene.MaterialTable();
+	for ( int index = 0; index < 2; index++ ) {
+		gpuSceneMaterial_t material = {};
+		const std::vector<byte> bytes = gpu.Read( *table.buffer.Get(), &table.state, static_cast<uint64>( index ) * sizeof( material ), sizeof( material ) );
+		if ( bytes.size() == sizeof( material ) ) {
+			memcpy( &material, bytes.data(), sizeof( material ) );
+		}
+		const uint32 want = ( index == 0 ) ? view : fallback;
+		Check( material.textures[diffuse] == want && scene.Materials()[static_cast<size_t>( index )].textures[diffuse] == want,
+			va( "material %d: view %u on the GPU, %u in the mirror, want %u", index, material.textures[diffuse], scene.Materials()[static_cast<size_t>( index )].textures[diffuse], want ) );
+	}
+
+	// in a frame's graph: a pass that waits names the old surface, the copies are passes after it (RG3)
+	upload( 0, 2 );
+	gpu.textures.MakeReadable( handle );
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	gpu.graveyard.SetBuried( [&graph]( const ID3D12Pageable & object ) { graph.Retire( object ); } );
+	gpu.textures.SetGraph( &graph );
+	gpu.uploader.SetInFrame( true, &graph );
+	graph.BeginFrame( { false, false, nullptr, false } );
+	d3d12TextureSurface_t & before = gpu.textures.Find( handle )->surface;
+	ID3D12Resource * const oldResource = before.resource.Get();
+	const d3d12GraphResource_t sampledBefore = graph.Import( "test sampled", { oldResource, &before.state } );
+	graph.AddPass( "sample it", d3d12GraphPass_t::COPY, { { sampledBefore, d3d12GraphAccess_t::COPY_SOURCE } }, []( idD3D12GraphContext & ) {}, true );
+	Check( gpu.textures.SetLevels( handle, 1 ), "lower to level 1 in a frame" );
+	Check( !graph.Names( *oldResource ), "the old surface is named no more" );
+	graph.Execute();
+	graph.EndFrame();
+	gpu.uploader.SetInFrame( false );
+	gpu.textures.SetGraph( nullptr );
+	gpu.graveyard.SetBuried( nullptr );
+	sampleLevels( 1, "lowered in a graph" );
+	const d3d12TextureCheckResult_t inGraph = check.Run( gpu.textures );
+	Check( inGraph.subresources == 7 && inGraph.mismatches == 0, va( "in a graph: %d subresources, %d mismatches", inGraph.subresources, inGraph.mismatches ) );
+	gpu.textures.Destroy( handle );
+	gpu.WaitIdle();
+	CheckNoLayerErrors( gpu );
+}
+
 // Writes in runs, a geometry's material with the views of SAMPLED textures and their samplers (the fallbacks for the
 // rest), growth by a GPU copy, the instance table, the same update again as a no-op, a frame's later gather, and the
 // refusals of R15: a gap, an older update, another scene, a destroyed texture a held record views; a full one recovers.
@@ -19505,6 +19630,7 @@ constexpr testCase_t TESTS[] = {
 	{ "GpuScene_Settle", Test_GpuSceneSettle },
 	{ "GpuScene_ShadowSettings", Test_GpuSceneShadowSettings },
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
+	{ "Warp_TextureResidency", OnWarp<TextureResidency> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
 	{ "Warp_GBufferSceneRgbDiffuse", OnWarp<GBufferSceneRgbDiffuse> },

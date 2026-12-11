@@ -154,9 +154,11 @@ public:
 private:
 	friend class idImageManager;
 
-	void				AllocImage();
+	void				AllocImage( int firstLevel = 0 );
 	void				DeriveOpts();
 	void				KeepIdFormat();
+	int					StreamTail() const;
+	void				RaiseLevels( const idBinaryImage & im, bool levelsInFile );
 
 	// parameters that define this image
 	idStr				imgName;				// game path, including extension (except for cube maps), may be an image program
@@ -180,6 +182,7 @@ private:
 	int					loadMark = 0;			// idImageManager::loadMark when it was loaded
 
 	textureHandle_t		handle = textureHandle_t::NONE;		// the texture of the render backend
+	int					residentLevel = 0;		// the first level the texture holds (r_texStreaming)
 	textureRole_t		role = textureRole_t::SAMPLED;
 };
 

@@ -33,8 +33,13 @@ If you have questions concerning this license or the applicable additional terms
 
 idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
 	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
+idCVar r_texStreaming( "r_texStreaming", "0", CVAR_RENDERER | CVAR_BOOL,
+	"a 2D material map is loaded as its small levels first, the large ones follow; 0: all levels at once" );
+idCVar image_streamTail( "image_streamTail", "64", CVAR_RENDERER | CVAR_INTEGER,
+	"the levels up to this size in pixels stay loaded when a texture is streamed", 4, 4096 );
+idCVar r_texStreamingHold( "r_texStreamingHold", "0", CVAR_RENDERER | CVAR_BOOL, "a streamed texture keeps its tail only, to see the streaming" );
 
-static bool R_ModernFormatUsage( textureUsage_t usage ) {
+static bool R_MaterialMapUsage( textureUsage_t usage ) {
 	switch ( usage ) {
 		case TD_DIFFUSE:
 		case TD_SPECULAR:
@@ -46,6 +51,15 @@ static bool R_ModernFormatUsage( textureUsage_t usage ) {
 		default:
 			return false;
 	}
+}
+
+// the first level whose larger side is at most tail; the last level when none is
+static int R_TailLevel( int width, int height, int numLevels, int tail ) {
+	int level = 0;
+	while ( level < numLevels - 1 && Max( Max( 1, width >> level ), Max( 1, height >> level ) ) > tail ) {
+		level++;
+	}
+	return level;
 }
 
 // a base of whole blocks: the new formats are not made for a GPU without unaligned block textures
@@ -292,8 +306,9 @@ Image, but doesn't put anything in them.
 This should not be done during normal game-play, if you can avoid it.
 ========================
 */
-void idImage::AllocImage() {
+void idImage::AllocImage( int firstLevel ) {
 	PurgeImage();
+	residentLevel = 0;
 
 	// if we don't have a rendering context, just return after we
 	// have filled in the parms.  We must have the values set, or
@@ -303,7 +318,25 @@ void idImage::AllocImage() {
 		return;
 	}
 
-	handle = renderBackend->CreateTexture( opts, role, ResolveSampler(), GetName() );
+	handle = renderBackend->CreateTexture( opts, role, ResolveSampler(), GetName(), firstLevel );
+	if ( handle != textureHandle_t::NONE ) {
+		residentLevel = firstLevel;
+	}
+}
+
+/*
+========================
+idImage::StreamTail
+
+The tail size when the image is streamed, 0 when all its levels load at once.
+========================
+*/
+int idImage::StreamTail() const {
+	if ( !r_texStreaming.GetBool() || generatorFunction != NULL || cubeFiles != CF_2D || filter != TF_DEFAULT || role != textureRole_t::SAMPLED
+		|| !R_MaterialMapUsage( usage ) ) {
+		return 0;
+	}
+	return image_streamTail.GetInteger();
 }
 
 /*
@@ -505,7 +538,7 @@ void idImage::ActuallyLoadImage() {
 
 	// plan D: only an image with a source gets the new formats; a retail .bimage is taken as it is
 	const bool hasSource = sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0;
-	modernFormat = image_modernFormats.GetBool() && hasSource && cubeFiles == CF_2D && R_ModernFormatUsage( usage );
+	modernFormat = image_modernFormats.GetBool() && hasSource && cubeFiles == CF_2D && R_MaterialMapUsage( usage );
 	if ( opts.format != FMT_NONE && IsModernBlockFormat( opts.format ) != modernFormat ) {
 		opts.format = FMT_NONE; // reloadImages after the cvar changed
 	}
@@ -516,8 +549,9 @@ void idImage::ActuallyLoadImage() {
 	idStrStatic< MAX_OSPATH > generatedName = GetName();
 	GetGeneratedName( generatedName, usage, cubeFiles );
 
+	const int streamTail = StreamTail();
 	idBinaryImage im( generatedName );
-	binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+	binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 
 	// BFHACK, do not want to tweak on buildgame so catch these images here
 	if ( binaryFileTime == FILE_NOT_FOUND_TIMESTAMP && fileSystem->UsingResourceFiles() ) {
@@ -526,31 +560,31 @@ void idImage::ActuallyLoadImage() {
 			if ( generatedName.Find( "guis/assets/white#__0000", false ) >= 0 ) {
 				generatedName.Replace( "white#__0000", "white#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "guis/assets/white#__0100", false ) >= 0 ) {
 				generatedName.Replace( "white#__0100", "white#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "textures/black#__0100", false ) >= 0 ) {
 				generatedName.Replace( "black#__0100", "black#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "textures/decals/bulletglass1_d#__0100", false ) >= 0 ) {
 				generatedName.Replace( "bulletglass1_d#__0100", "bulletglass1_d#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "models/monsters/skeleton/skeleton01_d#__1000", false ) >= 0 ) {
 				generatedName.Replace( "skeleton01_d#__1000", "skeleton01_d#__0100" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 		}
@@ -559,6 +593,7 @@ void idImage::ActuallyLoadImage() {
 	if ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP && !R_WholeBlocks( header.width, header.height ) ) {
 		KeepIdFormat();
 	}
+	bool levelsInFile = false;	// im holds only the tail, the rest is read from the file
 
 	if ( ( fileSystem->InProductionMode() && binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) || ( ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP )
 		&& ( header.colorFormat == opts.colorFormat )
@@ -571,6 +606,7 @@ void idImage::ActuallyLoadImage() {
 		opts.colorFormat = (textureColor_t)header.colorFormat;
 		opts.format = (textureFormat_t)header.format;
 		opts.textureType = (textureType_t)header.textureType;
+		levelsInFile = im.FirstLevel() > 0;
 		if ( cvarSystem->GetCVarBool( "fs_buildresources" ) ) {
 			// for resource gathering write this image to the preload file for this map
 			fileSystem->AddImagePreload( GetName(), filter, repeat, usage, cubeFiles );
@@ -639,13 +675,48 @@ void idImage::ActuallyLoadImage() {
 		binaryFileTime = im.WriteGeneratedFile( sourceFileTime );
 	}
 
-	AllocImage();
-
+	const int tailLevel = levelsInFile ? im.FirstLevel() : ( streamTail > 0 ? R_TailLevel( opts.width, opts.height, opts.numLevels, streamTail ) : 0 );
+	AllocImage( tailLevel );
 
 	for ( int i = 0; i < im.NumImages(); i++ ) {
 		const bimageImage_t & img = im.GetImageHeader( i );
-		const byte * data = im.GetImageData( i );
-		SubImageUpload( img.level, img.destZ, img.width, img.height, data );
+		if ( img.level >= tailLevel ) {
+			SubImageUpload( img.level, img.destZ, img.width, img.height, im.GetImageData( i ) );
+		}
+	}
+	if ( tailLevel > 0 && !r_texStreamingHold.GetBool() ) {
+		RaiseLevels( im, levelsInFile );
+	}
+}
+
+/*
+===============
+RaiseLevels
+
+Plan D, S1: the levels above the tail follow at once; the next step reads them in the background
+===============
+*/
+void idImage::RaiseLevels( const idBinaryImage & im, bool levelsInFile ) {
+	if ( handle == textureHandle_t::NONE || residentLevel == 0 ) {
+		return;
+	}
+	idBinaryImage upper( im.GetName() );
+	const idBinaryImage * source = &im;
+	if ( levelsInFile ) {
+		if ( upper.LoadFromGeneratedFile( sourceFileTime, 0, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
+			idLib::Warning( "%s: the levels above the tail could not be read", GetName() );
+			return;
+		}
+		source = &upper;
+	}
+	const int tailLevel = residentLevel;
+	renderBackend->SetTextureLevels( handle, 0 );
+	residentLevel = 0;
+	for ( int i = 0; i < source->NumImages(); i++ ) {
+		const bimageImage_t & img = source->GetImageHeader( i );
+		if ( img.level < tailLevel ) {
+			SubImageUpload( img.level, img.destZ, img.width, img.height, source->GetImageData( i ) );
+		}
 	}
 }
 

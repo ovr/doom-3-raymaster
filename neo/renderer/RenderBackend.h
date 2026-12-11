@@ -516,13 +516,19 @@ public:
 	void					Clear( bool color, bool depth, bool stencil, byte stencilValue, float r, float g, float b, float a );
 
 	// ---- textures --------------------------------------------------------------------------------------
-	// Allocates every level of opts; contents undefined until uploaded or copied. NONE on failure.
-	virtual textureHandle_t	CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName ) = 0;
+	// Allocates the levels of opts from firstLevel on (a 2D SAMPLED texture; others take all); contents undefined
+	// until uploaded or copied. NONE on failure.
+	virtual textureHandle_t	CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName,
+								int firstLevel = 0 ) = 0;
+	// Plan D: a 2D SAMPLED texture keeps the levels from firstLevel on. The levels it held before and still holds keep
+	// their contents, the others are undefined until uploaded; draws issued earlier read the old levels (R4). The
+	// handle stays; the GPU scene's records that name it are rewritten.
+	virtual void			SetTextureLevels( textureHandle_t texture, int firstLevel ) = 0;
 	// Removes the texture from the latch; the memory is released after the next Present.
 	void					DestroyTexture( textureHandle_t texture );
 	// Replaces one whole level (face = cube side). Draws issued earlier keep the old contents (rule R4).
 	// width and height are the size the image file gives the level: a compressed cube level under 4 pixels says 4.
-	// pixelPitch is the row length of pixels in pixels, 0 = width.
+	// pixelPitch is the row length of pixels in pixels, 0 = width. A level the texture does not hold is dropped.
 	virtual void			UploadTexture( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels, int pixelPitch ) = 0;
 	// Changes filtering and addressing of the texture for the draws that follow.
 	virtual void			SetTextureSampler( textureHandle_t texture, const samplerDesc_t & sampler ) = 0;
