@@ -72,6 +72,9 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - `ctest` also runs `d3d12Tests` (see Direct3D 12 below).
 - `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` as well.
 - There is no other test suite. Game code is checked by running the game and the visual demos (below).
+- Collision queries have a reference: `testTraces <n> [seed]` asks the clip world n pseudo-random queries of every kind (point, translation, rotation, contents, contacts, `TraceBounds`, clip models touching bounds) and prints a hash of the answers. `python tools/gametest/run_traces.py --out <dir> [--game-dir <install>]` runs the demos `base/vdemos/_tt*.vdemo` without frames and compares the hashes with `tools/gametest/traces-expected.txt`; every tic asks twice and the two hashes must be the same.
+  - Run it after a change of `neo/cm` or of `idClip`. `--update` rewrites the expected hashes: only when the answers are meant to change, with the reason in the commit.
+  - Render models are not asked (`CONTENTS_RENDERMODEL`), and the feature of a polygon contact is left out of the hash: it is taken from an address.
 - Savegames are checked in the game, not in ctest (they need the game data): `python tools/gametest/run_saves.py --out <dir> [--game-dir <install>]` runs the pairs `base/vdemos/_sg*.vdemo` and reports these checks per scene.
   - Save twice: `testSaveGame` writes the stream two times in a row; they must be the same, or a field is not written the same way twice (uninitialized memory, an address).
   - Round trip: a demo with `saveload <tic>` and `set g_saveGameCheckDump <name>` saves, loads that save and saves again before the first tic (`sgtest/<name>_before`, `<name>_after`).

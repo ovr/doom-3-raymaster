@@ -1,0 +1,11 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _tt3_dropship: 44_thruster_retail with testTraces in the middle and at the end (the hangar with the dropship).
+# tools/gametest/run_traces.py compares the hashes with tools/gametest/traces-expected.txt; each tic asks
+# twice, the two hashes must be the same.
+include 44_thruster_retail
+at 2000 testTraces 20000
+at 2000 testTraces 20000
+at 3200 testTraces 20000
+at 3200 testTraces 20000
