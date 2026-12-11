@@ -1,0 +1,5 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# Class levels and sections of the save stream whose differences between two runs are known and
+# accepted (compare_saves.py --allow). One name per line. Empty: every difference is a failure.

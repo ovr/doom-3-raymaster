@@ -1,0 +1,9 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg4_dropship: 44_thruster_retail saved and loaded at tic 2000, while the dropship comes down on its jets.
+# Its frames from there and its save of tic 3200 must be those of _sg4_dropship_ref.
+include 44_thruster_retail
+include _sg_setup
+saveload 2000
+at 3200 dumpSaveGame sg4_load

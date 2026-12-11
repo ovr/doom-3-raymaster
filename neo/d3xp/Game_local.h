@@ -352,6 +352,7 @@ public:
 	virtual void			InitFromNewMap( const char *mapName, idRenderWorld *renderWorld, idSoundWorld *soundWorld, int gameType, int randSeed );
 	virtual bool			InitFromSaveGame( const char *mapName, idRenderWorld *renderWorld, idSoundWorld *soundWorld, idFile * saveGameFile, idFile * stringTableFile, int saveGameVersion );
 	virtual void			SaveGame( idFile *saveGameFile, idFile *stringTableFile );
+	void					WriteSaveState( idFile *saveGameFile, idFile *stringTableFile, saveSnapshot_t *check );
 	virtual void			GetSaveGameDetails( idSaveGameDetails & gameDetails );
 	virtual void			MapShutdown();
 	virtual void			CacheDictionaryMedia( const idDict *dict );

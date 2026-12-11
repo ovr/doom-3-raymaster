@@ -73,6 +73,8 @@ If you have questions concerning this license or the applicable additional terms
 								from <from>, and of the sub-tic steps at n frames per second
 								(default: every step of the virtual clock)
 	end <tic>					the last tic; the next demo starts after it
+	saveload <tic>				before tic <tic> the game is saved and the save loaded (testSaveGame);
+								the demo goes on from that tic in the loaded game
 	include <name>				reads vdemos/<name>.vdemo at this point (a second pass of a demo
 								with other cvars, or shared setup)
 
@@ -228,6 +230,7 @@ struct demo_t {
 	idStr							map;
 	bool							build = false;
 	int								endTic = -1;
+	int								saveLoadTic = -1;	// before this tic the game is saved and that save loaded
 	std::vector<cvarSetting_t>		cvars;
 	std::vector<timedCommand_t>		commands;
 	std::vector<move_t>				moves;
@@ -544,6 +547,7 @@ private:
 		UNLOADING,		// a build waits for the map before it to go: the compiler shares the collision manager
 		LOADING,
 		RUNNING,
+		RELOADING,		// a saveload: the save is being loaded, the tics go on where they stopped
 		DRAINING
 	};
 
@@ -586,6 +590,7 @@ private:
 	bool			mapSpawned = false;
 	bool			dropped = false;
 	int				nextTic = 0;		// the demo tic the next game tic runs
+	bool			saveLoadDone = false;
 	int				drainFrames = 0;
 	int				stateStartTime = 0;
 	int				lastTicTime = 0;
@@ -682,9 +687,21 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 		}
 	}
 
-	if ( state == state_t::RUNNING || state == state_t::DRAINING ) {
+	if ( state == state_t::RUNNING || state == state_t::DRAINING || state == state_t::RELOADING ) {
 		if ( dropped ) {
 			EndDemo( "error" );
+		}
+	}
+
+	if ( state == state_t::RELOADING ) {
+		if ( mapSpawned ) {
+			mapSpawned = false;
+			common->Printf( "vdemo %s: the save of tic %d loaded in %d msec\n", demo.name.c_str(), nextTic, now - stateStartTime );
+			state = state_t::RUNNING;
+			lastTicTime = now;
+		} else if ( now - stateStartTime > ScaledTimeoutMsec( LOAD_TIMEOUT_MSEC ) ) {
+			common->Warning( "vdemo %s: the save of tic %d didn't load", demo.name.c_str(), nextTic );
+			EndDemo( "saveload timeout" );
 		}
 	}
 
@@ -708,6 +725,13 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 			results.back().tics = nextTic;
 			state = state_t::DRAINING;
 			drainFrames = DRAIN_FRAMES;
+		} else if ( nextTic == demo.saveLoadTic && !saveLoadDone ) {
+			// the tic the game runs this frame is thrown away with the map: the load goes back before it
+			saveLoadDone = true;
+			common->Printf( "vdemo %s: tic %d: save and load\n", demo.name.c_str(), nextTic );
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "testSaveGame\n" );
+			stateStartTime = now;
+			state = state_t::RELOADING;
 		} else {
 			for ( int i = 0; i < numGameFrames; i++ ) {
 				RunCommands( nextTic + i );
@@ -1042,6 +1066,10 @@ bool idVisualDemoLocal::ParseLine( const char * file, int lineNum, const char * 
 		if ( numWords != 2 || !ParseInt( words[1], out.endTic ) || out.endTic < 0 ) {
 			return fail( "usage: end <tic>" );
 		}
+	} else if ( idStr::Icmp( op, "saveload" ) == 0 ) {
+		if ( numWords != 2 || !ParseInt( words[1], out.saveLoadTic ) || out.saveLoadTic < 1 ) {
+			return fail( "usage: saveload <tic>, from 1" );
+		}
 	} else if ( idStr::Icmp( op, "include" ) == 0 ) {
 		if ( numWords != 2 ) {
 			return fail( "usage: include <name>" );
@@ -1199,6 +1227,7 @@ void idVisualDemoLocal::BeginDemo() {
 	remove( fileSystem->RelativePathToOSPath( va( "vdemos/%s/vdemo.json", name.c_str() ), "fs_savepath" ) );
 
 	nextTic = 0;
+	saveLoadDone = false;
 	stateStartTime = Sys_Milliseconds();
 	result_t result;
 	result.name = name;

@@ -29,11 +29,42 @@ If you have questions concerning this license or the applicable additional terms
 #ifndef __SAVEGAME_H__
 #define __SAVEGAME_H__
 
+#include <source_location>
+
 /*
 
 Save game related helper classes.
 
 */
+
+// Where one part of the save stream starts: an object's class level, or a named section.
+struct saveRegion_t {
+	int						offset = 0;
+	int						object = 0;		// index in the object list, 0 for a section
+	int						id = 0;			// the same for one object in two saves: its entity or thread number
+	idStr					objectClass;
+	idStr					level;			// the class whose Save wrote it, or the section's name
+	idStr					name;			// the entity or thread
+};
+
+// Where one Write call of the game code starts in the stream.
+struct saveField_t {
+	int						offset = 0;
+	const char *			file = nullptr;
+	int						line = 0;
+};
+
+// A save kept in memory with its regions, to compare two of them (testSaveGame, dumpSaveGame).
+struct saveSnapshot_t {
+	idFile_Memory			save;
+	idFile_Memory			strings;
+	idList<saveRegion_t>	regions;
+	idList<saveField_t>		fields;
+};
+
+// SaveGameCheck.cpp: the hooks of testSaveGame
+void SaveGameCheck_AfterSave();
+void SaveGameCheck_AfterRestore();
 
 class idSaveGame {
 public:
@@ -42,52 +73,58 @@ public:
 
 	void					Close();
 
+	// Makes a stream to compare, not to load: regions are appended to the list as it is written, an
+	// object is written as its entity or thread number and a string as a hash of its text, so one
+	// more object or string does not move every reference after it.
+	void					SetCheckLog( saveSnapshot_t * snapshot );
+	void					MarkSection( const char * name );
+
 	void					WriteDecls();
 	
 	void					AddObject( const idClass *obj );
 	void					Resize( const int count ) { objects.Resize( count ); }
 	void					WriteObjectList();
 
-	void					Write( const void *buffer, int len );
-	void					WriteInt( const int value );
-	void					WriteJoint( const jointHandle_t value );
-	void					WriteShort( const short value );
-	void					WriteByte( const byte value );
-	void					WriteSignedChar( const signed char value );
-	void					WriteFloat( const float value );
-	void					WriteBool( const bool value );
-	void					WriteString( const char *string );
-	void					WriteVec2( const idVec2 &vec );
-	void					WriteVec3( const idVec3 &vec );
-	void					WriteVec4( const idVec4 &vec );
-	void					WriteVec6( const idVec6 &vec );
-	void					WriteWinding( const idWinding &winding );
-	void					WriteBounds( const idBounds &bounds );
-	void					WriteMat3( const idMat3 &mat );
-	void					WriteAngles( const idAngles &angles );
-	void					WriteObject( const idClass *obj );
-	void					WriteStaticObject( const idClass &obj );
-	void					WriteDict( const idDict *dict );
-	void					WriteMaterial( const idMaterial *material );
-	void					WriteSkin( const idDeclSkin *skin );
-	void					WriteParticle( const idDeclParticle *particle );
-	void					WriteFX( const idDeclFX *fx );
-	void					WriteSoundShader( const idSoundShader *shader );
-	void					WriteModelDef( const class idDeclModelDef *modelDef );
-	void					WriteModel( const idRenderModel *model );
-	void					WriteUserInterface( const idUserInterface *ui, bool unique );
-	void					WriteRenderEntity( const renderEntity_t &renderEntity );
-	void					WriteRenderLight( const renderLight_t &renderLight );
-	void					WriteRefSound( const refSound_t &refSound );
-	void					WriteRenderView( const renderView_t &view );
-	void					WriteUsercmd( const usercmd_t &usercmd );
-	void					WriteContactInfo( const contactInfo_t &contactInfo );
-	void					WriteTrace( const trace_t &trace );
-	void					WriteTraceModel( const idTraceModel &trace );
-	void					WriteClipModel( const class idClipModel *clipModel );
+	void					Write( const void *buffer, int len, const std::source_location & loc = std::source_location::current() );
+	void					WriteInt( const int value, const std::source_location & loc = std::source_location::current() );
+	void					WriteJoint( const jointHandle_t value, const std::source_location & loc = std::source_location::current() );
+	void					WriteShort( const short value, const std::source_location & loc = std::source_location::current() );
+	void					WriteByte( const byte value, const std::source_location & loc = std::source_location::current() );
+	void					WriteSignedChar( const signed char value, const std::source_location & loc = std::source_location::current() );
+	void					WriteFloat( const float value, const std::source_location & loc = std::source_location::current() );
+	void					WriteBool( const bool value, const std::source_location & loc = std::source_location::current() );
+	void					WriteString( const char *string, const std::source_location & loc = std::source_location::current() );
+	void					WriteVec2( const idVec2 &vec, const std::source_location & loc = std::source_location::current() );
+	void					WriteVec3( const idVec3 &vec, const std::source_location & loc = std::source_location::current() );
+	void					WriteVec4( const idVec4 &vec, const std::source_location & loc = std::source_location::current() );
+	void					WriteVec6( const idVec6 &vec, const std::source_location & loc = std::source_location::current() );
+	void					WriteWinding( const idWinding &winding, const std::source_location & loc = std::source_location::current() );
+	void					WriteBounds( const idBounds &bounds, const std::source_location & loc = std::source_location::current() );
+	void					WriteMat3( const idMat3 &mat, const std::source_location & loc = std::source_location::current() );
+	void					WriteAngles( const idAngles &angles, const std::source_location & loc = std::source_location::current() );
+	void					WriteObject( const idClass *obj, const std::source_location & loc = std::source_location::current() );
+	void					WriteStaticObject( const idClass &obj, const std::source_location & loc = std::source_location::current() );
+	void					WriteDict( const idDict *dict, const std::source_location & loc = std::source_location::current() );
+	void					WriteMaterial( const idMaterial *material, const std::source_location & loc = std::source_location::current() );
+	void					WriteSkin( const idDeclSkin *skin, const std::source_location & loc = std::source_location::current() );
+	void					WriteParticle( const idDeclParticle *particle, const std::source_location & loc = std::source_location::current() );
+	void					WriteFX( const idDeclFX *fx, const std::source_location & loc = std::source_location::current() );
+	void					WriteSoundShader( const idSoundShader *shader, const std::source_location & loc = std::source_location::current() );
+	void					WriteModelDef( const class idDeclModelDef *modelDef, const std::source_location & loc = std::source_location::current() );
+	void					WriteModel( const idRenderModel *model, const std::source_location & loc = std::source_location::current() );
+	void					WriteUserInterface( const idUserInterface *ui, bool unique, const std::source_location & loc = std::source_location::current() );
+	void					WriteRenderEntity( const renderEntity_t &renderEntity, const std::source_location & loc = std::source_location::current() );
+	void					WriteRenderLight( const renderLight_t &renderLight, const std::source_location & loc = std::source_location::current() );
+	void					WriteRefSound( const refSound_t &refSound, const std::source_location & loc = std::source_location::current() );
+	void					WriteRenderView( const renderView_t &view, const std::source_location & loc = std::source_location::current() );
+	void					WriteUsercmd( const usercmd_t &usercmd, const std::source_location & loc = std::source_location::current() );
+	void					WriteContactInfo( const contactInfo_t &contactInfo, const std::source_location & loc = std::source_location::current() );
+	void					WriteTrace( const trace_t &trace, const std::source_location & loc = std::source_location::current() );
+	void					WriteTraceModel( const idTraceModel &trace, const std::source_location & loc = std::source_location::current() );
+	void					WriteClipModel( const class idClipModel *clipModel, const std::source_location & loc = std::source_location::current() );
 	void					WriteSoundCommands();
 
-	void					WriteBuildNumber( const int value );
+	void					WriteBuildNumber( const int value, const std::source_location & loc = std::source_location::current() );
 
 	int						GetBuildNumber() const { return version; }
 
@@ -100,8 +137,17 @@ private:
 
 	idList<const idClass *>	objects;
 	int						version;
+	idList<saveRegion_t> *	regionLog = nullptr;
+	idList<saveField_t> *	fieldLog = nullptr;
+	int						fieldDepth = 0;		// only the outermost Write of a field is logged
 
-	void					CallSave_r( const idTypeInfo *cls, const idClass *obj );
+	struct fieldScope_t {
+							fieldScope_t( idSaveGame & owner, const std::source_location & loc );
+							~fieldScope_t() { owner.fieldDepth--; }
+		idSaveGame &		owner;
+	};
+
+	void					CallSave_r( const idTypeInfo *cls, const idClass *obj, int objectIndex );
 
 	struct stringTableIndex_s {
 		idStr		string;

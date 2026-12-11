@@ -72,6 +72,11 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - `ctest` also runs `d3d12Tests` (see Direct3D 12 below).
 - `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` as well.
 - There is no other test suite. Game code is checked by running the game and the visual demos (below).
+- Savegames are checked in the game, not in ctest (they need the game data): `python tools/gametest/run_saves.py --out <dir> [--game-dir <install>]` runs the pairs `base/vdemos/_sg*.vdemo` and reports three checks per scene.
+  - Round trip: `testSaveGame` saves, loads that save and saves again before the first tic; the two streams must be the same.
+  - Later save and frames: a demo with `saveload <tic>` must give the save of a later tic (`dumpSaveGame <name>`) and the frames of the same demo without it. The pairs run with `r_hdr 0 r_antiAliasing 0 r_rayTracing 0`, so a frame has no history.
+  - A difference is named by object, by the class whose `Save` wrote it and by the file and line of the `Write` call. The streams that are compared name objects by entity or thread number and strings by a hash, so they cannot be loaded.
+  - `tools/gametest/saves-allowed.txt` lists the class levels whose differences are accepted.
 
 ## Format
 

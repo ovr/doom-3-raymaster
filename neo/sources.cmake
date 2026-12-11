@@ -143,6 +143,7 @@ set(GAME_D3XP_SOURCES
 	d3xp/gamesys/Class.cpp
 	d3xp/gamesys/Event.cpp
 	d3xp/gamesys/SaveGame.cpp
+	d3xp/gamesys/SaveGameCheck.cpp
 	d3xp/gamesys/SysCmds.cpp
 	d3xp/gamesys/SysCvar.cpp
 	d3xp/Grabber.cpp

@@ -1,0 +1,8 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg1_physics_ref: 03_physics as plain LDR frames, the reference of _sg1_physics.
+# The save stream of tic 1500 goes to sgtest/sg1_ref (tools/gametest/run_saves.py compares).
+include 03_physics
+include _sg_setup
+at 1500 dumpSaveGame sg1_ref

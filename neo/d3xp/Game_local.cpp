@@ -453,6 +453,18 @@ the session may have written some data to the file already
 ============
 */
 void idGameLocal::SaveGame( idFile *f, idFile *strings ) {
+	WriteSaveState( f, strings, nullptr );
+	SaveGameCheck_AfterSave();
+}
+
+/*
+===========
+idGameLocal::WriteSaveState
+
+check, when given, makes it a stream to compare (idSaveGame::SetCheckLog)
+============
+*/
+void idGameLocal::WriteSaveState( idFile *f, idFile *strings, saveSnapshot_t *check ) {
 	int i;
 	idEntity *ent;
 	idEntity *link;
@@ -466,6 +478,8 @@ void idGameLocal::SaveGame( idFile *f, idFile *strings ) {
 	}
 
 	idSaveGame savegame( f, strings, BUILD_NUMBER );
+	savegame.SetCheckLog( check );
+	savegame.MarkSection( "objectList" );
 
 	if ( g_flushSave.GetBool( ) == true ) { 
 		// force flushing with each write... for tracking down
@@ -497,11 +511,15 @@ void idGameLocal::SaveGame( idFile *f, idFile *strings ) {
 	// write out complete object list
 	savegame.WriteObjectList();
 
+	savegame.MarkSection( "program" );
 	program.Save( &savegame );
 
 	savegame.WriteInt( g_skill.GetInteger() );
 
+	savegame.MarkSection( "decls" );
 	savegame.WriteDecls();
+
+	savegame.MarkSection( "clients" );
 
 	savegame.WriteDict( &serverInfo );
 
@@ -516,10 +534,12 @@ void idGameLocal::SaveGame( idFile *f, idFile *strings ) {
 		savegame.WriteDict( &persistentPlayerInfo[ i ] );
 	}
 
+	savegame.MarkSection( "entityTable" );
 	for( i = 0; i < MAX_GENTITIES; i++ ) {
 		savegame.WriteObject( entities[ i ] );
 		savegame.WriteInt( spawnIds[ i ] );
 	}
+	savegame.MarkSection( "gameLocal" );
 
 	// There shouldn't be any non-replicated entities in SP,
 	// so we shouldn't have to save the first free replicated entity index.
@@ -634,6 +654,7 @@ void idGameLocal::SaveGame( idFile *f, idFile *strings ) {
 	// shakeSounds
 
 	// write out pending events
+	savegame.MarkSection( "events" );
 	idEvent::Save( &savegame );
 
 	savegame.Close();
@@ -1456,6 +1477,8 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 
 	delete pipelineFile;
 	pipelineFile = NULL;
+
+	SaveGameCheck_AfterRestore();
 
 	return true;
 }

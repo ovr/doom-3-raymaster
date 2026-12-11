@@ -1,0 +1,8 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg2_monsters_ref: 02_monsters as plain LDR frames, the reference of _sg2_monsters.
+# The save stream of tic 1700 goes to sgtest/sg2_ref (tools/gametest/run_saves.py compares).
+include 02_monsters
+include _sg_setup
+at 1700 dumpSaveGame sg2_ref
