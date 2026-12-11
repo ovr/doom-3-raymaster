@@ -29,6 +29,7 @@ cmake --build --preset release       # also: debug, retail
 
 - The build needs CMake 3.30 or newer (NRD's own `CMakeLists.txt` asks for it).
 - zlib is a git submodule in `third_party/zlib` (upstream madler/zlib at a release tag), compiled into the `external` target from its `.c` files. After cloning run `git submodule update --init`, or configure stops with that hint.
+- bc7enc_rdo (Richard Geldreich's BC7/BC4/BC5 encoders, MIT or Unlicense) is a submodule in `third_party/bc7enc_rdo`; `external` compiles its `bc7enc.cpp`, `bc7decomp.cpp` and `rgbcx.cpp`, which `neo/renderer/BlockEncoder.cpp` wraps for the `.bimage` baking.
 - NVIDIA NRD 4.18.0, the denoiser of the ray traced passes, is a submodule in `third_party/NRD`, with the MathLib (v11) and ShaderMake it pins in `third_party/MathLib` and `third_party/ShaderMake`.
   - `third_party/CMakeLists.txt` points NRD's FetchContent at those submodules, so the configure needs no network. It builds NRD as a static library whose DXIL ShaderMake compiles with the `dxc.exe` of `external\d3d12-x64`.
   - `D3BFG_NRD` (ON when the submodule is there) links it into the exe and the tests and defines `USE_NRD`; `-DD3BFG_NRD=OFF` builds without it.
@@ -205,4 +206,4 @@ GitHub Actions, in `.github/`:
 ## Not included (from README.txt)
 
 - Steam integration, Bink video and the stencil shadows have been removed: shadows are traced, and `r_rayTracing 0` draws lights without them.
-- These third-party pieces are under their own licenses: jpeg-6 (`neo/renderer/jpeg-6`), zlib (`third_party/zlib`, a submodule), Base64 (`neo/idlib/Base64.cpp`), the optional NRD (`third_party/NRD`, NVIDIA RTX SDKs License) with MathLib and ShaderMake (MIT, submodules), and the optional FidelityFX SDK (`third_party/FidelityFX-SDK`, a submodule: the FFX API headers MIT, AMD's DLLs binary only, no reverse engineering).
+- These third-party pieces are under their own licenses: jpeg-6 (`neo/renderer/jpeg-6`), zlib (`third_party/zlib`, a submodule), bc7enc_rdo (`third_party/bc7enc_rdo`, a submodule, MIT or Unlicense), Base64 (`neo/idlib/Base64.cpp`), the optional NRD (`third_party/NRD`, NVIDIA RTX SDKs License) with MathLib and ShaderMake (MIT, submodules), and the optional FidelityFX SDK (`third_party/FidelityFX-SDK`, a submodule: the FFX API headers MIT, AMD's DLLs binary only, no reverse engineering).

@@ -23,7 +23,7 @@ set_source_files_properties(
 )
 
 # ---------------------------------------------------------------------------
-# external: libjpeg-6 and zlib
+# external: libjpeg-6, zlib and bc7enc_rdo
 # ---------------------------------------------------------------------------
 add_library(external OBJECT ${EXTERNAL_SOURCES})
 d3bfg_neo_common(external)
@@ -284,7 +284,20 @@ add_executable(d3d12Tests
 	renderer/D3D12/d3d12_Textures.cpp
 	renderer/D3D12/d3d12_Timers.cpp
 	renderer/DXT/DXTDecoder.cpp
+	renderer/DXT/DXTEncoder.cpp
+	renderer/DXT/DXTEncoder_SSE2.cpp
+	renderer/BlockEncoder.cpp
 	renderer/RenderProgTable.cpp
+	../third_party/bc7enc_rdo/bc7decomp.cpp
+	../third_party/bc7enc_rdo/bc7enc.cpp
+	../third_party/bc7enc_rdo/rgbcx.cpp
+)
+set_source_files_properties(
+	../third_party/bc7enc_rdo/bc7decomp.cpp
+	../third_party/bc7enc_rdo/bc7enc.cpp
+	../third_party/bc7enc_rdo/rgbcx.cpp
+	TARGET_DIRECTORY d3d12Tests
+	PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )
 d3bfg_neo_common(d3d12Tests)
 # /W3 like idlibTests: at /W4 the PCH of old idLib headers warns again. Doom3BFG builds the D3D12 files at /W4;

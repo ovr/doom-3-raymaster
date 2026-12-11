@@ -39,6 +39,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 #include "dxt/DXTCodec.h"
 #include "color/ColorSpace.h"
+#include "BlockEncoder.h"
 
 idCVar image_highQualityCompression( "image_highQualityCompression", "0", CVAR_BOOL, "Use high quality (slow) compression" );
 
@@ -90,7 +91,7 @@ void idBinaryImage::Load2DFromMemory( int width, int height, const byte * pic_co
 		byte * dxtPic = pic;
 		int	dxtWidth = 0;
 		int	dxtHeight = 0;
-		if ( textureFormat == FMT_DXT5 || textureFormat == FMT_DXT1 ) {
+		if ( IsBlockFormat( textureFormat ) ) {
 			if ( ( scaledWidth & 3 ) || ( scaledHeight & 3 ) ) {
 				dxtWidth = ( scaledWidth + 3 ) & ~3;
 				dxtHeight = ( scaledHeight + 3 ) & ~3;
@@ -142,6 +143,10 @@ void idBinaryImage::Load2DFromMemory( int width, int height, const byte * pic_co
 					dxt.CompressImageDXT5Fast( dxtPic, img.data, dxtWidth, dxtHeight );
 				}
 			}
+		} else if ( textureFormat == FMT_BC7 || textureFormat == FMT_BC5 || textureFormat == FMT_BC4 ) {
+			// plan D: BC4 takes green, where a mask's grey and a coverage's alpha (copied above) are
+			img.Alloc( dxtWidth * dxtHeight * BitsForFormat( textureFormat ) / 8 );
+			R_EncodeBlocks( textureFormat, dxtPic, dxtWidth, dxtHeight, img.data, 1 );
 		} else if ( textureFormat == FMT_LUM8 || textureFormat == FMT_INT8 ) {
 			// LUM8 and INT8 just read the red channel
 			img.Alloc( scaledWidth * scaledHeight );
@@ -316,7 +321,8 @@ ID_TIME_T idBinaryImage::WriteGeneratedFile( ID_TIME_T sourceFileTime ) {
 	}
 	idLib::Printf( "Writing %s\n", binaryFileName.c_str() );
 
-	fileData.headerMagic = BIMAGE_MAGIC;
+	// a format an older exe does not know gets a version it refuses, so that it compresses the image again
+	fileData.headerMagic = IsModernBlockFormat( static_cast<textureFormat_t>( fileData.format ) ) ? BIMAGE_MAGIC_MODERN : BIMAGE_MAGIC;
 	fileData.sourceFileTime = sourceFileTime;
 
 	file->WriteBig( fileData.sourceFileTime );
@@ -381,7 +387,7 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 	swap.Big( fileData.height );
 	swap.Big( fileData.numLevels );
 
-	if ( BIMAGE_MAGIC != fileData.headerMagic ) {
+	if ( fileData.headerMagic != BIMAGE_MAGIC && fileData.headerMagic != BIMAGE_MAGIC_MODERN ) {
 		return false;
 	}
 	// A source file that exists decides, also in production mode: a map that was written again is

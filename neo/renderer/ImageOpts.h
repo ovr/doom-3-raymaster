@@ -101,9 +101,14 @@ enum textureFormat_t {
 
 int BitsForFormat( textureFormat_t format );
 
+// The block formats of plan D, which the retail game does not have.
+[[nodiscard]] inline bool IsModernBlockFormat( textureFormat_t format ) {
+	return format == FMT_BC4 || format == FMT_BC5 || format == FMT_BC6H || format == FMT_BC7;
+}
+
 // Stored in 4 x 4 blocks: a level of the chain ends where its size is no multiple of 4.
 [[nodiscard]] inline bool IsBlockFormat( textureFormat_t format ) {
-	return format == FMT_DXT1 || format == FMT_DXT5 || format == FMT_BC4 || format == FMT_BC5 || format == FMT_BC6H || format == FMT_BC7;
+	return format == FMT_DXT1 || format == FMT_DXT5 || IsModernBlockFormat( format );
 }
 
 /*

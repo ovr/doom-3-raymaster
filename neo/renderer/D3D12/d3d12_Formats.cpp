@@ -89,8 +89,7 @@ d3d12FormatInfo_t D3D12_FormatFor( textureFormat_t format, textureColor_t color,
 		default:
 			return {};
 	}
-	const bool modern = format == FMT_BC4 || format == FMT_BC5 || format == FMT_BC6H || format == FMT_BC7;
-	if ( modern && decoded ) {
+	if ( IsModernBlockFormat( format ) && decoded ) {
 		return {};
 	}
 	if ( color == CFM_GREEN_ALPHA ) {
