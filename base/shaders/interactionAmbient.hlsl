@@ -121,7 +121,7 @@ float4 PSMain( VSOutput input ) : SV_Target {
 
 	const float3 ambientLightVector = float3( 0.5, 9.5 - 0.385, 0.8925 );
 	const float3 lightVector = normalize( ambientLightVector );
-	const float3 diffuse = DecodeColor( ConvertYCoCgToRGB( YCoCG ) );
+	const float3 diffuse = DecodeColor( DiffuseSample( YCoCG, 3 ) );
 
 	float3 localNormal;
 	localNormal.xy = bump.wy - 0.5;

@@ -85,7 +85,8 @@ public:
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
 	[[nodiscard]] d3d12Descriptor_t LightBufferSrv() const { return lightSrv; }
 	[[nodiscard]] int NumLights() const { return numLights; }
-	// A material written since the last full update has a roughness or a metalness map: the passes that read them.
+	// A material written since the last full update has a roughness or a metalness map, or an RGB diffuse: the
+	// passes that read the material's flags (RT_PBR).
 	[[nodiscard]] bool HasPbr() const { return pbr; }
 	// The last update asked for the acceleration structures.
 	[[nodiscard]] bool Traces() const { return traces; }

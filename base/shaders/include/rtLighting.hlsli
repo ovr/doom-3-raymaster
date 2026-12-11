@@ -113,7 +113,7 @@ RtShaded RtShadedOf( RtHeap heap, RtLighting lighting, RtGeometry g, RtHit hit, 
 	localNormal.xy = bump.wy - 0.5;
 	localNormal.z = sqrt( abs( dot( localNormal.xy, localNormal.xy ) - 0.25 ) );
 	shaded.localNormal = normalize( localNormal );
-	shaded.diffuse = SRGBToLinear( ConvertYCoCgToRGB( RtSample( g, RT_TEXTURE_DIFFUSE, shaded.s, shaded.footprint, lighting.linearSampler ) ) );
+	shaded.diffuse = SRGBToLinear( RtDiffuseMap( g, shaded.s, shaded.footprint, lighting.linearSampler ) );
 	shaded.specMap = SRGBToLinear( RtSample( g, RT_TEXTURE_SPECULAR, shaded.s, shaded.footprint, lighting.linearSampler ).rgb );
 	shaded.toView = normalize( mul( hit.worldToObject, float4( ray.Origin, 1.0 ) ) - shaded.s.objectPosition );
 #if RT_PBR

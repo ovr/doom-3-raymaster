@@ -80,6 +80,8 @@ struct d3d12TextureSurface_t {
 	d3d12CopyColor_t copy = d3d12CopyColor_t::BYTES;
 	[[nodiscard]] bool Float() const { return copy != d3d12CopyColor_t::BYTES; }
 	[[nodiscard]] bool Linear() const { return copy == d3d12CopyColor_t::FLOAT_LINEAR; }
+	// a BC7 diffuse map holds RGB where id's hold YCoCg (image_modernFormats)
+	[[nodiscard]] bool RgbDiffuse() const { return format == DXGI_FORMAT_BC7_UNORM; }
 };
 
 // What a copy writes into its target.

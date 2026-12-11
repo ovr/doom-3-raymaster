@@ -52,6 +52,7 @@ typedef enum {
 	TD_LOOKUP_TABLE_RGBA,	// RGBA lookup table
 	TD_COVERAGE,			// coverage map for fill depth pass when YCoCG is used
 	TD_DEPTH,				// depth buffer copy for motion blur
+	TD_MASK,				// a material's roughness, metalness, occlusion or height: grey, read from green
 } textureUsage_t;
 
 typedef enum {
@@ -155,12 +156,14 @@ private:
 
 	void				AllocImage();
 	void				DeriveOpts();
+	void				KeepIdFormat();
 
 	// parameters that define this image
 	idStr				imgName;				// game path, including extension (except for cube maps), may be an image program
 	cubeFiles_t			cubeFiles;				// If this is a cube map, and if so, what kind
 	void				(*generatorFunction)( idImage *image );	// NULL for files
 	textureUsage_t		usage;					// Used to determine the type of compression to use
+	bool				modernFormat = false;	// image_modernFormats: BC7, BC5 or BC4 for an image with a source
 	idImageOpts			opts;					// Parameters that determine the storage method
 
 	// Sampler settings

@@ -93,12 +93,14 @@ struct d3d12ComputeConstants_t {
 };
 
 // colorFlags of b3 (include/colorspace.hlsli): which slots hold a float copy of the HDR scene, the HDR phase
-// (R13), and whether the draw's output is radiance that the blend adds, not a factor it multiplies by.
+// (R13), whether the draw's output is radiance that the blend adds, not a factor it multiplies by, and which slots
+// hold an RGB diffuse.
 namespace d3d12ColorFlags {
 constexpr uint32 FLOAT_SLOTS = 0xFF;
 constexpr uint32 HDR_PHASE = 1u << 8;
 constexpr uint32 RADIANCE = 1u << 9;
 constexpr uint32 GAMMA_PHASE = 1u << 10;
+constexpr uint32 RGB_SLOTS_SHIFT = 16; // bit 16 + n: slot n holds RGB where a diffuse map holds YCoCg
 }
 
 // The root constants b3 of include/bindless.hlsli, in its member order: the heap index of each texture slot's 2D

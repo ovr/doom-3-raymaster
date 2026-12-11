@@ -31,6 +31,28 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "tr_local.h"
 
+idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
+	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
+
+static bool R_ModernFormatUsage( textureUsage_t usage ) {
+	switch ( usage ) {
+		case TD_DIFFUSE:
+		case TD_SPECULAR:
+		case TD_DEFAULT:
+		case TD_BUMP:
+		case TD_COVERAGE:
+		case TD_MASK:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// a base of whole blocks: the new formats are not made for a GPU without unaligned block textures
+static bool R_WholeBlocks( int width, int height ) {
+	return ( width & 3 ) == 0 && ( height & 3 ) == 0;
+}
+
 /*
 ================
 BitsForFormat
@@ -68,6 +90,28 @@ idImage::DeriveOpts
 */
 ID_INLINE void idImage::DeriveOpts() {
 
+	if ( opts.format == FMT_NONE && modernFormat ) {
+		// the shaders read them as id's formats: a BC7 diffuse is RGB (colorFlags), BC5 lays x and y as DXT5's .wy
+		opts.colorFormat = CFM_DEFAULT;
+		opts.gammaMips = usage != TD_BUMP;
+		switch ( usage ) {
+			case TD_COVERAGE:
+				opts.format = FMT_BC4;
+				opts.colorFormat = CFM_GREEN_ALPHA;
+				opts.gammaMips = false;
+				break;
+			case TD_BUMP:
+				opts.format = FMT_BC5;
+				break;
+			case TD_MASK:
+				opts.format = FMT_BC4;
+				break;
+			default:
+				opts.format = FMT_BC7;
+				break;
+		}
+	}
+
 	if ( opts.format == FMT_NONE ) {
 		opts.colorFormat = CFM_DEFAULT;
 
@@ -86,6 +130,7 @@ ID_INLINE void idImage::DeriveOpts() {
 				opts.colorFormat = CFM_YCOCG_DXT5;
 				break;
 			case TD_SPECULAR:
+			case TD_MASK:
 				opts.gammaMips = true;
 				opts.format = FMT_DXT1;
 				opts.colorFormat = CFM_DEFAULT;
@@ -143,6 +188,19 @@ ID_INLINE void idImage::DeriveOpts() {
 				opts.numLevels++;
 			}
 		}
+	}
+}
+
+/*
+========================
+idImage::KeepIdFormat
+========================
+*/
+void idImage::KeepIdFormat() {
+	if ( modernFormat ) {
+		modernFormat = false;
+		opts.format = FMT_NONE;
+		DeriveOpts();
 	}
 }
 
@@ -445,6 +503,13 @@ void idImage::ActuallyLoadImage() {
 		}
 	}
 
+	// plan D: only an image with a source gets the new formats; a retail .bimage is taken as it is
+	const bool hasSource = sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0;
+	modernFormat = image_modernFormats.GetBool() && hasSource && cubeFiles == CF_2D && R_ModernFormatUsage( usage );
+	if ( opts.format != FMT_NONE && IsModernBlockFormat( opts.format ) != modernFormat ) {
+		opts.format = FMT_NONE; // reloadImages after the cvar changed
+	}
+
 	// Figure out opts.colorFormat and opts.format so we can make sure the binary image is up to date
 	DeriveOpts();
 
@@ -491,6 +556,9 @@ void idImage::ActuallyLoadImage() {
 		}
 	}
 	const bimageFile_t & header = im.GetFileHeader();
+	if ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP && !R_WholeBlocks( header.width, header.height ) ) {
+		KeepIdFormat();
+	}
 
 	if ( ( fileSystem->InProductionMode() && binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) || ( ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP )
 		&& ( header.colorFormat == opts.colorFormat )
@@ -557,6 +625,9 @@ void idImage::ActuallyLoadImage() {
 				return;
 			}
 
+			if ( !R_WholeBlocks( width, height ) ) {
+				KeepIdFormat();
+			}
 			opts.width = width;
 			opts.height = height;
 			opts.numLevels = 0;
@@ -724,6 +795,10 @@ void idImage::Print() const {
 		NAME_FORMAT( DEPTH );
 		NAME_FORMAT( X16 );
 		NAME_FORMAT( Y16_X16 );
+		NAME_FORMAT( BC4 );
+		NAME_FORMAT( BC5 );
+		NAME_FORMAT( BC6H );
+		NAME_FORMAT( BC7 );
 		default:
 			common->Printf( "<%3i>", opts.format );
 			break;

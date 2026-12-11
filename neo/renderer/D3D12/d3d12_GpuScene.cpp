@@ -304,7 +304,6 @@ void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 			const size_t index = static_cast<size_t>( write.index );
 			gpuSceneMaterial_t & record = materialMirror[index];
 			record = write.record;
-			pbr = pbr || ( record.flags & ( gpuSceneMaterial_t::MAT_ROUGHNESS | gpuSceneMaterial_t::MAT_METALNESS ) ) != 0;
 			for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
 				textureHandle_t sampled;
 				record.textures[t] = View( write.textures[t], sampled );
@@ -313,6 +312,11 @@ void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 				const uint32 slot = recordSamplers[index][t];
 				record.samplers[t] = ( slot != NO_SAMPLER ) ? slot : samplers.FallbackSlot();
 			}
+			const d3d12Texture_t * diffuse = textures.Find( recordTextures[index][static_cast<int>( gpuSceneTexture_t::DIFFUSE )] );
+			if ( diffuse != nullptr && diffuse->surface.RgbDiffuse() ) {
+				record.flags |= gpuSceneMaterial_t::MAT_DIFFUSE_RGB;
+			}
+			pbr = pbr || ( record.flags & ( gpuSceneMaterial_t::MAT_ROUGHNESS | gpuSceneMaterial_t::MAT_METALNESS | gpuSceneMaterial_t::MAT_DIFFUSE_RGB ) ) != 0;
 			memcpy( scratch.data() + static_cast<size_t>( i - first ) * sizeof( gpuSceneMaterial_t ), &record, sizeof( record ) );
 		}
 		uploader.BufferRange( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
