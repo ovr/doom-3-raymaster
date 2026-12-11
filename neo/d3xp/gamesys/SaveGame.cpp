@@ -880,9 +880,7 @@ void idSaveGame::WriteContactInfo( const contactInfo_t &contactInfo, const std::
 	WriteFloat( contactInfo.dist );
 	WriteInt( contactInfo.contents );
 	WriteMaterial( contactInfo.material );
-	// a polygon feature is the low bits of an address, another one after a load
-	const bool polygonFeature = ( regionLog != nullptr && contactInfo.type == CONTACT_TRMVERTEX );
-	WriteInt( polygonFeature ? 0 : contactInfo.modelFeature );
+	WriteInt( contactInfo.modelFeature );
 	WriteInt( contactInfo.trmFeature );
 	WriteInt( contactInfo.entityNum );
 	WriteInt( contactInfo.id );

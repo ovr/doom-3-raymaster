@@ -74,7 +74,7 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - There is no other test suite. Game code is checked by running the game and the visual demos (below).
 - Collision queries have a reference: `testTraces <n> [seed]` asks the clip world n pseudo-random queries of every kind (point, translation, rotation, contents, contacts, `TraceBounds`, clip models touching bounds) and prints a hash of the answers. `python tools/gametest/run_traces.py --out <dir> [--game-dir <install>]` runs the demos `base/vdemos/_tt*.vdemo` without frames and compares the hashes with `tools/gametest/traces-expected.txt`; every tic asks twice and the two hashes must be the same.
   - Run it after a change of `neo/cm` or of `idClip`. `--update` rewrites the expected hashes: only when the answers are meant to change, with the reason in the commit.
-  - Render models are not asked (`CONTENTS_RENDERMODEL`), and the feature of a polygon contact is left out of the hash: it is taken from an address.
+  - Render models are not asked (`CONTENTS_RENDERMODEL`). The feature of a polygon contact is the index of the polygon within its collision model.
 - Savegames are checked in the game, not in ctest (they need the game data): `python tools/gametest/run_saves.py --out <dir> [--game-dir <install>]` runs the pairs `base/vdemos/_sg*.vdemo` and reports these checks per scene.
   - Save twice: `testSaveGame` writes the stream two times in a row; they must be the same, or a field is not written the same way twice (uninitialized memory, an address).
   - Round trip: a demo with `saveload <tic>` and `set g_saveGameCheckDump <name>` saves, loads that save and saves again before the first tic (`sgtest/<name>_before`, `<name>_after`).
@@ -126,6 +126,7 @@ GitHub Actions, in `.github/`:
 - Parallel work goes through `idParallelJobList` (`idlib/ParallelJobList.h`).
 - `common->Printf` from non-main threads is queued and flushed by the main thread.
 - An engine error inside a job (`idParallelJobList::InJob()`) only throws its message; the thread that waits for the list makes a fatal error of it (`... (in a job)`). Unwinding a job thread would end the process without a word.
+- A collision query (`neo/cm`) keeps its working state in a `cmQueryContext_t` of the calling thread: the trace work, the trace model of `SetupTrmModel`, the visit marks per model and the trace statistics. Loading and freeing models, and the debug tools (`DrawModel`, `DebugOutput`, `TrmFromModel`), still belong to one thread.
 
 **SIMD paths are disabled.** `neo/idlib/sys/sys_defines.h` doesn't define `ID_WIN_X86_SSE*_INTRIN`, so idLib's `#ifdef ID_WIN_X86_SSE*_INTRIN` branches (LCP, MatX, etc.) compile to their generic C++ fallbacks. The shipped game used SSE, so these generic paths are barely tested and have hidden real bugs. For example, a wrong unrolled loop in `DotProduct_SIMD` in `idlib/math/Lcp.cpp` produced NaN ragdolls, and NaN bounds then made every collision query test the whole world. `idSIMD_SSE` in `Simd_SSE.cpp` still uses intrinsics unconditionally.
 

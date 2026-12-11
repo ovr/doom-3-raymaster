@@ -78,19 +78,15 @@ Collision model
 ===============================================================================
 */
 
+// The model data is not written by queries: what a query marks as visited lives in the
+// cmQueryContext_t of its thread, in arrays indexed like the vertices, edges, polygons and brushes.
 typedef struct cm_vertex_s {
 	idVec3					p;					// vertex point
-	int						checkcount;			// for multi-check avoidance
-	unsigned long			side;				// each bit tells at which side this vertex passes one of the trace model edges
-	unsigned long			sideSet;			// each bit tells if sidedness for the trace model edge has been calculated yet
 } cm_vertex_t;
 
 typedef struct cm_edge_s {
-	int						checkcount;			// for multi-check avoidance
 	unsigned short			internal;			// a trace model can never collide with internal edges
 	unsigned short			numUsers;			// number of polygons using this edge
-	unsigned long			side;				// each bit tells at which side of this edge one of the trace model vertices passes
-	unsigned long			sideSet;			// each bit tells if sidedness for the trace model vertex has been calculated yet
 	int						vertexNum[2];		// start and end point of edge
 	idVec3					normal;				// edge normal
 } cm_edge_t;
@@ -102,7 +98,7 @@ typedef struct cm_polygonBlock_s {
 
 typedef struct cm_polygon_s {
 	idBounds				bounds;				// polygon bounds
-	int						checkcount;			// for multi-check avoidance
+	int						index;				// index of the polygon within its model
 	int						contents;			// contents behind polygon
 	const idMaterial *		material;			// material
 	idPlane					plane;				// polygon plane
@@ -127,13 +123,13 @@ typedef struct cm_brushBlock_s {
 
 typedef struct cm_brush_s {
 	cm_brush_s() {
-		checkcount = 0;
+		index = 0;
 		contents = 0;
 		material = NULL;
 		primitiveNum = 0;
 		numPlanes = 0;
 	}
-	int						checkcount;			// for multi-check avoidance
+	int						index;				// index of the brush within its model
 	idBounds				bounds;				// brush bounds
 	int						contents;			// contents of brush
 	const idMaterial *		material;			// material
@@ -153,10 +149,9 @@ ID_INLINE int CM_BrushSize( int numPlanes ) {
 }
 static_assert( sizeof( cm_polygonBlock_t ) % 8 == 0 && sizeof( cm_brushBlock_t ) % 8 == 0 );
 
-// contactInfo_t::modelFeature names a polygon by the low 32 bits of its address, and
-// GetModelPolygon looks the polygon up in the model, so a stale value draws nothing.
+// contactInfo_t::modelFeature names a polygon by its index, GetModelPolygon looks it up
 ID_INLINE int CM_PolygonFeature( const cm_polygon_t *p ) {
-	return static_cast<int>( static_cast<uint32>( reinterpret_cast<uintptr_t>( p ) ) );
+	return p->index;
 }
 
 typedef struct cm_brushRef_s {
@@ -185,6 +180,7 @@ typedef struct cm_nodeBlock_s {
 
 typedef struct cm_model_s {
 	idStr					name;				// model name
+	int						id;					// never used again by another model, so marks of a freed model are told apart
 	idBounds				bounds;				// model bounds
 	int						contents;			// all contents of the model ored together
 	bool					isConvex;			// set if model is convex
@@ -204,8 +200,10 @@ typedef struct cm_model_s {
 	cm_brushBlock_t *		brushBlock;			// memory block with all brushes
 	// statistics
 	int						numPolygons;
+	int						numPolygonIndexes;	// polygon indexes are below this
 	int						polygonMemory;
 	int						numBrushes;
+	int						numBrushIndexes;	// brush indexes are below this
 	int						brushMemory;
 	int						numNodes;
 	int						numBrushRefs;
@@ -255,6 +253,24 @@ typedef struct cm_trmPolygon_s {
 	idBounds rotationBounds;						// rotation bounds for this polygon
 } cm_trmPolygon_t;
 
+// what one thread has visited of a model vertex or edge
+typedef struct cm_sideMark_s {
+	int						checkcount;			// for multi-check avoidance
+	unsigned long			side;				// each bit tells at which side one of the trace model edges or vertices passes
+	unsigned long			sideSet;			// each bit tells if that sidedness has been calculated yet
+} cm_sideMark_t;
+
+// the marks of one thread for the model in one slot, one allocation
+typedef struct cm_modelMarks_s {
+	int						modelId;			// cm_model_t::id the arrays were made for, 0 = none
+	cm_sideMark_t *			vertices;
+	cm_sideMark_t *			edges;
+	int *					polygons;			// check counts by cm_polygon_t::index
+	int *					brushes;			// check counts by cm_brush_t::index
+} cm_modelMarks_t;
+
+struct cmQueryContext_t;
+
 typedef struct cm_traceWork_s {
 	int numVerts;
 	cm_trmVertex_t vertices[MAX_TRACEMODEL_VERTS];	// trm vertices
@@ -263,6 +279,12 @@ typedef struct cm_traceWork_s {
 	int numPolys;
 	cm_trmPolygon_t polys[MAX_TRACEMODEL_POLYS];	// trm polygons
 	cm_model_t *model;								// model colliding with
+	cmQueryContext_t *ctx;							// context of the thread that asks
+	int checkCount;									// number of this query in its context
+	cm_sideMark_t *vertexMarks;						// marks of the thread for the vertices of the model
+	cm_sideMark_t *edgeMarks;
+	int *polygonMarks;
+	int *brushMarks;
 	idVec3 start;									// start of trace
 	idVec3 end;										// end of trace
 	idVec3 dir;										// trace direction
@@ -300,6 +322,39 @@ typedef struct cm_traceWork_s {
 	idPluecker polygonVertexPlueckerCache[CM_MAX_POLYGON_EDGES];
 	idVec3 polygonRotationOriginCache[CM_MAX_POLYGON_EDGES];
 } cm_traceWork_t;
+
+/*
+===============================================================================
+
+Query context
+
+Everything a query writes besides its result. Each thread that asks has one,
+made at its first query, so threads can ask at the same time.
+
+===============================================================================
+*/
+
+struct cmTraceStats_t;
+
+struct cmQueryContext_t {
+	int					mapGeneration;				// idCollisionModelManagerLocal::mapGeneration the marks and the trace model belong to
+	int					checkCount;					// for multi-check avoidance, grows per query
+	// Translation and Rotation180 hand out fields of the last hit when nothing is hit,
+	// each from a work structure of its own
+	cm_traceWork_t		translationWork;
+	cm_traceWork_t		rotationWork;
+	// the trace model slot (TRACE_MODEL_HANDLE) with its polygons and brush
+	cm_model_t *		trmModel;
+	cm_polygonRef_t *	trmPolygons[MAX_TRACEMODEL_POLYS];
+	cm_brushRef_t *		trmBrushes[1];
+	cm_modelMarks_t		marks[MAX_SUBMODELS + 1];	// by model handle
+	// cm_traceStats
+	int					statPolys;					// polygons tested (after the checkcount test)
+	int					statPolysDeep;				// polygons that passed all the cheap bounding tests
+	int					statDepth;					// queries call each other, only the outermost is timed
+	cmTraceStats_t *	stats;						// made when cm_traceStats is first on
+	bool				debugEntered;				// cm_debugCollision checks a query with other queries
+};
 
 /*
 ===============================================================================
@@ -370,15 +425,30 @@ public:
 	// write a collision model file for the map entity
 	bool			WriteCollisionModelForMapEntity( const idMapEntity *mapEnt, const char *filename, const bool testTraceModel = true );
 
+	// the context of the calling thread, made at its first call
+	cmQueryContext_t *QueryContext();
+	void			FreeQueryContext( cmQueryContext_t *ctx );
+
+private:
+	void			ResetQueryContext( cmQueryContext_t *ctx );
+	void			SetupModelMarks( cm_modelMarks_t *marks, const cm_model_t *model );
+	cm_modelMarks_t *ModelMarks( cmQueryContext_t *ctx, cmHandle_t handle, const cm_model_t *model );
+	cm_model_t *	ModelForHandle( cmQueryContext_t *ctx, cmHandle_t handle );
+	void			BeginQuery( cm_traceWork_t *tw, cmQueryContext_t *ctx, cmHandle_t handle, cm_model_t *model );
+
 private:			// CollisionMap_translate.cpp
 	int				TranslateEdgeThroughEdge( idVec3 &cross, idPluecker &l1, idPluecker &l2, float *fraction );
 	void			TranslateTrmEdgeThroughPolygon( cm_traceWork_t *tw, cm_polygon_t *poly, cm_trmEdge_t *trmEdge );
 	void			TranslateTrmVertexThroughPolygon( cm_traceWork_t *tw, cm_polygon_t *poly, cm_trmVertex_t *v, int bitNum );
 	void			TranslatePointThroughPolygon( cm_traceWork_t *tw, cm_polygon_t *poly, cm_trmVertex_t *v );
-	void			TranslateVertexThroughTrmPolygon( cm_traceWork_t *tw, cm_trmPolygon_t *trmpoly, cm_polygon_t *poly, cm_vertex_t *v, idVec3 &endp, idPluecker &pl );
+	void			TranslateVertexThroughTrmPolygon( cm_traceWork_t *tw, cm_trmPolygon_t *trmpoly, cm_polygon_t *poly, cm_vertex_t *v, cm_sideMark_t *vMark, idVec3 &endp, idPluecker &pl );
 	bool			TranslateTrmThroughPolygon( cm_traceWork_t *tw, cm_polygon_t *p );
 	void			SetupTranslationHeartPlanes( cm_traceWork_t *tw );
 	void			SetupTrm( cm_traceWork_t *tw, const idTraceModel *trm );
+	int				TranslationQuery( cmQueryContext_t *ctx, trace_t *results, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis,
+								bool getContacts, contactInfo_t *contacts, int maxContacts );
 
 private:			// CollisionMap_rotate.cpp
 	int				CollisionBetweenEdgeBounds( cm_traceWork_t *tw, const idVec3 &va, const idVec3 &vb,
@@ -403,7 +473,7 @@ private:			// CollisionMap_rotate.cpp
 											cm_vertex_t *v, idVec3 &rotationOrigin );
 	bool			RotateTrmThroughPolygon( cm_traceWork_t *tw, cm_polygon_t *p );
 	void			BoundsForRotation( const idVec3 &origin, const idVec3 &axis, const idVec3 &start, const idVec3 &end, idBounds &bounds );
-	void			Rotation180( trace_t *results, const idVec3 &rorg, const idVec3 &axis,
+	void			Rotation180( cmQueryContext_t *ctx, trace_t *results, const idVec3 &rorg, const idVec3 &axis,
 									const float startAngle, const float endAngle, const idVec3 &start,
 									const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
 									cmHandle_t model, const idVec3 &origin, const idMat3 &modelAxis );
@@ -412,9 +482,9 @@ private:			// CollisionMap_contents.cpp
 	bool			TestTrmVertsInBrush( cm_traceWork_t *tw, cm_brush_t *b );
 	bool			TestTrmInPolygon( cm_traceWork_t *tw, cm_polygon_t *p );
 	cm_node_t *		PointNode( const idVec3 &p, cm_model_t *model );
-	int				PointContents( const idVec3 p, cmHandle_t model );
-	int				TransformedPointContents( const idVec3 &p, cmHandle_t model, const idVec3 &origin, const idMat3 &modelAxis );
-	int				ContentsTrm( trace_t *results, const idVec3 &start,
+	int				PointContents( const idVec3 p, cm_model_t *model );
+	int				TransformedPointContents( const idVec3 &p, cm_model_t *model, const idVec3 &origin, const idMat3 &modelAxis );
+	int				ContentsTrm( cmQueryContext_t *ctx, trace_t *results, const idVec3 &start,
 									const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
 									cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
 
@@ -426,7 +496,7 @@ private:			// CollisionMap_trace.cpp
 
 private:			// CollisionMap_load.cpp
 	void			Clear();
-	void			FreeTrmModelStructure();
+	void			FreeTrmModelStructure( cmQueryContext_t *ctx );
 					// model deallocation
 	void			RemovePolygonReferences_r( cm_node_t *node, cm_polygon_t *p );
 	void			RemoveBrushReferences_r( cm_node_t *node, cm_brush_t *b );
@@ -466,7 +536,7 @@ private:			// CollisionMap_load.cpp
 	cm_brush_t *	AllocBrush( cm_model_t *model, int numPlanes );
 	void			AddPolygonToNode( cm_model_t *model, cm_node_t *node, cm_polygon_t *p );
 	void			AddBrushToNode( cm_model_t *model, cm_node_t *node, cm_brush_t *b );
-	void			SetupTrmModelStructure();
+	void			SetupTrmModelStructure( cmQueryContext_t *ctx );
 	void			R_FilterPolygonIntoTree( cm_model_t *model, cm_node_t *node, cm_polygonRef_t *pref, cm_polygon_t *p );
 	void			R_FilterBrushIntoTree( cm_model_t *model, cm_node_t *node, cm_brushRef_t *pref, cm_brush_t *b );
 	cm_node_t *		R_CreateAxialBSPTree( cm_model_t *model, cm_node_t *node, const idBounds &bounds );
@@ -489,7 +559,11 @@ private:			// CollisionMap_load.cpp
 	void			AccumulateModelInfo( cm_model_t *model );
 	void			RemapEdges( cm_node_t *node, int *edgeRemap );
 	void			OptimizeArrays( cm_model_t *model );
+	void			IndexPolygonsAndBrushes( cm_model_t *model );
 	void			FinishModel( cm_model_t *model );
+						// marks of the passes that build and write models, which run on one thread
+	bool			BuildMarkPolygon( const cm_polygon_t *p );
+	bool			BuildMarkBrush( const cm_brush_t *b );
 	void			BuildModels( const idMapFile *mapFile );
 	cmHandle_t		FindModel( const char *name );
 	cm_model_t *	CollisionModelForMapEntity( const idMapEntity *mapEnt );	// brush/patch model from .map
@@ -504,9 +578,9 @@ private:			// CollisionMap_load.cpp
 private:			// CollisionMap_files.cpp
 					// writing
 	void			WriteNodes( idFile *fp, cm_node_t *node );
-	int				CountPolygonMemory( cm_node_t *node ) const;
+	int				CountPolygonMemory( cm_node_t *node );
 	void			WritePolygons( idFile *fp, cm_node_t *node );
-	int				CountBrushMemory( cm_node_t *node ) const;
+	int				CountBrushMemory( cm_node_t *node );
 	void			WriteBrushes( idFile *fp, cm_node_t *node );
 	void			WriteCollisionModel( idFile *fp, cm_model_t *model );
 	void			WriteCollisionModelsToFile( const char *filename, int firstModel, int lastModel, unsigned int mapFileCRC );
@@ -523,34 +597,64 @@ private:			// CollisionMap_debug
 	int				ContentsFromString( const char *string ) const;
 	const char *	StringFromContents( const int contents ) const;
 	void			DrawEdge( cm_model_t *model, int edgeNum, const idVec3 &origin, const idMat3 &axis );
-	void			DrawPolygon( cm_model_t *model, cm_polygon_t *p, const idVec3 &origin, const idMat3 &axis,
+	void			DrawPolygon( cm_modelMarks_t *marks, int checkCount, cm_model_t *model, cm_polygon_t *p, const idVec3 &origin, const idMat3 &axis,
 								const idVec3 &viewOrigin );
-	void			DrawNodePolygons( cm_model_t *model, cm_node_t *node, const idVec3 &origin, const idMat3 &axis,
+	void			DrawNodePolygons( cm_modelMarks_t *marks, int checkCount, cm_model_t *model, cm_node_t *node, const idVec3 &origin, const idMat3 &axis,
 								const idVec3 &viewOrigin, const float radius );
 
 private:			// collision map data
 	idStr			mapName;
 	ID_TIME_T			mapFileTime;
 	int				loaded;
-					// for multi-check avoidance
-	int				checkCount;
+					// grows when the map is freed: a context then drops its marks and its trace model
+	int				mapGeneration;
+	idSysInterlockedInteger nextModelId;
+					// multi-check avoidance of the passes that build and write models
+	int				buildCheckCount;
+	idList<int>		buildPolygonMarks;
+	idList<int>		buildBrushMarks;
 					// models
 	int				maxModels;
 	int				numModels;
 	cm_model_t **	models;
-					// polygons and brush for trm model
-	cm_polygonRef_t*trmPolygons[MAX_TRACEMODEL_POLYS];
-	cm_brushRef_t *	trmBrushes[1];
+					// material of trace model polygons
 	const idMaterial *trmMaterial;
 					// for data pruning
 	int				numProcNodes;
 	cm_procNode_t *	procNodes;
-					// for retrieving contact points
-	bool			getContacts;
-	contactInfo_t *	contacts;
-	int				maxContacts;
-	int				numContacts;
 };
+
+ID_INLINE cm_model_t *idCollisionModelManagerLocal::ModelForHandle( cmQueryContext_t *ctx, cmHandle_t handle ) {
+	if ( models == nullptr ) {
+		return nullptr;
+	}
+	if ( handle != TRACE_MODEL_HANDLE ) {
+		return models[handle];
+	}
+	if ( ctx->trmModel == nullptr ) {
+		SetupTrmModelStructure( ctx );
+	}
+	return ctx->trmModel;
+}
+
+ID_INLINE cm_modelMarks_t *idCollisionModelManagerLocal::ModelMarks( cmQueryContext_t *ctx, cmHandle_t handle, const cm_model_t *model ) {
+	cm_modelMarks_t *marks = &ctx->marks[handle];
+	if ( marks->modelId != model->id ) {
+		SetupModelMarks( marks, model );
+	}
+	return marks;
+}
+
+ID_INLINE void idCollisionModelManagerLocal::BeginQuery( cm_traceWork_t *tw, cmQueryContext_t *ctx, cmHandle_t handle, cm_model_t *model ) {
+	const cm_modelMarks_t *marks = ModelMarks( ctx, handle, model );
+	tw->ctx = ctx;
+	tw->model = model;
+	tw->checkCount = ++ctx->checkCount;
+	tw->vertexMarks = marks->vertices;
+	tw->edgeMarks = marks->edges;
+	tw->polygonMarks = marks->polygons;
+	tw->brushMarks = marks->brushes;
+}
 
 // for debugging
 extern idCVar cm_debugCollision;
@@ -575,15 +679,16 @@ enum cmStatKind_t {
 };
 
 extern idCVar	cm_traceStats;
-extern int		cm_statPolys;		// polygons tested (after the checkcount test)
-extern int		cm_statPolysDeep;	// polygons that passed all the cheap bounding tests
+
+void CM_FreeTraceStats( cmTraceStats_t *stats );
 
 class idCMTraceStatScope {
 public:
-					idCMTraceStatScope( cmStatKind_t kind, const cm_model_t * model, int handle, const idVec3 & start, const idTraceModel * trm );
+					idCMTraceStatScope( cmQueryContext_t *ctx, cmStatKind_t kind, const cm_model_t * model, int handle, const idVec3 & start, const idTraceModel * trm );
 					~idCMTraceStatScope();
 
 private:
+	cmQueryContext_t * ctx;
 	bool			active;
 	cmStatKind_t	kind;
 	const cm_model_t * model;

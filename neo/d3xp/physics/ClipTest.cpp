@@ -42,40 +42,40 @@ const int MAX_TEST_CONTACTS = 8;
 const int MAX_TEST_TOUCHING = 64;
 
 struct traceTestQuery_t {
-	int			kind;
-	int			shape;
-	int			contentMask;
-	idVec3		start;
-	idVec3		end;
-	idMat3		axis;
-	idVec3		rotationVec;
-	float		rotationAngle;
-	idBounds	bounds;
+	int kind;
+	int shape;
+	int contentMask;
+	idVec3 start;
+	idVec3 end;
+	idMat3 axis;
+	idVec3 rotationVec;
+	float rotationAngle;
+	idBounds bounds;
 };
 
 // a contact without its pointers
 struct traceTestContact_t {
-	int			type;
-	idVec3		point;
-	idVec3		normal;
-	float		dist;
-	int			contents;
-	int			material;
-	int			modelFeature;
-	int			trmFeature;
-	int			entityNum;
-	int			id;
+	int type;
+	idVec3 point;
+	idVec3 normal;
+	float dist;
+	int contents;
+	int material;
+	int modelFeature;
+	int trmFeature;
+	int entityNum;
+	int id;
 };
 
 // what a query answered; the array of these is hashed, so every byte is set
 struct traceTestResult_t {
-	int					kind;
-	int					count;			// contents, or the number of contacts or of clip models
-	int					listHash;		// the contacts or the clip models, in the order they came
-	float				fraction;
-	idVec3				endpos;
-	idMat3				endAxis;
-	traceTestContact_t	contact;
+	int kind;
+	int count;	  // contents, or the number of contacts or of clip models
+	int listHash; // the contacts or the clip models, in the order they came
+	float fraction;
+	idVec3 endpos;
+	idMat3 endAxis;
+	traceTestContact_t contact;
 };
 
 void PackContact( const contactInfo_t & c, traceTestContact_t & packed ) {
@@ -85,8 +85,7 @@ void PackContact( const contactInfo_t & c, traceTestContact_t & packed ) {
 	packed.dist = c.dist;
 	packed.contents = c.contents;
 	packed.material = ( c.material != nullptr ) ? idStr::Hash( c.material->GetName() ) : 0;
-	// the feature of a polygon is taken from its address
-	packed.modelFeature = ( c.type == CONTACT_TRMVERTEX ) ? 0 : c.modelFeature;
+	packed.modelFeature = c.modelFeature;
 	packed.trmFeature = c.trmFeature;
 	packed.entityNum = c.entityNum;
 	packed.id = c.id;
@@ -129,9 +128,9 @@ void MakeQueries( idList<traceTestQuery_t> & queries, int num, unsigned long see
 		traceTestQuery_t & q = queries[i];
 		q.kind = i % TT_NUM_KINDS;
 		q.shape = random.RandomInt( NUM_SHAPES - 1 );
-		q.contentMask = masks[ random.RandomInt( 3 ) ];
+		q.contentMask = masks[random.RandomInt( 3 )];
 		if ( origins.Num() > 0 && random.RandomInt( 3 ) != 0 ) {
-			q.start = origins[ random.RandomInt( origins.Num() - 1 ) ] + RandomDirection( random ) * ( random.RandomFloat() * 192.0f );
+			q.start = origins[random.RandomInt( origins.Num() - 1 )] + RandomDirection( random ) * ( random.RandomFloat() * 192.0f );
 		} else {
 			for ( int axis = 0; axis < 3; axis++ ) {
 				q.start[axis] = world[0][axis] + random.RandomFloat() * ( world[1][axis] - world[0][axis] );
@@ -141,7 +140,7 @@ void MakeQueries( idList<traceTestQuery_t> & queries, int num, unsigned long see
 		q.axis = ( random.RandomInt( 1 ) != 0 ) ? RandomAxis( random ) : mat3_identity;
 		q.rotationVec = RandomDirection( random );
 		q.rotationAngle = random.CRandomFloat() * 120.0f;
-		const float size = boundSizes[ random.RandomInt( NUM_BOUNDS - 1 ) ];
+		const float size = boundSizes[random.RandomInt( NUM_BOUNDS - 1 )];
 		q.bounds = idBounds( idVec3( -size, -size, -size ), idVec3( size, size, size ) );
 	}
 }
@@ -206,7 +205,7 @@ void RunQuery( const traceTestQuery_t & q, idClipModel * const * shapes, traceTe
 	}
 }
 
-}	// namespace
+} // namespace
 
 CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and prints a hash of the answers", 0 ) {
 	if ( args.Argc() < 2 || gameLocal.GameState() != GAMESTATE_ACTIVE ) {
@@ -220,13 +219,13 @@ CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and 
 	idTraceModel trm;
 	idClipModel * shapes[NUM_SHAPES];
 	trm.SetupBox( 16.0f );
-	shapes[0] = new (TAG_PHYSICS_CLIP_ENTITY) idClipModel( trm, false );
+	shapes[0] = new ( TAG_PHYSICS_CLIP_ENTITY ) idClipModel( trm, false );
 	trm.SetupBox( idBounds( idVec3( -16.0f, -16.0f, 0.0f ), idVec3( 16.0f, 16.0f, 74.0f ) ) );
-	shapes[1] = new (TAG_PHYSICS_CLIP_ENTITY) idClipModel( trm, false );
+	shapes[1] = new ( TAG_PHYSICS_CLIP_ENTITY ) idClipModel( trm, false );
 	trm.SetupOctahedron( 24.0f );
-	shapes[2] = new (TAG_PHYSICS_CLIP_ENTITY) idClipModel( trm, false );
+	shapes[2] = new ( TAG_PHYSICS_CLIP_ENTITY ) idClipModel( trm, false );
 	trm.SetupCylinder( 48.0f, 24.0f, 8 );
-	shapes[3] = new (TAG_PHYSICS_CLIP_ENTITY) idClipModel( trm, false );
+	shapes[3] = new ( TAG_PHYSICS_CLIP_ENTITY ) idClipModel( trm, false );
 
 	idList<traceTestQuery_t> queries;
 	MakeQueries( queries, num, seed );

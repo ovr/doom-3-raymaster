@@ -59,21 +59,17 @@ int idCollisionModelManagerLocal::Contacts( contactInfo_t *contacts, const int m
 	trace_t results;
 	idVec3 end;
 
-	const bool validModel = model >= 0 && model <= MAX_SUBMODELS && model <= idCollisionModelManagerLocal::maxModels && idCollisionModelManagerLocal::models != NULL;
-	idCMTraceStatScope statScope( CM_STAT_CONTACTS, validModel ? idCollisionModelManagerLocal::models[model] : NULL, model, start, trm );
+	cmQueryContext_t *ctx = QueryContext();
+
+	const bool validModel = model >= 0 && model <= MAX_SUBMODELS && model <= idCollisionModelManagerLocal::maxModels;
+	idCMTraceStatScope statScope( ctx, CM_STAT_CONTACTS, validModel ? ModelForHandle( ctx, model ) : NULL, model, start, trm );
 
 	// same as Translation but instead of storing the first collision we store all collisions as contacts
-	idCollisionModelManagerLocal::getContacts = true;
-	idCollisionModelManagerLocal::contacts = contacts;
-	idCollisionModelManagerLocal::maxContacts = maxContacts;
-	idCollisionModelManagerLocal::numContacts = 0;
 	end = start + dir.SubVec3(0) * depth;
-	idCollisionModelManagerLocal::Translation( &results, start, end, trm, trmAxis, contentMask, model, origin, modelAxis );
+	const int numContacts = TranslationQuery( ctx, &results, start, end, trm, trmAxis, contentMask, model, origin, modelAxis, true, contacts, maxContacts );
 	if ( dir.SubVec3(1).LengthSqr() != 0.0f ) {
 		// FIXME: rotational contacts
 	}
-	idCollisionModelManagerLocal::getContacts = false;
-	idCollisionModelManagerLocal::maxContacts = 0;
 
-	return idCollisionModelManagerLocal::numContacts;
+	return numContacts;
 }
