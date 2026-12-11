@@ -88,6 +88,7 @@ be called directly in the foreground thread for comparison.
 ===============
 */
 int idGameThread::Run() {
+	idLib::SetGameThread();
 	// an ERP_DROP error must not unwind into idSysThread, which exits the process without a word
 	try {
 		RunFrame();

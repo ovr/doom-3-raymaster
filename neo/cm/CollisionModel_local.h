@@ -377,6 +377,7 @@ public:
 	void			FreeMap();
 
 	void			Preload( const char *mapName );
+	void			SetQueryPhase( bool queryPhase_ ) { queryPhase = queryPhase_; }
 	// get clip handle for model
 	cmHandle_t		LoadModel( const char *modelName );
 	// sets up a trace model for collision with other trace models
@@ -621,6 +622,7 @@ private:			// collision map data
 	int				loaded;
 					// grows when the map is freed: a context then drops its marks and its trace model
 	int				mapGeneration;
+	bool			queryPhase;		// the models are only read: for the asserts of loading and freeing
 	idSysInterlockedInteger nextModelId;
 					// multi-check avoidance of the passes that build and write models
 	int				buildCheckCount;

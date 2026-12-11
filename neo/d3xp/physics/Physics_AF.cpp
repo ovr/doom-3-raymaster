@@ -6165,9 +6165,9 @@ int idPhysics_AF::GetContents( int id ) const {
 idPhysics_AF::GetBounds
 ================
 */
-const idBounds &idPhysics_AF::GetBounds( int id ) const {
+idBounds idPhysics_AF::GetBounds( int id ) const {
 	int i;
-	static idBounds relBounds;
+	idBounds relBounds;
 
 	if ( id >= 0 && id < bodies.Num() ) {
 		return bodies[id]->GetClipModel()->GetBounds();
@@ -6194,9 +6194,9 @@ const idBounds &idPhysics_AF::GetBounds( int id ) const {
 idPhysics_AF::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_AF::GetAbsBounds( int id ) const {
+idBounds idPhysics_AF::GetAbsBounds( int id ) const {
 	int i;
-	static idBounds absBounds;
+	idBounds absBounds;
 
 	if ( id >= 0 && id < bodies.Num() ) {
 		return bodies[id]->GetClipModel()->GetAbsBounds();
@@ -7732,7 +7732,7 @@ void idPhysics_AF::SetAngularVelocity( const idVec3 &newAngularVelocity, int id 
 idPhysics_AF::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_AF::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_AF::GetLinearVelocity( int id ) const {
 	if ( id < 0 || id >= bodies.Num() ) {
 		return vec3_origin;
 	}
@@ -7746,7 +7746,7 @@ const idVec3 &idPhysics_AF::GetLinearVelocity( int id ) const {
 idPhysics_AF::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_AF::GetAngularVelocity( int id ) const {
+idVec3 idPhysics_AF::GetAngularVelocity( int id ) const {
 	if ( id < 0 || id >= bodies.Num() ) {
 		return vec3_origin;
 	}

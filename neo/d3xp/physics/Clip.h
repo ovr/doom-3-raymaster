@@ -45,6 +45,9 @@ class idClipModel;
 class idEntity;
 struct clipQueryContext_t;
 
+// true between idClip::BeginQueryPhase and EndQueryPhase: the clip world is only read
+extern bool clip_queryPhase;
+
 //===============================================================
 //
 //	idClipModel
@@ -156,14 +159,17 @@ ID_INLINE void idClipModel::Rotate( const idRotation &rotation ) {
 }
 
 ID_INLINE void idClipModel::Enable() {
+	assert( !clip_queryPhase );
 	enabled = true;
 }
 
 ID_INLINE void idClipModel::Disable() {
+	assert( !clip_queryPhase );
 	enabled = false;
 }
 
 ID_INLINE void idClipModel::SetMaterial( const idMaterial *m ) {
+	assert( !clip_queryPhase );
 	material = m;
 }
 
@@ -172,6 +178,7 @@ ID_INLINE const idMaterial * idClipModel::GetMaterial() const {
 }
 
 ID_INLINE void idClipModel::SetContents( int newContents ) {
+	assert( !clip_queryPhase );
 	contents = newContents;
 }
 
@@ -180,6 +187,7 @@ ID_INLINE int idClipModel::GetContents() const {
 }
 
 ID_INLINE void idClipModel::SetEntity( idEntity *newEntity ) {
+	assert( !clip_queryPhase );
 	entity = newEntity;
 }
 
@@ -188,6 +196,7 @@ ID_INLINE idEntity *idClipModel::GetEntity() const {
 }
 
 ID_INLINE void idClipModel::SetId( int newId ) {
+	assert( !clip_queryPhase );
 	id = newId;
 }
 
@@ -196,6 +205,7 @@ ID_INLINE int idClipModel::GetId() const {
 }
 
 ID_INLINE void idClipModel::SetOwner( idEntity *newOwner ) {
+	assert( !clip_queryPhase );
 	owner = newOwner;
 }
 
@@ -253,6 +263,19 @@ ID_INLINE const idTraceModel *idClipModel::GetTraceModel() const {
 //
 //===============================================================
 
+enum clipMessageType_t {
+	CLIP_MESSAGE_PRINT,
+	CLIP_MESSAGE_WARNING,
+	CLIP_MESSAGE_ERROR
+};
+
+// What a query said on a thread that may not print: the game thread prints it when the query phase ends.
+struct clipQueryMessage_t {
+	clipMessageType_t		type;
+	int						order;				// of the context it was raised in
+	idStr					text;
+};
+
 // The working state of the clip queries of one thread.
 struct clipQueryContext_t {
 	int						touchCount = 0;		// the stamp of the last listing
@@ -266,6 +289,11 @@ struct clipQueryContext_t {
 	int						numRenderModelTraces = 0;
 	int						numContents = 0;
 	int						numContacts = 0;
+							// kept for the game thread, in the order they were raised
+	idList<clipQueryMessage_t>	messages;
+	int						numMessagesDropped = 0;
+	bool					hasError = false;
+	int						order = 0;			// among the contexts, by the first query of their threads
 
 							~clipQueryContext_t();
 	void					AddList();
@@ -315,6 +343,13 @@ public:
 
 	void					Init();
 	void					Shutdown();
+
+	// Between Begin and End the clip world and the collision models are only read, and any thread may ask.
+	// End prints what the queries of other threads said, by context and then in the order raised,
+	// and raises the first of their errors. Both are for the game thread; phases do not nest.
+	void					BeginQueryPhase();
+	void					EndQueryPhase();
+	static bool				InQueryPhase() { return clip_queryPhase; }
 
 	// clip versus the rest of the world
 	bool					Translation( trace_t &results, const idVec3 &start, const idVec3 &end,
@@ -401,6 +436,8 @@ ID_INLINE bool idClip::TracePoint( trace_t &results, const idVec3 &start, const 
 }
 
 ID_INLINE clipQueryContext_t &idClip::QueryContext() {
+	// outside a query phase only the game thread asks
+	assert( clip_queryPhase || idLib::IsGameThread() );
 	clipQueryContext_t *ctx = clip_threadContext;
 	return ( ctx != nullptr ) ? *ctx : MakeQueryContext();
 }

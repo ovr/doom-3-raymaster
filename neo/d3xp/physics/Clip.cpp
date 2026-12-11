@@ -32,6 +32,8 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../Game_local.h"
 
+#include <algorithm>
+
 #define	MAX_SECTOR_DEPTH				12
 #define MAX_SECTORS						((1<<(MAX_SECTOR_DEPTH+1))-1)
 
@@ -72,6 +74,8 @@ idBlockAlloc<clipLink_t, 1024>	clipLinkAllocator;
 
 thread_local clipQueryContext_t *clip_threadContext = nullptr;
 
+bool clip_queryPhase = false;
+
 struct clipThreadContextOwner_t {
 	clipQueryContext_t *ctx = nullptr;
 	~clipThreadContextOwner_t() {
@@ -79,12 +83,79 @@ struct clipThreadContextOwner_t {
 	}
 };
 
+// The contexts that exist, and what the contexts of ended threads had left to say.
+struct clipContextRegistry_t {
+	idSysMutex						mutex;
+	idList<clipQueryContext_t *>	contexts;
+	idList<clipQueryMessage_t>		orphans;
+	int								numOrphansDropped = 0;
+	int								nextOrder = 0;
+};
+
+static clipContextRegistry_t &ClipContextRegistry() {
+	static clipContextRegistry_t registry;
+	return registry;
+}
+
+// per context and phase; an error is kept beyond it
+const static int					MAX_QUERY_MESSAGES = 32;
+
+/*
+===============
+ClipMessage
+
+The game thread prints or raises it at once. A query of another thread keeps it in the context
+of its thread for idClip::EndQueryPhase, and after an error the query goes on with nothing to trace.
+===============
+*/
+static void ClipMessage( clipMessageType_t type, VERIFY_FORMAT_STRING const char *fmt, ... ) {
+	va_list		argptr;
+	char		text[MAX_STRING_CHARS];
+
+	va_start( argptr, fmt );
+	idStr::vsnPrintf( text, sizeof( text ), fmt, argptr );
+	va_end( argptr );
+
+	if ( idLib::IsGameThread() ) {
+		switch ( type ) {
+			case CLIP_MESSAGE_PRINT:	gameLocal.Printf( "%s", text ); break;
+			case CLIP_MESSAGE_WARNING:	gameLocal.Warning( "%s", text ); break;
+			case CLIP_MESSAGE_ERROR:	gameLocal.Error( "%s", text ); break;
+		}
+		return;
+	}
+
+	clipQueryContext_t &ctx = idClip::QueryContext();
+	if ( type == CLIP_MESSAGE_ERROR ) {
+		if ( ctx.hasError ) {
+			return;
+		}
+		ctx.hasError = true;
+	} else if ( ctx.messages.Num() >= MAX_QUERY_MESSAGES ) {
+		ctx.numMessagesDropped++;
+		return;
+	}
+	clipQueryMessage_t &message = ctx.messages.Alloc();
+	message.type = type;
+	message.order = ctx.order;
+	message.text = text;
+}
+
 /*
 ===============
 clipQueryContext_t::~clipQueryContext_t
 ===============
 */
 clipQueryContext_t::~clipQueryContext_t() {
+	clipContextRegistry_t &registry = ClipContextRegistry();
+	{
+		idScopedCriticalSection lock( registry.mutex );
+		registry.contexts.Remove( this );
+		for ( int i = 0; i < messages.Num(); i++ ) {
+			registry.orphans.Append( messages[i] );
+		}
+		registry.numOrphansDropped += numMessagesDropped;
+	}
 	for ( int i = 0; i < lists.Num(); i++ ) {
 		Mem_Free( lists[i] );
 	}
@@ -108,7 +179,85 @@ clipQueryContext_t &idClip::MakeQueryContext() {
 	static thread_local clipThreadContextOwner_t owner;
 	owner.ctx = new (TAG_PHYSICS_CLIP) clipQueryContext_t;
 	clip_threadContext = owner.ctx;
+
+	clipContextRegistry_t &registry = ClipContextRegistry();
+	idScopedCriticalSection lock( registry.mutex );
+	owner.ctx->order = registry.nextOrder++;
+	registry.contexts.Append( owner.ctx );
 	return *owner.ctx;
+}
+
+/*
+===============
+idClip::BeginQueryPhase
+===============
+*/
+void idClip::BeginQueryPhase() {
+	assert( !clip_queryPhase );
+	assert( idLib::IsGameThread() );
+	clip_queryPhase = true;
+	collisionModelManager->SetQueryPhase( true );
+}
+
+/*
+===============
+idClip::EndQueryPhase
+===============
+*/
+void idClip::EndQueryPhase() {
+	assert( clip_queryPhase );
+	assert( idLib::IsGameThread() );
+	clip_queryPhase = false;
+	collisionModelManager->SetQueryPhase( false );
+
+	idList<clipQueryMessage_t> messages;
+	int numDropped = 0;
+	{
+		clipContextRegistry_t &registry = ClipContextRegistry();
+		idScopedCriticalSection lock( registry.mutex );
+		messages = registry.orphans;
+		numDropped = registry.numOrphansDropped;
+		registry.orphans.Clear();
+		registry.numOrphansDropped = 0;
+		for ( int i = 0; i < registry.contexts.Num(); i++ ) {
+			clipQueryContext_t &ctx = *registry.contexts[i];
+			for ( int j = 0; j < ctx.messages.Num(); j++ ) {
+				messages.Append( ctx.messages[j] );
+			}
+			numDropped += ctx.numMessagesDropped;
+			ctx.messages.Clear();
+			ctx.numMessagesDropped = 0;
+			ctx.hasError = false;
+		}
+	}
+	if ( messages.Num() == 0 ) {
+		return;
+	}
+	std::stable_sort( messages.Ptr(), messages.Ptr() + messages.Num(),
+		[]( const clipQueryMessage_t &a, const clipQueryMessage_t &b ) { return a.order < b.order; } );
+
+	// common's Warning drops what is not said on the main thread: there the game thread prints the same line
+	const clipQueryMessage_t *error = nullptr;
+	for ( int i = 0; i < messages.Num(); i++ ) {
+		const clipQueryMessage_t &message = messages[i];
+		if ( message.type == CLIP_MESSAGE_PRINT ) {
+			gameLocal.Printf( "%s", message.text.c_str() );
+		} else if ( message.type == CLIP_MESSAGE_ERROR ) {
+			if ( error == nullptr ) {
+				error = &message;
+			}
+		} else if ( idLib::IsMainThread() ) {
+			gameLocal.Warning( "%s", message.text.c_str() );
+		} else {
+			gameLocal.Printf( S_COLOR_YELLOW "WARNING: " S_COLOR_RED "%s\n", message.text.c_str() );
+		}
+	}
+	if ( numDropped > 0 ) {
+		gameLocal.Printf( "idClip::EndQueryPhase: %d more messages of queries were not kept\n", numDropped );
+	}
+	if ( error != nullptr ) {
+		gameLocal.Error( "%s", error->text.c_str() );
+	}
 }
 
 /*
@@ -137,6 +286,7 @@ idClipModel::AllocIndex
 ===============
 */
 int idClipModel::AllocIndex() {
+	assert( !clip_queryPhase );
 	clipModelIndexes_t &indexes = ClipModelIndexes();
 	const int numFree = indexes.free.Num();
 	if ( numFree > 0 ) {
@@ -153,6 +303,7 @@ idClipModel::FreeIndex
 ===============
 */
 void idClipModel::FreeIndex( int index ) {
+	assert( !clip_queryPhase );
 	ClipModelIndexes().free.Append( index );
 }
 
@@ -187,6 +338,7 @@ idClipModel::ClearTraceModelCache
 ===============
 */
 void idClipModel::ClearTraceModelCache() {
+	assert( !clip_queryPhase );
 	traceModelCache.DeleteContents( true );
 	traceModelCache_Unsaved.DeleteContents( true );
 	traceModelHash.Free();
@@ -208,6 +360,7 @@ idClipModel::AllocTraceModel
 ===============
 */
 int idClipModel::AllocTraceModel( const idTraceModel &trm, bool persistantThroughSaves ) {
+	assert( !clip_queryPhase );
 	int i, hashKey, traceModelIndex;
 	trmCache_t *entry;
 
@@ -264,6 +417,7 @@ idClipModel::FreeTraceModel
 ===============
 */
 void idClipModel::FreeTraceModel( int traceModelIndex ) {
+	assert( !clip_queryPhase );
 
 	int realTraceModelIndex = traceModelIndex & ~TRACE_MODEL_SAVED;
 
@@ -353,6 +507,7 @@ idClipModel::RestoreTraceModels
 ===============
 */
 void idClipModel::RestoreTraceModels( idRestoreGame *savefile ) {
+	assert( !clip_queryPhase );
 	int i, num;
 
 	ClearTraceModelCache();
@@ -390,6 +545,7 @@ idClipModel::LoadModel
 ================
 */
 bool idClipModel::LoadModel( const char *name ) {
+	assert( !clip_queryPhase );
 	renderModelHandle = -1;
 	if ( traceModelIndex != -1 ) {
 		FreeTraceModel( traceModelIndex );
@@ -412,6 +568,7 @@ idClipModel::LoadModel
 ================
 */
 void idClipModel::LoadModel( const idTraceModel &trm, bool persistantThroughSave ) {
+	assert( !clip_queryPhase );
 	collisionModelHandle = 0;
 	renderModelHandle = -1;
 	if ( traceModelIndex != -1 ) {
@@ -427,6 +584,7 @@ idClipModel::LoadModel
 ================
 */
 void idClipModel::LoadModel( const int renderModelHandle ) {
+	assert( !clip_queryPhase );
 	collisionModelHandle = 0;
 	this->renderModelHandle = renderModelHandle;
 	if ( renderModelHandle != -1 ) {
@@ -589,6 +747,7 @@ idClipModel::Restore
 ================
 */
 void idClipModel::Restore( idRestoreGame *savefile ) {
+	assert( !clip_queryPhase );
 	idStr collisionModelName;
 	bool linked;
 	int unusedTouchCount;
@@ -633,6 +792,7 @@ idClipModel::SetPosition
 ================
 */
 void idClipModel::SetPosition( const idVec3 &newOrigin, const idMat3 &newAxis ) {
+	assert( !clip_queryPhase );
 	if ( clipLinks ) {
 		Unlink();	// unlink from old position
 	}
@@ -653,7 +813,7 @@ cmHandle_t idClipModel::Handle() const {
 		return collisionModelHandle;
 	} else {
 		// this happens in multiplayer on the combat models
-		gameLocal.Warning( "idClipModel::Handle: clip model %d on '%s' (%x) is not a collision or trace model", id, entity->name.c_str(), entity->entityNumber );
+		ClipMessage( CLIP_MESSAGE_WARNING, "idClipModel::Handle: clip model %d on '%s' (%x) is not a collision or trace model", id, entity->name.c_str(), entity->entityNumber );
 		return 0;
 	}
 }
@@ -697,6 +857,7 @@ idClipModel::Unlink
 ===============
 */
 void idClipModel::Unlink() {
+	assert( !clip_queryPhase );
 	clipLink_t *link;
 
 	for ( link = clipLinks; link; link = clipLinks ) {
@@ -751,6 +912,7 @@ idClipModel::Link
 ===============
 */
 void idClipModel::Link( idClip &clp ) {
+	assert( !clip_queryPhase );
 
 	assert( idClipModel::entity );
 	if ( !idClipModel::entity ) {
@@ -789,6 +951,7 @@ idClipModel::Link
 ===============
 */
 void idClipModel::Link( idClip &clp, idEntity *ent, int newId, const idVec3 &newOrigin, const idMat3 &newAxis, int renderModelHandle ) {
+	assert( !clip_queryPhase );
 
 	this->entity = ent;
 	this->id = newId;
@@ -810,6 +973,7 @@ idClipModel::CheckModel
 ============
 */
 cmHandle_t idClipModel::CheckModel( const char *name ) {
+	assert( !clip_queryPhase );
 	return collisionModelManager->LoadModel( name );
 }
 
@@ -892,6 +1056,10 @@ void idClip::Init() {
 	cmHandle_t h;
 	idVec3 size, maxSector = vec3_origin;
 
+	// a phase that an error left open
+	clip_queryPhase = false;
+	collisionModelManager->SetQueryPhase( false );
+
 	// clear clip sectors
 	clipSectors = new (TAG_PHYSICS_CLIP) clipSector_t[MAX_SECTORS];
 	memset( clipSectors, 0, MAX_SECTORS * sizeof( clipSector_t ) );
@@ -919,6 +1087,9 @@ idClip::Shutdown
 ===============
 */
 void idClip::Shutdown() {
+	clip_queryPhase = false;
+	collisionModelManager->SetQueryPhase( false );
+
 	delete[] clipSectors;
 	clipSectors = NULL;
 
@@ -988,7 +1159,7 @@ void idClip::ClipModelsTouchingBounds_r( const struct clipSector_s *node, listPa
 		}
 
 		if ( parms.count >= parms.maxCount ) {
-			gameLocal.Warning( "idClip::ClipModelsTouchingBounds_r: max count" );
+			ClipMessage( CLIP_MESSAGE_WARNING, "idClip::ClipModelsTouchingBounds_r: max count" );
 			return;
 		}
 
@@ -1061,7 +1232,7 @@ int idClip::EntitiesTouchingBounds( const idBounds &bounds, int contentMask, idE
 		}
 		if ( j >= entCount ) {
 			if ( entCount >= maxCount ) {
-				gameLocal.Warning( "idClip::EntitiesTouchingBounds: max count" );
+				ClipMessage( CLIP_MESSAGE_WARNING, "idClip::EntitiesTouchingBounds: max count" );
 				return entCount;
 			}
 			entityList[entCount] = clipModelList[i]->entity;
@@ -1166,10 +1337,12 @@ const idTraceModel *idClip::TraceModelForClipModel( const idClipModel *mdl ) con
 	} else {
 		if ( !mdl->IsTraceModel() ) {
 			if ( mdl->GetEntity() ) {
-				gameLocal.Error( "TraceModelForClipModel: clip model %d on '%s' is not a trace model\n", mdl->GetId(), mdl->GetEntity()->name.c_str() );
+				ClipMessage( CLIP_MESSAGE_ERROR, "TraceModelForClipModel: clip model %d on '%s' is not a trace model\n", mdl->GetId(), mdl->GetEntity()->name.c_str() );
 			} else {
-				gameLocal.Error( "TraceModelForClipModel: clip model %d is not a trace model\n", mdl->GetId() );
+				ClipMessage( CLIP_MESSAGE_ERROR, "TraceModelForClipModel: clip model %d is not a trace model\n", mdl->GetId() );
 			}
+			// only a thread that may not raise the error gets here
+			return NULL;
 		}
 		return idClipModel::GetCachedTraceModel( mdl->traceModelIndex );
 	}
@@ -1250,9 +1423,9 @@ ID_INLINE bool TestHugeTranslation( trace_t &results, const bool hasTraceModel, 
 		results.c.point = start;
 
 		if ( mdl != NULL && mdl->GetEntity() ) {
-			gameLocal.Printf( "huge translation for clip model %d on entity %d '%s'\n", mdl->GetId(), mdl->GetEntity()->entityNumber, mdl->GetEntity()->GetName() );
+			ClipMessage( CLIP_MESSAGE_PRINT, "huge translation for clip model %d on entity %d '%s'\n", mdl->GetId(), mdl->GetEntity()->entityNumber, mdl->GetEntity()->GetName() );
 		} else {
-			gameLocal.Printf( "huge translation for clip model %d\n", ( mdl != NULL ) ? mdl->GetId() : 0 );
+			ClipMessage( CLIP_MESSAGE_PRINT, "huge translation for clip model %d\n", ( mdl != NULL ) ? mdl->GetId() : 0 );
 		}
 		return true;
 	}

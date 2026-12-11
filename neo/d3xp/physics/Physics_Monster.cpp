@@ -705,7 +705,7 @@ void idPhysics_Monster::SetLinearVelocity( const idVec3 &newLinearVelocity, int 
 idPhysics_Monster::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_Monster::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_Monster::GetLinearVelocity( int id ) const {
 	return current.velocity;
 }
 

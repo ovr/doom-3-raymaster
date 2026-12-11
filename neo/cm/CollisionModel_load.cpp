@@ -536,6 +536,8 @@ idCollisionModelManagerLocal::FreeMap
 void idCollisionModelManagerLocal::FreeMap() {
 	int i;
 
+	assert( !queryPhase );
+
 	if ( !loaded ) {
 		Clear();
 		return;
@@ -3915,6 +3917,7 @@ idCollisionModelManagerLocal::LoadMap
 ================
 */
 void idCollisionModelManagerLocal::LoadMap( const idMapFile *mapFile ) {
+	assert( !queryPhase );
 
 	if ( mapFile == NULL ) {
 		common->Error( "idCollisionModelManagerLocal::LoadMap: NULL mapFile" );
@@ -4124,6 +4127,9 @@ cmHandle_t idCollisionModelManagerLocal::LoadModel( const char *modelName ) {
 	if ( handle >= 0 ) {
 		return handle;
 	}
+
+	// from here on the model is loaded into a new slot
+	assert( !queryPhase );
 
 	if ( numModels >= MAX_SUBMODELS ) {
 		common->Error( "idCollisionModelManagerLocal::LoadModel: no free slots\n" );

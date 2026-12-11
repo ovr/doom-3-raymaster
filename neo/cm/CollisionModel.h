@@ -95,6 +95,9 @@ public:
 
 	virtual void			Preload( const char *mapName ) = 0;
 
+	// In a query phase the models are only read: loading and freeing assert.
+	virtual void			SetQueryPhase( bool queryPhase ) = 0;
+
 	// Gets the clip handle for a model.
 	virtual cmHandle_t		LoadModel( const char *modelName ) = 0;
 	// Sets up a trace model for collision with other trace models.

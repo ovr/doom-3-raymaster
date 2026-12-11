@@ -806,7 +806,7 @@ int idPhysics_RigidBody::GetContents( int id ) const {
 idPhysics_RigidBody::GetBounds
 ================
 */
-const idBounds &idPhysics_RigidBody::GetBounds( int id ) const {
+idBounds idPhysics_RigidBody::GetBounds( int id ) const {
 	return clipModel->GetBounds();
 }
 
@@ -815,7 +815,7 @@ const idBounds &idPhysics_RigidBody::GetBounds( int id ) const {
 idPhysics_RigidBody::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_RigidBody::GetAbsBounds( int id ) const {
+idBounds idPhysics_RigidBody::GetAbsBounds( int id ) const {
 	return clipModel->GetAbsBounds();
 }
 
@@ -1276,10 +1276,8 @@ void idPhysics_RigidBody::SetAngularVelocity( const idVec3 &newAngularVelocity, 
 idPhysics_RigidBody::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_RigidBody::GetLinearVelocity( int id ) const {
-	static idVec3 curLinearVelocity;
-	curLinearVelocity = current.i.linearMomentum * inverseMass;
-	return curLinearVelocity;
+idVec3 idPhysics_RigidBody::GetLinearVelocity( int id ) const {
+	return current.i.linearMomentum * inverseMass;
 }
 
 /*
@@ -1287,13 +1285,11 @@ const idVec3 &idPhysics_RigidBody::GetLinearVelocity( int id ) const {
 idPhysics_RigidBody::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_RigidBody::GetAngularVelocity( int id ) const {
-	static idVec3 curAngularVelocity;
+idVec3 idPhysics_RigidBody::GetAngularVelocity( int id ) const {
 	idMat3 inverseWorldInertiaTensor;
 
 	inverseWorldInertiaTensor = current.i.orientation.Transpose() * inverseInertiaTensor * current.i.orientation;
-	curAngularVelocity = inverseWorldInertiaTensor * current.i.angularMomentum;
-	return curAngularVelocity;
+	return inverseWorldInertiaTensor * current.i.angularMomentum;
 }
 
 /*

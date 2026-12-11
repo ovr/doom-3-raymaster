@@ -49,6 +49,7 @@ class idLib {
 private:
 	static bool					mainThreadInitialized;
 	static ID_TLS				isMainThread;
+	static thread_local bool	isGameThread;
 
 public:
 	static class idSys *		sys;
@@ -71,6 +72,11 @@ public:
 	// the extra check for mainThreadInitialized is necessary for this to be accurate
 	// when called by startup code that happens before idLib::Init
 	static bool					IsMainThread() { return ( 0 == mainThreadInitialized ) || ( 1 == isMainThread ); }
+
+	// The game runs on the main thread (loading, commands, com_smp 0) or on the game thread of com_smp 1,
+	// never on both at once.
+	static bool					IsGameThread() { return isGameThread || IsMainThread(); }
+	static void					SetGameThread() { isGameThread = true; }
 };
 
 

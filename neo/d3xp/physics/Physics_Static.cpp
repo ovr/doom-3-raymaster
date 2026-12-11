@@ -215,7 +215,7 @@ int idPhysics_Static::GetClipMask( int id ) const {
 idPhysics_Static::GetBounds
 ================
 */
-const idBounds &idPhysics_Static::GetBounds( int id ) const {
+idBounds idPhysics_Static::GetBounds( int id ) const {
 	if ( clipModel ) {
 		return clipModel->GetBounds();
 	}
@@ -227,14 +227,11 @@ const idBounds &idPhysics_Static::GetBounds( int id ) const {
 idPhysics_Static::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_Static::GetAbsBounds( int id ) const {
-	static idBounds absBounds;
-
+idBounds idPhysics_Static::GetAbsBounds( int id ) const {
 	if ( clipModel ) {
 		return clipModel->GetAbsBounds();
 	}
-	absBounds[0] = absBounds[1] = current.origin;
-	return absBounds;
+	return idBounds( current.origin );
 }
 
 /*
@@ -516,7 +513,7 @@ void idPhysics_Static::SetAngularVelocity( const idVec3 &newAngularVelocity, int
 idPhysics_Static::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_Static::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_Static::GetLinearVelocity( int id ) const {
 	return vec3_origin;
 }
 
@@ -525,7 +522,7 @@ const idVec3 &idPhysics_Static::GetLinearVelocity( int id ) const {
 idPhysics_Static::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_Static::GetAngularVelocity( int id ) const {
+idVec3 idPhysics_Static::GetAngularVelocity( int id ) const {
 	return vec3_origin;
 }
 
@@ -543,7 +540,7 @@ idPhysics_Static::GetGravity
 ================
 */
 const idVec3 &idPhysics_Static::GetGravity() const {
-	static idVec3 gravity( 0, 0, -g_gravity.GetFloat() );
+	static const idVec3 gravity( 0, 0, -g_gravity.GetFloat() );
 	return gravity;
 }
 
@@ -553,7 +550,7 @@ idPhysics_Static::GetGravityNormal
 ================
 */
 const idVec3 &idPhysics_Static::GetGravityNormal() const {
-	static idVec3 gravity( 0, 0, -1 );
+	static const idVec3 gravity( 0, 0, -1 );
 	return gravity;
 }
 
@@ -671,8 +668,8 @@ idPhysics_Static::GetContact
 ================
 */
 const contactInfo_t &idPhysics_Static::GetContact( int num ) const {
-	static contactInfo_t info;
-	memset( &info, 0, sizeof( info ) );
+	// static storage: all zero
+	static const contactInfo_t info = {};
 	return info;
 }
 

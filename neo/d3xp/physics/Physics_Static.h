@@ -92,8 +92,8 @@ public:	// common physics interface
 	void					SetClipMask( int mask, int id = -1 );
 	int						GetClipMask( int id = -1 ) const;
 
-	const idBounds &		GetBounds( int id = -1 ) const;
-	const idBounds &		GetAbsBounds( int id = -1 ) const;
+	idBounds				GetBounds( int id = -1 ) const;
+	idBounds				GetAbsBounds( int id = -1 ) const;
 
 	bool					Evaluate( int timeStepMSec, int endTimeMSec );
 	bool					Interpolate( const float fraction );
@@ -125,8 +125,8 @@ public:	// common physics interface
 	void					SetLinearVelocity( const idVec3 &newLinearVelocity, int id = 0 );
 	void					SetAngularVelocity( const idVec3 &newAngularVelocity, int id = 0 );
 
-	const idVec3 &			GetLinearVelocity( int id = 0 ) const;
-	const idVec3 &			GetAngularVelocity( int id = 0 ) const;
+	idVec3					GetLinearVelocity( int id = 0 ) const;
+	idVec3					GetAngularVelocity( int id = 0 ) const;
 
 	void					SetGravity( const idVec3 &newGravity );
 	const idVec3 &			GetGravity() const;

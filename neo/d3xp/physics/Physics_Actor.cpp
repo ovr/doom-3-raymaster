@@ -230,7 +230,7 @@ int idPhysics_Actor::GetContents( int id ) const {
 idPhysics_Actor::GetBounds
 ================
 */
-const idBounds &idPhysics_Actor::GetBounds( int id ) const {
+idBounds idPhysics_Actor::GetBounds( int id ) const {
 	return clipModel->GetBounds();
 }
 
@@ -239,7 +239,7 @@ const idBounds &idPhysics_Actor::GetBounds( int id ) const {
 idPhysics_Actor::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_Actor::GetAbsBounds( int id ) const {
+idBounds idPhysics_Actor::GetAbsBounds( int id ) const {
 	return clipModel->GetAbsBounds();
 }
 
