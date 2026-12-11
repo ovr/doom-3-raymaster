@@ -2130,6 +2130,23 @@ idProgram::~idProgram() {
 
 /*
 ================
+idProgram::ClearFramePointers
+
+Zeroes the pointer temporaries in one stack frame of func: they hold addresses of script object
+data, set before every use, which are other addresses in a loaded game.
+================
+*/
+void idProgram::ClearFramePointers( const function_t *func, byte *frame ) const {
+	for ( int i = 0; i < varDefs.Num(); i++ ) {
+		const idVarDef *def = varDefs[ i ];
+		if ( def->scope == func->def && def->initialized == idVarDef::stackVariable && def->Type() == ev_pointer ) {
+			memset( frame + def->value.stackOffset, 0, sizeof( void * ) );
+		}
+	}
+}
+
+/*
+================
 idProgram::ReturnEntity
 ================
 */

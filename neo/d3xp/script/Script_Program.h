@@ -523,6 +523,7 @@ public:
 	void										ReturnVector( idVec3 const &vec );
 	void										ReturnString( const char *string );
 	void										ReturnEntity( idEntity *ent );
+	void										ClearFramePointers( const function_t *func, byte *frame ) const;
 	
 	int											NumFilenames() { return fileList.Num( ); }
 };

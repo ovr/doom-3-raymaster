@@ -114,8 +114,8 @@ void idSaveGame::Close() {
 
 	objects.Clear();
 
-	// Save out the string table at the end of the file
-	for ( int i = 0; i < stringTable.Num(); ++i ) {
+	// Save out the string table at the end of the file (a check save wrote its texts already)
+	for ( int i = 0; regionLog == nullptr && i < stringTable.Num(); ++i ) {
 		stringFile->WriteString( stringTable[i].string );
 	}
 
@@ -235,8 +235,9 @@ idSaveGame::fieldScope_t::fieldScope_t
 ================
 */
 idSaveGame::fieldScope_t::fieldScope_t( idSaveGame & owner, const std::source_location & loc ) : owner( owner ) {
-	if ( owner.fieldLog != nullptr && owner.fieldDepth == 0 ) {
+	if ( owner.fieldLog != nullptr ) {
 		saveField_t & field = owner.fieldLog->Alloc();
+		field.depth = owner.fieldDepth;
 		field.offset = owner.file->Tell();
 		field.file = loc.file_name();
 		field.line = static_cast<int>( loc.line() );
@@ -284,6 +285,16 @@ idSaveGame::WriteInt
 void idSaveGame::WriteInt( const int value, const std::source_location & loc ) {
 	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( value );
+}
+
+/*
+================
+idSaveGame::WriteHandle
+================
+*/
+void idSaveGame::WriteHandle( const int value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
+	WriteInt( ( regionLog != nullptr && value != -1 ) ? 0 : value );
 }
 
 /*
@@ -358,13 +369,29 @@ void idSaveGame::WriteString( const char *string, const std::source_location & l
 		return;
 	}
 
+	int hash = stringHash.GenerateKey( string );
+
 	if ( regionLog != nullptr ) {
-		WriteInt( static_cast<int>( MD4_BlockChecksum( string, idStr::Length( string ) ) ) );
+		// a check save writes the checksum of the text, and the text once to the strings file
+		const int checksum = static_cast<int>( MD4_BlockChecksum( string, idStr::Length( string ) ) );
+		bool known = false;
+		for ( int i = stringHash.First( hash ); i != -1 && !known; i = stringHash.Next( i ) ) {
+			known = ( stringTable[i].string.Cmp( string ) == 0 );
+		}
+		if ( !known ) {
+			stringTableIndex_s & checked = stringTable.Alloc();
+			checked.offset = checksum;
+			checked.string = string;
+			stringHash.Add( hash, stringTable.Num() - 1 );
+			stringFile->Printf( "%08x\t", static_cast<unsigned int>( checksum ) );
+			stringFile->Write( string, idStr::Length( string ) );
+			stringFile->Write( "\n", 1 );
+		}
+		WriteInt( checksum );
 		return;
 	}
 
 	// If we already have this string in our hash, write out of the offset in the table and return
-	int hash = stringHash.GenerateKey( string );
 	for ( int i = stringHash.First( hash); i != -1; i = stringHash.Next( i ) ) {
 		if ( stringTable[i].string.Cmp( string ) == 0 ) {
 			WriteInt( stringTable[i].offset );
@@ -522,6 +549,16 @@ void idSaveGame::WriteDict( const idDict *dict, const std::source_location & loc
 		WriteInt( num );
 		for( i = 0; i < num; i++ ) {
 			kv = dict->GetKeyVal( i );
+			if ( regionLog != nullptr ) {
+				// the string pools of dicts ignore case: a loaded dict can spell the same text another way
+				idStr key = kv->GetKey();
+				idStr value = kv->GetValue();
+				key.ToLower();
+				value.ToLower();
+				WriteString( key );
+				WriteString( value );
+				continue;
+			}
 			WriteString( kv->GetKey() );
 			WriteString( kv->GetValue() );
 		}
@@ -843,7 +880,9 @@ void idSaveGame::WriteContactInfo( const contactInfo_t &contactInfo, const std::
 	WriteFloat( contactInfo.dist );
 	WriteInt( contactInfo.contents );
 	WriteMaterial( contactInfo.material );
-	WriteInt( contactInfo.modelFeature );
+	// a polygon feature is the low bits of an address, another one after a load
+	const bool polygonFeature = ( regionLog != nullptr && contactInfo.type == CONTACT_TRMVERTEX );
+	WriteInt( polygonFeature ? 0 : contactInfo.modelFeature );
 	WriteInt( contactInfo.trmFeature );
 	WriteInt( contactInfo.entityNum );
 	WriteInt( contactInfo.id );
@@ -870,25 +909,32 @@ void idSaveGame::WriteTrace( const trace_t &trace, const std::source_location & 
 void idSaveGame::WriteTraceModel( const idTraceModel &trace, const std::source_location & loc ) {
 	fieldScope_t fieldScope( *this, loc );
 	int j, k;
-	
+
+	// the entries past the counts are never set, a check save leaves them out
+	const bool used = ( regionLog != nullptr );
+	const int numVerts = used ? trace.numVerts : MAX_TRACEMODEL_VERTS;
+	const int numEdges = used ? trace.numEdges : MAX_TRACEMODEL_EDGES;
+	const int numPolys = used ? trace.numPolys : MAX_TRACEMODEL_POLYS;
+
 	WriteInt( (int&)trace.type );
 	WriteInt( trace.numVerts );
-	for ( j = 0; j < MAX_TRACEMODEL_VERTS; j++ ) {
+	for ( j = 0; j < numVerts; j++ ) {
 		WriteVec3( trace.verts[j] );
 	}
 	WriteInt( trace.numEdges );
-	for ( j = 0; j < (MAX_TRACEMODEL_EDGES+1); j++ ) {
+	for ( j = used ? 1 : 0; j < ( numEdges + 1 ); j++ ) {
 		WriteInt( trace.edges[j].v[0] );
 		WriteInt( trace.edges[j].v[1] );
 		WriteVec3( trace.edges[j].normal );
 	}
 	WriteInt( trace.numPolys );
-	for ( j = 0; j < MAX_TRACEMODEL_POLYS; j++ ) {
+	for ( j = 0; j < numPolys; j++ ) {
 		WriteVec3( trace.polys[j].normal );
 		WriteFloat( trace.polys[j].dist );
 		WriteBounds( trace.polys[j].bounds );
 		WriteInt( trace.polys[j].numEdges );
-		for ( k = 0; k < MAX_TRACEMODEL_POLYEDGES; k++ ) {
+		const int numPolyEdges = used ? trace.polys[j].numEdges : MAX_TRACEMODEL_POLYEDGES;
+		for ( k = 0; k < numPolyEdges; k++ ) {
 			WriteInt( trace.polys[j].edges[k] );
 		}
 	}
@@ -921,7 +967,8 @@ void idSaveGame::WriteClipModel( const idClipModel *clipModel, const std::source
 idSaveGame::WriteSoundCommands
 ===================
 */
-void idSaveGame::WriteSoundCommands() {
+void idSaveGame::WriteSoundCommands( const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	gameSoundWorld->WriteToSaveGame( file );
 }
 
@@ -1031,8 +1078,18 @@ void idRestoreGame::RestoreObjects() {
 	for( i = 1; i < objects.Num(); i++ ) {
 		if ( objects[ i ]->IsType( idEntity::Type ) ) {
 			idEntity *ent = static_cast<idEntity *>( objects[ i ] );
+			// presenting puts an entity on the active list for a moment: one that was not on it in
+			// the save goes off it again at once, not at the end of the first tic
+			const bool wasActive = ent->IsActive();
+			const bool wasPending = ( ent->thinkFlags & TH_UPDATEVISUALS ) != 0;
 			ent->UpdateVisuals();
 			ent->Present();
+			if ( wasPending ) {
+				// an entity that never presents itself keeps the flag for good
+				ent->BecomeActive( TH_UPDATEVISUALS );
+			} else if ( !wasActive && ent->IsActive() && ent->thinkFlags == 0 ) {
+				ent->activeNode.Remove();
+			}
 		}
 	}
 

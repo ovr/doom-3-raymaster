@@ -298,7 +298,7 @@ bool idSmokeParticles::UpdateRenderEntity( renderEntity_s *renderEntity, const r
 
 	// this may be triggered by a model trace or other non-view related source,
 	// to which we should look like an empty model
-	if ( !renderView ) {
+	if ( !renderView || !g_smoke.GetBool() ) {
 		// FIXME: re-use model surfaces
 		renderEntity->hModel->InitEmpty( smokeParticle_SnapshotName );
 		return false;

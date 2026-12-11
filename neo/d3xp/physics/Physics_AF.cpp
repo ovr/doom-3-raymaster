@@ -3355,6 +3355,7 @@ idAFConstraint_ConeLimit::idAFConstraint_ConeLimit() {
 	InitSize( 1 );
 	fl.allowPrimary = false;
 	fl.frameConstraint = true;
+	epsilon = LCP_EPSILON;
 }
 
 /*
@@ -3605,6 +3606,7 @@ idAFConstraint_PyramidLimit::idAFConstraint_PyramidLimit() {
 	InitSize( 1 );
 	fl.allowPrimary = false;
 	fl.frameConstraint = true;
+	epsilon = LCP_EPSILON;
 }
 
 /*
@@ -6820,7 +6822,8 @@ void idPhysics_AF::Save( idSaveGame *saveFile ) const {
 		constraints[i]->Save( saveFile );
 	}
 
-	saveFile->WriteBool( changedAF );
+	// Restore sets it to rebuild the trees, which are not saved
+	saveFile->WriteBool( saveFile->IsCheckSave() ? true : changedAF );
 
 	saveFile->WriteFloat( linearFriction );
 	saveFile->WriteFloat( angularFriction );
@@ -6984,8 +6987,10 @@ void idPhysics_AF::BuildTrees() {
 	}
 
 	if ( forceTotalMass > 0.0f ) {
+		// Masses an earlier build scaled sum to the forced mass but for rounding. Scaling them again
+		// would move every mass by a bit at each rebuild, and a load rebuilds the trees.
 		scale = forceTotalMass / totalMass;
-		for ( i = 0; i < bodies.Num(); i++ ) {
+		for ( i = 0; idMath::Fabs( scale - 1.0f ) > 1e-5f && i < bodies.Num(); i++ ) {
 			b = bodies[i];
 			b->mass *= scale;
 			b->invMass = 1.0f / b->mass;

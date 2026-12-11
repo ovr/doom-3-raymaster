@@ -67,7 +67,21 @@ void idInterpreter::Save( idSaveGame *savefile ) const {
 	savefile->WriteInt( maxStackDepth );
 
 	savefile->WriteInt( localstackUsed );
-	savefile->Write( &localstack, localstackUsed );
+	if ( savefile->IsCheckSave() ) {
+		idTempArray<byte> stack( LOCALSTACK_SIZE );
+		memcpy( stack.Ptr(), localstack, localstackUsed );
+		for ( i = 0; i < callStackDepth; i++ ) {
+			if ( callStack[i].f != NULL ) {
+				gameLocal.program.ClearFramePointers( callStack[i].f, stack.Ptr() + callStack[i].stackbase );
+			}
+		}
+		if ( currentFunction != NULL ) {
+			gameLocal.program.ClearFramePointers( currentFunction, stack.Ptr() + localstackBase );
+		}
+		savefile->Write( stack.Ptr(), localstackUsed );
+	} else {
+		savefile->Write( &localstack, localstackUsed );
+	}
 
 	savefile->WriteInt( localstackBase );
 	savefile->WriteInt( maxLocalstackUsed );

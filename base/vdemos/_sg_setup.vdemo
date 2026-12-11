@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
 # _sg_setup: plain LDR frames without history, so a frame shows only the game state (the _sg demos include it).
+# No decals and no smoke: the marks of blood and shots live in the render world, the smoke in a list of
+# the game that a save does not hold.
 set r_hdr 0
 set r_antiAliasing 0
 set r_rayTracing 0
+set g_decals 0
+set g_smoke 0

@@ -533,6 +533,7 @@ public:
 	int				MaxFrameRate() const override { return vdemo_realtime.GetBool() ? vdemo_fps.GetInteger() : 0; }
 	uint64			FrameLoopMicroseconds( int ticMilliseconds, double residual ) override;
 	int				GuiMilliseconds() const override;
+	int				SkippedGameFrames() const override { return skippedGameFrames; }
 	void			RunFrame( bool gameRunning, int numGameFrames, float renderAlpha, usercmd_t & cmd ) override;
 	void			OnMapSpawned() override { mapSpawned = true; }
 	void			OnDropError() override { dropped = true; }
@@ -591,6 +592,14 @@ private:
 	bool			dropped = false;
 	int				nextTic = 0;		// the demo tic the next game tic runs
 	bool			saveLoadDone = false;
+	// A loaded player takes the usercmd angles and the impulse count as starting from zero again, as
+	// the real input does after a load: those of the last tic before the save are taken off from then on.
+	double			loadedYaw = 0.0;
+	double			loadedPitch = 0.0;
+	int				loadedImpulses = 0;
+	int				savedGameFrame = 0;		// the engine frame the saved tic would have run in
+	bool			resumeGameFrame = false;
+	int				skippedGameFrames = 0;
 	int				drainFrames = 0;
 	int				stateStartTime = 0;
 	int				lastTicTime = 0;
@@ -698,7 +707,16 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 			mapSpawned = false;
 			common->Printf( "vdemo %s: the save of tic %d loaded in %d msec\n", demo.name.c_str(), nextTic, now - stateStartTime );
 			state = state_t::RUNNING;
+			resumeGameFrame = true;
 			lastTicTime = now;
+			for ( const move_t & move : demo.moves ) {
+				const double seconds = Max( 0.0, Min( nextTic - 1.0, static_cast<double>( move.to ) ) - move.from ) / com_engineHz_latched;
+				loadedYaw += move.yawSpeed * seconds;
+				loadedPitch += move.pitchSpeed * seconds;
+			}
+			for ( const impulse_t & i : demo.impulses ) {
+				loadedImpulses += ( i.tic <= nextTic - 1 ) ? 1 : 0;
+			}
 		} else if ( now - stateStartTime > ScaledTimeoutMsec( LOAD_TIMEOUT_MSEC ) ) {
 			common->Warning( "vdemo %s: the save of tic %d didn't load", demo.name.c_str(), nextTic );
 			EndDemo( "saveload timeout" );
@@ -715,9 +733,9 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 				common->Warning( "vdemo %s: no game tics for %d seconds (paused?)", demo.name.c_str(), stallTimeout / 1000 );
 				EndDemo( "stalled" );
 			} else if ( gameRunning && nextTic > 0 ) {
-				// a frame between tics
+				// a frame between tics; after a load the tic before it has its frames already
 				BuildUsercmd( nextTic - 1, step, scripted );
-				if ( WantsCapture( nextTic - 1, step ) ) {
+				if ( !resumeGameFrame && WantsCapture( nextTic - 1, step ) ) {
 					pendingFrames.push_back( { renderSystem->GetFrameCount(), demo.name, nextTic - 1, step, renderAlpha } );
 				}
 			}
@@ -730,9 +748,14 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 			saveLoadDone = true;
 			common->Printf( "vdemo %s: tic %d: save and load\n", demo.name.c_str(), nextTic );
 			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "testSaveGame\n" );
+			savedGameFrame = common->GetGameFrame();
 			stateStartTime = now;
 			state = state_t::RELOADING;
 		} else {
+			if ( resumeGameFrame ) {
+				resumeGameFrame = false;
+				skippedGameFrames += common->GetGameFrame() - savedGameFrame;
+			}
 			for ( int i = 0; i < numGameFrames; i++ ) {
 				RunCommands( nextTic + i );
 			}
@@ -894,10 +917,11 @@ void idVisualDemoLocal::BuildUsercmd( int tic, int frameStep, usercmd_t & cmd ) 
 	cmd.forwardmove = idMath::ClampChar( forward );
 	cmd.rightmove = idMath::ClampChar( right );
 	cmd.buttons = static_cast<byte>( buttons );
-	cmd.angles[PITCH] = AngleToShort( pitch );
-	cmd.angles[YAW] = AngleToShort( yaw );
+	// taken off as shorts: the loaded player's angles are then bit for bit those of the unsaved game
+	cmd.angles[PITCH] = static_cast<short>( AngleToShort( pitch ) - AngleToShort( loadedPitch ) );
+	cmd.angles[YAW] = static_cast<short>( AngleToShort( yaw ) - AngleToShort( loadedYaw ) );
 	cmd.impulse = static_cast<byte>( impulse );
-	cmd.impulseSequence = static_cast<byte>( sequence );
+	cmd.impulseSequence = static_cast<byte>( sequence - loadedImpulses );
 }
 
 /*
@@ -1228,6 +1252,11 @@ void idVisualDemoLocal::BeginDemo() {
 
 	nextTic = 0;
 	saveLoadDone = false;
+	loadedYaw = 0.0;
+	loadedPitch = 0.0;
+	loadedImpulses = 0;
+	resumeGameFrame = false;
+	skippedGameFrames = 0;
 	stateStartTime = Sys_Milliseconds();
 	result_t result;
 	result.name = name;

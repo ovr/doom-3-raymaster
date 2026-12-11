@@ -683,11 +683,11 @@ void idEntity::Save( idSaveGame *savefile ) const {
 	savefile->WriteInt( timeGroup );
 	savefile->WriteBool( noGrab );
 	savefile->WriteRenderEntity( xrayEntity );
-	savefile->WriteInt( xrayEntityHandle );
+	savefile->WriteHandle( xrayEntityHandle );
 	savefile->WriteSkin( xraySkin );
 
 	savefile->WriteRenderEntity( renderEntity );
-	savefile->WriteInt( modelDefHandle );
+	savefile->WriteHandle( modelDefHandle );
 	savefile->WriteRefSound( refSound );
 
 	savefile->WriteObject( bindMaster );

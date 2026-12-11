@@ -72,11 +72,13 @@ build/vs2022-x64/bin/Release/idlibTests.exe all noftz       # run without FTZ/DA
 - `ctest` also runs `d3d12Tests` (see Direct3D 12 below).
 - `ctest` also runs `editorModules` (`tools/check-editor-modules.ps1`): it fails when a file of `editor/ui/` includes an engine or bridge header, one of `editor/bridge/` a Qt header, or one of `editor/api/` and `editor/mtr/` either. `renderApiLeaks` scans `editor/` as well.
 - There is no other test suite. Game code is checked by running the game and the visual demos (below).
-- Savegames are checked in the game, not in ctest (they need the game data): `python tools/gametest/run_saves.py --out <dir> [--game-dir <install>]` runs the pairs `base/vdemos/_sg*.vdemo` and reports three checks per scene.
-  - Round trip: `testSaveGame` saves, loads that save and saves again before the first tic; the two streams must be the same.
-  - Later save and frames: a demo with `saveload <tic>` must give the save of a later tic (`dumpSaveGame <name>`) and the frames of the same demo without it. The pairs run with `r_hdr 0 r_antiAliasing 0 r_rayTracing 0`, so a frame has no history.
-  - A difference is named by object, by the class whose `Save` wrote it and by the file and line of the `Write` call. The streams that are compared name objects by entity or thread number and strings by a hash, so they cannot be loaded.
-  - `tools/gametest/saves-allowed.txt` lists the class levels whose differences are accepted.
+- Savegames are checked in the game, not in ctest (they need the game data): `python tools/gametest/run_saves.py --out <dir> [--game-dir <install>]` runs the pairs `base/vdemos/_sg*.vdemo` and reports these checks per scene.
+  - Save twice: `testSaveGame` writes the stream two times in a row; they must be the same, or a field is not written the same way twice (uninitialized memory, an address).
+  - Round trip: a demo with `saveload <tic>` and `set g_saveGameCheckDump <name>` saves, loads that save and saves again before the first tic (`sgtest/<name>_before`, `<name>_after`).
+  - Later saves and frames: that demo must give the saves of two tics after the load and of a late tic (`dumpSaveGame <name>`), and the frames from the tic after the load, of the same demo without the load. Frames pass with up to 0.05 % of pixels over 16 levels (`--frame-share`).
+  - The pairs include `_sg_setup`: `r_hdr 0 r_antiAliasing 0 r_rayTracing 0`, so a frame has no history, and `g_decals 0 g_smoke 0`, because a save holds neither decals nor smoke. In the tic of the load the view weapon has no earlier pose to blend from, so that tic's frames are not compared.
+  - A difference is named by object, by the class whose `Save` wrote it and by the source line of the `Write` call. `python tools/gametest/show_save_fields.py` prints the fields of one object from two streams side by side. The streams that are compared name objects by entity or thread number, strings by a hash and render handles by used or not, so they cannot be loaded.
+  - `tools/gametest/saves-allowed.txt` lists the fields whose differences are accepted, by the text of the `Write` call (`<File.cpp>: <source line>`, `[class]` to narrow), each with its reason. A new entry needs a reason that is not "it differs".
 
 ## Format
 

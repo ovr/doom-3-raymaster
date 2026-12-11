@@ -72,6 +72,8 @@ idCVar net_usercmd_timing_debug( "net_usercmd_timing_debug", "0", CVAR_BOOL, "Pr
 
 
 // List of all defs used by the player that will stay on the fast timeline
+static const char * const THREAD_INDEX_KEY = "savedThreadIndex";
+
 static const char * fastEntityList[] = {
 	"player_doommarine",
 		"weapon_chainsaw",
@@ -632,7 +634,11 @@ void idGameLocal::WriteSaveState( idFile *f, idFile *strings, saveSnapshot_t *ch
 	lastAIAlertEntity.Save( &savegame );
 	savegame.WriteInt( lastAIAlertTime );
 
-	savegame.WriteDict( &spawnArgs );
+	// The number of the last script thread rides in this dict, which the next spawn overwrites:
+	// the stream has no field for it, and a new thread must not get the number of a dead one.
+	idDict savedSpawnArgs = spawnArgs;
+	savedSpawnArgs.SetInt( THREAD_INDEX_KEY, idThread::GetThreadIndex() );
+	savegame.WriteDict( &savedSpawnArgs );
 
 	savegame.WriteInt( playerPVS.i );
 	savegame.WriteInt( playerPVS.h );
@@ -1439,6 +1445,8 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 	savegame.ReadInt( lastAIAlertTime );
 
 	savegame.ReadDict( &spawnArgs );
+	const int savedThreadIndex = spawnArgs.GetInt( THREAD_INDEX_KEY, "-1" );
+	spawnArgs.Delete( THREAD_INDEX_KEY );
 
 	savegame.ReadInt( playerPVS.i );
 	savegame.ReadInt( (int &)playerPVS.h );
@@ -1462,7 +1470,16 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 	// Read out pending events
 	idEvent::Restore( &savegame );
 
+	// Restore functions and the presenting of every entity count entities to deactivate that the
+	// saved game did not have, and draw random numbers: the loaded game keeps the saved values
+	const int savedEntitiesToDeactivate = numEntitiesToDeactivate;
+	const int savedSeed = random.GetSeed();
 	savegame.RestoreObjects();
+	numEntitiesToDeactivate = savedEntitiesToDeactivate;
+	if ( savedThreadIndex >= 0 ) {
+		// the constructors of the restored threads counted from zero
+		idThread::SetThreadIndex( savedThreadIndex );
+	}
 
 	mpGame.Reset();
 
@@ -1477,6 +1494,8 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 
 	delete pipelineFile;
 	pipelineFile = NULL;
+
+	random.SetSeed( savedSeed );
 
 	SaveGameCheck_AfterRestore();
 

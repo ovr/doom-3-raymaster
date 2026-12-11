@@ -59,6 +59,11 @@ idGrabber::idGrabber
 */
 idGrabber::idGrabber() {
 	dragEnt = NULL;
+	saveGravity.Zero();
+	id = 0;
+	localPlayerPoint.Zero();
+	savedContents = 0;
+	savedClipmask = 0;
 	owner = NULL;
 	beam = NULL;
 	beamTarget = NULL;
@@ -128,8 +133,7 @@ idGrabber::Restore
 ==============
 */
 void idGrabber::Restore( idRestoreGame *savefile ) {
-	//Spawn the beams
-	Initialize();
+	// the beams are saved entities: spawning them here left two more in the map at every load
 
 	dragEnt.Restore( savefile );
 	savefile->ReadStaticObject( drag );

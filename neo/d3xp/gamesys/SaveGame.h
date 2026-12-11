@@ -52,6 +52,7 @@ struct saveField_t {
 	int						offset = 0;
 	const char *			file = nullptr;
 	int						line = 0;
+	int						depth = 0;		// 0 for a call of the game code, more for a Write inside a Write
 };
 
 // A save kept in memory with its regions, to compare two of them (testSaveGame, dumpSaveGame).
@@ -77,6 +78,7 @@ public:
 	// object is written as its entity or thread number and a string as a hash of its text, so one
 	// more object or string does not move every reference after it.
 	void					SetCheckLog( saveSnapshot_t * snapshot );
+	bool					IsCheckSave() const { return regionLog != nullptr; }
 	void					MarkSection( const char * name );
 
 	void					WriteDecls();
@@ -87,6 +89,8 @@ public:
 
 	void					Write( const void *buffer, int len, const std::source_location & loc = std::source_location::current() );
 	void					WriteInt( const int value, const std::source_location & loc = std::source_location::current() );
+	// a handle of the render world: its number is another after a load, only "has one" is state
+	void					WriteHandle( const int value, const std::source_location & loc = std::source_location::current() );
 	void					WriteJoint( const jointHandle_t value, const std::source_location & loc = std::source_location::current() );
 	void					WriteShort( const short value, const std::source_location & loc = std::source_location::current() );
 	void					WriteByte( const byte value, const std::source_location & loc = std::source_location::current() );
@@ -122,7 +126,7 @@ public:
 	void					WriteTrace( const trace_t &trace, const std::source_location & loc = std::source_location::current() );
 	void					WriteTraceModel( const idTraceModel &trace, const std::source_location & loc = std::source_location::current() );
 	void					WriteClipModel( const class idClipModel *clipModel, const std::source_location & loc = std::source_location::current() );
-	void					WriteSoundCommands();
+	void					WriteSoundCommands( const std::source_location & loc = std::source_location::current() );
 
 	void					WriteBuildNumber( const int value, const std::source_location & loc = std::source_location::current() );
 
@@ -139,7 +143,7 @@ private:
 	int						version;
 	idList<saveRegion_t> *	regionLog = nullptr;
 	idList<saveField_t> *	fieldLog = nullptr;
-	int						fieldDepth = 0;		// only the outermost Write of a field is logged
+	int						fieldDepth = 0;		// of nested Write calls
 
 	struct fieldScope_t {
 							fieldScope_t( idSaveGame & owner, const std::source_location & loc );

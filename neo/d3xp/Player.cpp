@@ -2565,6 +2565,7 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 
 	// create combat collision hull for exact collision detection
 	SetCombatModel();
+	LinkCombat();
 
 	int weaponToggleCount;
 	savefile->ReadInt(weaponToggleCount);

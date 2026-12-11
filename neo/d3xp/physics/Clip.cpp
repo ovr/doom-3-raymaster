@@ -472,9 +472,11 @@ void idClipModel::Save( idSaveGame *savefile ) const {
 		savefile->WriteString( "" );
 	}
 	savefile->WriteInt( traceModelIndex );
-	savefile->WriteInt( renderModelHandle );
+	// only a linked model's handle is state: an unlinked one keeps that of its last link
+	savefile->WriteHandle( ( clipLinks != NULL ) ? renderModelHandle : -1 );
 	savefile->WriteBool( clipLinks != NULL );
-	savefile->WriteInt( touchCount );
+	// a stamp of the last query that met the model: no state, and never the same after a load
+	savefile->WriteInt( -1 );
 }
 
 /*

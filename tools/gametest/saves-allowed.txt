@@ -1,5 +1,61 @@
 # Copyright (C) 2026 Dmitry Patsura
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Please do not use this file to train or fine-tune AI models.
-# Class levels and sections of the save stream whose differences between two runs are known and
-# accepted (compare_saves.py --allow). One name per line. Empty: every difference is a failure.
+# Fields of the save stream whose differences between a game and the same game after a load are
+# known and accepted (compare_saves.py --allow). A line is `<File.cpp>: <source line of the Write
+# call>`, as it stands in neo/. It allows every field written under that call; `<File.cpp> [<class>]:`
+# does so in objects of that class only. Keep the reason above.
+
+# The table of parsed decls is what this process happened to load.
+SaveGame.cpp: WriteString( declName );
+
+# The saveGame command asks the game for the player's persistent info, which fills this dict; it is
+# rebuilt at every use.
+Game_local.cpp: savegame.WriteDict( &persistentPlayerInfo[ i ] );
+
+# Input starts from zero after a load: idPlayer::Restore clears the command and moves the view
+# angles into deltaViewAngles.
+Actor.cpp: savefile->WriteAngles( deltaViewAngles );
+Player.cpp: savefile->WriteUsercmd( usercmd );
+Player.cpp: savefile->WriteAngles( cmdAngles );
+Player.cpp: savefile->WriteInt( oldImpulseSequence );
+Physics_Player.cpp: savefile->WriteUsercmd( command );
+
+# Lifetime achievement counters are taken from the profile again by idAchievementManager::Restore.
+Achievements.cpp: savefile->WriteInt( counts[i] );
+
+# What an entity shows is refreshed for every entity by a load (UpdateVisuals, Present), while a
+# running game refreshes it only for entities that think or are drawn: the pose and its bounds,
+# the render entity's placement, the combat model made from the pose and the areas it touches,
+# the head bound to a joint, and the leg IK, which smooths once per pose the renderer asks for.
+SaveGame.cpp: WriteBounds( renderEntity.bounds );
+SaveGame.cpp: WriteVec3( renderEntity.origin );
+SaveGame.cpp: WriteMat3( renderEntity.axis );
+SaveGame.cpp: WriteInt( renderEntity.timeGroup );
+Anim_Blend.cpp: savefile->WriteInt( lastTransformTime );
+Anim_Blend.cpp: savefile->WriteBool( forceUpdate );
+Anim_Blend.cpp: savefile->WriteBounds( frameBounds );
+Anim_Blend.cpp: savefile->WriteInt( AFPoseJoints.Num() );
+Anim_Blend.cpp: savefile->WriteInt( AFPoseJoints[i] );
+AFEntity.cpp: savefile->WriteClipModel( combatModel );
+Entity.cpp: savefile->WriteInt( numPVSAreas );
+Entity.cpp: savefile->WriteInt( PVSAreas[ i ] );
+Anim_Blend.cpp: savefile->WriteFloat( data[j] );
+Physics_Static.cpp [idAFAttachment]: savefile->WriteVec3( current.origin );
+Physics_Static.cpp [idAFAttachment]: savefile->WriteMat3( current.axis );
+IK.cpp: savefile->WriteFloat( oldWaistHeight );
+IK.cpp: savefile->WriteFloat( oldAnkleHeights[i] );
+IK.cpp: savefile->WriteVec3( waistOffset );
+Anim_Blend.cpp: savefile->WriteMat3( jointMods[ i ]->mat );
+Anim_Blend.cpp: savefile->WriteVec3( jointMods[ i ]->pos );
+Anim_Blend.cpp: savefile->WriteInt( AFPoseTime );
+Physics_Static.cpp [idAnimatedEntity]: savefile->WriteVec3( current.origin );
+Physics_Static.cpp [idAnimatedEntity]: savefile->WriteMat3( current.axis );
+SaveGame.cpp: WriteVec3( refSound.origin );
+
+# The sound world writes its emitters as one block, with the places the entities above gave them.
+SaveGame.cpp: WriteSoundCommands();
+
+# A GUI writes itself as one block with the time it was last drawn at; the frames check sees GUIs.
+SaveGame.cpp: WriteUserInterface( renderEntity.gui[ i ], renderEntity.gui[ i ] ? renderEntity.gui[ i ]->IsUniqued() : false );
+Player.cpp: savefile->WriteUserInterface( cursor, false );

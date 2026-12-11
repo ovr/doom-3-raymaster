@@ -6,11 +6,13 @@
     python tools/gametest/run_saves.py --out build/vdemo/saves [--game-dir testing_1] [--scenes sg1,sg3] [--no-deploy]
 
 Each scene is a pair: _<scene>_ref plays a demo, _<scene> plays it with a save and a load in the
-middle (the saveload directive, which runs testSaveGame). Three checks per scene:
-  round trip   the save written right after the load is the save that was loaded (qconsole.log)
-  later save   the save of a later tic is the same in both demos
-  frames       the frames after the load are the same in both demos
-tools/gametest/saves-allowed.txt lists the class levels whose differences are known.
+middle (the saveload directive, which runs testSaveGame). The checks of a scene:
+  save twice      saving does not change what is saved (qconsole.log)
+  round trip      the save written right after the load is the save that was loaded
+  two tics later  the saves of two tics after the load are the same in both demos
+  later           the saves of a much later tic and the frames after the load are the same in both demos
+tools/gametest/saves-allowed.txt lists the fields whose differences are known; <out>/<scene>-*.txt
+hold the full comparisons, show_save_fields.py prints one object of two dumps side by side.
 Exit code: 0 when every check of every scene passed.
 """
 import argparse
@@ -61,24 +63,31 @@ def main():
     if dumps.is_dir():
         shutil.copytree(dumps, out / "sgtest", dirs_exist_ok=True)
     log = (out / "qconsole.log").read_text(encoding="latin-1", errors="replace") if (out / "qconsole.log").exists() else ""
-    round_trips = re.findall(r"^testSaveGame: save, load, save: (\w+)(.*)$", log, re.M)
+    twice = re.findall(r"^testSaveGame: save twice: (\w+)(.*)$", log, re.M)
     failed = run.returncode != 0
+    tool = [sys.executable, str(REPO / "tools/gametest/compare_saves.py")]
+    allow = ["--allow", str(REPO / "tools/gametest/saves-allowed.txt")]
     for i, short in enumerate(wanted):
         name = scenes[short][0]
         print(f"--- {name}")
-        if i < len(round_trips):
-            print(f"round trip: {round_trips[i][0]}{round_trips[i][1]}")
-            failed |= round_trips[i][0] != "PASS"
+        if i < len(twice):
+            print(f"save twice: {twice[i][0]}{twice[i][1]}")
+            failed |= twice[i][0] != "PASS"
         else:
-            print("round trip: no result in qconsole.log")
+            print("save twice: no result in qconsole.log")
             failed = True
-        compare = subprocess.run([sys.executable, str(REPO / "tools/gametest/compare_saves.py"), str(out / "sgtest" / f"{short}_ref"),
-                                  str(out / "sgtest" / f"{short}_load"), "--allow", str(REPO / "tools/gametest/saves-allowed.txt"),
-                                  "--frames", str(out / f"_{name}_ref"), str(out / f"_{name}"), "--from-tic", str(scenes[short][1])],
-                                 capture_output=True, text=True)
-        (out / f"{short}-compare.txt").write_text(compare.stdout + compare.stderr)
-        print("\n".join(line for line in compare.stdout.splitlines() if line.startswith(("saves:", "frames:"))) or compare.stderr[-400:])
-        failed |= compare.returncode != 0
+        # from the tic after the load: in the tic of the load the view weapon has no earlier pose to blend from
+        frames = ["--frames", str(out / f"_{name}_ref"), str(out / f"_{name}"), "--from-tic", str(scenes[short][1] + 1)]
+        for label, a, b, extra in (
+                ("round trip", f"{short}_before", f"{short}_after", []),
+                ("two tics later", f"{short}_ref_early", f"{short}_load_early", []),
+                ("later", f"{short}_ref", f"{short}_load", frames)):
+            compare = subprocess.run(tool + [str(out / "sgtest" / a), str(out / "sgtest" / b)] + allow + extra,
+                                     capture_output=True, text=True)
+            (out / f"{short}-{label.replace(' ', '-')}.txt").write_text(compare.stdout + compare.stderr)
+            verdicts = [line for line in compare.stdout.splitlines() if line.startswith(("saves:", "frames:"))]
+            print("\n".join(f"{label}: {line}" for line in verdicts) or compare.stderr[-400:])
+            failed |= compare.returncode != 0
     print("PASS" if not failed else "FAIL")
     return 1 if failed else 0
 

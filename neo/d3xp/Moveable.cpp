@@ -850,8 +850,8 @@ void idExplodingBarrel::Save( idSaveGame *savefile ) const {
 	savefile->WriteMat3( spawnAxis );
 
 	savefile->WriteInt( state );
-	savefile->WriteInt( particleModelDefHandle );
-	savefile->WriteInt( lightDefHandle );
+	savefile->WriteHandle( particleModelDefHandle );
+	savefile->WriteHandle( lightDefHandle );
 
 	savefile->WriteRenderEntity( particleRenderEntity );
 	savefile->WriteRenderLight( light );

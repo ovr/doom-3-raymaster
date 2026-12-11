@@ -37,6 +37,8 @@ struct levelDiff_t {
 void Capture( saveSnapshot_t & snapshot ) {
 	snapshot.save.SetGranularity( 1 << 20 );
 	snapshot.strings.SetGranularity( 1 << 16 );
+	snapshot.regions.SetGranularity( 1 << 12 );
+	snapshot.fields.SetGranularity( 1 << 18 );
 	gameLocal.WriteSaveState( &snapshot.save, &snapshot.strings, &snapshot );
 }
 
@@ -59,9 +61,18 @@ idStr FieldAt( const saveSnapshot_t & snapshot, int offset ) {
 	if ( high < 0 || snapshot.fields[low].offset > offset ) {
 		return "?";
 	}
-	idStr file = snapshot.fields[low].file;
-	file.StripPath();
-	return va( "%s:%d", file.c_str(), snapshot.fields[low].line );
+	// the innermost Write, then the calls around it
+	idStr text;
+	int depth = snapshot.fields[low].depth + 1;
+	for ( int i = low; i >= 0 && depth > 0; i-- ) {
+		if ( snapshot.fields[i].depth < depth ) {
+			depth = snapshot.fields[i].depth;
+			idStr file = snapshot.fields[i].file;
+			file.StripPath();
+			text = va( "%s:%d%s%s", file.c_str(), snapshot.fields[i].line, text.IsEmpty() ? "" : " > ", text.c_str() );
+		}
+	}
+	return text;
 }
 
 idStr HexBytes( const byte * data, int length ) {
@@ -170,26 +181,28 @@ void WriteFile( const char * path, const void * data, int length ) {
 void Dump( const char * name, const saveSnapshot_t & snapshot ) {
 	WriteFile( va( "sgtest/%s.save", name ), snapshot.save.GetDataPtr(), snapshot.save.Length() );
 	WriteFile( va( "sgtest/%s.strings", name ), snapshot.strings.GetDataPtr(), snapshot.strings.Length() );
-	idStr text;
-	for ( int i = 0; i < snapshot.regions.Num(); i++ ) {
-		const saveRegion_t & region = snapshot.regions[i];
-		text += va( "%d\t%d\t%s\t%s\t%s\n", region.offset, region.id, region.objectClass.c_str(), region.level.c_str(),
-			region.name.c_str() );
+	if ( idFile * file = fileSystem->OpenFileWrite( va( "sgtest/%s.regions", name ), "fs_savepath" ) ) {
+		for ( int i = 0; i < snapshot.regions.Num(); i++ ) {
+			const saveRegion_t & region = snapshot.regions[i];
+			file->Printf( "%d\t%d\t%s\t%s\t%s\n", region.offset, region.id, region.objectClass.c_str(), region.level.c_str(),
+				region.name.c_str() );
+		}
+		fileSystem->CloseFile( file );
 	}
-	WriteFile( va( "sgtest/%s.regions", name ), text.c_str(), text.Length() );
-	text.Clear();
-	for ( int i = 0; i < snapshot.fields.Num(); i++ ) {
-		idStr file = snapshot.fields[i].file;
-		file.StripPath();
-		text += va( "%d\t%s:%d\n", snapshot.fields[i].offset, file.c_str(), snapshot.fields[i].line );
+	if ( idFile * file = fileSystem->OpenFileWrite( va( "sgtest/%s.fields", name ), "fs_savepath" ) ) {
+		for ( int i = 0; i < snapshot.fields.Num(); i++ ) {
+			idStr source = snapshot.fields[i].file;
+			source.StripPath();
+			file->Printf( "%d\t%s:%d\t%d\n", snapshot.fields[i].offset, source.c_str(), snapshot.fields[i].line, snapshot.fields[i].depth );
+		}
+		fileSystem->CloseFile( file );
 	}
-	WriteFile( va( "sgtest/%s.fields", name ), text.c_str(), text.Length() );
 	gameLocal.Printf( "dumpSaveGame: sgtest/%s, %d bytes in %d regions\n", name, snapshot.save.Length(), snapshot.regions.Num() );
 }
 
 } // namespace
 
-idCVar g_saveGameCheckDump( "g_saveGameCheckDump", "0", CVAR_GAME | CVAR_BOOL, "testSaveGame also writes its two saves to sgtest/roundtrip_a and _b" );
+idCVar g_saveGameCheckDump( "g_saveGameCheckDump", "", CVAR_GAME, "a name: testSaveGame also writes its two saves to sgtest/<name>_before and _after" );
 
 /*
 ================
@@ -220,9 +233,10 @@ void SaveGameCheck_AfterRestore() {
 	saveSnapshot_t restored;
 	Capture( restored );
 	Compare( "testSaveGame: save, load, save", *reference, restored );
-	if ( g_saveGameCheckDump.GetBool() ) {
-		Dump( "roundtrip_a", *reference );
-		Dump( "roundtrip_b", restored );
+	if ( g_saveGameCheckDump.GetString()[0] != '\0' ) {
+		const idStr name = g_saveGameCheckDump.GetString();
+		Dump( name + "_before", *reference );
+		Dump( name + "_after", restored );
 	}
 	reference.reset();
 	armed = false;
@@ -235,8 +249,10 @@ CONSOLE_COMMAND( testSaveGame, "saves, loads the save and compares it with a sec
 	}
 	reference.reset();
 	armed = true;
-	// the finished save joins the list of saves that loadGame reads a frame or two later
-	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "saveGame sgtest\nwait 5\nloadGame sgtest\n" );
+	// saved now, before the next tic; the finished save joins the list that loadGame reads a frame
+	// or two later
+	cmdSystem->BufferCommandText( CMD_EXEC_NOW, "saveGame sgtest\n" );
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "wait 5\nloadGame sgtest\n" );
 }
 
 CONSOLE_COMMAND( dumpSaveGame, "writes the save stream and its regions to sgtest/<name>", 0 ) {
