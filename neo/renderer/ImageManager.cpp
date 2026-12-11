@@ -749,7 +749,17 @@ void idImageManager::EndLevelLoad() {
 	int	loadCount = LoadLevelImages( true );
 
 	int	end = Sys_Milliseconds();
-	common->Printf( "%5i images loaded in %5.1f seconds\n", loadCount, (end-start) * 0.001 );
+	// what plan D's streaming is measured against: the bytes of the whole level, all levels of every image
+	int64 residentBytes = 0;
+	int resident = 0;
+	for ( int i = 0; i < images.Num(); i++ ) {
+		if ( images[i]->IsLoaded() ) {
+			residentBytes += images[i]->StorageSize();
+			resident++;
+		}
+	}
+	common->Printf( "%5i images loaded in %5.1f seconds; %i images resident, %.1f MB\n", loadCount, ( end - start ) * 0.001, resident,
+		residentBytes / ( 1024.0 * 1024.0 ) );
 	common->Printf( "----------------------------------------\n" );
 	//R_ListImages_f( idCmdArgs( "sorted sorted", false ) );
 }

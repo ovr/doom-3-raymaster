@@ -55,11 +55,32 @@ void SwapRow565( const byte * from, byte * to, int width ) {
 }
 
 [[nodiscard]] const char * FormatName( textureFormat_t format ) {
-	constexpr const char * NAMES[] = { "NONE", "RGBA8", "XRGB8", "ALPHA", "L8A8", "LUM8", "INT8", "DXT1", "DXT5", "DEPTH", "X16", "Y16_X16", "RGB565" };
+	constexpr const char * NAMES[] = { "NONE", "RGBA8", "XRGB8", "ALPHA", "L8A8", "LUM8", "INT8", "DXT1", "DXT5", "DEPTH", "X16", "Y16_X16", "RGB565", "BC4", "BC5", "BC6H", "BC7" };
 	return ( format >= 0 && format < static_cast<int>( std::size( NAMES ) ) ) ? NAMES[format] : "?";
 }
 
+[[nodiscard]] d3d12TextureClass_t ClassOf( DXGI_FORMAT format ) {
+	switch ( format ) {
+		case DXGI_FORMAT_BC1_UNORM:			 return d3d12TextureClass_t::BC1;
+		case DXGI_FORMAT_BC3_UNORM:			 return d3d12TextureClass_t::BC3;
+		case DXGI_FORMAT_BC4_UNORM:			 return d3d12TextureClass_t::BC4;
+		case DXGI_FORMAT_BC5_UNORM:			 return d3d12TextureClass_t::BC5;
+		case DXGI_FORMAT_BC6H_UF16:			 return d3d12TextureClass_t::BC6H;
+		case DXGI_FORMAT_BC7_UNORM:			 return d3d12TextureClass_t::BC7;
+		case DXGI_FORMAT_R8G8B8A8_UNORM:	 return d3d12TextureClass_t::RGBA8;
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R32_FLOAT:			 return d3d12TextureClass_t::FLOAT;
+		default:							 return d3d12TextureClass_t::OTHER;
+	}
+}
+
 } // namespace
+
+const char * D3D12_TextureClassName( d3d12TextureClass_t textureClass ) {
+	constexpr const char * NAMES[] = { "BC1", "BC3", "BC4", "BC5", "BC6H", "BC7", "RGBA8", "float", "other" };
+	static_assert( std::size( NAMES ) == static_cast<size_t>( d3d12TextureClass_t::COUNT ) );
+	return NAMES[static_cast<size_t>( textureClass )];
+}
 
 uint64 D3D12_HashBytes( uint64 hash, std::span<const byte> bytes ) {
 	constexpr uint64 K = 0x9FB21C651E98DF25ull;
@@ -123,6 +144,7 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 		return false;
 	}
 	surface.resource->SetName( WideName( "doom3 texture ", name ).c_str() );
+	surface.format = format.resource;
 	surface.state = {};
 	surface.state.current = initial;
 	surface.state.sampledUnnamed = true; // Read
@@ -176,7 +198,7 @@ textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRo
 		return textureHandle_t::NONE;
 	}
 	texture.samplerSlot = samplers.Acquire( texture.sampler );
-	bytes += texture.surface.bytes;
+	Count( texture.surface, true );
 	// a full table leaves the record untouched
 	const textureHandle_t handle = table.Add( std::move( texture ) );
 	if ( handle == textureHandle_t::NONE ) {
@@ -188,8 +210,19 @@ textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRo
 	return handle;
 }
 
+void idD3D12TextureStore::Count( const d3d12TextureSurface_t & surface, bool add ) {
+	uint64 & total = classBytes[static_cast<size_t>( ClassOf( surface.format ) )];
+	if ( add ) {
+		bytes += surface.bytes;
+		total += surface.bytes;
+	} else {
+		bytes -= surface.bytes;
+		total -= surface.bytes;
+	}
+}
+
 void idD3D12TextureStore::BurySurface( d3d12TextureSurface_t & surface ) {
-	bytes -= surface.bytes;
+	Count( surface, false );
 	graveyard.Bury( std::move( surface.resource ) );
 	graveyard.Bury( srvPool, surface.srv );
 	graveyard.Bury( rtvPool, surface.rtv );
@@ -274,7 +307,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			if ( !CreateSurface( created, format, textureKind_t::TEX_2D, width, height, 1, texture->name.c_str() ) ) {
 				return nullptr;
 			}
-			bytes += created.bytes;
+			Count( created, true );
 			copySurfaces++;
 			BurySurface( texture->spare );
 			texture->spare = std::move( texture->surface );
@@ -459,6 +492,7 @@ void idD3D12TextureStore::DestroyAll() {
 	table.Clear();
 	fallbacks = {};
 	bytes = 0;
+	classBytes = {};
 }
 
 idD3D12TextureCheck::idD3D12TextureCheck( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) : device( owner ),

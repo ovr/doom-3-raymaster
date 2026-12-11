@@ -211,6 +211,13 @@ void idD3D12StatsReport::Frame( const idD3D12Context & context ) {
 		sum.graphRunPasses * perFrame, sum.graphRuns * perFrame, Milliseconds( sum.graphRecordMicroseconds ) * perFrame, context.resourcePool.Num(), Megabytes( context.resourcePool.Bytes() ),
 		Milliseconds( sum.gpuMicroseconds ) * perFrame, Milliseconds( maxGpuMicroseconds ), sum.timestamps * perFrame, sum.psoCreated,
 		context.pipelines.TotalStats().warmed );
+	const idD3D12TextureStore & textures = context.textures;
+	common->Printf( "d3d12 textures: %d, %.1f MB:", textures.Num(), Megabytes( textures.Bytes() ) );
+	for ( size_t c = 0; c < static_cast<size_t>( d3d12TextureClass_t::COUNT ); c++ ) {
+		const auto textureClass = static_cast<d3d12TextureClass_t>( c );
+		common->Printf( " %s %.1f MB", D3D12_TextureClassName( textureClass ), Megabytes( textures.Bytes( textureClass ) ) );
+	}
+	common->Printf( "\n" );
 	idStr::snPrintf( overlay, sizeof( overlay ), "draws %.0f  pso %.0f  F %.1f  S %.1f  up %.2f MB", draw.draws * perFrame, draw.psoBinds * perFrame,
 		Megabytes( buffers.Bytes( bufferUsage_t::FRAME ) ), Megabytes( buffers.Bytes( bufferUsage_t::STATIC ) ),
 		Megabytes( sum.uploadBytes + sum.inPlaceBytes ) * perFrame );

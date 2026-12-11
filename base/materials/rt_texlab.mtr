@@ -1,0 +1,1296 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+// written by tools/rt/make_texlab.py: the surfaces of the lab of texture formats and streaming, see there
+
+textures/rt/texlab/q000
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q000
+}
+
+textures/rt/texlab/p001
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p001
+}
+
+textures/rt/texlab/p002
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p002
+}
+
+textures/rt/texlab/p003
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p003
+}
+
+textures/rt/texlab/p004
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p004
+}
+
+textures/rt/texlab/p005
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p005
+}
+
+textures/rt/texlab/p006
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p006
+}
+
+textures/rt/texlab/p007
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p007
+}
+
+textures/rt/texlab/p008
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p008
+}
+
+textures/rt/texlab/p009
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p009
+}
+
+textures/rt/texlab/p010
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p010
+}
+
+textures/rt/texlab/p011
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p011
+}
+
+textures/rt/texlab/p012
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p012
+}
+
+textures/rt/texlab/p013
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p013
+}
+
+textures/rt/texlab/p014
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p014
+}
+
+textures/rt/texlab/p015
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p015
+}
+
+textures/rt/texlab/p016
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p016
+}
+
+textures/rt/texlab/p017
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p017
+}
+
+textures/rt/texlab/p018
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p018
+}
+
+textures/rt/texlab/p019
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p019
+}
+
+textures/rt/texlab/p020
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p020
+}
+
+textures/rt/texlab/p021
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p021
+}
+
+textures/rt/texlab/p022
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p022
+}
+
+textures/rt/texlab/p023
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p023
+}
+
+textures/rt/texlab/p024
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p024
+}
+
+textures/rt/texlab/p025
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p025
+}
+
+textures/rt/texlab/p026
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p026
+}
+
+textures/rt/texlab/p027
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p027
+}
+
+textures/rt/texlab/p028
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p028
+}
+
+textures/rt/texlab/p029
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p029
+}
+
+textures/rt/texlab/p030
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p030
+}
+
+textures/rt/texlab/p031
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p031
+}
+
+textures/rt/texlab/p032
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p032
+}
+
+textures/rt/texlab/p033
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p033
+}
+
+textures/rt/texlab/p034
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p034
+}
+
+textures/rt/texlab/p035
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p035
+}
+
+textures/rt/texlab/p036
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p036
+}
+
+textures/rt/texlab/p037
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p037
+}
+
+textures/rt/texlab/p038
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p038
+}
+
+textures/rt/texlab/p039
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p039
+}
+
+textures/rt/texlab/p040
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p040
+}
+
+textures/rt/texlab/p041
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p041
+}
+
+textures/rt/texlab/p042
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p042
+}
+
+textures/rt/texlab/p043
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p043
+}
+
+textures/rt/texlab/p044
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p044
+}
+
+textures/rt/texlab/p045
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p045
+}
+
+textures/rt/texlab/p046
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p046
+}
+
+textures/rt/texlab/p047
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p047
+}
+
+textures/rt/texlab/p048
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p048
+}
+
+textures/rt/texlab/p049
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p049
+}
+
+textures/rt/texlab/p050
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p050
+}
+
+textures/rt/texlab/p051
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p051
+}
+
+textures/rt/texlab/p052
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p052
+}
+
+textures/rt/texlab/p053
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p053
+}
+
+textures/rt/texlab/p054
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p054
+}
+
+textures/rt/texlab/p055
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p055
+}
+
+textures/rt/texlab/p056
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p056
+}
+
+textures/rt/texlab/p057
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p057
+}
+
+textures/rt/texlab/p058
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p058
+}
+
+textures/rt/texlab/p059
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p059
+}
+
+textures/rt/texlab/p060
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p060
+}
+
+textures/rt/texlab/p061
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p061
+}
+
+textures/rt/texlab/p062
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p062
+}
+
+textures/rt/texlab/p063
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p063
+}
+
+textures/rt/texlab/p064
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p064
+}
+
+textures/rt/texlab/p065
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p065
+}
+
+textures/rt/texlab/p066
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p066
+}
+
+textures/rt/texlab/p067
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p067
+}
+
+textures/rt/texlab/p068
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p068
+}
+
+textures/rt/texlab/p069
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p069
+}
+
+textures/rt/texlab/p070
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p070
+}
+
+textures/rt/texlab/p071
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p071
+}
+
+textures/rt/texlab/p072
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p072
+}
+
+textures/rt/texlab/p073
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p073
+}
+
+textures/rt/texlab/p074
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p074
+}
+
+textures/rt/texlab/p075
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p075
+}
+
+textures/rt/texlab/p076
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p076
+}
+
+textures/rt/texlab/p077
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p077
+}
+
+textures/rt/texlab/p078
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p078
+}
+
+textures/rt/texlab/p079
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p079
+}
+
+textures/rt/texlab/p080
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p080
+}
+
+textures/rt/texlab/p081
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p081
+}
+
+textures/rt/texlab/p082
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p082
+}
+
+textures/rt/texlab/p083
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p083
+}
+
+textures/rt/texlab/p084
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p084
+}
+
+textures/rt/texlab/p085
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p085
+}
+
+textures/rt/texlab/p086
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p086
+}
+
+textures/rt/texlab/p087
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p087
+}
+
+textures/rt/texlab/p088
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p088
+}
+
+textures/rt/texlab/p089
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p089
+}
+
+textures/rt/texlab/p090
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p090
+}
+
+textures/rt/texlab/p091
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p091
+}
+
+textures/rt/texlab/p092
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p092
+}
+
+textures/rt/texlab/p093
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p093
+}
+
+textures/rt/texlab/p094
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p094
+}
+
+textures/rt/texlab/p095
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p095
+}
+
+textures/rt/texlab/p096
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p096
+}
+
+textures/rt/texlab/p097
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p097
+}
+
+textures/rt/texlab/p098
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p098
+}
+
+textures/rt/texlab/p099
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p099
+}
+
+textures/rt/texlab/p100
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p100
+}
+
+textures/rt/texlab/p101
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p101
+}
+
+textures/rt/texlab/p102
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p102
+}
+
+textures/rt/texlab/p103
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p103
+}
+
+textures/rt/texlab/p104
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p104
+}
+
+textures/rt/texlab/p105
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p105
+}
+
+textures/rt/texlab/p106
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p106
+}
+
+textures/rt/texlab/p107
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p107
+}
+
+textures/rt/texlab/p108
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p108
+}
+
+textures/rt/texlab/p109
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p109
+}
+
+textures/rt/texlab/p110
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p110
+}
+
+textures/rt/texlab/p111
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p111
+}
+
+textures/rt/texlab/p112
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p112
+}
+
+textures/rt/texlab/p113
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p113
+}
+
+textures/rt/texlab/p114
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p114
+}
+
+textures/rt/texlab/p115
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p115
+}
+
+textures/rt/texlab/p116
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p116
+}
+
+textures/rt/texlab/p117
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p117
+}
+
+textures/rt/texlab/p118
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p118
+}
+
+textures/rt/texlab/p119
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p119
+}
+
+textures/rt/texlab/p120
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p120
+}
+
+textures/rt/texlab/p121
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p121
+}
+
+textures/rt/texlab/p122
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p122
+}
+
+textures/rt/texlab/p123
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p123
+}
+
+textures/rt/texlab/p124
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p124
+}
+
+textures/rt/texlab/p125
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p125
+}
+
+textures/rt/texlab/p126
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p126
+}
+
+textures/rt/texlab/p127
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p127
+}
+
+textures/rt/texlab/p128
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p128
+}
+
+textures/rt/texlab/p129
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p129
+}
+
+textures/rt/texlab/p130
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p130
+}
+
+textures/rt/texlab/p131
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p131
+}
+
+textures/rt/texlab/p132
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p132
+}
+
+textures/rt/texlab/p133
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p133
+}
+
+textures/rt/texlab/p134
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p134
+}
+
+textures/rt/texlab/p135
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p135
+}
+
+textures/rt/texlab/p136
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p136
+}
+
+textures/rt/texlab/p137
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p137
+}
+
+textures/rt/texlab/p138
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p138
+}
+
+textures/rt/texlab/p139
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p139
+}
+
+textures/rt/texlab/p140
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p140
+}
+
+textures/rt/texlab/p141
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p141
+}
+
+textures/rt/texlab/p142
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p142
+}
+
+textures/rt/texlab/p143
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p143
+}
+
+textures/rt/texlab/p144
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p144
+}
+
+textures/rt/texlab/p145
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p145
+}
+
+textures/rt/texlab/p146
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p146
+}
+
+textures/rt/texlab/p147
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p147
+}
+
+textures/rt/texlab/p148
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p148
+}
+
+textures/rt/texlab/p149
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p149
+}
+
+textures/rt/texlab/p150
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p150
+}
+
+textures/rt/texlab/p151
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p151
+}
+
+textures/rt/texlab/p152
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p152
+}
+
+textures/rt/texlab/p153
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p153
+}
+
+textures/rt/texlab/p154
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p154
+}
+
+textures/rt/texlab/p155
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p155
+}
+
+textures/rt/texlab/p156
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p156
+}
+
+textures/rt/texlab/p157
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p157
+}
+
+textures/rt/texlab/p158
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p158
+}
+
+textures/rt/texlab/p159
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p159
+}
+
+textures/rt/texlab/p160
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p160
+}
+
+textures/rt/texlab/p161
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p161
+}
+
+textures/rt/texlab/p162
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p162
+}
+
+textures/rt/texlab/p163
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p163
+}
+
+textures/rt/texlab/p164
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p164
+}
+
+textures/rt/texlab/p165
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p165
+}
+
+textures/rt/texlab/p166
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p166
+}
+
+textures/rt/texlab/p167
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p167
+}
+
+textures/rt/texlab/p168
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p168
+}
+
+textures/rt/texlab/p169
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p169
+}
+
+textures/rt/texlab/p170
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p170
+}
+
+textures/rt/texlab/p171
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p171
+}
+
+textures/rt/texlab/p172
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p172
+}
+
+textures/rt/texlab/p173
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p173
+}
+
+textures/rt/texlab/p174
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p174
+}
+
+textures/rt/texlab/p175
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p175
+}
+
+textures/rt/texlab/p176
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p176
+}
+
+textures/rt/texlab/p177
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p177
+}
+
+textures/rt/texlab/p178
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p178
+}
+
+textures/rt/texlab/p179
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p179
+}
+
+textures/rt/texlab/p180
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p180
+}
+
+textures/rt/texlab/p181
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p181
+}
+
+textures/rt/texlab/p182
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p182
+}
+
+textures/rt/texlab/p183
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p183
+}
+
+textures/rt/texlab/p184
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p184
+}
+
+textures/rt/texlab/p185
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p185
+}
+
+textures/rt/texlab/p186
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p186
+}
+
+textures/rt/texlab/p187
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p187
+}
+
+textures/rt/texlab/p188
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p188
+}
+
+textures/rt/texlab/q189
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q189
+}
+
+textures/rt/texlab/q190
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q190
+}
+
+textures/rt/texlab/q191
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q191
+}
+
+textures/rt/texlab/q192
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q192
+}
+
+textures/rt/texlab/q193
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q193
+}
+
+textures/rt/texlab/q194
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q194
+}
+
+textures/rt/texlab/q195
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q195
+}
+
+textures/rt/texlab/q196
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q196
+}
+
+textures/rt/texlab/q197
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q197
+}
+
+textures/rt/texlab/q198
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q198
+}
+
+textures/rt/texlab/q199
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q199
+}
+
+textures/rt/texlab/q200
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/q200
+}
+
+textures/rt/texlab/p201
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p201
+}
+
+textures/rt/texlab/p202
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p202
+}
+
+textures/rt/texlab/p203
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p203
+}
+
+textures/rt/texlab/p204
+{
+	qer_editorimage textures/rt/white.tga
+	diffusemap textures/rt/texlab/p204
+}
+
+textures/rt/texlab_gradient
+{
+	qer_editorimage textures/rt/texlab_gradient.tga
+	diffusemap textures/rt/texlab_gradient.tga
+}
+
+textures/rt/texlab_bumps
+{
+	qer_editorimage textures/rt/texlab_bumps_local.tga
+	bumpmap textures/rt/texlab_bumps_local.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.2
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 0.9
+	}
+}
+
+textures/rt/texlab_grate
+{
+	qer_editorimage textures/rt/texlab_grate.tga
+	twoSided
+	{
+		blend diffusemap
+		map textures/rt/texlab_grate.tga
+		alphaTest 0.5
+	}
+}
+
+textures/rt/texlab_masks
+{
+	qer_editorimage textures/rt/texlab_rings.tga
+	roughnessmap textures/rt/texlab_rings.tga
+	metalnessmap textures/rt/texlab_rings.tga
+	aomap textures/rt/texlab_rings.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		color 0.8, 0.62, 0.3, 1
+	}
+	{
+		blend specularmap
+		map _white
+		rgb 1
+	}
+}
+
+textures/rt/texlab_specular
+{
+	qer_editorimage textures/rt/texlab_speckle.tga
+	{
+		blend diffusemap
+		map textures/rt/white.tga
+		rgb 0.1
+	}
+	specularmap textures/rt/texlab_speckle.tga
+}

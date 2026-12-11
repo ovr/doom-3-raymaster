@@ -51,8 +51,24 @@ enum class d3d12CopyColor_t : uint8 {
 	FLOAT_LINEAR // RGBA16F: the HDR scene, radiance times PreExposure
 };
 
+// The resource formats r_d3d12Stats counts the texture bytes of.
+enum class d3d12TextureClass_t : uint8 {
+	BC1,
+	BC3,
+	BC4,
+	BC5,
+	BC6H,
+	BC7,
+	RGBA8,
+	FLOAT,
+	OTHER,
+	COUNT
+};
+[[nodiscard]] const char * D3D12_TextureClassName( d3d12TextureClass_t textureClass );
+
 struct d3d12TextureSurface_t {
 	idComPtr<ID3D12Resource> resource;
+	DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // of the resource
 	d3d12ResourceState_t state;
 	d3d12Descriptor_t srv; // in the SRV pool, with the format's mapping
 	d3d12Descriptor_t rtv; // a format with an RTV only (DEPTH_COPY, a linear COLOR_COPY)
@@ -130,6 +146,7 @@ public:
 	void DestroyAll(); // Shutdown, the GPU idle
 	[[nodiscard]] int Num() const { return table.Num(); }
 	[[nodiscard]] uint64 Bytes() const { return bytes; }
+	[[nodiscard]] uint64 Bytes( d3d12TextureClass_t textureClass ) const { return classBytes[static_cast<size_t>( textureClass )]; }
 	[[nodiscard]] int CopySurfacesThisFrame() const { return copySurfaces; } // P1: 0 while the copy sizes repeat
 	// SAMPLED textures destroyed so far: views kept elsewhere (the GPU scene's records) of an older count may be dead.
 	[[nodiscard]] uint64 SampledDestroyed() const { return sampledDestroyed; }
@@ -146,6 +163,7 @@ private:
 	[[nodiscard]] bool CreateSurface( d3d12TextureSurface_t & surface, const d3d12FormatInfo_t & format, textureKind_t kind,
 		int width, int height, int levels, const char * name );
 	void BurySurface( d3d12TextureSurface_t & surface );		   // after the open list; its bytes leave the total
+	void Count( const d3d12TextureSurface_t & surface, bool add ); // its bytes into the totals or out of them
 	void ChangeSampler( d3d12Texture_t & texture, uint64 packed ); // the new slot first, then the old one released
 	// The rows of one region, converted, into staging and the copy; returns what the check compares.
 	[[nodiscard]] d3d12UploadRecord_t CopyRegion( d3d12TextureSurface_t & surface, const d3d12FormatInfo_t & format, UINT subresource,
@@ -165,6 +183,7 @@ private:
 	std::vector<byte> scratch;						// a converted row, or a decoded DXT level
 	std::vector<byte> rowScratch;
 	uint64 bytes = 0;
+	std::array<uint64, static_cast<size_t>( d3d12TextureClass_t::COUNT )> classBytes = {};
 	uint64 sampledDestroyed = 0;
 	uint64 stateChanges = 0;
 	idD3D12RenderGraph * graph = nullptr;
