@@ -287,6 +287,7 @@ add_executable(d3d12Tests
 	renderer/DXT/DXTEncoder.cpp
 	renderer/DXT/DXTEncoder_SSE2.cpp
 	renderer/BlockEncoder.cpp
+	renderer/ImageStreamer.cpp
 	renderer/RenderProgTable.cpp
 	../third_party/bc7enc_rdo/bc7decomp.cpp
 	../third_party/bc7enc_rdo/bc7enc.cpp

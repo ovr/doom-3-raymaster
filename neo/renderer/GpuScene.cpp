@@ -924,6 +924,7 @@ static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 	if ( !image->IsLoaded() ) {
 		image->ActuallyLoadImage();
 	}
+	image->Touch( false );
 	return image->Handle();
 }
 

@@ -31,11 +31,15 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "tr_local.h"
+#include "ImageStreamer.h"
 
 // do this with a pointer, in case we want to make the actual manager
 // a private virtual subclass
 idImageManager	imageManager;
 idImageManager * globalImages = &imageManager;
+
+extern idCVar r_texStreamingSync;
+extern idCVar r_texUploadMB;
 
 idCVar preLoad_Images( "preLoad_Images", "1", CVAR_SYSTEM | CVAR_BOOL, "preload images during beginlevelload" );
 
@@ -607,6 +611,7 @@ Init
 ===============
 */
 void idImageManager::Init() {
+	streamer = new idImageStreamer;
 
 	images.Resize( 1024, 1024 );
 	imageHash.ResizeIndex( 1024 );
@@ -628,6 +633,8 @@ Shutdown
 ===============
 */
 void idImageManager::Shutdown() {
+	delete streamer;
+	streamer = nullptr;
 	images.DeleteContents( true );
 	imageHash.Clear();
 
@@ -743,6 +750,7 @@ idImageManager::EndLevelLoad
 */
 void idImageManager::EndLevelLoad() {
 	insideLevelLoad = false;
+	firstViewNext = true;
 
 	common->Printf( "----- idImageManager::EndLevelLoad -----\n" );
 	int start = Sys_Milliseconds();
@@ -762,6 +770,24 @@ void idImageManager::EndLevelLoad() {
 		residentBytes / ( 1024.0 * 1024.0 ) );
 	common->Printf( "----------------------------------------\n" );
 	//R_ListImages_f( idCmdArgs( "sorted sorted", false ) );
+}
+
+/*
+===============
+idImageManager::PumpStreaming
+===============
+*/
+void idImageManager::PumpStreaming() {
+	firstView = firstViewNext;
+	firstViewNext = false;
+	if ( streamer == nullptr ) {
+		return;
+	}
+	const bool sync = r_texStreamingSync.GetBool();
+	const uint64 budget = sync ? UINT64_MAX : static_cast<uint64>( r_texUploadMB.GetInteger() ) << 20;
+	for ( const std::unique_ptr<imageStreamRequest_t> & request : streamer->Take( budget, sync ) ) {
+		request->image->ApplyStreamed( *request );
+	}
 }
 
 /*

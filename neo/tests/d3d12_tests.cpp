@@ -8,6 +8,7 @@
 #include "../renderer/tr_local.h"
 #include "../renderer/Aces2.h"
 #include "../renderer/BlueNoise.h"
+#include "../renderer/ImageStreamer.h"
 #include "../renderer/D3D12/d3d12_Buffers.h"
 #include "../renderer/D3D12/d3d12_Copies.h"
 #include "../renderer/D3D12/d3d12_Draw.h"
@@ -1384,6 +1385,60 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 	}
 	const double mse = sum / ( texels * count );
 	return ( mse <= 0.0 ) ? 99.0 : 10.0 * std::log10( 255.0 * 255.0 / mse );
+}
+
+// S2: the streaming thread reads each request's levels at their offsets from a file of its own, in the order
+// asked; Take hands them out up to a budget (one at least), and a file it cannot open comes back not ok.
+void Test_ImageStreamer() {
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "d3d12tests_streamer.bin";
+	std::vector<byte> bytes( 1 << 20 );
+	for ( size_t i = 0; i < bytes.size(); i++ ) {
+		bytes[i] = static_cast<byte>( ( i * 31 ) ^ ( i >> 8 ) );
+	}
+	{
+		FILE * file = nullptr;
+		if ( !Check( fopen_s( &file, path.string().c_str(), "wb" ) == 0 && file != nullptr, "the test file" ) ) {
+			return;
+		}
+		fwrite( bytes.data(), 1, bytes.size(), file );
+		fclose( file );
+	}
+	idImage * const images[] = { reinterpret_cast<idImage *>( 0x10 ), reinterpret_cast<idImage *>( 0x20 ), reinterpret_cast<idImage *>( 0x30 ) };
+	const auto request = [&]( idImage * image, const char * osPath, std::initializer_list<std::pair<int64, int>> ranges ) {
+		auto made = std::make_unique<imageStreamRequest_t>();
+		made->image = image;
+		made->generation = 7;
+		made->osPath = osPath;
+		int level = 0;
+		for ( const auto & [offset, size] : ranges ) {
+			made->reads.push_back( { { level++, 4, 4, size, offset }, {} } );
+		}
+		return made;
+	};
+	idImageStreamer streamer;
+	streamer.Request( request( images[0], path.string().c_str(), { { 300000, 65536 }, { 17, 1000 } } ) );
+	streamer.Request( request( images[1], path.string().c_str(), { { 900000, 100000 } } ) );
+	streamer.Request( request( images[2], "no/such/file.bimage", { { 0, 16 } } ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> first = streamer.Take( 1, true );
+	Check( first.size() == 1 && first[0]->image == images[0] && streamer.Pending() == 2, va( "a budget of one byte takes one request, %d", static_cast<int>( first.size() ) ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> rest = streamer.Take( UINT64_MAX, false );
+	Check( rest.size() == 2 && rest[0]->image == images[1] && rest[1]->image == images[2] && streamer.Pending() == 0, "then the rest, in order" );
+	bool same = first.size() == 1 && first[0]->ok && rest.size() == 2 && rest[0]->ok;
+	for ( const imageStreamRequest_t * r : { same ? first[0].get() : nullptr, same ? rest[0].get() : nullptr } ) {
+		for ( size_t i = 0; r != nullptr && i < r->reads.size(); i++ ) {
+			const imageStreamRead_t & read = r->reads[i];
+			same &= read.data.size() == static_cast<size_t>( read.place.dataSize )
+				&& memcmp( read.data.data(), bytes.data() + read.place.offset, read.data.size() ) == 0;
+		}
+	}
+	Check( same && first[0]->Bytes() == 66536 && first[0]->generation == 7, "the bytes at each offset" );
+	Check( rest.size() == 2 && !rest[1]->ok, "a file it cannot open is not ok" );
+	streamer.Stop();
+	streamer.Request( request( images[0], path.string().c_str(), { { 0, 4096 } } ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> again = streamer.Take( UINT64_MAX, true );
+	Check( again.size() == 1 && again[0]->ok, "a request after Stop starts the thread again" );
+	streamer.Stop();
+	std::filesystem::remove( path );
 }
 
 // F2: R_EncodeBlocks (bc7enc's BC7, rgbcx's BC5 and BC4) gives the same bytes for 1 and 4 threads and beats id's fast
@@ -19435,6 +19490,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_PagesRetireByWaited", Test_WarpPagesRetireByWaited },
 	{ "Format_Table", Test_FormatTable },
 	{ "BlockEncoder", Test_BlockEncoder },
+	{ "ImageStreamer", Test_ImageStreamer },
 	{ "Sampler_Packing", Test_SamplerPacking },
 	{ "Sampler_Map", Test_SamplerMap },
 	{ "Warp_DescriptorSlots", Test_WarpDescriptorSlots },

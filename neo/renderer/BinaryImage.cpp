@@ -404,6 +404,9 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 
 	images.SetNum( numImages );
 	firstLevel = -1;
+	int64 base = 0;
+	located = fileData.textureType == TT_2D && bFile->OsLocation( osPath, base );
+	places.Clear();
 	const bool ranged = fileData.textureType == TT_2D && ( tailSize > 0 || endLevel < fileData.numLevels );
 
 	int kept = 0;
@@ -427,6 +430,9 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 		assert( img.dataSize >= img.width * img.height * BitsForFormat( (textureFormat_t)fileData.format ) / 8 );
 		if ( ranged && img.level >= endLevel ) {
 			break;
+		}
+		if ( located ) {
+			places.Append( { img.level, img.width, img.height, img.dataSize, base + bFile->Tell() } );
 		}
 		// the last level always stays, whatever its size
 		if ( ranged && tailSize > 0 && Max( img.width, img.height ) > tailSize && img.level < fileData.numLevels - 1 ) {
