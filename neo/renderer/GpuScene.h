@@ -291,6 +291,13 @@ struct gpuSceneSkin_t {
 	int prevJointRow; // R_SetupDrawSurfJoints'
 };
 
+// Plan D: an image the frame's instances read, and the texture coordinates a pixel spans on it at least (0 every
+// level). The back end asks for the levels under the view's LOD bias.
+struct gpuSceneWant_t {
+	idImage * image;
+	float span;
+};
+
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
 struct gpuSceneFrame_t {
 	uint32 sceneId;			  // of the render world's scene
@@ -315,6 +322,8 @@ struct gpuSceneFrame_t {
 	gpuSceneLightWrite_t * lights; // all of the frame's
 	int numLights;
 	uint32 gatherMicroseconds; // what the frame's gathers up to this one took on the front end's thread, for r_rtStats
+	gpuSceneWant_t * wants;	   // of this gather's instances, an image once
+	int numWants;
 };
 
 // What UpdateGpuScene gets: the frame with its static buffers and the frame's vertex cache (R27).
@@ -630,6 +639,7 @@ private:
 	void ReleaseMaterial( int index );
 	void ReleaseMaterials( int firstGeometry, int numGeometries );
 	void GatherLights( idRenderWorldLocal & world, const viewDef_t & view );
+	void WantGeometry( int geometry, float footprint );
 
 	struct sent_t {
 		gpuSceneGeometry_t record;
@@ -658,6 +668,9 @@ private:
 	idList<gpuSceneSkin_t> skins;
 	idList<gpuSceneLightWrite_t> lights;
 	idList<int> seen;						 // by slot: the gather it was last taken in
+	idList<float> densities;				 // by geometry index: its surface's R_TriTexDensity, 0 every level
+	idList<idBounds> surfaceBounds;			 // by geometry index: its surface's in its model
+	idList<gpuSceneWant_t> wants;			 // the gather's so far
 	idList<const viewEntity_t *> drawSpaces; // MapDraws': the view entities its draws name
 	idHashIndex drawSpaceHash;
 	idList<int> lightSeen;	  // by lightDef
@@ -689,3 +702,5 @@ void R_GpuSceneMaterialFreed();
 
 // applied: the tables hold the frame, whether or not it may trace.
 [[nodiscard]] bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied );
+// Plan D: the levels the frame's instances read, after its records are sent.
+void RB_GpuSceneWants( const gpuSceneFrame_t & frame, float viewLodBias );

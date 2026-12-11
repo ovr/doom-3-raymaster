@@ -24,7 +24,7 @@
 
 cbuffer IndirectParms : register( b0 ) {
 	float4 clipToWorld[4];		// rows: GL's clip space to world
-	float4 origin;				// xyz the eye
+	float4 origin;				// xyz the eye, w the radians per pixel
 	float4 viewport;			// x, y, width, height in the scene
 	float4 limits;				// x the longest ray, y what a hit emits times this, z the most a ray brings (0: any)
 	uint tlasSrv;
@@ -119,7 +119,8 @@ void CSMain( uint3 id : SV_DispatchThreadID ) {
 		if ( hit.hit ) {
 			const float pick = RtNoise( noiseSrv, id.xy + uint2( 37, 5 ), noiseIndex, 1 ).x;
 			const float2 spot = RtDisk( RtNoise( noiseSrv, id.xy + uint2( 53, 47 ), noiseIndex, 2 ) );
-			radiance = RtShadeSampled( heap, lighting, hit, ray, 0.0, BOUNCE_SPREAD, pick, spot, limits.y, false );
+			// the cone starts as wide as the eye's pixel there: no level finer than plan D's metric streams
+			radiance = RtShadeSampled( heap, lighting, hit, ray, eyeDistance * origin.w / BOUNCE_SPREAD, BOUNCE_SPREAD, pick, spot, limits.y, false );
 		}
 	}
 

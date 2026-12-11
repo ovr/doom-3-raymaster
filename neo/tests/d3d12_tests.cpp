@@ -9,6 +9,7 @@
 #include "../renderer/Aces2.h"
 #include "../renderer/BlueNoise.h"
 #include "../renderer/ImageStreamer.h"
+#include "../renderer/TexMetric.h"
 #include "../renderer/D3D12/d3d12_Buffers.h"
 #include "../renderer/D3D12/d3d12_Copies.h"
 #include "../renderer/D3D12/d3d12_Draw.h"
@@ -1385,6 +1386,32 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 	}
 	const double mse = sum / ( texels * count );
 	return ( mse <= 0.0 ) ? 99.0 : 10.0 * std::log10( 255.0 * 255.0 / mse );
+}
+
+// S3: a triangle's texture coordinates per unit as reads take them, and the level a span needs.
+void Test_TexMetric() {
+	const auto equal = []( float a, float b ) { return idMath::Fabs( a - b ) <= 1e-4f * idMath::Fabs( b ); };
+	const idVec3 o( 0, 0, 0 ), x( 100, 0, 0 ), y( 0, 100, 0 ), z( 0, 0, 100 );
+	const idVec2 t0( 0, 0 );
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 1 ) ), 0.01f ), "a unit per hundred" );
+	Check( equal( R_TriangleTexDensity( o, z, x, t0, idVec2( 0, 1 ), idVec2( 1, 0 ) ), 0.01f ), "in another plane, turned" );
+	Check( equal( R_TriangleTexDensity( o, x, y, idVec2( 3, 5 ), idVec2( 1, 5 ), idVec2( 3, 4 ) ), 0.01f ), "mirrored, moved, twice as fine along one side" );
+	// the larger over 16 below the root of the product
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 0.01f ) ), 0.01f / 16.0f ), "stretched: the anisotropy's most" );
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 1e-6f ) ), 1e-5f ), "stretched further: the cone's" );
+	// J = [ 1 1 ; 0 1 ] / 100: the singular values are the golden ratio and its inverse
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 1, 1 ) ), 0.0061803f ), "sheared" );
+	Check( R_TriangleTexDensity( o, x, y, t0, t0, t0 ) == 0.0f, "flat in its coordinates: 0" );
+	Check( R_TriangleTexDensity( o, x, idVec3( 200, 0, 0 ), t0, idVec2( 1, 0 ), idVec2( 0, 1 ) ) < 0.0f, "no area: nothing reads it" );
+
+	Check( R_SpanLevel( 0.0f, 1024, 1024, 11, 0.0f ) == 0, "unknown: level 0" );
+	Check( R_SpanLevel( idMath::INFINITY - idMath::INFINITY, 1024, 1024, 11, 0.0f ) == 0, "not a number: level 0" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, 0.0f ) == 2, "8 texels a pixel read level 3, a margin of one" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, -1.0f ) == 1, "a negative bias reads finer" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, 1.0f ) == 2, "a positive one is not counted" );
+	Check( R_SpanLevel( 1.9f / 1024.0f, 1024, 1024, 11, 0.0f ) == 0, "under two texels: level 0" );
+	Check( R_SpanLevel( 16.0f / 256.0f, 1024, 256, 11, 0.0f ) == 3, "the shorter side counts" );
+	Check( R_SpanLevel( 1e6f, 1024, 1024, 11, 0.0f ) == 10, "no further than the last level" );
 }
 
 // S2: the streaming thread reads each request's levels at their offsets from a file of its own, in the order
@@ -19511,6 +19538,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Format_Table", Test_FormatTable },
 	{ "BlockEncoder", Test_BlockEncoder },
 	{ "ImageStreamer", Test_ImageStreamer },
+	{ "TexMetric", Test_TexMetric },
 	{ "Sampler_Packing", Test_SamplerPacking },
 	{ "Sampler_Map", Test_SamplerMap },
 	{ "Warp_DescriptorSlots", Test_WarpDescriptorSlots },

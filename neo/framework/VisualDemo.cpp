@@ -725,6 +725,7 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 		}
 	} else if ( state == state_t::DRAINING ) {
 		if ( --drainFrames <= 0 ) {
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "texStreaming\n" );
 			EndDemo( "ok" );
 		}
 	}
