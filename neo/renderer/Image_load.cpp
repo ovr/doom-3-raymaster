@@ -51,6 +51,10 @@ int BitsForFormat( textureFormat_t format ) {
 		case FMT_DEPTH:		return 32;
 		case FMT_X16:		return 16;
 		case FMT_Y16_X16:	return 32;
+		case FMT_BC4:		return 4;
+		case FMT_BC5:		return 8;
+		case FMT_BC6H:		return 8;
+		case FMT_BC7:		return 8;
 		default:
 			assert( 0 );
 			return 0;
@@ -132,7 +136,7 @@ ID_INLINE void idImage::DeriveOpts() {
 			while ( temp_width > 1 || temp_height > 1 ) {
 				temp_width >>= 1;
 				temp_height >>= 1;
-				if ( ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ) &&
+				if ( IsBlockFormat( opts.format ) &&
 					( ( temp_width & 0x3 ) != 0 || ( temp_height & 0x3 ) != 0 ) ) {
 						break;
 				}

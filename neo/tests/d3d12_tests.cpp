@@ -749,6 +749,18 @@ void Test_FormatTable() {
 			false, false, NONE },
 		{ "NONE", FMT_NONE, CFM_DEFAULT, SAMPLED, 64, 64, true, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, 0, 0,
 			false, false, NONE },
+		{ "BC4 (a mask, read as .g)", FMT_BC4, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, R, R, ONE ),
+			8, 8, true, true, NONE },
+		{ "BC4 green alpha (a coverage)", FMT_BC4, CFM_GREEN_ALPHA, SAMPLED, 64, 64, false, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN,
+			Mapping( ONE, ONE, ONE, R ), 8, 8, true, true, NONE },
+		{ "BC5 (a normal map, .wy)", FMT_BC5, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, G, ONE, R ),
+			16, 16, true, true, NONE },
+		{ "BC6H", FMT_BC6H, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_UNKNOWN, IDENTITY, 16, 16, true, true, NONE },
+		{ "BC7", FMT_BC7, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_UNKNOWN, IDENTITY, 16, 16, true, true, NONE },
+		{ "BC4 6x6 with OPTIONS8", FMT_BC4, CFM_DEFAULT, SAMPLED, 6, 6, true, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, R, R, ONE ),
+			8, 8, true, true, NONE },
+		{ "BC7 6x6 without OPTIONS8: no decoder", FMT_BC7, CFM_DEFAULT, SAMPLED, 6, 6, false, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN,
+			D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, 0, 0, false, false, NONE },
 	};
 	for ( const formatRow_t & row : rows ) {
 		const d3d12FormatInfo_t info = D3D12_FormatFor( row.format, row.color, row.role, row.width, row.height, row.unalignedBlocks );
@@ -1324,6 +1336,181 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 	gpu.WaitIdle();
 	decoding.DestroyAll();
 	CheckNoLayerErrors( gpu );
+}
+
+// Bits of a block, written from bit 0 up as the BC6H and BC7 layouts list them.
+class idBlockBits {
+public:
+	void Put( uint32 value, int count ) {
+		for ( int i = 0; i < count; i++, at++ ) {
+			bytes[at / 8] |= static_cast<byte>( ( ( value >> i ) & 1 ) << ( at % 8 ) );
+		}
+	}
+	[[nodiscard]] int Size() const { return at; }
+	std::array<byte, 16> bytes = {};
+
+private:
+	int at = 0;
+};
+
+// The value of index i of a BC4 block, as D3D's spec gives it: interpolation in float.
+[[nodiscard]] float Bc4Value( int r0, int r1, int i ) {
+	if ( i == 0 || i == 1 ) {
+		return ( i == 0 ? r0 : r1 ) / 255.0f;
+	}
+	if ( r0 > r1 ) {
+		return ( ( 8 - i ) * r0 + ( i - 1 ) * r1 ) / ( 7.0f * 255.0f );
+	}
+	if ( i >= 6 ) {
+		return ( i == 6 ) ? 0.0f : 1.0f;
+	}
+	return ( ( 6 - i ) * r0 + ( i - 1 ) * r1 ) / ( 5.0f * 255.0f );
+}
+
+// A BC4 block of the endpoints whose texel t takes index ( t * step + shift ) % 8.
+[[nodiscard]] std::array<byte, 8> Bc4Block( int r0, int r1, int step, int shift, std::array<float, 16> & values ) {
+	std::array<byte, 8> block = { static_cast<byte>( r0 ), static_cast<byte>( r1 ) };
+	uint64 bits = 0;
+	for ( int t = 0; t < 16; t++ ) {
+		const int index = ( t * step + shift ) % 8;
+		bits |= static_cast<uint64>( index ) << ( 3 * t );
+		values[t] = Bc4Value( r0, r1, index );
+	}
+	for ( int i = 0; i < 6; i++ ) {
+		block[2 + i] = static_cast<byte>( bits >> ( 8 * i ) );
+	}
+	return block;
+}
+
+// The 16 bit half of BC6H's unsigned output, as a float.
+[[nodiscard]] float HalfToFloat( uint32 half ) {
+	const int exponent = ( half >> 10 ) & 31;
+	const float mantissa = static_cast<float>( half & 1023 );
+	return ( exponent == 0 ) ? mantissa / 1024.0f / 16384.0f : std::ldexp( 1.0f + mantissa / 1024.0f, exponent - 15 );
+}
+
+// F1: a known block of each format of plan D gives known texels through its mapping (BC4 as a mask and a coverage,
+// BC5 as a normal map, BC7 in mode 6, BC6H in mode 11), and the check reads the blocks back as uploaded.
+void BlockFormats( idTestGpu & gpu ) {
+	idTestSampler sampler( gpu );
+	if ( !sampler.Ready() ) {
+		return;
+	}
+	gpu.textures.RecordUploads( true );
+	const D3D12_SAMPLER_DESC point = SamplerOf( samplerFilter_t::NEAREST, samplerAddress_t::CLAMP );
+	struct blockCase_t {
+		const char * name;
+		textureFormat_t format;
+		textureColor_t color;
+		std::vector<byte> block;
+		std::array<idVec4, 16> expected;
+		float tolerance;
+	};
+	std::vector<blockCase_t> cases;
+	{
+		std::array<float, 16> a, b, c;
+		const std::array<byte, 8> mask = Bc4Block( 200, 40, 3, 1, a );
+		const std::array<byte, 8> six = Bc4Block( 30, 220, 5, 2, b ); // r0 <= r1: six values, 0 and 1
+		const std::array<byte, 8> y = Bc4Block( 90, 250, 7, 0, c );
+		// as UnalignedBlocks found for DXT: a GPU interpolates BC4 values a few LSB from the spec's float (RX 7900 XTX: 1.1)
+		const float tolerance = 3.5f / 255.0f;
+		blockCase_t bc4 = { "BC4 mask", FMT_BC4, CFM_DEFAULT, { mask.begin(), mask.end() }, {}, tolerance };
+		blockCase_t coverage = { "BC4 coverage", FMT_BC4, CFM_GREEN_ALPHA, { six.begin(), six.end() }, {}, tolerance };
+		blockCase_t bc5 = { "BC5 normal", FMT_BC5, CFM_DEFAULT, { mask.begin(), mask.end() }, {}, tolerance };
+		bc5.block.insert( bc5.block.end(), y.begin(), y.end() );
+		for ( int t = 0; t < 16; t++ ) {
+			bc4.expected[t] = idVec4( a[t], a[t], a[t], 1.0f );
+			coverage.expected[t] = idVec4( 1.0f, 1.0f, 1.0f, b[t] );
+			bc5.expected[t] = idVec4( a[t], c[t], 1.0f, a[t] );
+		}
+		cases.push_back( bc4 );
+		cases.push_back( coverage );
+		cases.push_back( bc5 );
+	}
+	{
+		// BC7 mode 6: RGBA endpoints of 7 bits and a p-bit each, 4-bit indices (texel 0's MSB implied 0)
+		const int e0[4] = { 10, 100, 40, 127 };
+		const int e1[4] = { 120, 20, 90, 64 };
+		const int p0 = 1, p1 = 0;
+		constexpr int WEIGHTS[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+		idBlockBits bits;
+		bits.Put( 1u << 6, 7 );
+		for ( int c = 0; c < 4; c++ ) {
+			bits.Put( e0[c], 7 );
+			bits.Put( e1[c], 7 );
+		}
+		bits.Put( p0, 1 );
+		bits.Put( p1, 1 );
+		blockCase_t bc7 = { "BC7 mode 6", FMT_BC7, CFM_DEFAULT, {}, {}, 0.5f / 255.0f };
+		for ( int t = 0; t < 16; t++ ) {
+			const int index = ( t * 7 ) % 16;
+			bits.Put( index, t == 0 ? 3 : 4 );
+			float v[4];
+			for ( int c = 0; c < 4; c++ ) {
+				const int a8 = ( e0[c] << 1 ) | p0;
+				const int b8 = ( e1[c] << 1 ) | p1;
+				v[c] = ( ( ( 64 - WEIGHTS[index] ) * a8 + WEIGHTS[index] * b8 + 32 ) >> 6 ) / 255.0f;
+			}
+			bc7.expected[t] = idVec4( v[0], v[1], v[2], v[3] );
+		}
+		Check( bits.Size() == 128, va( "BC7 block of %d bits", bits.Size() ) );
+		bc7.block.assign( bits.bytes.begin(), bits.bytes.end() );
+		cases.push_back( bc7 );
+	}
+	{
+		// BC6H mode 11 (5-bit mode 00011): one region, endpoints of 10 bits; equal endpoints make every index the same
+		const uint32 endpoint[3] = { 512, 256, 768 };
+		idBlockBits bits;
+		bits.Put( 3, 5 );
+		for ( int e = 0; e < 2; e++ ) {
+			for ( int c = 0; c < 3; c++ ) {
+				bits.Put( endpoint[c], 10 );
+			}
+		}
+		for ( int t = 0; t < 16; t++ ) {
+			bits.Put( ( t * 5 ) % 8, t == 0 ? 3 : 4 );
+		}
+		Check( bits.Size() == 128, va( "BC6H block of %d bits", bits.Size() ) );
+		blockCase_t bc6 = { "BC6H mode 11", FMT_BC6H, CFM_DEFAULT, { bits.bytes.begin(), bits.bytes.end() }, {}, 1e-3f };
+		float v[3];
+		for ( int c = 0; c < 3; c++ ) {
+			const uint32 unquantized = ( ( endpoint[c] << 16 ) + 0x8000 ) >> 10;
+			v[c] = HalfToFloat( ( unquantized * 31 ) >> 6 );
+		}
+		bc6.expected.fill( idVec4( v[0], v[1], v[2], 1.0f ) );
+		cases.push_back( bc6 );
+	}
+	for ( const blockCase_t & test : cases ) {
+		const textureHandle_t handle = gpu.textures.Create( Opts( test.format, 4, 4, 1, TT_2D, test.color ), textureRole_t::SAMPLED, POINT_CLAMP, test.name );
+		if ( !Check( handle != textureHandle_t::NONE, va( "%s: Create", test.name ) ) ) {
+			continue;
+		}
+		gpu.textures.Upload( handle, 0, 0, 4, 4, test.block.data(), 0 );
+		gpu.textures.MakeReadable( handle );
+		const std::vector<idVec4> sampled = sampler.Sample( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ), textureKind_t::TEX_2D, point, TexelCentres4x4() );
+		for ( size_t t = 0; t < sampled.size(); t++ ) {
+			const idVec4 & want = test.expected[t];
+			const float tolerance = test.tolerance * Max( 1.0f, Max( want.x, Max( want.y, want.z ) ) );
+			Check( Near( sampled[t], want, tolerance ), va( "%s texel %d: %s, expected %s", test.name, static_cast<int>( t ), Text( sampled[t] ), Text( want ) ) );
+		}
+	}
+	idD3D12TextureCheck check( gpu.device, gpu, gpu.barriers, gpu.graveyard );
+	const d3d12TextureCheckResult_t result = check.Run( gpu.textures );
+	Check( result.subresources == static_cast<int>( cases.size() ) && result.mismatches == 0,
+		va( "the blocks read back as uploaded: %d subresources, %d mismatches", result.subresources, result.mismatches ) );
+	CheckNoLayerErrors( gpu );
+}
+
+void Test_WarpBlockFormats() {
+	if ( const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 ) ) {
+		BlockFormats( *gpu );
+	}
+}
+
+void Test_GpuBlockFormats() {
+	if ( const std::unique_ptr<idTestGpu> gpu = CreateHardware( 16 << 20 ) ) {
+		BlockFormats( *gpu );
+	}
 }
 
 void Test_WarpUnalignedBlocks() {
@@ -18967,6 +19154,8 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Borders", Test_GpuBorders },
 	{ "Warp_UnalignedBlocks", Test_WarpUnalignedBlocks },
 	{ "Gpu_UnalignedBlocks", Test_GpuUnalignedBlocks },
+	{ "Warp_BlockFormats", Test_WarpBlockFormats },
+	{ "Gpu_BlockFormats", Test_GpuBlockFormats },
 	{ "Warp_CubeFaces", Test_WarpCubeFaces },
 	{ "Warp_TextureLevels", Test_WarpTextureLevels },
 	{ "Warp_TextureGraves", Test_WarpTextureGraves },

@@ -129,7 +129,7 @@ public:
 	// done under any normal circumstances, and probably not at all on consoles.
 	void		Resize( int width, int height );
 
-	bool		IsCompressed() const { return ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ); }
+	bool		IsCompressed() const { return IsBlockFormat( opts.format ); }
 
 	bool		IsLoaded() const { return handle != textureHandle_t::NONE; }
 	// its file was not found: the default image stands in for it
