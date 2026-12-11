@@ -719,11 +719,19 @@ Plan D: a texture with its tail only asks for the rest when a frame uses it
 ===============
 */
 void idImage::Touch( bool view ) {
-	if ( residentLevel == 0 || streamPending || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+	// what the first view after a load draws is waited for, as under the loading screen, even when the
+	// scene's records asked for it first
+	const bool firstView = view && globalImages->firstView;
+	if ( residentLevel == 0 || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
 		return;
 	}
-	// what the first frame after a load draws is waited for, as under the loading screen
-	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || ( view && globalImages->firstView ) ) {
+	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || firstView ) {
+		if ( streamPending ) {
+			streamGeneration++;
+			streamPending = false;
+			globalImages->streamer->Cancel( this );
+		}
+		globalImages->firstViewRaised += firstView ? 1 : 0;
 		RaiseLevels( nullptr );
 		return;
 	}
