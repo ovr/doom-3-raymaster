@@ -616,6 +616,9 @@ public:
 						// will return a pointer to an internal table, and EvaluateRegisters will not need
 						// to be called.  If NULL is returned, EvaluateRegisters must be used.
 	const float *		ConstantRegisters() const				{ return constantRegisters; };
+						// a stage changes on its own (shaderStage_t::timeVarying): its registers must be evaluated every frame;
+						// without it they change only with the entity's and the view's parms
+	bool				StagesVaryInTime() const				{ return stagesVaryInTime; }
 
 	bool				SuppressInSubview() const				{ return suppressInSubview; };
 	bool				IsPortalSky() const						{ return portalSky; };
@@ -711,6 +714,7 @@ private:
 	float *				expressionRegisters;
 
 	float *				constantRegisters;	// NULL if ops ever reference globalParms or entityParms
+	bool				stagesVaryInTime;
 
 	int					numStages;
 	int					numAmbientStages;

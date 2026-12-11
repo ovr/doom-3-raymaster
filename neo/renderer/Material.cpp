@@ -98,6 +98,7 @@ void idMaterial::CommonInit() {
 	numRegisters = 0;
 	expressionRegisters = NULL;
 	constantRegisters = NULL;
+	stagesVaryInTime = false;
 	numStages = 0;
 	numAmbientStages = 0;
 	stages = NULL;
@@ -2711,6 +2712,7 @@ change only when the game sets them.
 ==================
 */
 void idMaterial::CheckForTimeVaryingStages() {
+	stagesVaryInTime = false;
 	std::array<bool, MAX_EXPRESSION_REGISTERS> varying = {};
 	varying[EXP_REG_TIME] = true;
 	for ( int i = 0; i < numOps; i++ ) {
@@ -2735,6 +2737,7 @@ void idMaterial::CheckForTimeVaryingStages() {
 		if ( stage.newStage != nullptr ) {
 			stage.timeVarying |= any( &stage.newStage->vertexParms[0][0], stage.newStage->numVertexParms * 4 );
 		}
+		stagesVaryInTime |= stage.timeVarying;
 	}
 }
 

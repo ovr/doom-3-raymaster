@@ -286,6 +286,7 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 	slot.modified = def.lastModifiedFrameNum;
 	slot.skinned = skinned;
 	slot.animated = false;
+	slot.timeVarying = false;
 	slot.frame = false;
 
 	// the records first: the registers decide which surfaces are drawn, so how many the slot holds this frame
@@ -310,6 +311,9 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 				tr.viewDef->renderView.time[def.parms.timeGroup] * 0.001f, def.parms.referenceSound );
 			regs = scratch;
 			slot.animated = true;
+			// a reference shader's colour becomes parms (R_EntityShaderParms), and may follow the time
+			slot.timeVarying = slot.timeVarying || shader->StagesVaryInTime()
+				|| ( def.parms.referenceShader != nullptr && def.parms.referenceShader->StagesVaryInTime() );
 		}
 		if ( !hull && R_GpuSceneStagesOff( *shader, regs ) ) {
 			continue;
@@ -530,6 +534,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		frameBase = sequence;
 		frameFull = false;
 		frameGatherMicroseconds = 0;
+		frameBuilds = {};
 		frameFirstGather = static_cast<uint32>( gatherCount + 1 );
 	}
 	for ( int i = 0; i < gathers.Num(); i++ ) {
@@ -588,6 +593,11 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		seen.Append( -1 );
 	}
 
+	// a slot of a material that reads parms is built again when they change, the view's global ones included
+	const bool globalsChanged = !globalParmsHeld || memcmp( globalParms, view.renderView.shaderParms, sizeof( globalParms ) ) != 0;
+	memcpy( globalParms, view.renderView.shaderParms, sizeof( globalParms ) );
+	globalParmsHeld = true;
+
 	const bool gpuSkinning = r_useGPUSkinning.GetBool();
 	int numGeometries = 0;
 	for ( int area = 0; area < world.numPortalAreas; area++ ) {
@@ -643,8 +653,18 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 			if ( takenThisFrame && ( slot.model != model || slot.skinned != skinned ) ) {
 				continue;
 			}
-			if ( !takenThisFrame && ( slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.animated || slot.frame || slot.skinned != skinned ) ) {
-				BuildSlot( slot, def, *model, skinned );
+			if ( !takenThisFrame ) {
+				const bool changed = slot.model != model || slot.modified != def.lastModifiedFrameNum || slot.frame || slot.skinned != skinned;
+				const bool registers = slot.timeVarying || ( slot.animated && globalsChanged );
+				if ( changed || registers ) {
+					const uint64 buildStart = Sys_Microseconds();
+					frameBuilds.timed += ( !changed && slot.timeVarying ) ? 1 : 0;
+					BuildSlot( slot, def, *model, skinned );
+					frameBuilds.built++;
+					frameBuilds.microseconds += static_cast<uint32>( Sys_Microseconds() - buildStart );
+				} else if ( slot.animated ) {
+					frameBuilds.kept++;
+				}
 			}
 			if ( slot.numGeometries == 0 ) {
 				continue;
@@ -751,6 +771,7 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	memcpy( out->lights, lights.Ptr(), lights.Num() * sizeof( gpuSceneLightWrite_t ) );
 	frameGatherMicroseconds += static_cast<uint32>( Sys_Microseconds() - gatherStart );
 	out->gatherMicroseconds = frameGatherMicroseconds;
+	out->builds = frameBuilds;
 
 	gathers.Append( { &view, out } );
 	view.gpuScene = out;
@@ -904,6 +925,7 @@ void idGpuScene::FinishFrame() {
 		memcpy( main->materialWrites, materialWrites.Ptr(), materialWrites.Num() * sizeof( gpuSceneMaterialWrite_t ) );
 		main->numMaterials = numMaterials;
 		main->gatherMicroseconds = frameGatherMicroseconds;
+		main->builds = frameBuilds;
 	}
 }
 
@@ -969,12 +991,14 @@ bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {
 	if ( r_rtStats.GetBool() && Sys_Milliseconds() - lastPrint >= 1000 ) {
 		lastPrint = Sys_Milliseconds();
 		common->Printf( "rt scene %u.%u: %d instances (%d aux), %d geometries, %d written%s, capacity %d, %d materials, %d written, %d lights, %d refused; tlas %d (%d waiting, %d lacking), "
-						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), frame %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms\n",
+						"blas %d (%d built, %d compacted, %.1f MB), skinned %d (%d refitted, %d verts), frame %d (%d verts), %.1f MB per frame; CPU of this frame: gather %.3f ms, update %.3f ms; "
+						"slots built %d (%d for the time, %d kept, %.3f ms)\n",
 			frame.sceneId, frame.sequence,
 			frame.numInstances, frame.numAuxInstances, frame.numGeometries, frame.numWrites, frame.full ? " (full)" : "", frame.geometryCapacity, frame.numMaterials,
 			frame.numMaterialWrites, frame.numLights, refused,
 			stats.tlasInstances, stats.waiting, stats.lacking, stats.blas, stats.built, stats.compacted, stats.blasBytes / ( 1024.0 * 1024.0 ), stats.skinned,
-			stats.refitted, stats.skinnedVerts, stats.frame, stats.frameVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3 );
+			stats.refitted, stats.skinnedVerts, stats.frame, stats.frameVerts, stats.frameBytes / ( 1024.0 * 1024.0 ), frame.gatherMicroseconds * 1.0e-3, updateMicroseconds * 1.0e-3,
+			frame.builds.built, frame.builds.timed, frame.builds.kept, frame.builds.microseconds * 1.0e-3 );
 		refused = 0;
 	}
 	// what the full update could not build keeps the frame from tracing every caster, for a while (gpuSceneSettle_t)
