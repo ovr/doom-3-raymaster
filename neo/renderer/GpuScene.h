@@ -110,6 +110,7 @@ struct gpuSceneMaterial_t {
 	static constexpr uint32 MAT_ALPHA_TEST = 1u << 7;
 	// its lights cannot be told from one bump, diffuse and specular: several stage groups, or a vertex colour on them
 	static constexpr uint32 MAT_FORWARD = 1u << 8;
+	static constexpr uint32 MAT_DIFFUSE_RGB = 1u << 9; // the back end's: textures[DIFFUSE] holds RGB, not YCoCg
 
 	uint32 flags; // MAT_*
 	float polygonOffset;

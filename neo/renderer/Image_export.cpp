@@ -40,7 +40,8 @@ const imageUsageName_t imageUsageNames[] = {
 	{ "bump", TD_BUMP },
 	{ "specular", TD_SPECULAR },
 	{ "default", TD_DEFAULT },
-	{ "coverage", TD_COVERAGE }
+	{ "coverage", TD_COVERAGE },
+	{ "mask", TD_MASK }
 };
 
 // BC4, BC5 or BC7 blocks into RGBA: a mask grey, a coverage in every channel, a normal map's z from x and y.

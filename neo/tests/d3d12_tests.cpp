@@ -9944,7 +9944,12 @@ void GpuSceneSpaces( idTestGpu & gpu ) {
 	Space 0 is zeros: a draw that read it would cover nothing. The id is the third record of a draw from the tables,
 	with GBUFFER_ID_NO_REFLECT in the weapon's space, and the flags alone with parms.
 */
-void GBufferScene( idTestGpu & gpu ) {
+// The stripe 0 albedo of the run with a YCoCg diffuse, which the run with its RGB in BC7 is held to.
+std::optional<uint32> gbufferYCoCgAlbedo;
+
+// rgbDiffuse: the diffuse map is BC7 holding what the YCoCg one decodes to (image_modernFormats); colorFlags and
+// MAT_DIFFUSE_RGB must tell both paths.
+void GBufferSceneOf( idTestGpu & gpu, bool rgbDiffuse ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
 	constexpr int DIFFUSE_MAP = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
@@ -9988,7 +9993,34 @@ void GBufferScene( idTestGpu & gpu ) {
 		made.push_back( handle );
 		return handle;
 	};
-	const textureHandle_t images[7] = { texture( BUMP, 1, "test bump" ), texture( SPECULAR, 1, "test specular" ), texture( DIFFUSE, 1, "test diffuse" ),
+	// include/ycocg.hlsli's ConvertYCoCgToRGB of DIFFUSE, in 8 bits, as solid BC7
+	const auto rgbTexture = [&]() {
+		const float co = DIFFUSE[0] / 255.0f, cg = DIFFUSE[1] / 255.0f, y = DIFFUSE[3] / 255.0f;
+		const float scale = 1.0f / ( DIFFUSE[2] / 255.0f * 31.875f + 1.0f );
+		const float rgb[3] = { co * scale - cg * scale + y, cg * scale - 0.50196078f * scale + y, -co * scale - cg * scale + 1.00392156f * scale + y };
+		std::array<byte, 64> solid;
+		for ( int t = 0; t < 16; t++ ) {
+			for ( int c = 0; c < 3; c++ ) {
+				solid[t * 4 + c] = static_cast<byte>( idMath::Ftoi( idMath::ClampFloat( 0.0f, 1.0f, rgb[c] ) * 255.0f + 0.5f ) );
+			}
+			solid[t * 4 + 3] = 255;
+		}
+		std::array<byte, 16> block;
+		R_EncodeBlocks( FMT_BC7, solid.data(), 4, 4, block.data(), 0, 1 );
+		std::array<byte, 64> decoded;
+		const bool read = R_DecodeBlocks( FMT_BC7, block.data(), 4, 4, decoded.data() );
+		int worst = 0;
+		for ( int i = 0; i < 64; i++ ) {
+			worst = Max( worst, std::abs( decoded[i] - solid[i] ) );
+		}
+		Check( read && worst <= 1, va( "the solid BC7 diffuse within 1 of the colour (%d)", worst ) );
+		const textureHandle_t handle = gpu.textures.Create( Opts( FMT_BC7, 4, 4, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test rgb diffuse" );
+		gpu.textures.Upload( handle, 0, 0, 4, 4, block.data(), 0 );
+		made.push_back( handle );
+		return handle;
+	};
+	const textureHandle_t images[7] = { texture( BUMP, 1, "test bump" ), texture( SPECULAR, 1, "test specular" ),
+		rgbDiffuse ? rgbTexture() : texture( DIFFUSE, 1, "test diffuse" ),
 		texture( ROUGHNESS, 1, "test roughness" ), texture( METALNESS, 1, "test metalness" ), texture( OCCLUSION, 1, "test occlusion" ),
 		texture( OCCLUSION, 1, "test height" ) };
 	const textureHandle_t alpha = texture( ALPHA[0], 2, "test alpha" );
@@ -10269,6 +10301,19 @@ void GBufferScene( idTestGpu & gpu ) {
 			va( "the weapon keeps its F0 and albedo, with a roughness of 1: %08x beside %08x", withParms.material[weapon], withParms.material[weapon - STRIPE] ) );
 		Check( HalfPair( withParms.motion[weapon] ).Compare( idVec2( 8.0f, 0.0f ), 1e-2f ) && withParms.motion[weapon - STRIPE] == 0,
 			va( "the weapon's space moves 8 pixels, the other none: %s", HalfPair( withParms.motion[weapon] ).ToString( 3 ) ) );
+		const uint32 albedo = withParms.albedo[weapon - STRIPE];
+		if ( !rgbDiffuse ) {
+			gbufferYCoCgAlbedo = albedo;
+		} else if ( gbufferYCoCgAlbedo ) {
+			int worst = 0;
+			for ( int c = 0; c < 3; c++ ) {
+				worst = Max( worst, std::abs( channel( albedo, c ) - channel( *gbufferYCoCgAlbedo, c ) ) );
+			}
+			// the BC7 texel is the YCoCg decode rounded to 8 bits, then within 1 of it
+			Check( worst <= 2, va( "the RGB diffuse gives the YCoCg one's albedo: %08x, YCoCg %08x", albedo, *gbufferYCoCgAlbedo ) );
+		} else {
+			printf( "  without Warp_GBufferScene before it, the albedo is not held to the YCoCg one's\n" );
+		}
 
 		// the perforated stripe: t counts up with the rows
 		const idVec4 through( 0.0f, 0.0f, 0.0f, ALPHA[1][3] / 255.0f * ALPHA_SCALE );
@@ -10311,6 +10356,14 @@ void GBufferScene( idTestGpu & gpu ) {
 		gpu.textures.Destroy( handle );
 	}
 	CheckNoLayerErrors( gpu );
+}
+
+void GBufferScene( idTestGpu & gpu ) {
+	GBufferSceneOf( gpu, false );
+}
+
+void GBufferSceneRgbDiffuse( idTestGpu & gpu ) {
+	GBufferSceneOf( gpu, true );
 }
 
 /*
@@ -19454,6 +19507,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
+	{ "Warp_GBufferSceneRgbDiffuse", OnWarp<GBufferSceneRgbDiffuse> },
 	{ "Warp_SceneIndirect", OnWarp<SceneIndirect> },
 	{ "LightClusters_Grid", Test_LightClustersGrid },
 	{ "Warp_LightClusters", OnWarp<LightClusters> },
