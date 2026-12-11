@@ -20,6 +20,9 @@
 	    specular  DXT1
 	    default   DXT5, RGBA
 
+	and the images that have a source (plan D) as BC4 (a mask, a coverage), BC5 (a normal map, x and
+	y) and BC7 (RGBA).
+
 	R_ReadImagePixels undoes that into plain RGBA. An image that has a source file is read from
 	it through its image program, never from the .bimage made of it.
 */
@@ -38,6 +41,58 @@ const imageUsageName_t imageUsageNames[] = {
 	{ "default", TD_DEFAULT },
 	{ "coverage", TD_COVERAGE }
 };
+
+// One BC4 block (the layout of a DXT5 alpha block): its 16 values into out, stride bytes apart in a row, rows pitch apart.
+void DecodeBc4Block( const byte * block, byte * out, int stride, int pitch ) {
+	int v[8] = { block[0], block[1] };
+	if ( v[0] > v[1] ) {
+		for ( int i = 1; i < 7; i++ ) {
+			v[i + 1] = ( ( 7 - i ) * v[0] + i * v[1] + 3 ) / 7;
+		}
+	} else {
+		for ( int i = 1; i < 5; i++ ) {
+			v[i + 1] = ( ( 5 - i ) * v[0] + i * v[1] + 2 ) / 5;
+		}
+		v[6] = 0;
+		v[7] = 255;
+	}
+	uint64 bits = 0;
+	for ( int i = 0; i < 6; i++ ) {
+		bits |= static_cast<uint64>( block[2 + i] ) << ( 8 * i );
+	}
+	for ( int i = 0; i < 16; i++ ) {
+		out[( i / 4 ) * pitch + ( i % 4 ) * stride] = static_cast<byte>( v[( bits >> ( 3 * i ) ) & 7] );
+	}
+}
+
+// BC4 or BC5 blocks into RGBA: a mask grey, a coverage in every channel, a normal map's z from x and y.
+void DecodeBc45( const bimageFile_t & header, const byte * data, byte * rgba, int width, int height ) {
+	const bool twoChannels = header.format == FMT_BC5;
+	const int blockBytes = twoChannels ? 16 : 8;
+	for ( int by = 0; by < height / 4; by++ ) {
+		for ( int bx = 0; bx < width / 4; bx++ ) {
+			const byte * block = data + ( by * ( width / 4 ) + bx ) * blockBytes;
+			byte * corner = rgba + ( ( by * 4 ) * width + bx * 4 ) * 4;
+			DecodeBc4Block( block, corner, 4, width * 4 );
+			if ( twoChannels ) {
+				DecodeBc4Block( block + 8, corner + 1, 4, width * 4 );
+			}
+		}
+	}
+	for ( int p = 0; p < width * height; p++ ) {
+		byte * texel = rgba + p * 4;
+		if ( twoChannels ) {
+			const float x = texel[0] / 127.5f - 1.0f;
+			const float y = texel[1] / 127.5f - 1.0f;
+			const float z = idMath::Sqrt( Max( 0.0f, 1.0f - x * x - y * y ) );
+			texel[2] = static_cast<byte>( idMath::Ftoi( ( z * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+			texel[3] = 255;
+		} else {
+			texel[1] = texel[2] = texel[0];
+			texel[3] = ( header.colorFormat == CFM_GREEN_ALPHA ) ? texel[0] : 255;
+		}
+	}
+}
 
 // level 0 of a .bimage as RGBA, width x height; nullptr for a format no material map has
 [[nodiscard]] byte * DecodeBinaryImage( idBinaryImage & im, int & width, int & height ) {
@@ -84,6 +139,11 @@ const imageUsageName_t imageUsageNames[] = {
 					rgba[p * 4 + 3] = 255;
 				}
 			}
+			return rgba;
+		}
+		if ( header.format == FMT_BC4 || header.format == FMT_BC5 ) {
+			// the baker writes these only for sizes that are multiples of 4
+			DecodeBc45( header, data, rgba, width, height );
 			return rgba;
 		}
 		switch ( header.format ) {

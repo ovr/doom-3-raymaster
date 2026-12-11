@@ -75,11 +75,27 @@ d3d12FormatInfo_t D3D12_FormatFor( textureFormat_t format, textureColor_t color,
 			info = Plain( DXGI_FORMAT_B5G6R5_UNORM, Map( R, G, B, ONE ), 2 );
 			info.convert = d3d12Convert_t::SWAP_565;
 			break;
+		// no decoder of these: the baker keeps them to bases that are multiples of 4
+		case FMT_BC4:
+			info = Blocks( DXGI_FORMAT_BC4_UNORM, 8, d3d12Convert_t::NONE, false );
+			info.mapping = Map( R, R, R, ONE );
+			break;
+		case FMT_BC5:
+			info = Blocks( DXGI_FORMAT_BC5_UNORM, 16, d3d12Convert_t::NONE, false );
+			info.mapping = Map( R, G, ONE, R );
+			break;
+		case FMT_BC6H: info = Blocks( DXGI_FORMAT_BC6H_UF16, 16, d3d12Convert_t::NONE, false ); break;
+		case FMT_BC7:  info = Blocks( DXGI_FORMAT_BC7_UNORM, 16, d3d12Convert_t::NONE, false ); break;
 		default:
 			return {};
 	}
+	const bool modern = format == FMT_BC4 || format == FMT_BC5 || format == FMT_BC6H || format == FMT_BC7;
+	if ( modern && decoded ) {
+		return {};
+	}
 	if ( color == CFM_GREEN_ALPHA ) {
-		info.mapping = Map( ONE, ONE, ONE, G );
+		// a coverage: DXT1 keeps it in green, BC4 in its one channel
+		info.mapping = ( format == FMT_BC4 ) ? Map( ONE, ONE, ONE, R ) : Map( ONE, ONE, ONE, G );
 	}
 	return info;
 }
