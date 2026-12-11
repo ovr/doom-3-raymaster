@@ -51,8 +51,7 @@ const int MAX_TEST_CONTACTS = 8;
 const int MAX_TEST_TOUCHING = 64;
 
 const int MAX_TEST_THREADS = 32;
-// The stack asked for is that of the game thread; a test thread marks a part of it to see how deep its queries go.
-// The exe is linked with /STACK:16 MB reserved and committed, which every thread gets whatever it asks for.
+// The stack asked for is that of a job thread; a test thread marks a part of it to see how deep its queries go.
 const int TEST_THREAD_STACK = 1024 * 1024;
 const int TEST_STACK_PROBE = 768 * 1024;
 const byte TEST_STACK_FILL = 0xa5;

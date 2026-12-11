@@ -117,6 +117,7 @@ public:
 	idSoundWorld * SW() override { return nullptr; }
 	idSoundWorld * MenuSW() override { return nullptr; }
 	idSession * Session() override { return nullptr; }
+	idParallelJobList * GameJobList() override { return nullptr; }
 	idCommonDialog & Dialog() override { TestAbort( "idCommon::Dialog" ); }
 
 	void OnSaveCompleted( idSaveLoadParms & ) override {}

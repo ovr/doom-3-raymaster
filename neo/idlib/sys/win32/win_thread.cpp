@@ -58,20 +58,9 @@ Sys_Createthread
 uintptr_t Sys_CreateThread( xthread_t function, void *parms, xthreadPriority priority, const char *name, core_t core, int stackSize, bool suspended ) {
 
 	DWORD flags = ( suspended ? CREATE_SUSPENDED : 0 );
-	// Without this flag the 'dwStackSize' parameter to CreateThread specifies the "Stack Commit Size"
-	// and the "Stack Reserve Size" is set to the value specified at link-time.
-	// With this flag the 'dwStackSize' parameter to CreateThread specifies the "Stack Reserve Size"
-	// and the “Stack Commit Size” is set to the value specified at link-time.
-	// For various reasons (some of which historic) we reserve a large amount of stack space in the
-	// project settings. By setting this flag and by specifying 64 kB for the "Stack Commit Size" in
-	// the project settings we can create new threads with a much smaller reserved (and committed)
-	// stack space. It is very important that the "Stack Commit Size" is set to a small value in
-	// the project settings. If it is set to a large value we may be both reserving and committing
-	// a lot of memory by setting the STACK_SIZE_PARAM_IS_A_RESERVATION flag. There are some
-	// 50 threads allocated for normal game play. If, for instance, the commit size is set to 16 MB
-	// then by adding this flag we would be reserving and committing 50 x 16 = 800 MB of memory.
-	// On the other hand, if this flag is not set and the "Stack Reserve Size" is set to 16 MB in the
-	// project settings, then we would still be reserving 50 x 16 = 800 MB of virtual address space.
+	// The size asked for is the reserve of the stack, and its pages are committed as they are touched: the exe
+	// is linked with a reserve alone (/STACK:16777216, the main thread's). A commit size there would be the
+	// least stack of every thread, whatever it asks for.
 	flags |= STACK_SIZE_PARAM_IS_A_RESERVATION;
 
 	DWORD threadId;

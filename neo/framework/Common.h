@@ -284,6 +284,8 @@ public:
 	virtual idSoundWorld *		SW() = 0;
 	virtual idSoundWorld *		MenuSW() = 0;
 	virtual idSession *			Session() = 0;
+	// The list of the game's jobs: the game thread fills it, submits it and waits for it.
+	virtual idParallelJobList *	GameJobList() = 0;
 	virtual idCommonDialog &	Dialog() = 0;
 
 	virtual void				OnSaveCompleted( idSaveLoadParms & parms ) = 0;

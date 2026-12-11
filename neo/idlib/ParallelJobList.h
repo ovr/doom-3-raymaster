@@ -39,10 +39,11 @@ enum jobSyncType_t {
 	SYNC_SYNCHRONIZE
 };
 
-// NOTE: keep in sync with jobNames[]
+// NOTE: keep in sync with GetJobListName
 enum jobListId_t {
 	JOBLIST_RENDERER_FRONTEND	= 0,
 	JOBLIST_RENDERER_BACKEND	= 1,
+	JOBLIST_GAME				= 2,			// idCommon::GameJobList
 	JOBLIST_UTILITY				= 9,			// won't print over-time warnings
 
 	MAX_JOBLISTS				= 32			// the editor may cause quite a few to be allocated
@@ -59,8 +60,8 @@ enum jobListPriority_t {
 
 enum jobListParallelism_t {
 	JOBLIST_PARALLELISM_DEFAULT			= -1,	// use "jobs_numThreads" number of threads
-	JOBLIST_PARALLELISM_MAX_CORES		= -2,	// use a thread for each logical core (includes hyperthreads)
-	JOBLIST_PARALLELISM_MAX_THREADS		= -3	// use the maximum number of job threads, which can help if there is IO to overlap
+	JOBLIST_PARALLELISM_MAX_CORES		= -2,	// use a thread for each logical core (includes hyperthreads), of those that run
+	JOBLIST_PARALLELISM_MAX_THREADS		= -3	// use every job thread that runs, which can help if there is IO to overlap
 };
 
 #define assert_spu_local_store( ptr )
@@ -81,7 +82,9 @@ class idParallelJobList {
 	friend class idParallelJobManagerLocal;
 public:
 
-	// True on a thread that is inside a job function right now, a job thread or not.
+	// True on a thread inside a job function: a job thread, or the thread that waits for a list and runs its jobs.
+	// Such code may be on any thread, so what belongs to one thread (the game's too) is not for it, and an
+	// engine error there only throws.
 	[[nodiscard]] static bool	InJob();
 
 	void					AddJob( jobRun_t function, void * data );
@@ -90,7 +93,8 @@ public:
 
 	// Submit the jobs in this list.
 	void					Submit( idParallelJobList * waitForJobList = NULL, int parallelism = JOBLIST_PARALLELISM_DEFAULT );
-	// Wait for the jobs in this list to finish. Will spin in place if any jobs are not done.
+	// Wait for the jobs in this list to finish. The waiting thread runs jobs of this list, and of no other,
+	// until none is left to take; then it spins in place for those other threads still run.
 	void					Wait();
 	// Try to wait for the jobs in this list to finish but either way return immediately. Returns true if all jobs are done.
 	bool					TryWait();

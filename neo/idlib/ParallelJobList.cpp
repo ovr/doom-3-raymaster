@@ -37,12 +37,6 @@ If you have questions concerning this license or the applicable additional terms
 ================================================================================================
 */
 
-const char * jobNames[] = {
-	ASSERT_ENUM_STRING( JOBLIST_RENDERER_FRONTEND,	0 ),
-	ASSERT_ENUM_STRING( JOBLIST_RENDERER_BACKEND,	1 ),
-	ASSERT_ENUM_STRING( JOBLIST_UTILITY,			9 ),
-};
-
 static const int MAX_REGISTERED_JOBS = 128;
 struct registeredJob {
 	jobRun_t		function;
@@ -51,7 +45,13 @@ struct registeredJob {
 static int numRegisteredJobs;
 
 const char * GetJobListName( jobListId_t id ) {
-	return jobNames[id];
+	switch ( id ) {
+		case JOBLIST_RENDERER_FRONTEND:	return "JOBLIST_RENDERER_FRONTEND";
+		case JOBLIST_RENDERER_BACKEND:	return "JOBLIST_RENDERER_BACKEND";
+		case JOBLIST_GAME:				return "JOBLIST_GAME";
+		case JOBLIST_UTILITY:			return "JOBLIST_UTILITY";
+		default:						return "unknown";
+	}
 }
 
 /*
@@ -130,7 +130,12 @@ idParallelJobList_Threads
 static idCVar jobs_longJobMicroSec( "jobs_longJobMicroSec", "10000", CVAR_INTEGER, "print a warning for jobs that take more than this number of microseconds" );
 
 
-const static int		MAX_THREADS	= 32;
+// DOOM3 ran 2 job threads; how many run now is by the cores (idParallelJobManagerLocal::WantedThreads)
+#define MAX_JOB_THREADS		32
+
+// the units of a list's statistics: the job threads, then the thread that waits for the list or runs it at Submit
+const static int		MAX_THREADS	= MAX_JOB_THREADS + 1;
+const static int		HOST_UNIT	= MAX_JOB_THREADS;
 
 struct threadJobListState_t {
 								threadJobListState_t() :
@@ -179,6 +184,7 @@ public:
 	bool					IsSubmitted() const;
 
 	unsigned int			GetNumExecutedJobs() const { return threadStats.numExecutedJobs; }
+	int						GetNumSubmittedJobs() const { return deferredThreadStats.numExecutedJobs; }
 	unsigned int			GetNumSyncs() const { return threadStats.numExecutedSyncs; }
 	uint64					GetSubmitTimeMicroSec() const { return threadStats.submitTime; }
 	uint64					GetStartTimeMicroSec() const { return threadStats.startTime; }
@@ -429,7 +435,7 @@ void idParallelJobList_Threads::Submit( idParallelJobList_Threads * waitForJobLi
 	} else {
 		// run all the jobs right here
 		threadJobListState_t state( GetVersion() );
-		RunJobs( 0, state, false );
+		RunJobs( HOST_UNIT, state, false );
 	}
 }
 
@@ -448,8 +454,19 @@ void idParallelJobList_Threads::Wait() {
 		bool waited = false;
 		uint64 waitStart = Sys_Microseconds();
 
+		// Jobs of this list only: a wait must not run work that nobody asked this thread for. None while the
+		// list waits for another list, when the job threads leave it alone as well.
+		threadJobListState_t state( GetVersion() );
+		bool jobsLeft = true;
 		while ( signalJobCount[signalJobCount.Num() - 1].GetValue() > 0 ) {
-			Sys_Yield();
+			int result = RUN_STALLED;
+			if ( jobsLeft && !WaitForOtherJobList() ) {
+				result = RunJobs( HOST_UNIT, state, false );
+				jobsLeft = ( result & RUN_DONE ) == 0;
+			}
+			if ( ( result & RUN_PROGRESS ) == 0 ) {
+				Sys_Yield();
+			}
 			waited = true;
 		}
 		version.Increment();
@@ -949,7 +966,8 @@ idJobThread
 ================================================================================================
 */
 
-const int JOB_THREAD_STACK_SIZE		= 256 * 1024;	// same size as the SPU local store
+// Reserved, committed as touched. The front end's jobs go 20 KB deep (27 KB in Debug), a collision query 22 KB (32 KB).
+const int JOB_THREAD_STACK_SIZE		= 1024 * 1024;
 
 struct threadJobList_t {
 	idParallelJobList_Threads *	jobList;
@@ -1134,20 +1152,12 @@ extern void Sys_CPUCount( int & logicalNum, int & coreNum, int & packageNum );
 //
 // Hyperthreading is not dead yet.  Intel's Core i7 Processor is quad-core with HT for 8 logicals.
 
-// DOOM3: We don't have that many jobs, so just set this fairly low so we don't spin up a ton of idle threads
-#define MAX_JOB_THREADS		2
-#define NUM_JOB_THREADS		"2"
-#define JOB_THREAD_CORES	{	CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY,	\
-								CORE_ANY, CORE_ANY, CORE_ANY, CORE_ANY }
+// Two cores are busy whatever the jobs do: the main thread's with the render back end, and the game thread's,
+// which submits the lists and runs their jobs itself while it waits. Physical cores: a job thread on every
+// logical one (14 of 16) made the front end and the back end slower than 6 did.
+const int NUM_BUSY_CORES	= 2;
 
-
-idCVar jobs_numThreads( "jobs_numThreads", NUM_JOB_THREADS, CVAR_INTEGER | CVAR_NOCHEAT, "number of threads used to crunch through jobs", 0, MAX_JOB_THREADS );
+idCVar jobs_numThreads( "jobs_numThreads", "-1", CVAR_INTEGER | CVAR_NOCHEAT, "number of threads used to crunch through jobs: -1 = the physical cores less those of the main and the game thread, 0 = a list runs on the thread that submits it", -1, MAX_JOB_THREADS );
 
 class idParallelJobManagerLocal : public idParallelJobManager {
 public:
@@ -1171,7 +1181,10 @@ public:
 
 private:
 	idJobThread						threads[MAX_JOB_THREADS];
-	unsigned int					maxThreads;
+	int								numThreads;			// the threads that run, 0 before Init
+	unsigned int					maxThreads;			// of them, those a list gets by default
+
+	int								WantedThreads() const;
 	int								numPhysicalCpuCores;
 	int								numLogicalCpuCores;
 	int								numCpuPackages;
@@ -1196,16 +1209,29 @@ idParallelJobManagerLocal::Init
 ========================
 */
 void idParallelJobManagerLocal::Init() {
-	// on consoles this will have specific cores for the threads, but on PC they will all be CORE_ANY
-	core_t cores[] = JOB_THREAD_CORES;
-	assert( sizeof( cores ) / sizeof( cores[0] ) >= MAX_JOB_THREADS );
+	Sys_CPUCount( numLogicalCpuCores, numPhysicalCpuCores, numCpuPackages );
 
-	for ( int i = 0; i < MAX_JOB_THREADS; i++ ) {
-		threads[i].Start( cores[i], i );
+	// a thread per logical core, for the lists and the cvar that ask for more; an idle one costs its stack's first pages
+	numThreads = idMath::ClampInt( 1, MAX_JOB_THREADS, numLogicalCpuCores );
+	for ( int i = 0; i < numThreads; i++ ) {
+		threads[i].Start( CORE_ANY, i );
 	}
-	maxThreads = jobs_numThreads.GetInteger();
+	maxThreads = WantedThreads();
+	jobs_numThreads.ClearModified();
+}
 
-	Sys_CPUCount( numPhysicalCpuCores, numLogicalCpuCores, numCpuPackages );
+/*
+========================
+idParallelJobManagerLocal::WantedThreads
+========================
+*/
+int idParallelJobManagerLocal::WantedThreads() const {
+	// the string: a cvar of a program without a cvar system (the tests) has no integer
+	int wanted = atoi( jobs_numThreads.GetString() );
+	if ( wanted < 0 ) {
+		wanted = Max( 1, numPhysicalCpuCores - NUM_BUSY_CORES );
+	}
+	return idMath::ClampInt( 0, numThreads, wanted );
 }
 
 /*
@@ -1214,9 +1240,11 @@ idParallelJobManagerLocal::Shutdown
 ========================
 */
 void idParallelJobManagerLocal::Shutdown() {
-	for ( int i = 0; i < MAX_JOB_THREADS; i++ ) {
+	for ( int i = 0; i < numThreads; i++ ) {
 		threads[i].StopThread();
 	}
+	numThreads = 0;
+	maxThreads = 0;
 }
 
 /*
@@ -1245,7 +1273,7 @@ void idParallelJobManagerLocal::FreeJobList( idParallelJobList * jobList ) {
 		return;
 	}
 	// wait for all job threads to finish because job list deletion is not thread safe
-	for ( unsigned int i = 0; i < maxThreads; i++ ) {
+	for ( int i = 0; i < numThreads; i++ ) {
 		threads[i].WaitForThread();
 	}
 	int index = jobLists.FindIndex( jobList );
@@ -1310,31 +1338,30 @@ idParallelJobManagerLocal::Submit
 */
 void idParallelJobManagerLocal::Submit( idParallelJobList_Threads * jobList, int parallelism ) {
 	if ( jobs_numThreads.IsModified() ) {
-		maxThreads = idMath::ClampInt( 0, MAX_JOB_THREADS, jobs_numThreads.GetInteger() );
+		maxThreads = WantedThreads();
 		jobs_numThreads.ClearModified();
 	}
 
-	// determine the number of threads to use
-	int numThreads = maxThreads;
-	if ( parallelism == JOBLIST_PARALLELISM_DEFAULT ) {
-		numThreads = maxThreads;
-	} else if ( parallelism == JOBLIST_PARALLELISM_MAX_CORES ) {
-		numThreads = numLogicalCpuCores;
+	// determine the number of threads to use, of those that run
+	int listThreads = maxThreads;
+	if ( parallelism == JOBLIST_PARALLELISM_MAX_CORES ) {
+		listThreads = Min( numLogicalCpuCores, numThreads );
 	} else if ( parallelism == JOBLIST_PARALLELISM_MAX_THREADS ) {
-		numThreads = MAX_JOB_THREADS;
-	} else if ( parallelism > MAX_JOB_THREADS ) {
-		numThreads = MAX_JOB_THREADS;
-	} else {
-		numThreads = parallelism;
+		listThreads = numThreads;
+	} else if ( parallelism != JOBLIST_PARALLELISM_DEFAULT ) {
+		listThreads = Min( parallelism, numThreads );
 	}
 
-	if ( numThreads <= 0 ) {
+	if ( listThreads <= 0 ) {
 		threadJobListState_t state( jobList->GetVersion() );
-		jobList->RunJobs( 0, state, false );
+		jobList->RunJobs( HOST_UNIT, state, false );
 		return;
 	}
 
-	for ( int i = 0; i < numThreads; i++ ) {
+	// a thread woken for no job only costs
+	listThreads = Min( listThreads, jobList->GetNumSubmittedJobs() );
+
+	for ( int i = 0; i < listThreads; i++ ) {
 		threads[i].AddJobList( jobList );
 		threads[i].SignalWork();
 	}

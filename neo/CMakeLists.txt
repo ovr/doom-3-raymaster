@@ -176,8 +176,9 @@ function(d3bfg_link_engine tgt)
 		xaudio2 xinput dbghelp dinput8 dsound dxguid iphlpapi
 		odbc32 odbccp32 winmm wsock32
 	)
+	# the stack: a reserve alone, the main thread's; a commit size would be the least stack of every thread of the exe
 	target_link_options(${tgt} PRIVATE
-		/STACK:16777216,16777216
+		/STACK:16777216
 		/DEBUG
 		$<$<CONFIG:Debug>:/MAP>
 		$<$<NOT:$<CONFIG:Debug>>:/OPT:REF /OPT:ICF>

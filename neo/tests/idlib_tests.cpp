@@ -53,6 +53,8 @@ the Free Software Foundation, either version 3 of the License, or
 #include <math.h>
 #include <float.h>
 #include <limits>
+#include <atomic>
+#include <vector>
 
 // idSIMD::InitProcessor needs the engine (common, sys), so the tests create the processors themselves
 static idSIMDProcessor *	genericProcessor = NULL;
@@ -1523,6 +1525,207 @@ TEST( Heap_NewDelete ) {
 /*
 ===============================================================================
 
+	Parallel job lists
+
+	The job threads are those of the machine (jobs_numThreads -1); a count given to Submit
+	makes a test independent of it.
+
+===============================================================================
+*/
+
+struct jobTestItem_t {
+	int						in = 0;
+	int						out = 0;
+	std::atomic<int>		runs = 0;
+	// the place of the job's begin and end among all begins and ends of the list
+	int						begin = 0;
+	int						end = 0;
+	std::atomic<int> *		clock = nullptr;
+};
+
+static void JobTest_Square( void * data ) {
+	jobTestItem_t & item = *static_cast<jobTestItem_t *>( data );
+	if ( item.clock != nullptr ) {
+		item.begin = item.clock->fetch_add( 1 );
+	}
+	item.out = item.in * item.in;
+	item.runs++;
+	if ( item.clock != nullptr ) {
+		item.end = item.clock->fetch_add( 1 );
+	}
+}
+REGISTER_PARALLEL_JOB( JobTest_Square, "JobTest_Square" );
+
+struct jobTestMeeting_t {
+	int						wanted = 0;
+	std::atomic<int>		inside = 0;
+	std::atomic<int>		met = 0;
+	std::atomic<int>		onHost = 0;
+	std::atomic<int>		inJob = 0;
+	uintptr_t				host = 0;
+};
+
+// Leaves once the wanted number of jobs are inside at the same time, which takes as many threads.
+// The data is a pointer to the meeting's: a list takes a function with the same data once.
+static void JobTest_Meet( void * data ) {
+	jobTestMeeting_t & meeting = **static_cast<jobTestMeeting_t **>( data );
+	meeting.inside++;
+	if ( Sys_GetCurrentThreadID() == meeting.host ) {
+		meeting.onHost++;
+	}
+	if ( idParallelJobList::InJob() ) {
+		meeting.inJob++;
+	}
+	const int start = Sys_Milliseconds();
+	while ( Sys_Milliseconds() - start < 10000 ) {
+		if ( meeting.inside.load() >= meeting.wanted ) {
+			meeting.met++;
+			return;
+		}
+		Sys_Yield();
+	}
+}
+REGISTER_PARALLEL_JOB( JobTest_Meet, "JobTest_Meet" );
+
+TEST( JobList_ManySmallJobs ) {
+	const int numJobs = 20000;
+	std::vector<jobTestItem_t> items( numJobs );
+	idParallelJobList * list = parallelJobManager->AllocJobList( JOBLIST_UTILITY, JOBLIST_PRIORITY_MEDIUM, numJobs, 0, NULL );
+	for ( const int parallelism : { (int)JOBLIST_PARALLELISM_DEFAULT, (int)JOBLIST_PARALLELISM_MAX_CORES, (int)JOBLIST_PARALLELISM_MAX_THREADS, 0, 1, 3, 1000 } ) {
+		for ( int i = 0; i < numJobs; i++ ) {
+			items[i].in = i % 1000;
+			items[i].out = -1;
+			items[i].runs = 0;
+			list->AddJob( JobTest_Square, &items[i] );
+		}
+		list->Submit( NULL, parallelism );
+		list->Wait();
+		int wrong = 0;
+		for ( int i = 0; i < numJobs; i++ ) {
+			wrong += ( items[i].out != items[i].in * items[i].in || items[i].runs != 1 ) ? 1 : 0;
+		}
+		CHECK( wrong == 0, "parallelism %d: %d of %d jobs wrong or not run once", parallelism, wrong, numJobs );
+		CHECK( list->GetNumExecutedJobs() == (unsigned int)numJobs, "parallelism %d: %u jobs executed", parallelism, list->GetNumExecutedJobs() );
+		CHECK( !list->IsSubmitted(), "parallelism %d: still submitted after Wait", parallelism );
+	}
+	parallelJobManager->FreeJobList( list );
+}
+
+// the jobs before a sync point have all ended when the first job after it begins
+TEST( JobList_SyncPoints ) {
+	const int numStages = 8;
+	const int jobsPerStage = 300;
+	std::vector<jobTestItem_t> items( numStages * jobsPerStage );
+	idParallelJobList * list = parallelJobManager->AllocJobList( JOBLIST_UTILITY, JOBLIST_PRIORITY_MEDIUM, numStages * jobsPerStage, numStages, NULL );
+	for ( int round = 0; round < 50; round++ ) {
+		std::atomic<int> clock = 0;
+		for ( int stage = 0; stage < numStages; stage++ ) {
+			for ( int i = 0; i < jobsPerStage; i++ ) {
+				jobTestItem_t & item = items[stage * jobsPerStage + i];
+				item.in = i;
+				item.runs = 0;
+				item.clock = &clock;
+				list->AddJob( JobTest_Square, &item );
+			}
+			list->InsertSyncPoint( SYNC_SIGNAL );
+			list->InsertSyncPoint( SYNC_SYNCHRONIZE );
+		}
+		list->Submit();
+		list->Wait();
+		int notOnce = 0;
+		int early = 0;
+		int lastEnd = -1;
+		for ( int stage = 0; stage < numStages; stage++ ) {
+			int stageEnd = -1;
+			for ( int i = 0; i < jobsPerStage; i++ ) {
+				const jobTestItem_t & item = items[stage * jobsPerStage + i];
+				notOnce += ( item.runs != 1 ) ? 1 : 0;
+				early += ( item.begin < lastEnd ) ? 1 : 0;
+				stageEnd = Max( stageEnd, item.end );
+			}
+			lastEnd = stageEnd;
+		}
+		CHECK( notOnce == 0, "round %d: %d jobs not run once", round, notOnce );
+		CHECK( early == 0, "round %d: %d jobs began before the stage before them ended", round, early );
+		CHECK( list->GetNumSyncs() == (unsigned int)numStages, "round %d: %u syncs", round, list->GetNumSyncs() );
+	}
+	parallelJobManager->FreeJobList( list );
+}
+
+// a job thread still holds the list of the submit before when the next one comes
+TEST( JobList_SubmitWaitRepeated ) {
+	const int maxJobs = 24;
+	std::vector<jobTestItem_t> items( maxJobs );
+	idParallelJobList * list = parallelJobManager->AllocJobList( JOBLIST_UTILITY, JOBLIST_PRIORITY_HIGH, maxJobs, 0, NULL );
+	int wrong = 0;
+	for ( int round = 0; round < 5000; round++ ) {
+		const int numJobs = 1 + round % maxJobs;
+		for ( int i = 0; i < numJobs; i++ ) {
+			items[i].in = round + i;
+			items[i].out = -1;
+			items[i].runs = 0;
+			list->AddJob( JobTest_Square, &items[i] );
+		}
+		list->Submit();
+		list->Wait();
+		for ( int i = 0; i < numJobs; i++ ) {
+			wrong += ( items[i].out != items[i].in * items[i].in || items[i].runs != 1 ) ? 1 : 0;
+		}
+	}
+	CHECK( wrong == 0, "%d jobs wrong or not run once", wrong );
+	parallelJobManager->FreeJobList( list );
+}
+
+// Two jobs that leave only when both are inside, on a list given one job thread: the other thread is the
+// one that waits. A Wait that only yields never lets the pair meet.
+TEST( JobList_WaitingThreadRunsJobs ) {
+	idParallelJobList * list = parallelJobManager->AllocJobList( JOBLIST_UTILITY, JOBLIST_PRIORITY_HIGH, 2, 0, NULL );
+	int notMet = 0;
+	int notOnHost = 0;
+	int notInJob = 0;
+	for ( int round = 0; round < 200 && notMet == 0; round++ ) {
+		jobTestMeeting_t meeting;
+		meeting.wanted = 2;
+		meeting.host = Sys_GetCurrentThreadID();
+		jobTestMeeting_t * same[2] = { &meeting, &meeting };
+		list->AddJob( JobTest_Meet, &same[0] );
+		list->AddJob( JobTest_Meet, &same[1] );
+		list->Submit( NULL, 1 );
+		list->Wait();
+		notMet += ( meeting.met != 2 ) ? 1 : 0;
+		notOnHost += ( meeting.onHost != 1 ) ? 1 : 0;
+		notInJob += ( meeting.inJob != 2 ) ? 1 : 0;
+	}
+	CHECK( notMet == 0, "%d rounds whose two jobs did not run at the same time", notMet );
+	CHECK( notOnHost == 0, "%d rounds without exactly one job on the waiting thread", notOnHost );
+	CHECK( notInJob == 0, "%d rounds with a job outside InJob", notInJob );
+	CHECK( !idParallelJobList::InJob(), "the waiting thread is in a job after Wait" );
+	parallelJobManager->FreeJobList( list );
+}
+
+// as many jobs as there are job threads and one more for the thread that waits, all inside at once
+TEST( JobList_EveryThreadRunsJobs ) {
+	const int numThreads = parallelJobManager->GetNumProcessingUnits();
+	CHECK( numThreads >= 1, "%d job threads by default", numThreads );
+	idParallelJobList * list = parallelJobManager->AllocJobList( JOBLIST_UTILITY, JOBLIST_PRIORITY_HIGH, numThreads + 1, 0, NULL );
+	for ( int round = 0; round < 20 && numFailuresInTest == 0; round++ ) {
+		jobTestMeeting_t meeting;
+		meeting.wanted = numThreads + 1;
+		meeting.host = Sys_GetCurrentThreadID();
+		std::vector<jobTestMeeting_t *> same( numThreads + 1, &meeting );
+		for ( int i = 0; i <= numThreads; i++ ) {
+			list->AddJob( JobTest_Meet, &same[i] );
+		}
+		list->Submit();
+		list->Wait();
+		CHECK( meeting.met == numThreads + 1, "round %d: %d of %d jobs inside at once", round, meeting.met.load(), numThreads + 1 );
+	}
+	parallelJobManager->FreeJobList( list );
+}
+
+/*
+===============================================================================
+
 	main
 
 ===============================================================================
@@ -1535,6 +1738,8 @@ int main( int argc, char **argv ) {
 	}
 
 	idLib::Init();
+	idLib::sys = sys;
+	parallelJobManager->Init();
 
 	genericProcessor = new idSIMD_Generic;
 	genericProcessor->cpuid = CPUID_GENERIC;
@@ -1570,6 +1775,8 @@ int main( int argc, char **argv ) {
 			numFailedTests++;
 		}
 	}
+
+	parallelJobManager->Shutdown();
 
 	printf( "\n%d tests, %d checks, %d failed checks, %d failed tests\n", numRun, numChecks, numFailures, numFailedTests );
 	return ( numFailedTests == 0 ) ? 0 : 1;
