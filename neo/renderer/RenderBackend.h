@@ -524,6 +524,8 @@ public:
 	// their contents, the others are undefined until uploaded; draws issued earlier read the old levels (R4). The
 	// handle stays; the GPU scene's records that name it are rewritten.
 	virtual void			SetTextureLevels( textureHandle_t texture, int firstLevel ) = 0;
+	// The video memory the system lets the process use, in bytes; 0 unknown.
+	[[nodiscard]] virtual uint64 VideoMemoryBudget() const { return 0; }
 	// Removes the texture from the latch; the memory is released after the next Present.
 	void					DestroyTexture( textureHandle_t texture );
 	// Replaces one whole level (face = cube side). Draws issued earlier keep the old contents (rule R4).

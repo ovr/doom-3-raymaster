@@ -43,6 +43,12 @@ idCVar r_texStreamingHold( "r_texStreamingHold", "0", CVAR_RENDERER | CVAR_BOOL,
 idCVar r_texStreamingSync( "r_texStreamingSync", "0", CVAR_RENDERER | CVAR_BOOL,
 	"a texture used in a frame gets its levels before it is drawn, read on the main thread: frames that repeat (vdemo)" );
 idCVar r_texUploadMB( "r_texUploadMB", "16", CVAR_RENDERER | CVAR_INTEGER, "the megabytes of streamed levels a frame hands to the GPU", 1, 4096 );
+idCVar r_texPoolMB( "r_texPoolMB", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"the megabytes the levels of streamed textures may hold; 0: half of the video memory budget", 0, 1 << 20 );
+idCVar r_texStreamingDebug( "r_texStreamingDebug", "0", CVAR_RENDERER | CVAR_BOOL,
+	"prints every second what the streamed textures hold, the pool, the bias and the most a frame spent on them" );
+
+static constexpr int STREAM_WINDOW_FRAMES = 64; // the recent level is the finest of the last two windows
 
 static bool R_MaterialMapUsage( textureUsage_t usage ) {
 	switch ( usage ) {
@@ -324,8 +330,10 @@ void idImage::AllocImage( int firstLevel ) {
 	}
 
 	handle = renderBackend->CreateTexture( opts, role, ResolveSampler(), GetName(), firstLevel );
+	streamTailLevel = 0;
 	if ( handle != textureHandle_t::NONE ) {
 		residentLevel = firstLevel;
+		streamTailLevel = firstLevel;
 	}
 }
 
@@ -728,6 +736,14 @@ void idImage::Touch( bool view, int level ) {
 	// what the first view after a load draws is waited for, as under the loading screen, even when the
 	// scene's records asked for it first
 	const bool firstView = view && globalImages->firstView;
+	if ( streamTailLevel > 0 ) {
+		const int frame = globalImages->streamFrame;
+		const int window = frame / STREAM_WINDOW_FRAMES;
+		int & finest = usedLevel[window & 1];
+		finest = ( usedWindow[window & 1] == window ) ? Min( finest, level ) : level;
+		usedWindow[window & 1] = window;
+		usedFrame = frame;
+	}
 	if ( baking || level >= residentLevel || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
 		return;
 	}
@@ -763,7 +779,66 @@ nearer; anisotropic filtering and the traced cone read no finer than the span sa
 ===============
 */
 int idImage::NeededLevel( float span, float viewLodBias ) const {
-	return R_SpanLevel( span, opts.width, opts.height, opts.numLevels, Min( 0.0f, r_lodBias.GetFloat() ) + Min( 0.0f, viewLodBias ) );
+	const int level = R_SpanLevel( span, opts.width, opts.height, opts.numLevels, Min( 0.0f, r_lodBias.GetFloat() ) + Min( 0.0f, viewLodBias ) );
+	return Min( level + globalImages->streamBias, Max( 0, opts.numLevels - 1 ) );
+}
+
+/*
+===============
+LevelBytes
+===============
+*/
+uint64 idImage::LevelBytes( int first ) const {
+	const bool block = IsBlockFormat( opts.format );
+	uint64 bytes = 0;
+	for ( int level = Max( 0, first ); level < opts.numLevels; level++ ) {
+		const uint64 width = Max( 1, opts.width >> level );
+		const uint64 height = Max( 1, opts.height >> level );
+		const uint64 pixels = block ? ( ( width + 3 ) & ~3ull ) * ( ( height + 3 ) & ~3ull ) : width * height;
+		bytes += pixels * BitsForFormat( opts.format ) / 8;
+	}
+	return bytes;
+}
+
+/*
+===============
+RecentLevel
+
+The finest level the frames of the last two windows asked for; the tail when none did
+===============
+*/
+int idImage::RecentLevel() const {
+	const int window = globalImages->streamFrame / STREAM_WINDOW_FRAMES;
+	int level = streamTailLevel;
+	for ( int i = 0; i < 2; i++ ) {
+		if ( usedWindow[i] >= window - 1 ) {
+			level = Min( level, usedLevel[i] );
+		}
+	}
+	return level;
+}
+
+/*
+===============
+LowerLevels
+
+Plan D, S4: the levels finer than level go; the GPU copies the rest, nothing is read again
+===============
+*/
+void idImage::LowerLevels( int level ) {
+	level = Min( level, streamTailLevel );
+	if ( handle == textureHandle_t::NONE || baking || level <= residentLevel ) {
+		return;
+	}
+	// a read in flight would come back for levels the texture no longer borders
+	if ( streamPending ) {
+		streamGeneration++;
+		streamPending = false;
+		globalImages->streamer->Cancel( this );
+	}
+	renderBackend->SetTextureLevels( handle, level );
+	residentLevel = level;
+	globalImages->debugLowered++;
 }
 
 // on the streamer's thread
@@ -891,6 +966,8 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 	const int tailLevel = residentLevel;
 	renderBackend->SetTextureLevels( handle, first );
 	residentLevel = first;
+	globalImages->debugRaised++;
+	globalImages->frameUploadBytes += LevelBytes( first ) - LevelBytes( tailLevel );
 	for ( const imageStreamRead_t & r : request.reads ) {
 		if ( r.place.level < tailLevel ) {
 			SubImageUpload( r.place.level, 0, r.place.width, r.place.height, r.data.data() );
@@ -909,6 +986,11 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
 	if ( handle == textureHandle_t::NONE || level >= residentLevel ) {
 		return;
 	}
+	// r_texStreamingDebug's time of the frame
+	struct spent_t {
+		uint64 start = Sys_Microseconds();
+		~spent_t() { globalImages->frameStreamMicroseconds += Sys_Microseconds() - start; }
+	} spent;
 	idBinaryImage upper( streamName );
 	const idBinaryImage * source = inMemory;
 	if ( source == nullptr ) {
@@ -924,6 +1006,8 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
 	const int tailLevel = residentLevel;
 	renderBackend->SetTextureLevels( handle, level );
 	residentLevel = level;
+	globalImages->debugRaised++;
+	globalImages->frameUploadBytes += LevelBytes( level ) - LevelBytes( tailLevel );
 	for ( int i = 0; i < source->NumImages(); i++ ) {
 		const bimageImage_t & img = source->GetImageHeader( i );
 		if ( img.level >= level && img.level < tailLevel ) {
@@ -1122,6 +1206,13 @@ void idImage::Print() const {
 	}
 
 	common->Printf( "%4ik ", StorageSize() / 1024 );
+
+	// plan D: the first level held, the one recent frames asked for, the count
+	if ( streamTailLevel > 0 ) {
+		common->Printf( "%2i/%2i/%2i ", residentLevel, RecentLevel(), opts.numLevels );
+	} else {
+		common->Printf( "         " );
+	}
 
 	common->Printf( " %s\n", GetName() );
 }

@@ -117,6 +117,8 @@ idCVar vdemo_capture( "vdemo_capture", "1", CVAR_SYSTEM | CVAR_BOOL, "0 runs the
 idCVar vdemo_realtime( "vdemo_realtime", "0", CVAR_SYSTEM | CVAR_BOOL, "1 plays the visual demos at the speed of their clock, for watching; 0 runs them as fast as possible. The frames are the same" );
 idCVar vdemo_texStreamingAsync( "vdemo_texStreamingAsync", "0", CVAR_SYSTEM | CVAR_BOOL,
 	"1 streams textures as the game does, on a thread, instead of r_texStreamingSync 1: the frames do not repeat" );
+idCVar vdemo_texPoolMB( "vdemo_texPoolMB", "4096", CVAR_SYSTEM | CVAR_INTEGER,
+	"r_texPoolMB of the visual demos: a pool of their own, not the video memory budget of the machine", 1, 1 << 20 );
 idCVar vdemo_timeoutScale( "vdemo_timeoutScale", "1", CVAR_SYSTEM | CVAR_FLOAT, "multiplies the map load and stall timeouts of the visual demos, for slow runs such as GPU-based validation", 1.0f, 100.0f );
 
 extern idCVar s_noSound;
@@ -1223,6 +1225,7 @@ void idVisualDemoLocal::BeginDemo() {
 	if ( vdemo_texStreamingAsync.GetBool() ) {
 		SetCVar( "r_texStreamingSync", "0" );
 	}
+	SetCVar( "r_texPoolMB", vdemo_texPoolMB.GetString() );
 	for ( const cvarSetting_t & setting : runCVars ) {
 		SetCVar( setting.name, setting.value );
 	}

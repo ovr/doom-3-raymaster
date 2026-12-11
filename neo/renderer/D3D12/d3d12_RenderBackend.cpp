@@ -175,6 +175,10 @@ void idRenderBackendD3D12::SetTextureLevels( textureHandle_t texture, int firstL
 	}
 }
 
+uint64 idRenderBackendD3D12::VideoMemoryBudget() const {
+	return context ? context->device.VideoMemory().budget : 0;
+}
+
 // R4: the draws before it read the old contents, so their pass is recorded first.
 void idRenderBackendD3D12::UploadTexture( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels, int pixelPitch ) {
 	if ( context ) {
