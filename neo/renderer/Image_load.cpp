@@ -362,9 +362,10 @@ idImage::PurgeImage
 ========================
 */
 void idImage::PurgeImage() {
-	// a request in flight comes back to another generation and is dropped
+	// a request or bake in flight comes back to another generation and is dropped
 	streamGeneration++;
 	streamPending = false;
+	baking = false;
 	if ( globalImages->streamer != nullptr ) {
 		globalImages->streamer->Cancel( this );
 	}
@@ -678,6 +679,10 @@ void idImage::ActuallyLoadImage() {
 			opts.height = height;
 			opts.numLevels = 0;
 			DeriveOpts();
+			if ( BakesInBackground() ) {
+				StartBake( im.GetName(), pic );
+				return;
+			}
 			im.Load2DFromMemory( opts.width, opts.height, pic, opts.numLevels, opts.format, opts.colorFormat, opts.gammaMips );
 
 			Mem_Free( pic );
@@ -722,7 +727,7 @@ void idImage::Touch( bool view ) {
 	// what the first view after a load draws is waited for, as under the loading screen, even when the
 	// scene's records asked for it first
 	const bool firstView = view && globalImages->firstView;
-	if ( residentLevel == 0 || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+	if ( baking || residentLevel == 0 || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
 		return;
 	}
 	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || firstView ) {
@@ -746,6 +751,104 @@ void idImage::Touch( bool view ) {
 	}
 	streamPending = true;
 	globalImages->streamer->Request( std::move( request ) );
+}
+
+// on the streamer's thread
+static void R_BakeJob( imageBakeJob_t & job ) {
+	job.baked = std::make_unique<idBinaryImage>( job.name.c_str() );
+	textureFormat_t format = job.format;
+	textureColor_t colorFormat = job.colorFormat;
+	job.baked->Load2DFromMemory( job.width, job.height, job.pic, job.numLevels, format, colorFormat, job.gammaMips );
+	assert( format == job.format && colorFormat == job.colorFormat ); // the new formats keep theirs
+	Mem_Free( job.pic );
+	job.pic = nullptr;
+}
+
+/*
+===============
+BakesInBackground
+
+The new formats of an image with a source bake on the streamer's thread, unless frames must repeat
+===============
+*/
+bool idImage::BakesInBackground() const {
+	return modernFormat && IsModernBlockFormat( opts.format ) && opts.numLevels > 1 && StreamTail() > 0 && !r_texStreamingSync.GetBool()
+		&& globalImages->streamer != nullptr && R_IsInitialized() && R_ImageBackendCallable( GetName() );
+}
+
+/*
+===============
+StartBake
+
+Until the bake is done the texture holds its last level, the source's average colour
+===============
+*/
+void idImage::StartBake( const char * generatedName, byte * pic ) {
+	const int last = opts.numLevels - 1;
+	const int width = Max( 1, opts.width >> last );
+	const int height = Max( 1, opts.height >> last );
+	uint64 sum[4] = {};
+	const int64 pixels = static_cast<int64>( opts.width ) * opts.height;
+	for ( int64 i = 0; i < pixels; i++ ) {
+		for ( int c = 0; c < 4; c++ ) {
+			sum[c] += pic[i * 4 + c];
+		}
+	}
+	std::vector<byte> flat( static_cast<size_t>( width ) * height * 4 );
+	for ( size_t i = 0; i < flat.size(); i++ ) {
+		flat[i] = static_cast<byte>( sum[i & 3] / static_cast<uint64>( Max<int64>( 1, pixels ) ) );
+	}
+	idBinaryImage tail( generatedName );
+	textureFormat_t format = opts.format;
+	textureColor_t colorFormat = opts.colorFormat;
+	tail.Load2DFromMemory( width, height, flat.data(), 1, format, colorFormat, opts.gammaMips );
+	AllocImage( last );
+	streamName = generatedName;
+	streamPath.Clear();
+	streamPlaces.Clear();
+	if ( handle == textureHandle_t::NONE ) {
+		Mem_Free( pic );
+		return;
+	}
+	SubImageUpload( last, 0, width, height, tail.GetImageData( 0 ) );
+	auto job = std::make_unique<imageBakeJob_t>();
+	job->image = this;
+	job->generation = streamGeneration;
+	job->name = generatedName;
+	job->width = opts.width;
+	job->height = opts.height;
+	job->numLevels = opts.numLevels;
+	job->format = opts.format;
+	job->colorFormat = opts.colorFormat;
+	job->gammaMips = opts.gammaMips;
+	job->pic = pic;
+	job->run = R_BakeJob;
+	baking = true;
+	globalImages->streamer->Bake( std::move( job ) );
+}
+
+/*
+===============
+ApplyBaked
+
+The bake is done: the main thread writes the generated file and uploads every level
+===============
+*/
+void idImage::ApplyBaked( imageBakeJob_t & job ) {
+	if ( job.generation != streamGeneration || !baking ) {
+		return;
+	}
+	baking = false;
+	binaryFileTime = job.baked->WriteGeneratedFile( sourceFileTime );
+	if ( handle == textureHandle_t::NONE ) {
+		return;
+	}
+	renderBackend->SetTextureLevels( handle, 0 );
+	residentLevel = 0;
+	for ( int i = 0; i < job.baked->NumImages(); i++ ) {
+		const bimageImage_t & img = job.baked->GetImageHeader( i );
+		SubImageUpload( img.level, img.destZ, img.width, img.height, job.baked->GetImageData( i ) );
+	}
 }
 
 /*

@@ -788,6 +788,9 @@ void idImageManager::PumpStreaming() {
 	for ( const std::unique_ptr<imageStreamRequest_t> & request : streamer->Take( budget, sync ) ) {
 		request->image->ApplyStreamed( *request );
 	}
+	for ( const std::unique_ptr<imageBakeJob_t> & job : streamer->TakeBaked( sync ) ) {
+		job->image->ApplyBaked( *job );
+	}
 }
 
 /*

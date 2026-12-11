@@ -68,6 +68,7 @@ typedef enum {
 #define	MAX_IMAGE_NAME	256
 
 struct imageStreamRequest_t;
+struct imageBakeJob_t;
 class idImageStreamer;
 
 class idImage {
@@ -156,6 +157,7 @@ public:
 	void		Touch( bool view );
 	int			ResidentLevel() const { return residentLevel; }
 	void		ApplyStreamed( imageStreamRequest_t & request );
+	void		ApplyBaked( imageBakeJob_t & job );
 
 	static void			GetGeneratedName( idStr &_name, const textureUsage_t &_usage, const cubeFiles_t &_cube );
 
@@ -167,6 +169,8 @@ private:
 	void				KeepIdFormat();
 	int					StreamTail() const;
 	void				RaiseLevels( const idBinaryImage * inMemory );
+	bool				BakesInBackground() const;
+	void				StartBake( const char * generatedName, byte * pic );
 
 	// parameters that define this image
 	idStr				imgName;				// game path, including extension (except for cube maps), may be an image program
@@ -196,6 +200,7 @@ private:
 	idList<bimageLevelPlace_t>	streamPlaces;	// the levels below the tail in it
 	uint32				streamGeneration = 0;	// a new one when the texture goes
 	bool				streamPending = false;
+	bool				baking = false;			// on the streamer's thread; the texture holds a placeholder
 	textureRole_t		role = textureRole_t::SAMPLED;
 };
 

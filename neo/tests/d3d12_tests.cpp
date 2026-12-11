@@ -1437,6 +1437,26 @@ void Test_ImageStreamer() {
 	streamer.Request( request( images[0], path.string().c_str(), { { 0, 4096 } } ) );
 	const std::vector<std::unique_ptr<imageStreamRequest_t>> again = streamer.Take( UINT64_MAX, true );
 	Check( again.size() == 1 && again[0]->ok, "a request after Stop starts the thread again" );
+
+	// bakes run on a thread of their own, in order, and the job frees its source
+	for ( int i = 0; i < 3; i++ ) {
+		auto job = std::make_unique<imageBakeJob_t>();
+		job->image = images[i];
+		job->width = i;
+		job->pic = static_cast<byte *>( Mem_Alloc( 64, TAG_IMAGE ) );
+		job->run = []( imageBakeJob_t & baked ) {
+			baked.height = baked.width * 10;
+			Mem_Free( baked.pic );
+			baked.pic = nullptr;
+		};
+		streamer.Bake( std::move( job ) );
+	}
+	const std::vector<std::unique_ptr<imageBakeJob_t>> baked = streamer.TakeBaked( true );
+	bool bakedInOrder = baked.size() == 3;
+	for ( size_t i = 0; bakedInOrder && i < baked.size(); i++ ) {
+		bakedInOrder &= baked[i]->image == images[i] && baked[i]->height == static_cast<int>( i ) * 10 && baked[i]->pic == nullptr;
+	}
+	Check( bakedInOrder, va( "three bakes, in order: %d", static_cast<int>( baked.size() ) ) );
 	streamer.Stop();
 	std::filesystem::remove( path );
 }
