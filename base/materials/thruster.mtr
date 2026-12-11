@@ -1,0 +1,57 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+// The exhaust of the dropship's engines (particles/thruster.prt, shaders/thruster.hlsl).
+// parm4 is the emitter's time offset, parm8 the time it was switched off.
+// vertexParm 2 is the jet in the emitter's space: its length, its radius, where it starts on z.
+
+// the nozzles under the hull: a short jet of four shock cells
+textures/particles/thruster_jet
+{
+	translucent
+	noShadows
+	twoSided
+	{
+		blend		add
+		program		thruster.vfp
+		vertexParm	0	time, time + parm4, parm8, parm5
+		vertexParm	1	4, 0.26, 6, 5
+		vertexParm	2	200, 70, -8
+		fragmentMap	0	_currentDepth
+	}
+}
+
+// the main engines at the stern: a long jet of seven cells
+textures/particles/thruster_main
+{
+	translucent
+	noShadows
+	twoSided
+	{
+		blend		add
+		program		thruster.vfp
+		vertexParm	0	time, time + parm4, parm8, parm5
+		vertexParm	1	7, 0.24, 8, 7
+		vertexParm	2	300, 64, -8
+		fragmentMap	0	_currentDepth
+	}
+}
+
+table thrusterRamp { clamp { 0, 1 } }
+table thrusterFlicker { { 1, 0.84, 0.96, 0.78, 0.93, 0.86, 1, 0.8, 0.95, 0.88, 0.99, 0.82 } }
+
+// the light of a jet ("light" in particles/thruster.prt): in over the ignition, out over the cutoff
+// parm8 of 1 ms is an emitter that starts off: no light
+lights/thruster
+{
+	noShadows
+	lightFalloffImage	makeintensity( lights/squarelight1a.tga )
+	{
+		map		lights/squarelight1.tga
+		zeroClamp
+		red		parm0 * thrusterFlicker[ time * 9 + parm5 ] * thrusterRamp[ ( time + parm4 ) / 0.45 ] * ( ( parm8 == 0 ) + ( parm8 > 0.002 ) * thrusterRamp[ 1 - ( time - parm8 ) / 0.6 ] )
+		green	parm1 * thrusterFlicker[ time * 9 + parm5 ] * thrusterRamp[ ( time + parm4 ) / 0.45 ] * ( ( parm8 == 0 ) + ( parm8 > 0.002 ) * thrusterRamp[ 1 - ( time - parm8 ) / 0.6 ] )
+		blue	parm2 * thrusterFlicker[ time * 9 + parm5 ] * thrusterRamp[ ( time + parm4 ) / 0.45 ] * ( ( parm8 == 0 ) + ( parm8 > 0.002 ) * thrusterRamp[ 1 - ( time - parm8 ) / 0.6 ] )
+	}
+}

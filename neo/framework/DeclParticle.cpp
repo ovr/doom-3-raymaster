@@ -435,6 +435,11 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	idLexer src;
 	idToken	token;
 
+	lightRadius = 0.0f;
+	lightOffset = 0.0f;
+	lightColor.Zero();
+	lightShader = nullptr;
+
 	unsigned int sourceChecksum = 0;
 	idStrStatic< MAX_OSPATH > generatedFileName;
 	if ( allowBinaryVersion ) {
@@ -487,6 +492,18 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 
 		if ( !token.Icmp( "depthHack" ) ) {
 			depthHack = src.ParseFloat();
+			continue;
+		}
+
+		// light <material> <radius> <red> <green> <blue> <offset on z>
+		if ( !token.Icmp( "light" ) ) {
+			src.ReadToken( &token );
+			lightShader = declManager->FindMaterial( token.c_str() );
+			lightRadius = src.ParseFloat();
+			lightColor.x = src.ParseFloat();
+			lightColor.y = src.ParseFloat();
+			lightColor.z = src.ParseFloat();
+			lightOffset = src.ParseFloat();
 			continue;
 		}
 
@@ -619,6 +636,16 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 	file->ReadVec3( bounds[1] );
 	file->ReadFloat( depthHack );
 
+	// the light is a tail the game's own files do not have
+	if ( file->Tell() < file->Length() ) {
+		idStr lightName;
+		file->ReadString( lightName );
+		file->ReadFloat( lightRadius );
+		file->ReadVec3( lightColor );
+		file->ReadFloat( lightOffset );
+		lightShader = declManager->FindMaterial( lightName );
+	}
+
 	return true;
 }
 
@@ -698,6 +725,13 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteVec3( bounds[0] );
 	file->WriteVec3( bounds[1] );
 	file->WriteFloat( depthHack );
+
+	if ( lightRadius > 0.0f && lightShader != nullptr ) {
+		file->WriteString( lightShader->GetName() );
+		file->WriteFloat( lightRadius );
+		file->WriteVec3( lightColor );
+		file->WriteFloat( lightOffset );
+	}
 }
 
 /*

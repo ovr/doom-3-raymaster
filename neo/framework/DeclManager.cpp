@@ -258,6 +258,7 @@ private:
 	};
 	idList<declPatch_t>			patches;		// in the order of the files
 	idList<declPatch_t>			removedPatches;	// RemovePatches' ones, until ReparsePatched
+	int							patchInsert = -1;	// where AddPatch puts a reloaded file's patches; -1: at the end
 
 	static idCVar				decl_show;
 
@@ -845,7 +846,11 @@ const char *listDeclStrings[] = { "current", "all", "ever", NULL };
 void idDeclManagerLocal::AddPatch( declType_t type, const char * name, const idDeclFile * file, const char * body, int length ) {
 	char canonicalName[MAX_STRING_CHARS];
 	MakeNameCanonical( name, canonicalName, sizeof( canonicalName ) );
-	declPatch_t & patch = patches.Alloc();
+	// a reloaded file's patches go back where they were, so the order stays that of the files
+	if ( patchInsert >= 0 ) {
+		patches.Insert( declPatch_t(), patchInsert );
+	}
+	declPatch_t & patch = ( patchInsert >= 0 ) ? patches[patchInsert++] : patches.Alloc();
 	patch.type = type;
 	patch.name = canonicalName;
 	patch.file = file;
@@ -854,15 +859,18 @@ void idDeclManagerLocal::AddPatch( declType_t type, const char * name, const idD
 
 void idDeclManagerLocal::RemovePatches( const idDeclFile * file ) {
 	removedPatches.Clear();
+	patchInsert = -1;
 	for ( int i = patches.Num() - 1; i >= 0; i-- ) {
 		if ( patches[i].file == file ) {
 			removedPatches.Append( patches[i] );
 			patches.RemoveIndex( i );
+			patchInsert = i;
 		}
 	}
 }
 
 void idDeclManagerLocal::ReparsePatched( const idDeclFile * file ) {
+	patchInsert = -1;
 	const auto same = []( const declPatch_t & a, const declPatch_t & b ) {
 		return a.type == b.type && a.name.Icmp( b.name ) == 0 && a.body.Cmp( b.body ) == 0;
 	};
@@ -909,9 +917,21 @@ bool idDeclManagerLocal::AppendPatches( declType_t type, const char * name, idSt
 		}
 		// "replace" first: the body takes the place of the decl's own (a particle that maps name can't be redirected)
 		const auto isSpace = []( char c ) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+		// the body is the file's raw text: comments may stand before the word
 		const char * body = patch.body.c_str();
-		while ( isSpace( *body ) ) {
-			body++;
+		for ( ;; ) {
+			if ( isSpace( *body ) ) {
+				body++;
+			} else if ( body[0] == '/' && body[1] == '/' ) {
+				while ( *body != '\0' && *body != '\n' ) {
+					body++;
+				}
+			} else if ( body[0] == '/' && body[1] == '*' ) {
+				const char * end = strstr( body + 2, "*/" );
+				body = ( end != nullptr ) ? end + 2 : body + strlen( body );
+			} else {
+				break;
+			}
 		}
 		if ( idStr::Icmpn( body, "replace", 7 ) == 0 && ( isSpace( body[7] ) || body[7] == '\0' ) ) {
 			text = idStr( "{\n" ) + ( body + 7 ) + "\n}";

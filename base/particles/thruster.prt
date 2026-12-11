@@ -1,0 +1,151 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+// The engines of the dropship of mars_city1: jets with shock cells in place of the sprites.
+// A jet is a volume its program walks (shaders/thruster.hlsl); the one quad that stands around it, facing the
+// viewer, is only the window on it. The jet's length, radius and start are in materials/thruster.mtr.
+
+// a nozzle under the hull
+patch particle dropship1 {
+	replace
+	{
+		count               1
+		material            textures/particles/thruster_jet
+		time                3600
+		cycles              0
+		bunching            1
+		distribution        rect 0 0 0
+		direction           cone 0
+		orientation         view
+		speed               "0"
+		size                "134"
+		aspect              "1"
+		randomDistribution  0
+		boundsExpansion     0
+		fadeIn              0
+		fadeOut             0
+		fadeIndex           0
+		color               0.2 0.78 0.62 1
+		fadeColor           0 0 0 0
+		offset              0 0 92
+		gravity             0
+	}
+	{
+		count               14
+		material            textures/particles/fbeam
+		time                0.45
+		cycles              0
+		bunching            1
+		distribution        sphere 12 12 4
+		direction           cone 16
+		orientation         aimed 0 0.035
+		speed               "630" to "280"
+		size                "2.4" to "0.8"
+		aspect              "1"
+		randomDistribution  1
+		boundsExpansion     0
+		fadeIn              0
+		fadeOut             0.5
+		fadeIndex           0
+		color               0.55 1 0.86 1
+		fadeColor           0 0 0 1
+		offset              0 0 6
+		gravity             0
+	}
+	{
+		count               3
+		material            textures/sfx/vpring1
+		time                0.7
+		cycles              0
+		bunching            1
+		distribution        sphere 10 10 10
+		direction           cone 8
+		orientation         view
+		speed               "315" to "168"
+		size                "35" to "70"
+		aspect              "1"
+		randomDistribution  1
+		boundsExpansion     0
+		fadeIn              0.3
+		fadeOut             0.6
+		fadeIndex           0
+		color               0.3 0.3 0.3 1
+		fadeColor           0 0 0 0
+		offset              0 0 20
+		gravity             0
+	}
+	light	lights/thruster 260 0.2 0.65 0.52 58
+}
+
+// a main engine at the stern
+patch particle dropship_back {
+	replace
+	{
+		count               1
+		material            textures/particles/thruster_main
+		time                3600
+		cycles              0
+		bunching            1
+		distribution        rect 0 0 0
+		direction           cone 0
+		orientation         view
+		speed               "0"
+		size                "179"
+		aspect              "1"
+		randomDistribution  0
+		boundsExpansion     0
+		fadeIn              0
+		fadeOut             0
+		fadeIndex           0
+		color               0.18 0.7 0.5 1
+		fadeColor           0 0 0 0
+		offset              0 0 142
+		gravity             0
+	}
+	{
+		count               14
+		material            textures/particles/fbeam
+		time                0.45
+		cycles              0
+		bunching            1
+		distribution        sphere 12 12 4
+		direction           cone 16
+		orientation         aimed 0 0.035
+		speed               "930" to "413"
+		size                "2.4" to "0.8"
+		aspect              "1"
+		randomDistribution  1
+		boundsExpansion     0
+		fadeIn              0
+		fadeOut             0.5
+		fadeIndex           0
+		color               0.55 1 0.86 1
+		fadeColor           0 0 0 1
+		offset              0 0 6
+		gravity             0
+	}
+	{
+		count               3
+		material            textures/sfx/vpring1
+		time                0.7
+		cycles              0
+		bunching            1
+		distribution        sphere 10 10 10
+		direction           cone 8
+		orientation         view
+		speed               "465" to "248"
+		size                "32" to "64"
+		aspect              "1"
+		randomDistribution  1
+		boundsExpansion     0
+		fadeIn              0.3
+		fadeOut             0.6
+		fadeIndex           0
+		color               0.3 0.3 0.3 1
+		fadeColor           0 0 0 0
+		offset              0 0 20
+		gravity             0
+	}
+	light	lights/thruster 360 0.25 0.8 0.62 92
+}

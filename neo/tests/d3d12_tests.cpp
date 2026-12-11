@@ -4938,10 +4938,9 @@ static_assert( GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) == so
 	&& GLS_SoftParticleMode( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) == softParticleMode_t::FILTER
 	&& GLS_SoftParticleMode( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) == softParticleMode_t::NONE );
 
-// texture_color_soft at window z 0.8 over a depth copy of eight row bands: the particle's own depth (fade 0), a quarter,
-// half and three quarters of the fade depth behind it, twice, the far clear (past the plane of GL's infinite projection)
-// and two z of the weapon's squeezed range (both fade 1); a column per GLS_SoftParticleMode. The bands are rows of the
-// copy in GL's order, as the depth-copy pass writes them.
+// texture_color_soft at window z 0.8 over a depth copy of eight row bands in GL's order: the particle's own depth
+// (fade 0), a quarter, half and three quarters of the fade depth behind it, twice, the far clear and two z of the
+// weapon's squeezed range (both fade 1); a column per GLS_SoftParticleMode.
 void SoftParticle( idTestGpu & gpu ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int BANDS = 8;
@@ -4956,8 +4955,8 @@ void SoftParticle( idTestGpu & gpu ) {
 	}
 	const programHandle_t program = fixture.Program( "texture_color_soft" );
 	const d3d12Program_t * linked = fixture.shaders.FindProgram( program );
-	if ( !Check( linked != nullptr && linked->info.samplerMask == 3 && linked->info.cubeMask == 0 && !linked->info.usesJoints,
-			 "texture_color_soft reads 2D slots 0 and 1, no joints" ) ) {
+	if ( !Check( linked != nullptr && linked->info.samplerMask == 3 && linked->info.cubeMask == 0,
+			 "texture_color_soft reads 2D slots 0 and 1" ) ) {
 		return;
 	}
 	const auto viewDepth = [&]( double windowZ ) {

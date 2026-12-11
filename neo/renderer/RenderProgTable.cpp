@@ -84,6 +84,7 @@ constexpr renderProgDef_t renderProgs[] = {
 
 	// the programs our own materials name
 	{ .name = "hdrCalibration" },
+	{ .name = "thruster" },
 };
 
 // the uniform names of the render parms, in renderParm_t order
