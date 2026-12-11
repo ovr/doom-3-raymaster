@@ -101,6 +101,8 @@ struct d3d12Texture_t {
 	uint64 sampler = 0;			   // D3D12_PackSampler of the last SetSampler; a colour copy makes it LINEAR + CLAMP
 	uint32 samplerSlot = 0;		   // sampler's slot in the shader-visible sampler heap
 	bool copiedResized = false;	   // the last copy had another size than the creation (T6)
+	int firstLevel = 0;			   // the level of opts that is the surface's level 0 (SetLevels)
+	int allLevels = 1;			   // of opts, as the size allows
 	idStr name;
 	std::vector<d3d12UploadRecord_t> uploads; // by subresource of surface, while uploads are recorded
 
@@ -116,9 +118,18 @@ public:
 		idD3D12Barriers & barriers, bool unalignedBlocks );
 	void CreateDefaults(); // R11: the opaque black 2D and cube an unbound slot samples
 	// Every level of opts; contents undefined until uploaded. NONE for FMT_NONE, a lost device or a full table.
-	[[nodiscard]] textureHandle_t Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name );
+	// firstLevel: the surface holds the levels of opts from it on (SetLevels).
+	[[nodiscard]] textureHandle_t Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name,
+		int firstLevel = 0 );
+	// A 2D SAMPLED texture keeps the levels from firstLevel on: a new surface whose view replaces the old, the levels
+	// both hold copied on the GPU, the others undefined until uploaded; the old surface dies after the open list.
+	// false when nothing changed (a dead handle, another kind or role, the same levels).
+	bool SetLevels( textureHandle_t texture, int firstLevel );
+	// Surfaces SetLevels replaced so far: views kept elsewhere of an older count may name a dead surface.
+	[[nodiscard]] uint64 LevelChanges() const { return levelChanges; }
 	void Destroy( textureHandle_t texture ); // the resource and its views die after the open list
-	// One level of one face (R4); width, height and pixelPitch as UploadTexture gives them.
+	// One level of one face (R4); width, height and pixelPitch as UploadTexture gives them. mipLevel is a level of
+	// opts: one before firstLevel is dropped.
 	void Upload( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels,
 		int pixelPitch );
 	void SetSampler( textureHandle_t texture, const samplerDesc_t & sampler );
@@ -187,6 +198,7 @@ private:
 	uint64 bytes = 0;
 	std::array<uint64, static_cast<size_t>( d3d12TextureClass_t::COUNT )> classBytes = {};
 	uint64 sampledDestroyed = 0;
+	uint64 levelChanges = 0;
 	uint64 stateChanges = 0;
 	idD3D12RenderGraph * graph = nullptr;
 	int copySurfaces = 0; // created by PrepareCopyTarget this frame

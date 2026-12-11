@@ -48,18 +48,22 @@ public:
 	void				Load2DFromMemory( int width, int height, const byte * pic_const, int numLevels, textureFormat_t & textureFormat, textureColor_t & colorFormat, bool gammaMips );
 	void				LoadCubeFromMemory( int width, const byte * pics[6], int numLevels, textureFormat_t & textureFormat, bool gammaMips );
 
-	ID_TIME_T			LoadFromGeneratedFile( ID_TIME_T sourceFileTime );
+	// tailSize > 0 skips the 2D levels whose larger side is over it; endLevel stops before that level
+	ID_TIME_T			LoadFromGeneratedFile( ID_TIME_T sourceFileTime, int tailSize = 0, int endLevel = INT_MAX );
 	ID_TIME_T			WriteGeneratedFile( ID_TIME_T sourceFileTime );
+	// the first level held in images: 0 unless tailSize skipped some
+	int					FirstLevel() const { return firstLevel; }
 
 	const bimageFile_t &	GetFileHeader() { return fileData; }
 
-	int					NumImages() { return images.Num(); }
+	int					NumImages() const { return images.Num(); }
 	const bimageImage_t &	GetImageHeader( int i ) const { return images[i]; }
 	const byte *			GetImageData( int i ) const { return images[i].data; }
 	static void			GetGeneratedFileName( idStr & gfn, const char *imageName );
 private:
 	idStr				imgName;			// game path, including extension (except for cube maps), may be an image program
 	bimageFile_t		fileData;
+	int					firstLevel = 0;
 
 	class idBinaryImageData : public bimageImage_t {
 	public:
@@ -94,7 +98,7 @@ private:
 
 private:
 	void				MakeGeneratedFileName( idStr & gfn );
-	bool				LoadFromGeneratedFile( idFile * f, ID_TIME_T sourceFileTime );
+	bool				LoadFromGeneratedFile( idFile * f, ID_TIME_T sourceFileTime, int tailSize, int endLevel );
 };
 
 #endif // __BINARYIMAGE_H__

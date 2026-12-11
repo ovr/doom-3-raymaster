@@ -76,6 +76,8 @@ public:
 		graph = frameGraph;
 		groups = passGroups;
 	}
+	// The texture has another view (SetLevels): the records that name it get it, written into the table at once.
+	void TextureViewChanged( textureHandle_t texture );
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
 	// The reads of a material's textures that the graph must transition (TextureStore::Read), for a draw from the tables.
