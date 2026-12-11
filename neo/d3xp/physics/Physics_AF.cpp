@@ -5604,15 +5604,26 @@ void idPhysics_AF::CheckForCollisions( float timeStep ) {
 	}
 }
 
+// What EvaluateContacts asks in one batch, kept by the thread from call to call.
+struct afContactBatch_t {
+	idList<clipQuery_t>			queries;
+	idList<clipQueryResult_t>	results;
+	idList<int>					bodies;			// the body of each query
+	idList<contactInfo_t>		contacts;
+	idList<const idClipModel *>	skipModels;
+};
+
+static thread_local afContactBatch_t af_contactBatch;
+
 /*
 ================
 idPhysics_AF::EvaluateContacts
 ================
 */
 bool idPhysics_AF::EvaluateContacts() {
+	const int MAX_BODY_CONTACTS = 10;
 	int i, j, k, numContacts, numBodyContacts;
 	idAFBody *body;
-	contactInfo_t contactInfo[10];
 	idEntity *passEntity;
 	idVecX dir( 6, VECX_ALLOCA( 6 ) );
 
@@ -5628,8 +5639,19 @@ bool idPhysics_AF::EvaluateContacts() {
 		return false;
 	}
 
-	// find all the contacts
-	for ( i = 0; i < bodies.Num(); i++ ) {
+	// The contacts of the bodies are one batch: nothing moves between them. SetupCollisionForBody disables
+	// bodies for the query of one body: the batch runs with all of them enabled and each query skips its own.
+	afContactBatch_t &batch = af_contactBatch;
+	const int numBodies = bodies.Num();
+	batch.queries.SetNum( numBodies );
+	batch.results.SetNum( numBodies );
+	batch.bodies.SetNum( numBodies );
+	batch.contacts.SetNum( numBodies * MAX_BODY_CONTACTS );
+	batch.skipModels.SetNum( numBodies * numBodies );
+
+	int numQueries = 0;
+	int numSkipModels = 0;
+	for ( i = 0; i < numBodies; i++ ) {
 		body = bodies[i];
 
 		if ( body->clipMask == 0 ) {
@@ -5643,8 +5665,41 @@ bool idPhysics_AF::EvaluateContacts() {
 		dir.SubVec3(0).Normalize();
 		dir.SubVec3(1).Normalize();
 
-		numContacts = gameLocal.clip.Contacts( contactInfo, 10, body->current->worldOrigin, dir.SubVec6(0), 2.0f, //CONTACT_EPSILON,
-						body->clipModel, body->current->worldAxis, body->clipMask, passEntity );
+		clipQuery_t &query = batch.queries[numQueries];
+		query.kind = CLIP_QUERY_CONTACTS;
+		query.contentMask = body->clipMask;
+		query.mdl = body->clipModel;
+		query.passEntity = passEntity;
+		query.start = body->current->worldOrigin;
+		query.trmAxis = body->current->worldAxis;
+		query.dir = dir.SubVec6(0);
+		query.depth = 2.0f; //CONTACT_EPSILON
+		query.contacts = batch.contacts.Ptr() + numQueries * MAX_BODY_CONTACTS;
+		query.maxContacts = MAX_BODY_CONTACTS;
+		query.skipModels = batch.skipModels.Ptr() + numSkipModels;
+		query.numSkipModels = 0;
+		for ( j = 0; j < numBodies; j++ ) {
+			if ( !bodies[j]->clipModel->IsEnabled() ) {
+				batch.skipModels[numSkipModels++] = bodies[j]->clipModel;
+				query.numSkipModels++;
+			}
+		}
+		batch.bodies[numQueries++] = i;
+	}
+
+	if ( numQueries > 0 ) {
+		for ( j = 0; j < numBodies; j++ ) {
+			bodies[j]->clipModel->Enable();
+		}
+		gameLocal.clip.RunQueries( std::span( batch.queries.Ptr(), numQueries ), std::span( batch.results.Ptr(), numQueries ) );
+		// later queries of the tic see the bodies as the query of the last body left them
+		SetupCollisionForBody( bodies[batch.bodies[numQueries - 1]] );
+	}
+
+	for ( int n = 0; n < numQueries; n++ ) {
+		i = batch.bodies[n];
+		const contactInfo_t *contactInfo = batch.queries[n].contacts;
+		numContacts = batch.results[n].count;
 
 #if 1
 		// merge nearby contacts between the same bodies

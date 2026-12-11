@@ -10,6 +10,8 @@ A demo asks testTraces at a few tics, twice at each, and at its last tic once mo
 ("testTraces 20000 1 4", which asks on the game thread first and prints that hash as well). The checks of a tic:
   twice     all the hashes of the tic are the same: a query changes nothing that a query reads
   expected  the hash is the one of tools/gametest/traces-expected.txt
+  batch     every testTraces of the tic got the same answers through idClip::RunQueries, as jobs and on the
+            calling thread ("batch: jobs PASS, inline PASS"); a testTraces without such a line fails
   threads   the answers of the threads are those of the game thread ("split PASS, all PASS"); a demo
             without such a line fails
 A Debug game also must not log a failed assert of neo/cm or neo/d3xp/physics (the asserts of the query
@@ -46,8 +48,8 @@ def read_expected():
 
 
 def read_log(log):
-    """(demo, tic) -> list of (queries, hash), the lines of testTraces and the verdicts of the threads, each per (demo, tic)"""
-    hashes, lines, threads = {}, {}, {}
+    """(demo, tic) -> list of (queries, hash), the lines of testTraces, the verdicts of the threads and of the batches"""
+    hashes, lines, threads, batches = {}, {}, {}, {}
     key = None
     for line in log.splitlines():
         asked = re.match(r"vdemo (\S+): tic (\d+): testTraces", line)
@@ -63,7 +65,10 @@ def read_log(log):
         verdict = re.match(r"testTraces: threads (\d+): split (\w+), all (\w+)", line)
         if verdict:
             threads.setdefault(key, []).append((int(verdict.group(1)), verdict.group(2), verdict.group(3)))
-    return hashes, lines, threads
+        batch = re.match(r"testTraces: batch: jobs (\w+), inline (\w+)", line)
+        if batch:
+            batches.setdefault(key, []).append((batch.group(1), batch.group(2)))
+    return hashes, lines, threads, batches
 
 
 def main():
@@ -97,7 +102,7 @@ def main():
 
     log_path = out / "qconsole.log"
     log = log_path.read_text(encoding="latin-1", errors="replace") if log_path.exists() else ""
-    hashes, lines, threads = read_log(log)
+    hashes, lines, threads, batches = read_log(log)
     (out / "traces.txt").write_text("".join(f"{demo} tic {tic}\n" + "\n".join(text) + "\n" for (demo, tic), text in lines.items()))
 
     expected = read_expected()
@@ -118,8 +123,11 @@ def main():
             else:
                 state = "PASS" if want == got[0] else f"FAIL, expected {want[1]}"
             on_threads = "".join(f"; threads {count}: split {split}, all {every}" for count, split, every in threads.get((demo, tic), []))
-            print(f"{demo} tic {tic}: hash {got[0][1]} of {got[0][0]}; twice: {'PASS' if twice else 'FAIL'}; expected: {state}{on_threads}")
-            failed = failed or not twice or state.startswith("FAIL")
+            batch = batches.get((demo, tic), [])
+            batched = len(batch) == len(got) and all(verdict == ("PASS", "PASS") for verdict in batch)
+            print(f"{demo} tic {tic}: hash {got[0][1]} of {got[0][0]}; twice: {'PASS' if twice else 'FAIL'}; expected: {state}; "
+                  f"batch: {'PASS' if batched else 'FAIL'}{on_threads}")
+            failed = failed or not twice or not batched or state.startswith("FAIL")
         verdicts = [verdict for (name, tic), found in threads.items() if name == demo for verdict in found]
         if not verdicts:
             print(f"{demo}: FAIL, no threads line of testTraces in qconsole.log")

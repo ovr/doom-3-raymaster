@@ -7,7 +7,7 @@
         [--build-dir build/vs2022-x64/bin/Debug] [--timeout-scale 6] [--demos _tt1_physics]
 
 Every repetition is one run of tools/gametest/run_traces.py into <out>/rep<NN> (its checks: the hashes of
-testTraces twice and against traces-expected.txt, and the answers of the threads). The first repetition
+testTraces twice and against traces-expected.txt, the answers of the batches and of the threads). The first repetition
 deploys the binaries (those of --build-dir, else of Release), the others run what is deployed. Stops at
 the first repetition that fails. Only one game runs on a machine: while another Doom3BFG.exe runs,
 this waits for it to end. Exit code: 0 when every repetition passed.
@@ -72,10 +72,10 @@ def main():
         code, text = run_once(out, args, deploy=rep == 1 and not args.no_deploy)
         (root / f"rep{rep:02d}.txt").write_text(text)
         lines = text.splitlines()
-        hashes = sum(1 for line in lines if re.search(r"twice: PASS; expected: PASS", line))
+        hashes = sum(1 for line in lines if re.search(r"twice: PASS; expected: PASS; batch: PASS", line))
         threads = sum(1 for line in lines if re.search(r"threads \d+: split PASS, all PASS", line))
         verdict = "PASS" if code == 0 else "FAIL"
-        print(f"rep {rep}/{args.repeat}: {verdict}, {hashes} tics with the expected hash, {threads} on threads, "
+        print(f"rep {rep}/{args.repeat}: {verdict}, {hashes} tics with the expected hash and batches, {threads} on threads, "
               f"{time.time() - started:.0f} s", flush=True)
         if code != 0:
             print("\n".join(line for line in lines if "FAIL" in line or "exit" in line))

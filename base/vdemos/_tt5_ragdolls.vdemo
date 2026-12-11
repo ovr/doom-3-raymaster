@@ -1,0 +1,140 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _tt5_ragdolls: cpuboss arena. 56 commandos and imps in a grid above the floor, killed in the air: their ragdolls
+# fall and land on each other, then four barrels blow up among them. The scene of idClip::RunQueries (the contacts of the bodies
+# of an articulated figure are one batch), with testTraces while they fall and at the end, as in _tt1_physics.
+map game/cpuboss
+at 0 god
+at 0 notarget
+at 1 setviewpos -32 1750 188 90
+at 2 give all
+impulse 3 9
+move 3 11 pitch=60
+at 5 spawn monster_zombie_commando origin "-245 1990 250" angle 277 name rd01 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-175 1990 295" angle 254 name rd02 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-105 1990 340" angle 291 name rd03 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-35 1990 385" angle 268 name rd04 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "35 1990 250" angle 245 name rd05 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "105 1990 295" angle 282 name rd06 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "175 1990 340" angle 259 name rd07 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "245 1990 385" angle 296 name rd08 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-245 2060 385" angle 273 name rd09 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-175 2060 250" angle 250 name rd10 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-105 2060 295" angle 287 name rd11 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-35 2060 340" angle 264 name rd12 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "35 2060 385" angle 241 name rd13 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "105 2060 250" angle 278 name rd14 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "175 2060 295" angle 255 name rd15 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "245 2060 340" angle 292 name rd16 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-245 2130 340" angle 269 name rd17 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-175 2130 385" angle 246 name rd18 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-105 2130 250" angle 283 name rd19 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-35 2130 295" angle 260 name rd20 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "35 2130 340" angle 297 name rd21 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "105 2130 385" angle 274 name rd22 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "175 2130 250" angle 251 name rd23 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "245 2130 295" angle 288 name rd24 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-245 2200 295" angle 265 name rd25 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-175 2200 340" angle 242 name rd26 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-105 2200 385" angle 279 name rd27 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-35 2200 250" angle 256 name rd28 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "35 2200 295" angle 293 name rd29 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "105 2200 340" angle 270 name rd30 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "175 2200 385" angle 247 name rd31 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "245 2200 250" angle 284 name rd32 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-245 2270 250" angle 261 name rd33 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-175 2270 295" angle 298 name rd34 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-105 2270 340" angle 275 name rd35 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-35 2270 385" angle 252 name rd36 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "35 2270 250" angle 289 name rd37 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "105 2270 295" angle 266 name rd38 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "175 2270 340" angle 243 name rd39 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "245 2270 385" angle 280 name rd40 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-245 2340 385" angle 257 name rd41 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-175 2340 250" angle 294 name rd42 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-105 2340 295" angle 271 name rd43 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-35 2340 340" angle 248 name rd44 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "35 2340 385" angle 285 name rd45 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "105 2340 250" angle 262 name rd46 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "175 2340 295" angle 299 name rd47 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "245 2340 340" angle 276 name rd48 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-245 2410 340" angle 253 name rd49 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "-175 2410 385" angle 290 name rd50 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "-105 2410 250" angle 267 name rd51 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "-35 2410 295" angle 244 name rd52 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "35 2410 340" angle 281 name rd53 gib 0 burnaway 0
+at 5 spawn monster_demon_imp origin "105 2410 385" angle 258 name rd54 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando origin "175 2410 250" angle 295 name rd55 gib 0 burnaway 0
+at 5 spawn monster_zombie_commando_cgun origin "245 2410 295" angle 272 name rd56 gib 0 burnaway 0
+at 15 damage rd01 500
+at 22 damage rd02 500
+at 29 damage rd03 500
+at 12 damage rd04 500
+at 19 damage rd05 500
+at 26 damage rd06 500
+at 9 damage rd07 500
+at 16 damage rd08 500
+at 23 damage rd09 500
+at 30 damage rd10 500
+at 13 damage rd11 500
+at 20 damage rd12 500
+at 27 damage rd13 500
+at 10 damage rd14 500
+at 17 damage rd15 500
+at 24 damage rd16 500
+at 31 damage rd17 500
+at 14 damage rd18 500
+at 21 damage rd19 500
+at 28 damage rd20 500
+at 11 damage rd21 500
+at 18 damage rd22 500
+at 25 damage rd23 500
+at 8 damage rd24 500
+at 15 damage rd25 500
+at 22 damage rd26 500
+at 29 damage rd27 500
+at 12 damage rd28 500
+at 19 damage rd29 500
+at 26 damage rd30 500
+at 9 damage rd31 500
+at 16 damage rd32 500
+at 23 damage rd33 500
+at 30 damage rd34 500
+at 13 damage rd35 500
+at 20 damage rd36 500
+at 27 damage rd37 500
+at 10 damage rd38 500
+at 17 damage rd39 500
+at 24 damage rd40 500
+at 31 damage rd41 500
+at 14 damage rd42 500
+at 21 damage rd43 500
+at 28 damage rd44 500
+at 11 damage rd45 500
+at 18 damage rd46 500
+at 25 damage rd47 500
+at 8 damage rd48 500
+at 15 damage rd49 500
+at 22 damage rd50 500
+at 29 damage rd51 500
+at 12 damage rd52 500
+at 19 damage rd53 500
+at 26 damage rd54 500
+at 9 damage rd55 500
+at 16 damage rd56 500
+at 180 spawn moveable_explodingbarrel origin "-120 2100 150" name bar1
+at 210 damage bar1 500
+at 270 spawn moveable_explodingbarrel origin "110 2290 150" name bar2
+at 300 damage bar2 500
+at 360 spawn moveable_explodingbarrel origin "-90 2330 150" name bar3
+at 390 damage bar3 500
+at 450 spawn moveable_explodingbarrel origin "130 2080 150" name bar4
+at 480 damage bar4 500
+end 620
+capture 0 620 every=5 fps=60
+at 150 testTraces 20000
+at 150 testTraces 20000
+at 600 testTraces 20000
+at 600 testTraces 20000
+at 600 testTraces 20000 1 4

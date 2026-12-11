@@ -21,6 +21,10 @@
 	No query asks for render models (CONTENTS_RENDERMODEL): those go to the
 	render world.
 
+	The queries that idClip::RunQueries has a kind for are then asked through
+	it, as jobs (g_parallelQueries 1) and on the calling thread (0), the others
+	as before: every answer has to equal the one of the first pass byte for byte.
+
 	With threads > 1 the same queries are then asked in a query phase by that
 	many threads, twice: split among them (query i by thread i % threads), and
 	all of them by every thread. Every answer has to equal the one of the game
@@ -310,6 +314,114 @@ uint64 RunOnThreads( const idList<traceTestQuery_t> & queries, idClipModel * con
 	return elapsed;
 }
 
+// The queries as batches of idClip::RunQueries. A contacts query starts where its drop ended: the drops are in
+// the first batch with the traces and the contents, the contacts in a second one.
+struct traceTestBatch_t {
+	idList<clipQuery_t> queries;
+	idList<clipQueryResult_t> results;
+	idList<int> indexes; // the test query of each
+	idList<clipQuery_t> contactQueries;
+	idList<clipQueryResult_t> contactResults;
+	idList<int> contactIndexes;
+	idList<contactInfo_t> contacts;
+};
+
+void MakeBatch( const idList<traceTestQuery_t> & queries, idClipModel * const * shapes, traceTestBatch_t & batch ) {
+	for ( int i = 0; i < queries.Num(); i++ ) {
+		const traceTestQuery_t & q = queries[i];
+		if ( q.kind == TT_BOUNDS || q.kind == TT_TOUCHING ) {
+			continue;
+		}
+		clipQuery_t query = {};
+		query.contentMask = q.contentMask;
+		query.mdl = ( q.kind == TT_POINT ) ? nullptr : shapes[q.shape];
+		query.start = q.start;
+		query.trmAxis = ( q.kind == TT_POINT ) ? mat3_identity : q.axis;
+		switch ( q.kind ) {
+			case TT_POINT:
+			case TT_TRANSLATION:
+				query.kind = CLIP_QUERY_TRANSLATION;
+				query.end = q.end;
+				break;
+			case TT_ROTATION:
+				query.kind = CLIP_QUERY_ROTATION;
+				query.rotation = idRotation( q.start + q.axis[0] * 12.0f, q.rotationVec, q.rotationAngle );
+				break;
+			case TT_CONTENTS:
+				query.kind = CLIP_QUERY_CONTENTS;
+				break;
+			case TT_CONTACTS: {
+				query.kind = CLIP_QUERY_TRANSLATION;
+				query.end = q.start - idVec3( 0.0f, 0.0f, 512.0f );
+				clipQuery_t contacts = query;
+				contacts.kind = CLIP_QUERY_CONTACTS;
+				contacts.dir.SubVec3( 0 ).Set( 0.0f, 0.0f, -1.0f );
+				contacts.dir.SubVec3( 1 ).Zero();
+				contacts.depth = CONTACT_EPSILON;
+				contacts.maxContacts = MAX_TEST_CONTACTS;
+				batch.contactQueries.Append( contacts );
+				batch.contactIndexes.Append( i );
+				break;
+			}
+		}
+		batch.queries.Append( query );
+		batch.indexes.Append( i );
+	}
+	batch.results.SetNum( batch.queries.Num() );
+	batch.contactResults.SetNum( batch.contactQueries.Num() );
+	batch.contacts.SetNum( batch.contactQueries.Num() * MAX_TEST_CONTACTS );
+	for ( int i = 0; i < batch.contactQueries.Num(); i++ ) {
+		batch.contactQueries[i].contacts = batch.contacts.Ptr() + i * MAX_TEST_CONTACTS;
+	}
+}
+
+// Fills the results as RunQuery does. Returns the microseconds inside idClip::RunQueries.
+uint64 RunBatch( const idList<traceTestQuery_t> & queries, idClipModel * const * shapes, traceTestBatch_t & batch, traceTestResult_t * results ) {
+	idClip & clip = gameLocal.clip;
+
+	const uint64 start = Sys_Microseconds();
+	clip.RunQueries( std::span( batch.queries.Ptr(), batch.queries.Num() ), std::span( batch.results.Ptr(), batch.results.Num() ) );
+	uint64 elapsed = Sys_Microseconds() - start;
+
+	int numDrops = 0;
+	for ( int i = 0; i < batch.queries.Num(); i++ ) {
+		const int kind = queries[batch.indexes[i]].kind;
+		traceTestResult_t & result = results[batch.indexes[i]];
+		result.kind = kind;
+		if ( kind == TT_CONTACTS ) {
+			batch.contactQueries[numDrops++].start = batch.results[i].trace.endpos;
+		} else if ( kind == TT_CONTENTS ) {
+			result.count = batch.results[i].count;
+		} else {
+			PackTrace( batch.results[i].trace, result );
+		}
+	}
+
+	const uint64 contactsStart = Sys_Microseconds();
+	clip.RunQueries( std::span( batch.contactQueries.Ptr(), batch.contactQueries.Num() ),
+		std::span( batch.contactResults.Ptr(), batch.contactResults.Num() ) );
+	elapsed += Sys_Microseconds() - contactsStart;
+
+	for ( int i = 0; i < batch.contactQueries.Num(); i++ ) {
+		traceTestResult_t & result = results[batch.contactIndexes[i]];
+		traceTestContact_t packed[MAX_TEST_CONTACTS];
+		memset( packed, 0, sizeof( packed ) );
+		result.count = batch.contactResults[i].count;
+		for ( int j = 0; j < result.count; j++ ) {
+			PackContact( batch.contactQueries[i].contacts[j], packed[j] );
+		}
+		result.listHash = MD4_BlockChecksum( packed, sizeof( packed ) );
+		result.endpos = batch.contactQueries[i].start;
+	}
+
+	for ( int i = 0; i < queries.Num(); i++ ) {
+		if ( queries[i].kind == TT_BOUNDS || queries[i].kind == TT_TOUCHING ) {
+			RunQuery( queries[i], shapes, results[i] );
+		}
+	}
+	return elapsed;
+}
+
 int FirstDifference( const traceTestResult_t * a, const traceTestResult_t * b, int num ) {
 	for ( int i = 0; i < num; i++ ) {
 		if ( memcmp( &a[i], &b[i], sizeof( traceTestResult_t ) ) != 0 ) {
@@ -362,6 +474,24 @@ CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and 
 		hits[kind] += counted ? ( results[i].count != 0 ) : ( results[i].fraction < 1.0f );
 	}
 
+	// the batches: as jobs, then on this thread
+	uint64 batchMicroseconds[2] = {};
+	int batchDifference[2] = { -1, -1 };
+	{
+		traceTestBatch_t batch;
+		MakeBatch( queries, shapes, batch );
+		idList<traceTestResult_t> batched;
+		batched.SetNum( num );
+		const bool parallelQueries = g_parallelQueries.GetBool();
+		for ( int pass = 0; pass < 2; pass++ ) {
+			g_parallelQueries.SetBool( pass == 0 );
+			memset( batched.Ptr(), 0, num * sizeof( traceTestResult_t ) );
+			batchMicroseconds[pass] = RunBatch( queries, shapes, batch, batched.Ptr() );
+			batchDifference[pass] = FirstDifference( results.Ptr(), batched.Ptr(), num );
+		}
+		g_parallelQueries.SetBool( parallelQueries );
+	}
+
 	// the shapes are made before the query phase and freed after it: both write
 	uint64 splitMicroseconds = 0;
 	uint64 allMicroseconds = 0;
@@ -401,6 +531,16 @@ CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and 
 	}
 	const unsigned long hash = MD4_BlockChecksum( results.Ptr(), num * sizeof( traceTestResult_t ) );
 	gameLocal.Printf( "testTraces: hash %08lx of %d results, %.2f ms\n", hash, num, total * 0.001f );
+
+	static const char * const batchNames[2] = { "jobs", "inline" };
+	for ( int pass = 0; pass < 2; pass++ ) {
+		if ( batchDifference[pass] >= 0 ) {
+			gameLocal.Printf( "testTraces: batch: %s differs at query %d (%s)\n", batchNames[pass], batchDifference[pass],
+				kindNames[queries[batchDifference[pass]].kind] );
+		}
+	}
+	gameLocal.Printf( "testTraces: batch: jobs %s, inline %s; jobs %.2f ms, inline %.2f ms\n", batchDifference[0] < 0 ? "PASS" : "FAIL",
+		batchDifference[1] < 0 ? "PASS" : "FAIL", batchMicroseconds[0] * 0.001f, batchMicroseconds[1] * 0.001f );
 
 	if ( numThreads > 1 ) {
 		gameLocal.Printf( "testTraces: threads %d: single %.2f ms, split %.2f ms, all %.2f ms; stack %d KB\n", numThreads, total * 0.001f,

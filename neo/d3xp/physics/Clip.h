@@ -279,6 +279,8 @@ struct clipQueryMessage_t {
 // The working state of the clip queries of one thread.
 struct clipQueryContext_t {
 	int						touchCount = 0;		// the stamp of the last listing
+	const idClipModel * const *	skipModels = nullptr;	// of the query of a batch that runs: taken as disabled
+	int						numSkipModels = 0;
 	idList<int>				touchMarks;			// by idClipModel::index: the stamp of the listing that took the model
 	idList<idClipModel **>	lists;				// for idClipModelList, kept for the next query
 	int						numListsUsed = 0;
@@ -289,6 +291,10 @@ struct clipQueryContext_t {
 	int						numRenderModelTraces = 0;
 	int						numContents = 0;
 	int						numContacts = 0;
+							// of RunQueries: [0] on the calling thread, [1] as jobs
+	int						numBatches[2] = {};
+	int						numBatchQueries[2] = {};
+	int						maxBatchQueries[2] = {};
 							// kept for the game thread, in the order they were raised
 	idList<clipQueryMessage_t>	messages;
 	int						numMessagesDropped = 0;
@@ -304,6 +310,9 @@ extern thread_local clipQueryContext_t *clip_threadContext;
 
 ID_INLINE void clipQueryContext_t::ClearStatistics() {
 	numRotations = numTranslations = numMotions = numRenderModelTraces = numContents = numContacts = 0;
+	for ( int i = 0; i < 2; i++ ) {
+		numBatches[i] = numBatchQueries[i] = maxBatchQueries[i] = 0;
+	}
 }
 
 // A list for MAX_GENTITIES clip models, from the query context of the thread.
@@ -334,6 +343,44 @@ ID_INLINE idClipModelList::~idClipModelList() {
 	ctx.numListsUsed--;
 }
 
+enum clipQueryKind_t {
+	CLIP_QUERY_TRANSLATION,
+	CLIP_QUERY_ROTATION,
+	CLIP_QUERY_CONTENTS,
+	CLIP_QUERY_CONTACTS
+};
+
+// One query of idClip::RunQueries: the arguments of idClip::Translation, Rotation, Contents or Contacts.
+// What it points to is read on other threads: it stays as it is until RunQueries returns.
+struct clipQuery_t {
+	clipQueryKind_t			kind;
+	int						contentMask;
+	const idClipModel *		mdl;				// nullptr asks with a point
+	const idEntity *		passEntity;
+	idVec3					start;
+	idVec3					end;				// translation
+	idRotation				rotation;			// rotation
+	idMat3					trmAxis;
+	idVec6					dir;				// contacts
+	float					depth;				// contacts
+	contactInfo_t *			contacts;			// contacts: room for maxContacts, of this query alone
+	int						maxContacts;
+	const idClipModel * const *	skipModels;		// clip models this query takes as disabled, whatever they are
+	int						numSkipModels;
+};
+
+struct clipQueryResult_t {
+	trace_t					trace;				// translation, rotation
+	int						count;				// the contents, or the number of contacts
+};
+
+struct clipQueryChunk_t {
+	const idClip *			clip;
+	const clipQuery_t *		queries;
+	clipQueryResult_t *		results;
+	int						num;
+};
+
 class idClip {
 
 	friend class idClipModel;
@@ -350,6 +397,12 @@ public:
 	void					BeginQueryPhase();
 	void					EndQueryPhase();
 	static bool				InQueryPhase() { return clip_queryPhase; }
+
+	// Asks queries that do not depend on each other; results[i] is the answer of queries[i]. With g_parallelQueries
+	// a batch of g_parallelQueriesMin or more runs as jobs of the game's list in a query phase of its own, else,
+	// and inside a job or a phase, on the calling thread. No translation or rotation may ask for render models.
+	void					RunQueries( std::span<const clipQuery_t> queries, std::span<clipQueryResult_t> results );
+	void					RunQuery( const clipQuery_t &query, clipQueryResult_t &result ) const;
 
 	// clip versus the rest of the world
 	bool					Translation( trace_t &results, const idVec3 &start, const idVec3 &end,
@@ -407,6 +460,9 @@ private:
 	struct clipSector_s *	clipSectors;
 	idBounds				worldBounds;
 	idClipModel				defaultClipModel;
+
+	static const int		MAX_QUERY_CHUNKS = 32;
+	clipQueryChunk_t		queryChunks[MAX_QUERY_CHUNKS];	// the jobs of RunQueries
 
 private:
 	struct clipSector_s *	CreateClipSectors_r( const int depth, const idBounds &bounds, idVec3 &maxSector );

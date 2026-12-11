@@ -11,3 +11,5 @@ _tt3_dropship 2000 20000 246fa7f4
 _tt3_dropship 3200 20000 330dcc81
 _tt4_gallery 1200 20000 223e46b7
 _tt4_gallery 2300 20000 36976b41
+_tt5_ragdolls 150 20000 44c2cdc7
+_tt5_ragdolls 600 20000 fc6eb1ef

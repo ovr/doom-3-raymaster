@@ -104,7 +104,7 @@ const static int					MAX_QUERY_MESSAGES = 32;
 ===============
 ClipMessage
 
-The game thread prints or raises it at once. A query of another thread keeps it in the context
+The game thread prints or raises it at once. A query of another thread, or of a job, keeps it in the context
 of its thread for idClip::EndQueryPhase, and after an error the query goes on with nothing to trace.
 ===============
 */
@@ -116,7 +116,8 @@ static void ClipMessage( clipMessageType_t type, VERIFY_FORMAT_STRING const char
 	idStr::vsnPrintf( text, sizeof( text ), fmt, argptr );
 	va_end( argptr );
 
-	if ( idLib::IsGameThread() ) {
+	// the game thread inside a job of a batch says it like the job threads do: which thread ran the query is chance
+	if ( idLib::IsGameThread() && !( clip_queryPhase && idParallelJobList::InJob() ) ) {
 		switch ( type ) {
 			case CLIP_MESSAGE_PRINT:	gameLocal.Printf( "%s", text ); break;
 			case CLIP_MESSAGE_WARNING:	gameLocal.Warning( "%s", text ); break;
@@ -185,6 +186,112 @@ clipQueryContext_t &idClip::MakeQueryContext() {
 	owner.ctx->order = registry.nextOrder++;
 	registry.contexts.Append( owner.ctx );
 	return *owner.ctx;
+}
+
+/*
+===============
+idClip::BeginQueryPhase
+===============
+*/
+/*
+===============
+idClip::RunQuery
+===============
+*/
+void idClip::RunQuery( const clipQuery_t &query, clipQueryResult_t &result ) const {
+	// given back also when the query raises an error
+	struct skipScope_t {
+		clipQueryContext_t &ctx;
+		~skipScope_t() {
+			ctx.skipModels = nullptr;
+			ctx.numSkipModels = 0;
+		}
+	} skipScope{ QueryContext() };
+	skipScope.ctx.skipModels = query.skipModels;
+	skipScope.ctx.numSkipModels = query.numSkipModels;
+
+	switch ( query.kind ) {
+		case CLIP_QUERY_TRANSLATION:
+			Translation( result.trace, query.start, query.end, query.mdl, query.trmAxis, query.contentMask, query.passEntity );
+			break;
+		case CLIP_QUERY_ROTATION:
+			Rotation( result.trace, query.start, query.rotation, query.mdl, query.trmAxis, query.contentMask, query.passEntity );
+			break;
+		case CLIP_QUERY_CONTENTS:
+			result.count = Contents( query.start, query.mdl, query.trmAxis, query.contentMask, query.passEntity );
+			break;
+		case CLIP_QUERY_CONTACTS:
+			result.count = Contacts( query.contacts, query.maxContacts, query.start, query.dir, query.depth,
+				query.mdl, query.trmAxis, query.contentMask, query.passEntity );
+			break;
+	}
+}
+
+static void ClipQueryChunkJob( clipQueryChunk_t *chunk ) {
+	for ( int i = 0; i < chunk->num; i++ ) {
+		chunk->clip->RunQuery( chunk->queries[i], chunk->results[i] );
+	}
+}
+REGISTER_PARALLEL_JOB( ClipQueryChunkJob, "ClipQueryChunkJob" );
+
+/*
+===============
+idClip::RunQueries
+===============
+*/
+void idClip::RunQueries( std::span<const clipQuery_t> queries, std::span<clipQueryResult_t> results ) {
+	// a job carries at least this many queries: in a batch of 11, jobs of 3 or 4 took the least time
+	const int MIN_CHUNK_QUERIES = 4;
+
+	const int num = static_cast<int>( queries.size() );
+	assert( results.size() >= queries.size() );
+	if ( num == 0 ) {
+		return;
+	}
+
+	// the render world answers the game thread only
+	const bool renderModels = std::any_of( queries.begin(), queries.end(), []( const clipQuery_t &query ) {
+		return ( query.kind == CLIP_QUERY_TRANSLATION || query.kind == CLIP_QUERY_ROTATION ) && ( query.contentMask & CONTENTS_RENDERMODEL ) != 0;
+	} );
+	assert( !renderModels );
+
+	idParallelJobList *jobList = common->GameJobList();
+	const bool asJobs = g_parallelQueries.GetBool() && num >= g_parallelQueriesMin.GetInteger() && !renderModels && jobList != nullptr
+		&& !clip_queryPhase && !idParallelJobList::InJob() && idLib::IsGameThread();
+
+	clipQueryContext_t &ctx = QueryContext();
+	ctx.numBatches[asJobs]++;
+	ctx.numBatchQueries[asJobs] += num;
+	ctx.maxBatchQueries[asJobs] = Max( ctx.maxBatchQueries[asJobs], num );
+
+	if ( !asJobs ) {
+		for ( int i = 0; i < num; i++ ) {
+			RunQuery( queries[i], results[i] );
+		}
+		return;
+	}
+
+	const int chunkQueries = Max( MIN_CHUNK_QUERIES, ( num + MAX_QUERY_CHUNKS - 1 ) / MAX_QUERY_CHUNKS );
+	BeginQueryPhase();
+	try {
+		int numChunks = 0;
+		for ( int first = 0; first < num; first += chunkQueries ) {
+			clipQueryChunk_t &chunk = queryChunks[numChunks++];
+			chunk.clip = this;
+			chunk.queries = &queries[first];
+			chunk.results = &results[first];
+			chunk.num = Min( chunkQueries, num - first );
+			jobList->AddJob( (jobRun_t)ClipQueryChunkJob, &chunk );
+		}
+		jobList->Submit();
+		jobList->Wait();
+	} catch ( ... ) {
+		// Wait made a fatal error of an error in a job: the phase does not stay open behind it
+		clip_queryPhase = false;
+		collisionModelManager->SetQueryPhase( false );
+		throw;
+	}
+	EndQueryPhase();
 }
 
 /*
@@ -1115,6 +1222,8 @@ typedef struct listParms_s {
 	int				maxCount;
 	int *			touchMarks;
 	int				touchCount;
+	const idClipModel * const *	skipModels;
+	int				numSkipModels;
 } listParms_t;
 
 void idClip::ClipModelsTouchingBounds_r( const struct clipSector_s *node, listParms_t &parms ) const {
@@ -1150,6 +1259,11 @@ void idClip::ClipModelsTouchingBounds_r( const struct clipSector_s *node, listPa
 				check->absBounds[1][1] < parms.bounds[0][1] ||
 				check->absBounds[0][2] > parms.bounds[1][2] ||
 				check->absBounds[1][2] < parms.bounds[0][2] ) {
+			continue;
+		}
+
+		// what the query of a batch takes as disabled
+		if ( parms.numSkipModels > 0 && std::find( parms.skipModels, parms.skipModels + parms.numSkipModels, check ) != parms.skipModels + parms.numSkipModels ) {
 			continue;
 		}
 
@@ -1195,6 +1309,8 @@ int idClip::ClipModelsTouchingBounds( clipQueryContext_t &ctx, const idBounds &b
 	parms.list = clipModelList;
 	parms.count = 0;
 	parms.maxCount = maxCount;
+	parms.skipModels = ctx.skipModels;
+	parms.numSkipModels = ctx.numSkipModels;
 
 	// a mark per clip model that exists; the mark that a freed model left never equals a later stamp
 	const int numIndexes = idClipModel::NumIndexes();
@@ -2074,6 +2190,11 @@ void idClip::PrintStatistics() const {
 	clipQueryContext_t &ctx = QueryContext();
 	gameLocal.Printf( "t = %-3d, r = %-3d, m = %-3d, render = %-3d, contents = %-3d, contacts = %-3d\n",
 					ctx.numTranslations, ctx.numRotations, ctx.numMotions, ctx.numRenderModelTraces, ctx.numContents, ctx.numContacts );
+	if ( ctx.numBatches[0] + ctx.numBatches[1] > 0 ) {
+		// the queries that job threads ran are counted in the contexts of those threads, not above
+		gameLocal.Printf( "batches: jobs %d (%d queries, largest %d), inline %d (%d queries, largest %d)\n",
+						ctx.numBatches[1], ctx.numBatchQueries[1], ctx.maxBatchQueries[1], ctx.numBatches[0], ctx.numBatchQueries[0], ctx.maxBatchQueries[0] );
+	}
 	ctx.ClearStatistics();
 }
 
