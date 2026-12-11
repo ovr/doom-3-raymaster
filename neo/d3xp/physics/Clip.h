@@ -43,6 +43,7 @@ If you have questions concerning this license or the applicable additional terms
 class idClip;
 class idClipModel;
 class idEntity;
+struct clipQueryContext_t;
 
 //===============================================================
 //
@@ -61,6 +62,8 @@ public:
 							explicit idClipModel( const idTraceModel &trm, bool persistantThroughSave );
 							explicit idClipModel( const int renderModelHandle );
 							explicit idClipModel( const idClipModel *model );
+							idClipModel( const idClipModel & ) = delete;
+	idClipModel &			operator=( const idClipModel & ) = delete;
 							~idClipModel();
 
 	bool					LoadModel( const char *name );
@@ -97,7 +100,8 @@ public:
 	bool					IsLinked() const;				// returns true if the clip model is linked
 	bool					IsEnabled() const;			// returns true if enabled for collision detection
 	bool					IsEqual( const idTraceModel &trm ) const;
-	cmHandle_t				Handle() const;				// returns handle used to collide vs this model
+	cmHandle_t				Handle() const;				// handle of a collision model; a trace model has none
+	void					DebugDraw( const idVec3 &viewOrigin, const float radius ) const;
 	const idTraceModel *	GetTraceModel() const;
 	void					GetMassProperties( const float density, float &mass, idVec3 &centerOfMass, idMat3 &inertiaTensor ) const;
 
@@ -124,7 +128,7 @@ private:
 	int						renderModelHandle;		// render model def handle
 
 	struct clipLink_s *		clipLinks;				// links into sectors
-	int						touchCount;
+	int						index;					// among the clip models that exist: names its touch mark
 
 	void					Init();			// initialize
 	void					Link_r( struct clipSector_s *node );
@@ -134,6 +138,9 @@ private:
 	static idTraceModel *	GetCachedTraceModel( int traceModelIndex );
 	static int				GetTraceModelHashKey( const idTraceModel &trm );
 	static struct trmCache_s *		GetTraceModelEntry( int traceModelIndex );
+	static int				AllocIndex();
+	static void				FreeIndex( int index );
+	static int				NumIndexes();
 };
 
 
@@ -246,6 +253,59 @@ ID_INLINE const idTraceModel *idClipModel::GetTraceModel() const {
 //
 //===============================================================
 
+// The working state of the clip queries of one thread.
+struct clipQueryContext_t {
+	int						touchCount = 0;		// the stamp of the last listing
+	idList<int>				touchMarks;			// by idClipModel::index: the stamp of the listing that took the model
+	idList<idClipModel **>	lists;				// for idClipModelList, kept for the next query
+	int						numListsUsed = 0;
+							// statistics
+	int						numTranslations = 0;
+	int						numRotations = 0;
+	int						numMotions = 0;
+	int						numRenderModelTraces = 0;
+	int						numContents = 0;
+	int						numContacts = 0;
+
+							~clipQueryContext_t();
+	void					AddList();
+	void					ClearStatistics();
+};
+
+extern thread_local clipQueryContext_t *clip_threadContext;
+
+ID_INLINE void clipQueryContext_t::ClearStatistics() {
+	numRotations = numTranslations = numMotions = numRenderModelTraces = numContents = numContacts = 0;
+}
+
+// A list for MAX_GENTITIES clip models, from the query context of the thread.
+// The lists are a stack: the one taken last is given back first.
+class idClipModelList {
+public:
+	explicit				idClipModelList( clipQueryContext_t &ctx );
+							~idClipModelList();
+							idClipModelList( const idClipModelList & ) = delete;
+	idClipModelList &		operator=( const idClipModelList & ) = delete;
+
+							operator idClipModel **() const { return list; }
+
+private:
+	clipQueryContext_t &	ctx;
+	idClipModel **			list;
+};
+
+ID_INLINE idClipModelList::idClipModelList( clipQueryContext_t &ctx_ ) : ctx( ctx_ ) {
+	if ( ctx.numListsUsed == ctx.lists.Num() ) {
+		ctx.AddList();
+	}
+	list = ctx.lists[ctx.numListsUsed++];
+}
+
+ID_INLINE idClipModelList::~idClipModelList() {
+	assert( ctx.numListsUsed > 0 && ctx.lists[ctx.numListsUsed - 1] == list );
+	ctx.numListsUsed--;
+}
+
 class idClip {
 
 	friend class idClipModel;
@@ -258,39 +318,35 @@ public:
 
 	// clip versus the rest of the world
 	bool					Translation( trace_t &results, const idVec3 &start, const idVec3 &end,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 	bool					Rotation( trace_t &results, const idVec3 &start, const idRotation &rotation,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 	bool					Motion( trace_t &results, const idVec3 &start, const idVec3 &end, const idRotation &rotation,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 	int						Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 	int						Contents( const idVec3 &start,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 
 	// special case translations versus the rest of the world
 	bool					TracePoint( trace_t &results, const idVec3 &start, const idVec3 &end,
-								int contentMask, const idEntity *passEntity );
+								int contentMask, const idEntity *passEntity ) const;
 	bool					TraceBounds( trace_t &results, const idVec3 &start, const idVec3 &end, const idBounds &bounds,
-								int contentMask, const idEntity *passEntity );
+								int contentMask, const idEntity *passEntity ) const;
 
-	// clip versus a specific model
+	// clip versus a specific clip model, at the place where it is
 	void					TranslationModel( trace_t &results, const idVec3 &start, const idVec3 &end,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask,
-								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idClipModel *model ) const;
 	void					RotationModel( trace_t &results, const idVec3 &start, const idRotation &rotation,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask,
-								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idClipModel *model ) const;
 	int						ContactsModel( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask,
-								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idClipModel *model ) const;
 	int						ContentsModel( const idVec3 &start,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask,
-								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idClipModel *model ) const;
 
 	// clip versus all entities but not the world
 	void					TranslationEntities( trace_t &results, const idVec3 &start, const idVec3 &end,
-								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity );
+								const idClipModel *mdl, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
 
 	// get a contact feature
 	bool					GetModelContactFeature( const contactInfo_t &contact, const idClipModel *clipModel, idFixedWinding &winding ) const;
@@ -302,44 +358,51 @@ public:
 	const idBounds &		GetWorldBounds() const;
 	idClipModel *			DefaultClipModel();
 
-							// stats and debug drawing
-	void					PrintStatistics();
-	void					DrawClipModels( const idVec3 &eye, const float radius, const idEntity *passEntity );
+							// stats and debug drawing: the statistics are those of the calling thread
+	void					PrintStatistics() const;
+	void					DrawClipModels( const idVec3 &eye, const float radius, const idEntity *passEntity ) const;
 	bool					DrawModelContactFeature( const contactInfo_t &contact, const idClipModel *clipModel, int lifetime ) const;
+
+							// the working state of the queries of the calling thread, made at its first query
+	static clipQueryContext_t &	QueryContext();
+	static clipQueryContext_t &	MakeQueryContext();
 
 private:
 	int						numClipSectors;
 	struct clipSector_s *	clipSectors;
 	idBounds				worldBounds;
-	idClipModel				temporaryClipModel;
 	idClipModel				defaultClipModel;
-	mutable int				touchCount;
-							// statistics
-	int						numTranslations;
-	int						numRotations;
-	int						numMotions;
-	int						numRenderModelTraces;
-	int						numContents;
-	int						numContacts;
 
 private:
 	struct clipSector_s *	CreateClipSectors_r( const int depth, const idBounds &bounds, idVec3 &maxSector );
 	void					ClipModelsTouchingBounds_r( const struct clipSector_s *node, struct listParms_s &parms ) const;
+	int						ClipModelsTouchingBounds( clipQueryContext_t &ctx, const idBounds &bounds, int contentMask, idClipModel **clipModelList, int maxCount ) const;
 	const idTraceModel *	TraceModelForClipModel( const idClipModel *mdl ) const;
-	int						GetTraceClipModels( const idBounds &bounds, int contentMask, const idEntity *passEntity, idClipModel **clipModelList ) const;
-	void					TraceRenderModel( trace_t &trace, const idVec3 &start, const idVec3 &end, const float radius, const idMat3 &axis, idClipModel *touch ) const;
+	int						GetTraceClipModels( clipQueryContext_t &ctx, const idBounds &bounds, int contentMask, const idEntity *passEntity, idClipModel **clipModelList ) const;
+	void					TraceRenderModel( trace_t &trace, const idVec3 &start, const idVec3 &end, const float radius, const idMat3 &axis, const idClipModel *touch ) const;
+	bool					TranslationTrm( clipQueryContext_t &ctx, trace_t &results, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask, const idEntity *passEntity ) const;
+
+							// one query of the collision model manager against a clip model that is no render model
+	static void				TranslationTouch( trace_t &trace, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask, const idClipModel *touch );
+	static void				RotationTouch( trace_t &trace, const idVec3 &start, const idRotation &rotation,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask, const idClipModel *touch );
+	static int				ContactsTouch( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask, const idClipModel *touch );
+	static int				ContentsTouch( const idVec3 &start,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask, const idClipModel *touch );
 };
 
 
-ID_INLINE bool idClip::TracePoint( trace_t &results, const idVec3 &start, const idVec3 &end, int contentMask, const idEntity *passEntity ) {
+ID_INLINE bool idClip::TracePoint( trace_t &results, const idVec3 &start, const idVec3 &end, int contentMask, const idEntity *passEntity ) const {
 	Translation( results, start, end, NULL, mat3_identity, contentMask, passEntity );
 	return ( results.fraction < 1.0f );
 }
 
-ID_INLINE bool idClip::TraceBounds( trace_t &results, const idVec3 &start, const idVec3 &end, const idBounds &bounds, int contentMask, const idEntity *passEntity ) {
-	temporaryClipModel.LoadModel( idTraceModel( bounds ) );
-	Translation( results, start, end, &temporaryClipModel, mat3_identity, contentMask, passEntity );
-	return ( results.fraction < 1.0f );
+ID_INLINE clipQueryContext_t &idClip::QueryContext() {
+	clipQueryContext_t *ctx = clip_threadContext;
+	return ( ctx != nullptr ) ? *ctx : MakeQueryContext();
 }
 
 ID_INLINE const idBounds & idClip::GetWorldBounds() const {

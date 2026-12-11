@@ -1191,7 +1191,7 @@ void idTrigger_Touch::TouchEntities() {
 		}
 		
 		if ( !gameLocal.clip.ContentsModel( cm->GetOrigin(), cm, cm->GetAxis(), -1,
-									clipModel->Handle(), clipModel->GetOrigin(), clipModel->GetAxis() ) ) {
+									clipModel ) ) {
 			continue;
 		}
 

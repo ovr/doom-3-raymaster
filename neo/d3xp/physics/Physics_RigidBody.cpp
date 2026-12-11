@@ -406,7 +406,7 @@ idPhysics_RigidBody::DebugDraw
 void idPhysics_RigidBody::DebugDraw() {
 
 	if ( rb_showBodies.GetBool() || ( rb_showActive.GetBool() && current.atRest < 0 ) ) {
-		collisionModelManager->DrawModel( clipModel->Handle(), clipModel->GetOrigin(), clipModel->GetAxis(), vec3_origin, 0.0f );
+		clipModel->DebugDraw( vec3_origin, 0.0f );
 	}
 
 	if ( rb_showMass.GetBool() ) {
@@ -1305,7 +1305,7 @@ void idPhysics_RigidBody::ClipTranslation( trace_t &results, const idVec3 &trans
 	if ( model ) {
 		gameLocal.clip.TranslationModel( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
 											clipModel, clipModel->GetAxis(), clipMask,
-											model->Handle(), model->GetOrigin(), model->GetAxis() );
+											model );
 	}
 	else {
 		gameLocal.clip.Translation( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
@@ -1322,7 +1322,7 @@ void idPhysics_RigidBody::ClipRotation( trace_t &results, const idRotation &rota
 	if ( model ) {
 		gameLocal.clip.RotationModel( results, clipModel->GetOrigin(), rotation,
 											clipModel, clipModel->GetAxis(), clipMask,
-											model->Handle(), model->GetOrigin(), model->GetAxis() );
+											model );
 	}
 	else {
 		gameLocal.clip.Rotation( results, clipModel->GetOrigin(), rotation,
@@ -1338,7 +1338,7 @@ idPhysics_RigidBody::ClipContents
 int idPhysics_RigidBody::ClipContents( const idClipModel *model ) const {
 	if ( model ) {
 		return gameLocal.clip.ContentsModel( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1,
-									model->Handle(), model->GetOrigin(), model->GetAxis() );
+									model );
 	}
 	else {
 		return gameLocal.clip.Contents( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1, NULL );

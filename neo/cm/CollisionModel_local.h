@@ -413,6 +413,19 @@ public:
 	int				Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
 								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
 								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+	// the same queries against a trace model
+	void			Translation( trace_t *results, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+	void			Rotation( trace_t *results, const idVec3 &start, const idRotation &rotation,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+	int				Contents( const idVec3 &start,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis );
+	int				Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis );
 	// test collision detection
 	void			DebugOutput( const idVec3 &origin );
 	// draw a model

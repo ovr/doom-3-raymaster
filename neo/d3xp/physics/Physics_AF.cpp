@@ -6557,14 +6557,12 @@ void idPhysics_AF::DebugDraw() {
 				cvarSystem->SetCVarString( "cm_drawColor", colorCyan.ToString( 0 ) );
 				constrainedBody1 = constraint->body1;
 				if ( constrainedBody1 ) {
-					collisionModelManager->DrawModel( constrainedBody1->clipModel->Handle(), constrainedBody1->clipModel->GetOrigin(),
-											constrainedBody1->clipModel->GetAxis(), vec3_origin, 0.0f );
+					constrainedBody1->clipModel->DebugDraw( vec3_origin, 0.0f );
 				}
 				cvarSystem->SetCVarString( "cm_drawColor", colorBlue.ToString( 0 ) );
 				constrainedBody2 = constraint->body2;
 				if ( constrainedBody2 ) {
-					collisionModelManager->DrawModel( constrainedBody2->clipModel->Handle(), constrainedBody2->clipModel->GetOrigin(),
-											constrainedBody2->clipModel->GetAxis(), vec3_origin, 0.0f );
+					constrainedBody2->clipModel->DebugDraw( vec3_origin, 0.0f );
 				}
 				cvarSystem->SetCVarString( "cm_drawColor", colorRed.ToString( 0 ) );
 			}
@@ -6575,8 +6573,7 @@ void idPhysics_AF::DebugDraw() {
 		highlightBody = GetBody( af_highlightBody.GetString() );
 		if ( highlightBody ) {
 			cvarSystem->SetCVarString( "cm_drawColor", colorYellow.ToString( 0 ) );
-			collisionModelManager->DrawModel( highlightBody->clipModel->Handle(), highlightBody->clipModel->GetOrigin(),
-									highlightBody->clipModel->GetAxis(), vec3_origin, 0.0f );
+			highlightBody->clipModel->DebugDraw( vec3_origin, 0.0f );
 			cvarSystem->SetCVarString( "cm_drawColor", colorRed.ToString( 0 ) );
 		}
 	}
@@ -6590,8 +6587,7 @@ void idPhysics_AF::DebugDraw() {
 			if ( body == highlightBody ) {
 				continue;
 			}
-			collisionModelManager->DrawModel( body->clipModel->Handle(), body->clipModel->GetOrigin(),
-										body->clipModel->GetAxis(), vec3_origin, 0.0f );
+			body->clipModel->DebugDraw( vec3_origin, 0.0f );
 			//DrawTraceModelSilhouette( gameLocal.GetLocalPlayer()->GetEyePosition(), body->clipModel );
 		}
 	}
@@ -7778,7 +7774,7 @@ void idPhysics_AF::ClipTranslation( trace_t &results, const idVec3 &translation,
 			if ( model ) {
 				gameLocal.clip.TranslationModel( bodyResults, body->current->worldOrigin, body->current->worldOrigin + translation,
 									body->clipModel, body->current->worldAxis, body->clipMask,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				gameLocal.clip.Translation( bodyResults, body->current->worldOrigin, body->current->worldOrigin + translation,
@@ -7814,7 +7810,7 @@ void idPhysics_AF::ClipRotation( trace_t &results, const idRotation &rotation, c
 			if ( model ) {
 				gameLocal.clip.RotationModel( bodyResults, body->current->worldOrigin, rotation,
 									body->clipModel, body->current->worldAxis, body->clipMask,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				gameLocal.clip.Rotation( bodyResults, body->current->worldOrigin, rotation,
@@ -7849,7 +7845,7 @@ int idPhysics_AF::ClipContents( const idClipModel *model ) const {
 			if ( model ) {
 				contents |= gameLocal.clip.ContentsModel( body->current->worldOrigin,
 									body->clipModel, body->current->worldAxis, -1,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				contents |= gameLocal.clip.Contents( body->current->worldOrigin,

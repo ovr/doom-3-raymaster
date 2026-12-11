@@ -995,6 +995,35 @@ cmHandle_t idCollisionModelManagerLocal::SetupTrmModel( const idTraceModel &trm,
 }
 
 /*
+================
+The queries against a trace model: laid out in the slot of the calling thread, once per query
+================
+*/
+void idCollisionModelManagerLocal::Translation( trace_t *results, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) {
+	Translation( results, start, end, trm, trmAxis, contentMask, SetupTrmModel( modelTrm, modelMaterial ), modelOrigin, modelAxis );
+}
+
+void idCollisionModelManagerLocal::Rotation( trace_t *results, const idVec3 &start, const idRotation &rotation,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) {
+	Rotation( results, start, rotation, trm, trmAxis, contentMask, SetupTrmModel( modelTrm, modelMaterial ), modelOrigin, modelAxis );
+}
+
+int idCollisionModelManagerLocal::Contents( const idVec3 &start,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) {
+	return Contents( start, trm, trmAxis, contentMask, SetupTrmModel( modelTrm, modelMaterial ), modelOrigin, modelAxis );
+}
+
+int idCollisionModelManagerLocal::Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) {
+	return Contacts( contacts, maxContacts, start, dir, depth, trm, trmAxis, contentMask, SetupTrmModel( modelTrm, modelMaterial ), modelOrigin, modelAxis );
+}
+
+/*
 ===============================================================================
 
 Optimisation, removal of polygons contained within brushes or solid
