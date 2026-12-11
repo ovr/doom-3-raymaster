@@ -366,6 +366,7 @@ set(ENGINE_SOURCES
 	renderer/Image_process.cpp
 	renderer/Image_program.cpp
 	renderer/ImageManager.cpp
+	renderer/ImageStreamer.cpp
 	renderer/Interaction.cpp
 	renderer/Material.cpp
 	renderer/MonoFont.cpp

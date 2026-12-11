@@ -67,6 +67,9 @@ typedef enum {
 
 #define	MAX_IMAGE_NAME	256
 
+struct imageStreamRequest_t;
+class idImageStreamer;
+
 class idImage {
 public:
 				idImage( const char * name );
@@ -149,6 +152,11 @@ public:
 	// What the texture is for, read by the next AllocImage: a copy target says so before it is created.
 	void		SetRole( textureRole_t r ) { role = r; }
 
+	// Plan D: a frame uses the texture; one with its tail only asks for the rest. view: a draw binds it.
+	void		Touch( bool view );
+	int			ResidentLevel() const { return residentLevel; }
+	void		ApplyStreamed( imageStreamRequest_t & request );
+
 	static void			GetGeneratedName( idStr &_name, const textureUsage_t &_usage, const cubeFiles_t &_cube );
 
 private:
@@ -158,7 +166,7 @@ private:
 	void				DeriveOpts();
 	void				KeepIdFormat();
 	int					StreamTail() const;
-	void				RaiseLevels( const idBinaryImage & im, bool levelsInFile );
+	void				RaiseLevels( const idBinaryImage * inMemory );
 
 	// parameters that define this image
 	idStr				imgName;				// game path, including extension (except for cube maps), may be an image program
@@ -183,6 +191,11 @@ private:
 
 	textureHandle_t		handle = textureHandle_t::NONE;		// the texture of the render backend
 	int					residentLevel = 0;		// the first level the texture holds (r_texStreaming)
+	idStr				streamName;				// the generated file the levels above the tail come from
+	idStr				streamPath;				// its OS file when that is a plain range, for the streaming thread
+	idList<bimageLevelPlace_t>	streamPlaces;	// the levels below the tail in it
+	uint32				streamGeneration = 0;	// a new one when the texture goes
+	bool				streamPending = false;
 	textureRole_t		role = textureRole_t::SAMPLED;
 };
 
@@ -272,6 +285,12 @@ public:
 	void				EndLevelLoad();
 
 	void				Preload( const idPreloadManifest &manifest, const bool & mapPreload );
+
+	// Plan D: hands what the streaming thread read to the backend, at the start of a backend frame
+	void				PumpStreaming();
+	idImageStreamer *	streamer = nullptr;
+	bool				firstView = false;			// this frame is the first after a level load
+	bool				firstViewNext = false;
 
 	// Loads unloaded level images
 	int					LoadLevelImages( bool pacifier );

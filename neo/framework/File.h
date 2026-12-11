@@ -54,6 +54,8 @@ public:
 	virtual const char *	GetName() const;
 							// Get the full file path.
 	virtual const char *	GetFullPath() const;
+							// Where the bytes lie on disk, for a reader of its own on another thread: false when not a plain range.
+	virtual bool			OsLocation( idStr & osPath, int64 & offset ) const { return false; }
 							// Read data from the file to the buffer.
 	virtual int				Read( void *buffer, int len );
 							// Write data from the buffer to the file.
@@ -240,6 +242,7 @@ public:
 
 	virtual const char *	GetName() const { return name.c_str(); }
 	virtual const char *	GetFullPath() const { return fullPath.c_str(); }
+	virtual bool			OsLocation( idStr & osPath, int64 & offset ) const { osPath = fullPath; offset = 0; return true; }
 	virtual int				Read( void *buffer, int len );
 	virtual int				Write( const void *buffer, int len );
 	virtual int				Length() const;
@@ -318,6 +321,13 @@ public:
 
 	virtual const char *	GetName() const { return name.c_str(); }
 	virtual const char *	GetFullPath() const { return name.c_str(); }
+	virtual bool			OsLocation( idStr & osPath, int64 & base ) const {
+		if ( resourceFile == NULL || !resourceFile->OsLocation( osPath, base ) ) {
+			return false;
+		}
+		base += offset;
+		return true;
+	}
 	virtual int				Read( void *buffer, int len );
 	virtual int				Write( const void *buffer, int len ) { assert( false ); return 0; }
 	virtual int				Length() const { return length; }

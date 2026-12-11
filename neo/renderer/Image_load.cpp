@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../idlib/precompiled.h"
 
 #include "tr_local.h"
+#include "ImageStreamer.h"
 
 idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
 	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
@@ -38,6 +39,9 @@ idCVar r_texStreaming( "r_texStreaming", "0", CVAR_RENDERER | CVAR_BOOL,
 idCVar image_streamTail( "image_streamTail", "64", CVAR_RENDERER | CVAR_INTEGER,
 	"the levels up to this size in pixels stay loaded when a texture is streamed", 4, 4096 );
 idCVar r_texStreamingHold( "r_texStreamingHold", "0", CVAR_RENDERER | CVAR_BOOL, "a streamed texture keeps its tail only, to see the streaming" );
+idCVar r_texStreamingSync( "r_texStreamingSync", "0", CVAR_RENDERER | CVAR_BOOL,
+	"a texture used in a frame gets its levels before it is drawn, read on the main thread: frames that repeat (vdemo)" );
+idCVar r_texUploadMB( "r_texUploadMB", "16", CVAR_RENDERER | CVAR_INTEGER, "the megabytes of streamed levels a frame hands to the GPU", 1, 4096 );
 
 static bool R_MaterialMapUsage( textureUsage_t usage ) {
 	switch ( usage ) {
@@ -358,6 +362,12 @@ idImage::PurgeImage
 ========================
 */
 void idImage::PurgeImage() {
+	// a request in flight comes back to another generation and is dropped
+	streamGeneration++;
+	streamPending = false;
+	if ( globalImages->streamer != nullptr ) {
+		globalImages->streamer->Cancel( this );
+	}
 	if ( !R_ImageBackendCallable( GetName() ) ) {
 		// off the main thread the texture leaks, as its OpenGL name did
 		handle = textureHandle_t::NONE;
@@ -684,8 +694,83 @@ void idImage::ActuallyLoadImage() {
 			SubImageUpload( img.level, img.destZ, img.width, img.height, im.GetImageData( i ) );
 		}
 	}
-	if ( tailLevel > 0 && !r_texStreamingHold.GetBool() ) {
-		RaiseLevels( im, levelsInFile );
+	// the levels above the tail come when the texture is used (Touch); a rebaked image has them at hand
+	streamName = im.GetName();
+	streamPath.Clear();
+	streamPlaces.Clear();
+	if ( tailLevel > 0 && levelsInFile && im.Located() ) {
+		streamPath = im.OsPath();
+		for ( int i = 0; i < im.Places().Num(); i++ ) {
+			if ( im.Places()[i].level < tailLevel ) {
+				streamPlaces.Append( im.Places()[i] );
+			}
+		}
+	}
+	if ( tailLevel > 0 && !levelsInFile && !r_texStreamingHold.GetBool() ) {
+		RaiseLevels( &im );
+	}
+}
+
+/*
+===============
+Touch
+
+Plan D: a texture with its tail only asks for the rest when a frame uses it
+===============
+*/
+void idImage::Touch( bool view ) {
+	if ( residentLevel == 0 || streamPending || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+		return;
+	}
+	// what the first frame after a load draws is waited for, as under the loading screen
+	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || ( view && globalImages->firstView ) ) {
+		RaiseLevels( nullptr );
+		return;
+	}
+	auto request = std::make_unique<imageStreamRequest_t>();
+	request->image = this;
+	request->generation = streamGeneration;
+	request->osPath = streamPath;
+	for ( int i = 0; i < streamPlaces.Num(); i++ ) {
+		if ( streamPlaces[i].level < residentLevel ) {
+			request->reads.push_back( { streamPlaces[i], {} } );
+		}
+	}
+	streamPending = true;
+	globalImages->streamer->Request( std::move( request ) );
+}
+
+/*
+===============
+ApplyStreamed
+
+The levels the streaming thread read, on the main thread
+===============
+*/
+void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
+	if ( request.generation != streamGeneration ) {
+		return;
+	}
+	streamPending = false;
+	if ( !request.ok ) {
+		idLib::Warning( "%s: the streaming thread could not read %s", GetName(), request.osPath.c_str() );
+		RaiseLevels( nullptr );
+		return;
+	}
+	int first = residentLevel;
+	for ( const imageStreamRead_t & r : request.reads ) {
+		first = Min( first, r.place.level );
+	}
+	if ( handle == textureHandle_t::NONE || first >= residentLevel ) {
+		return;
+	}
+	const int tailLevel = residentLevel;
+	renderBackend->SetTextureLevels( handle, first );
+	residentLevel = first;
+	for ( const imageStreamRead_t & r : request.reads ) {
+		if ( r.place.level < tailLevel ) {
+			SubImageUpload( r.place.level, 0, r.place.width, r.place.height, r.data.data() );
+		}
 	}
 }
 
@@ -693,18 +778,19 @@ void idImage::ActuallyLoadImage() {
 ===============
 RaiseLevels
 
-Plan D, S1: the levels above the tail follow at once; the next step reads them in the background
+All the levels at once on the main thread, from memory or, with NULL, from the generated file
 ===============
 */
-void idImage::RaiseLevels( const idBinaryImage & im, bool levelsInFile ) {
+void idImage::RaiseLevels( const idBinaryImage * inMemory ) {
 	if ( handle == textureHandle_t::NONE || residentLevel == 0 ) {
 		return;
 	}
-	idBinaryImage upper( im.GetName() );
-	const idBinaryImage * source = &im;
-	if ( levelsInFile ) {
+	idBinaryImage upper( streamName );
+	const idBinaryImage * source = inMemory;
+	if ( source == nullptr ) {
 		if ( upper.LoadFromGeneratedFile( sourceFileTime, 0, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
 			idLib::Warning( "%s: the levels above the tail could not be read", GetName() );
+			streamPending = true; // not asked again until it loads again
 			return;
 		}
 		source = &upper;
@@ -743,6 +829,7 @@ void idImage::Bind( int slot ) {
 	if ( handle == textureHandle_t::NONE ) {
 		return;
 	}
+	Touch( true );
 
 	// bind the texture
 	if ( opts.textureType == TT_2D ) {

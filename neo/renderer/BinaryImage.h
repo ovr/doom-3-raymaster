@@ -38,6 +38,15 @@ Also used in a memory-mapped form for imageCPU for offline megatexture
 generation.
 ================================================
 */
+// Where a level's data lies on disk, for the streaming thread
+struct bimageLevelPlace_t {
+	int		level;
+	int		width;
+	int		height;
+	int		dataSize;
+	int64	offset;
+};
+
 class idBinaryImage {
 public:
 	idBinaryImage( const char * name ) : imgName( name ) { }
@@ -53,6 +62,10 @@ public:
 	ID_TIME_T			WriteGeneratedFile( ID_TIME_T sourceFileTime );
 	// the first level held in images: 0 unless tailSize skipped some
 	int					FirstLevel() const { return firstLevel; }
+	// the OS file and every 2D level's place in it, when the file is a plain range on disk
+	bool				Located() const { return located; }
+	const idStr &		OsPath() const { return osPath; }
+	const idList< bimageLevelPlace_t > & Places() const { return places; }
 
 	const bimageFile_t &	GetFileHeader() { return fileData; }
 
@@ -64,6 +77,9 @@ private:
 	idStr				imgName;			// game path, including extension (except for cube maps), may be an image program
 	bimageFile_t		fileData;
 	int					firstLevel = 0;
+	bool				located = false;
+	idStr				osPath;
+	idList< bimageLevelPlace_t > places;
 
 	class idBinaryImageData : public bimageImage_t {
 	public:

@@ -571,6 +571,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 
 	renderBackend->BeginFrame();
 	renderBackend->BeginDrawStream();
+	globalImages->PumpStreaming();
 
 	resolutionScale.SetCurrentGPUFrameTime( commonLocal.GetRendererGPUMicroseconds() );
 
