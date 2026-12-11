@@ -31,6 +31,7 @@
 #include "../renderer/D3D12/d3d12_Textures.h"
 #include "../renderer/D3D12/d3d12_Timers.h"
 #include "../renderer/DXT/DXTCodec.h"
+#include "../renderer/BlockEncoder.h"
 
 #if defined( USE_NRD )
 #include <NRD.h>
@@ -1336,6 +1337,117 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 	gpu.WaitIdle();
 	decoding.DestroyAll();
 	CheckNoLayerErrors( gpu );
+}
+
+// A picture for the encoders: a hue ramp across, a luminance ramp down, fine stripes over it and an alpha ramp;
+// as a normal map, bumps; as a mask, soft rings.
+[[nodiscard]] std::vector<byte> EncoderPicture( int size, int kind ) {
+	std::vector<byte> rgba( static_cast<size_t>( size ) * size * 4 );
+	for ( int y = 0; y < size; y++ ) {
+		for ( int x = 0; x < size; x++ ) {
+			byte * p = rgba.data() + ( y * size + x ) * 4;
+			const float u = ( x + 0.5f ) / size, v = ( y + 0.5f ) / size;
+			if ( kind == 0 ) {
+				const float stripes = 0.08f * idMath::Sin( ( x + y ) * 0.7f );
+				for ( int c = 0; c < 3; c++ ) {
+					const float hue = 0.5f + 0.5f * idMath::Cos( idMath::TWO_PI * ( u + c / 3.0f ) );
+					p[c] = static_cast<byte>( idMath::ClampInt( 0, 255, idMath::Ftoi( ( ( 0.2f + 0.8f * v ) * hue + stripes ) * 255.0f + 0.5f ) ) );
+				}
+				p[3] = static_cast<byte>( idMath::Ftoi( u * 255.0f ) );
+			} else if ( kind == 1 ) {
+				const float dx = 0.6f * idMath::Sin( u * idMath::TWO_PI * 8.0f ), dy = 0.6f * idMath::Sin( v * idMath::TWO_PI * 8.0f );
+				idVec3 n( -dx, -dy, 1.0f );
+				n.Normalize();
+				p[0] = static_cast<byte>( idMath::Ftoi( ( n.x * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[1] = static_cast<byte>( idMath::Ftoi( ( n.y * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[2] = static_cast<byte>( idMath::Ftoi( ( n.z * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[3] = 255;
+			} else {
+				const float r = idMath::Sqrt( ( u - 0.5f ) * ( u - 0.5f ) + ( v - 0.5f ) * ( v - 0.5f ) );
+				p[0] = p[1] = p[2] = static_cast<byte>( idMath::Ftoi( ( 0.5f + 0.5f * idMath::Cos( r * 40.0f ) ) * 255.0f + 0.5f ) );
+				p[3] = 255;
+			}
+		}
+	}
+	return rgba;
+}
+
+// PSNR of channels [first, first + count) of b against a, RGBA both.
+[[nodiscard]] double Psnr( const std::vector<byte> & a, const std::vector<byte> & b, int first, int count, int otherFirst = -1 ) {
+	double sum = 0.0;
+	const size_t texels = a.size() / 4;
+	for ( size_t i = 0; i < texels; i++ ) {
+		for ( int c = 0; c < count; c++ ) {
+			const double d = static_cast<double>( a[i * 4 + first + c] ) - b[i * 4 + ( otherFirst < 0 ? first : otherFirst ) + c];
+			sum += d * d;
+		}
+	}
+	const double mse = sum / ( texels * count );
+	return ( mse <= 0.0 ) ? 99.0 : 10.0 * std::log10( 255.0 * 255.0 / mse );
+}
+
+// F2: R_EncodeBlocks (bc7enc's BC7, rgbcx's BC5 and BC4) gives the same bytes for 1 and 4 threads and beats id's fast
+// DXT on the same picture: BC7 against DXT1 (RGB), BC5 against DXT5 with x in alpha (x, y), BC4 against DXT1's green.
+// D3D12_TESTS_ENCODE_BENCH=1 also prints the seconds of BC7 and of id's fast DXT5 at 1024, 2048 and 4096.
+void Test_BlockEncoder() {
+	constexpr int SIZE = 256;
+	const size_t texels = static_cast<size_t>( SIZE ) * SIZE;
+	idDxtEncoder dxt;
+	idDxtDecoder undxt;
+	struct encoderCase_t {
+		textureFormat_t format;
+		int kind;
+	};
+	for ( const encoderCase_t & test : { encoderCase_t{ FMT_BC7, 0 }, encoderCase_t{ FMT_BC5, 1 }, encoderCase_t{ FMT_BC4, 2 } } ) {
+		const std::vector<byte> picture = EncoderPicture( SIZE, test.kind );
+		const size_t bytes = ( test.format == FMT_BC4 ) ? texels / 2 : texels;
+		std::vector<byte> one( bytes ), four( bytes );
+		R_EncodeBlocks( test.format, picture.data(), SIZE, SIZE, one.data(), 1, 1 );
+		R_EncodeBlocks( test.format, picture.data(), SIZE, SIZE, four.data(), 1, 4 );
+		Check( one == four, va( "format %d: the same blocks for 1 and 4 threads", test.format ) );
+		std::vector<byte> decoded( texels * 4 ), old( texels * 4 );
+		Check( R_DecodeBlocks( test.format, one.data(), SIZE, SIZE, decoded.data() ), "R_DecodeBlocks" );
+		double ours = 0.0, ids = 0.0;
+		if ( test.format == FMT_BC7 ) {
+			std::vector<byte> blocks( texels / 2 );
+			dxt.CompressImageDXT1Fast( picture.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT1( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 0, 3 );
+			ids = Psnr( picture, old, 0, 3 );
+			printf( "  BC7 alpha %.2f dB\n", Psnr( picture, decoded, 3, 1 ) );
+		} else if ( test.format == FMT_BC5 ) {
+			std::vector<byte> swizzled = picture;
+			for ( size_t i = 0; i < texels; i++ ) {
+				swizzled[i * 4 + 3] = picture[i * 4];
+			}
+			std::vector<byte> blocks( texels );
+			dxt.CompressImageDXT5Fast( swizzled.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT5( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 0, 2 );
+			ids = ( Psnr( picture, old, 0, 1, 3 ) + Psnr( picture, old, 1, 1 ) ) * 0.5;
+		} else {
+			std::vector<byte> blocks( texels / 2 );
+			dxt.CompressImageDXT1Fast( picture.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT1( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 1, 1, 0 );
+			ids = Psnr( picture, old, 1, 1 );
+		}
+		printf( "  format %d: %.2f dB, id's fast DXT %.2f dB\n", test.format, ours, ids );
+		Check( ours > ids, va( "format %d: %.2f dB is better than DXT's %.2f dB", test.format, ours, ids ) );
+	}
+	if ( getenv( "D3D12_TESTS_ENCODE_BENCH" ) == nullptr ) {
+		return;
+	}
+	for ( const int size : { 1024, 2048, 4096 } ) {
+		const std::vector<byte> picture = EncoderPicture( size, 0 );
+		std::vector<byte> blocks( static_cast<size_t>( size ) * size );
+		const uint64 start = Sys_Microseconds();
+		R_EncodeBlocks( FMT_BC7, picture.data(), size, size, blocks.data() );
+		const uint64 bc7 = Sys_Microseconds() - start;
+		dxt.CompressImageDXT5Fast( picture.data(), blocks.data(), size, size );
+		const uint64 dxt5 = Sys_Microseconds() - start - bc7;
+		printf( "  %d x %d: BC7 %.2f s on %u threads, id's fast DXT5 %.3f s\n", size, size, bc7 * 1e-6, std::thread::hardware_concurrency() - 1, dxt5 * 1e-6 );
+	}
 }
 
 // Bits of a block, written from bit 0 up as the BC6H and BC7 layouts list them.
@@ -19144,6 +19256,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GravesWaitForWaited", Test_WarpGravesWaitForWaited },
 	{ "Warp_PagesRetireByWaited", Test_WarpPagesRetireByWaited },
 	{ "Format_Table", Test_FormatTable },
+	{ "BlockEncoder", Test_BlockEncoder },
 	{ "Sampler_Packing", Test_SamplerPacking },
 	{ "Sampler_Map", Test_SamplerMap },
 	{ "Warp_DescriptorSlots", Test_WarpDescriptorSlots },
