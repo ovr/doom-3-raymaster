@@ -158,6 +158,8 @@ public:
 	// The finest level a read reaches where a pixel spans span texture coordinates (0: unknown, level 0) under
 	// the view's LOD bias; a level finer than the sampler's, for the rounding of derivatives.
 	int			NeededLevel( float span, float viewLodBias ) const;
+	// The bytes of the levels from first on.
+	uint64		LevelBytes( int first ) const;
 	int			wantGather = 0;	// the front end's: idGpuScene's gather that wanted it last, its entry there
 	int			wantIndex = 0;
 	int			ResidentLevel() const { return residentLevel; }
@@ -174,6 +176,8 @@ private:
 	void				KeepIdFormat();
 	int					StreamTail() const;
 	void				RaiseLevels( const idBinaryImage * inMemory, int level = 0 );
+	void				LowerLevels( int level );
+	int					RecentLevel() const;
 	bool				BakesInBackground() const;
 	void				StartBake( const char * generatedName, byte * pic );
 
@@ -206,6 +210,10 @@ private:
 	uint32				streamGeneration = 0;	// a new one when the texture goes
 	bool				streamPending = false;
 	bool				baking = false;			// on the streamer's thread; the texture holds a placeholder
+	int					streamTailLevel = 0;	// the level it was created from: what it keeps at least; 0 not streamed
+	int					usedFrame = -1000000;	// idImageManager::streamFrame of its last Touch
+	int					usedLevel[2] = {};		// the finest level asked in a window of frames, the last two windows
+	int					usedWindow[2] = { -2, -2 };
 	textureRole_t		role = textureRole_t::SAMPLED;
 };
 
@@ -300,6 +308,21 @@ public:
 	void				PumpStreaming();
 	// What the streamed textures hold against their files' every level, to the console.
 	void				PrintStreaming() const;
+	// Plan D, S4: past the pool the levels above those the frames need go, then every texture takes a level less.
+	void				BalanceStreaming();
+	int					streamFrame = 0;			// one more each backend frame
+	int					streamBias = 0;				// levels every streamed texture is asked coarser
+	int					biasFrame = 0;				// the frame the bias last changed
+	uint64				poolBytes = 0;				// 0 no limit
+	uint64				heldBytes = 0;				// of the streamed textures' levels, at the last balance
+	// r_texStreamingDebug's, of the frames since its last line
+	int					debugRaised = 0;
+	int					debugLowered = 0;
+	uint64				frameUploadBytes = 0;
+	uint64				debugUploadMax = 0;
+	uint64				frameStreamMicroseconds = 0;
+	uint64				debugStreamMax = 0;
+	int					debugLastPrint = 0;
 	idImageStreamer *	streamer = nullptr;
 	bool				firstView = false;			// no 3D view drawn since a level load
 	int					firstViewRaised = 0;
