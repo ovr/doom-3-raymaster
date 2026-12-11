@@ -4,10 +4,16 @@
 """Runs the trace test demos (base/vdemos/_tt*.vdemo) and checks the hashes of testTraces.
 
     python tools/gametest/run_traces.py --out build/vdemo/traces [--game-dir testing_1] [--demos _tt1_physics] [--update]
+        [--build-dir build/vs2022-x64/bin/Debug] [--timeout-scale 6]
 
-A demo asks testTraces at a few tics, twice at each. The checks of a tic:
-  twice     the two hashes of the tic are the same: a query changes nothing that a query reads
+A demo asks testTraces at a few tics, twice at each, and at its last tic once more on threads
+("testTraces 20000 1 4", which asks on the game thread first and prints that hash as well). The checks of a tic:
+  twice     all the hashes of the tic are the same: a query changes nothing that a query reads
   expected  the hash is the one of tools/gametest/traces-expected.txt
+  threads   the answers of the threads are those of the game thread ("split PASS, all PASS"); a demo
+            without such a line fails
+A Debug game also must not log a failed assert of neo/cm or neo/d3xp/physics (the asserts of the query
+phase are there); failed asserts of other code are only listed.
 --update writes the hashes of this run to that file: do it only when the answers are meant to change
 (the game data, the demo or the queries changed), and say why in the commit.
 The frames are not written (vdemo_capture 0). <out>/traces.txt holds the lines of testTraces with
@@ -40,8 +46,8 @@ def read_expected():
 
 
 def read_log(log):
-    """(demo, tic) -> list of (queries, hash), and the lines of testTraces per (demo, tic)"""
-    hashes, lines = {}, {}
+    """(demo, tic) -> list of (queries, hash), the lines of testTraces and the verdicts of the threads, each per (demo, tic)"""
+    hashes, lines, threads = {}, {}, {}
     key = None
     for line in log.splitlines():
         asked = re.match(r"vdemo (\S+): tic (\d+): testTraces", line)
@@ -54,7 +60,10 @@ def read_log(log):
         answer = re.match(r"testTraces: hash ([0-9a-f]+) of (\d+) results", line)
         if answer:
             hashes.setdefault(key, []).append((int(answer.group(2)), answer.group(1)))
-    return hashes, lines
+        verdict = re.match(r"testTraces: threads (\d+): split (\w+), all (\w+)", line)
+        if verdict:
+            threads.setdefault(key, []).append((int(verdict.group(1)), verdict.group(2), verdict.group(3)))
+    return hashes, lines, threads
 
 
 def main():
@@ -64,6 +73,8 @@ def main():
     parser.add_argument("--demos")
     parser.add_argument("--no-deploy", action="store_true")
     parser.add_argument("--update", action="store_true")
+    parser.add_argument("--build-dir", help="the binaries to deploy, e.g. those of Debug")
+    parser.add_argument("--timeout-scale", help="stretches the timeouts of the run, for Debug")
     args = parser.parse_args()
 
     demos = args.demos.split(",") if args.demos else sorted(p.stem for p in (REPO / "base/vdemos").glob("_tt*.vdemo"))
@@ -75,6 +86,10 @@ def main():
         call += f" -GameDir '{args.game_dir}'"
     if args.no_deploy:
         call += " -NoDeploy"
+    if args.build_dir:
+        call += f" -BuildDir '{pathlib.Path(args.build_dir).resolve()}'"
+    if args.timeout_scale:
+        call += f" -TimeoutScale {float(args.timeout_scale)}"
     run = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", call + "; exit $LASTEXITCODE"],
                          cwd=REPO, capture_output=True, text=True)
     (out / "run-vdemos.txt").write_text(run.stdout + run.stderr)
@@ -82,7 +97,7 @@ def main():
 
     log_path = out / "qconsole.log"
     log = log_path.read_text(encoding="latin-1", errors="replace") if log_path.exists() else ""
-    hashes, lines = read_log(log)
+    hashes, lines, threads = read_log(log)
     (out / "traces.txt").write_text("".join(f"{demo} tic {tic}\n" + "\n".join(text) + "\n" for (demo, tic), text in lines.items()))
 
     expected = read_expected()
@@ -102,8 +117,19 @@ def main():
                 state = "FAIL, not in traces-expected.txt"
             else:
                 state = "PASS" if want == got[0] else f"FAIL, expected {want[1]}"
-            print(f"{demo} tic {tic}: hash {got[0][1]} of {got[0][0]}; twice: {'PASS' if twice else 'FAIL'}; expected: {state}")
+            on_threads = "".join(f"; threads {count}: split {split}, all {every}" for count, split, every in threads.get((demo, tic), []))
+            print(f"{demo} tic {tic}: hash {got[0][1]} of {got[0][0]}; twice: {'PASS' if twice else 'FAIL'}; expected: {state}{on_threads}")
             failed = failed or not twice or state.startswith("FAIL")
+        verdicts = [verdict for (name, tic), found in threads.items() if name == demo for verdict in found]
+        if not verdicts:
+            print(f"{demo}: FAIL, no threads line of testTraces in qconsole.log")
+            failed = True
+        failed = failed or any(split != "PASS" or every != "PASS" for count, split, every in verdicts)
+    asserts = sorted(set(re.findall(r"ASSERTION FAILED! (.*)", log)))
+    for line in asserts:
+        ours = re.search(r"[\\/]neo[\\/](cm|d3xp[\\/]physics)[\\/]", line) is not None
+        print(f"assert{': FAIL' if ours else ' (other code)'}: {line.strip()}")
+        failed = failed or ours
     if args.update and not failed:
         kept = {key: value for key, value in expected.items() if key[0] not in demos}
         kept.update({key: value[0] for key, value in hashes.items() if key[0] in demos})

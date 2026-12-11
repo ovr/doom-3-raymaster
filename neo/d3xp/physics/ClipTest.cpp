@@ -6,17 +6,26 @@
 
 #include "../Game_local.h"
 
+#include <atomic>
+
 /*
 ===============================================================================
 
-	testTraces <n> [seed] asks the clip world n pseudo-random queries of every
-	kind in the running map and prints a hash of all the answers. The queries
-	depend only on the seed and on the game state, so the same tic of the same
-	demo gives the same hash: the reference for changes of the collision code.
+	testTraces <n> [seed] [threads] asks the clip world n pseudo-random queries
+	of every kind in the running map and prints a hash of all the answers. The
+	queries depend only on the seed and on the game state, so the same tic of
+	the same demo gives the same hash: the reference for changes of the
+	collision code.
 
 	Most queries start near an entity, the rest anywhere in the world bounds.
 	No query asks for render models (CONTENTS_RENDERMODEL): those go to the
 	render world.
+
+	With threads > 1 the same queries are then asked in a query phase by that
+	many threads, twice: split among them (query i by thread i % threads), and
+	all of them by every thread. Every answer has to equal the one of the game
+	thread byte for byte. MSVC has no thread sanitizer: this and the asserts of
+	the query phase are what guards the queries against shared state.
 
 ===============================================================================
 */
@@ -40,6 +49,13 @@ const int NUM_SHAPES = 4;
 const int NUM_BOUNDS = 4;
 const int MAX_TEST_CONTACTS = 8;
 const int MAX_TEST_TOUCHING = 64;
+
+const int MAX_TEST_THREADS = 32;
+// The stack asked for is that of the game thread; a test thread marks a part of it to see how deep its queries go.
+// The exe is linked with /STACK:16 MB reserved and committed, which every thread gets whatever it asks for.
+const int TEST_THREAD_STACK = 1024 * 1024;
+const int TEST_STACK_PROBE = 768 * 1024;
+const byte TEST_STACK_FILL = 0xa5;
 
 struct traceTestQuery_t {
 	int kind;
@@ -205,15 +221,115 @@ void RunQuery( const traceTestQuery_t & q, idClipModel * const * shapes, traceTe
 	}
 }
 
+// Marks the stack below the caller and returns where the marks begin: what is called next writes over them.
+__declspec( noinline ) const byte * FillStack() {
+	volatile byte * stack = static_cast<volatile byte *>( _alloca( TEST_STACK_PROBE ) );
+	for ( int i = 0; i < TEST_STACK_PROBE; i++ ) {
+		stack[i] = TEST_STACK_FILL;
+	}
+	return const_cast<const byte *>( stack );
+}
+
+int StackUsed( const byte * low, const byte * top ) {
+	const byte * p = low;
+	while ( p < top && *p == TEST_STACK_FILL ) {
+		p++;
+	}
+	return static_cast<int>( top - p );
+}
+
+struct traceTestGate_t {
+	std::atomic<int> ready = 0;
+	std::atomic<int> go = 0;
+	std::atomic<int> done = 0;
+};
+
+void WaitFor( std::atomic<int> & counter, int value ) {
+	for ( int now = counter.load(); now < value; now = counter.load() ) {
+		counter.wait( now );
+	}
+}
+
+// Not a job: the test needs threads of its own, with the stack of the game thread.
+class idTraceTestThread : public idSysThread {
+public:
+	const traceTestQuery_t * queries = nullptr;
+	idClipModel * const * shapes = nullptr;
+	traceTestResult_t * results = nullptr;
+	int num = 0;
+	int first = 0;
+	int step = 1;
+	traceTestGate_t * gate = nullptr;
+	int stackUsed = 0;
+
+private:
+	int Run() override {
+		byte top = 0;
+		// before the next thread starts: the contexts are numbered in the order of the threads
+		idClip::QueryContext();
+		const byte * stackLow = FillStack();
+		gate->ready++;
+		gate->ready.notify_all();
+		WaitFor( gate->go, 1 );
+		for ( int i = first; i < num; i += step ) {
+			RunQuery( queries[i], shapes, results[i] );
+		}
+		stackUsed = StackUsed( stackLow, &top );
+		gate->done++;
+		gate->done.notify_all();
+		return 0;
+	}
+};
+
+// Asks the queries on threads that start together: split, thread t asks the queries t, t + numThreads, ... into
+// one array; else every thread asks all of them into an array of its own. Returns the microseconds until the last answer.
+uint64 RunOnThreads( const idList<traceTestQuery_t> & queries, idClipModel * const * shapes, int numThreads, bool split, traceTestResult_t * results,
+	int & stackUsed ) {
+	traceTestGate_t gate;
+	idTraceTestThread threads[MAX_TEST_THREADS];
+	for ( int t = 0; t < numThreads; t++ ) {
+		idTraceTestThread & thread = threads[t];
+		thread.queries = queries.Ptr();
+		thread.shapes = shapes;
+		thread.num = queries.Num();
+		thread.results = split ? results : results + t * queries.Num();
+		thread.first = split ? t : 0;
+		thread.step = split ? numThreads : 1;
+		thread.gate = &gate;
+		thread.StartThread( va( "testTraces_%d", t ), CORE_ANY, THREAD_NORMAL, TEST_THREAD_STACK );
+		WaitFor( gate.ready, t + 1 );
+	}
+	const uint64 start = Sys_Microseconds();
+	gate.go = 1;
+	gate.go.notify_all();
+	WaitFor( gate.done, numThreads );
+	const uint64 elapsed = Sys_Microseconds() - start;
+	for ( int t = 0; t < numThreads; t++ ) {
+		threads[t].WaitForThread();
+		stackUsed = Max( stackUsed, threads[t].stackUsed );
+	}
+	return elapsed;
+}
+
+int FirstDifference( const traceTestResult_t * a, const traceTestResult_t * b, int num ) {
+	for ( int i = 0; i < num; i++ ) {
+		if ( memcmp( &a[i], &b[i], sizeof( traceTestResult_t ) ) != 0 ) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 } // namespace
 
-CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and prints a hash of the answers", 0 ) {
+CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and prints a hash of the answers; [threads] asks them on threads too", 0 ) {
 	if ( args.Argc() < 2 || gameLocal.GameState() != GAMESTATE_ACTIVE ) {
-		gameLocal.Printf( "usage: testTraces <n> [seed], with a map running\n" );
+		gameLocal.Printf( "usage: testTraces <n> [seed] [threads], with a map running\n" );
 		return;
 	}
 	const int num = idMath::ClampInt( 1, 10000000, atoi( args.Argv( 1 ) ) );
 	const unsigned long seed = ( args.Argc() > 2 ) ? strtoul( args.Argv( 2 ), nullptr, 10 ) : 1;
+	const int numThreads = ( args.Argc() > 3 ) ? idMath::ClampInt( 1, MAX_TEST_THREADS, atoi( args.Argv( 3 ) ) ) : 1;
 
 	// not kept through a save: the trace model cache of the game stays as it was
 	idTraceModel trm;
@@ -247,6 +363,32 @@ CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and 
 		hits[kind] += counted ? ( results[i].count != 0 ) : ( results[i].fraction < 1.0f );
 	}
 
+	// the shapes are made before the query phase and freed after it: both write
+	uint64 splitMicroseconds = 0;
+	uint64 allMicroseconds = 0;
+	int splitDifference = -1;
+	int allDifference = -1;
+	int allDifferenceThread = 0;
+	int stackUsed = 0;
+	if ( numThreads > 1 ) {
+		idList<traceTestResult_t> threaded;
+		threaded.SetNum( num * numThreads );
+		const size_t bytes = num * sizeof( traceTestResult_t );
+
+		gameLocal.clip.BeginQueryPhase();
+		memset( threaded.Ptr(), 0, bytes );
+		splitMicroseconds = RunOnThreads( queries, shapes, numThreads, true, threaded.Ptr(), stackUsed );
+		splitDifference = FirstDifference( results.Ptr(), threaded.Ptr(), num );
+
+		memset( threaded.Ptr(), 0, bytes * numThreads );
+		allMicroseconds = RunOnThreads( queries, shapes, numThreads, false, threaded.Ptr(), stackUsed );
+		for ( int t = 0; t < numThreads && allDifference < 0; t++ ) {
+			allDifference = FirstDifference( results.Ptr(), threaded.Ptr() + t * num, num );
+			allDifferenceThread = t;
+		}
+		gameLocal.clip.EndQueryPhase();
+	}
+
 	for ( int i = 0; i < NUM_SHAPES; i++ ) {
 		delete shapes[i];
 	}
@@ -260,4 +402,19 @@ CONSOLE_COMMAND( testTraces, "asks the clip world <n> pseudo-random queries and 
 	}
 	const unsigned long hash = MD4_BlockChecksum( results.Ptr(), num * sizeof( traceTestResult_t ) );
 	gameLocal.Printf( "testTraces: hash %08lx of %d results, %.2f ms\n", hash, num, total * 0.001f );
+
+	if ( numThreads > 1 ) {
+		gameLocal.Printf( "testTraces: threads %d: single %.2f ms, split %.2f ms, all %.2f ms; stack %d KB\n", numThreads, total * 0.001f,
+			splitMicroseconds * 0.001f, allMicroseconds * 0.001f, ( stackUsed + 1023 ) / 1024 );
+		if ( splitDifference >= 0 ) {
+			gameLocal.Printf( "testTraces: threads %d: split differs at query %d (%s)\n", numThreads, splitDifference,
+				kindNames[queries[splitDifference].kind] );
+		}
+		if ( allDifference >= 0 ) {
+			gameLocal.Printf( "testTraces: threads %d: all differs at query %d (%s) of thread %d\n", numThreads, allDifference,
+				kindNames[queries[allDifference].kind], allDifferenceThread );
+		}
+		gameLocal.Printf( "testTraces: threads %d: split %s, all %s\n", numThreads, splitDifference < 0 ? "PASS" : "FAIL",
+			allDifference < 0 ? "PASS" : "FAIL" );
+	}
 }

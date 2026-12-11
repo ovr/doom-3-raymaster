@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _tt4_gallery: 20_rt_gallery with testTraces in the middle and at the end (our own map: primitives, glass, monsters, a long hall).
+# tools/gametest/run_traces.py compares the hashes with tools/gametest/traces-expected.txt; each tic asks
+# twice, the two hashes must be the same. The last tic asks once more on 4 threads, whose answers must be those of the game thread.
+include 20_rt_gallery
+at 1200 testTraces 20000
+at 1200 testTraces 20000
+at 2300 testTraces 20000
+at 2300 testTraces 20000
+at 2300 testTraces 20000 1 4

@@ -9,3 +9,5 @@ _tt2_monsters 900 20000 d00a3364
 _tt2_monsters 1700 20000 eb69d629
 _tt3_dropship 2000 20000 246fa7f4
 _tt3_dropship 3200 20000 330dcc81
+_tt4_gallery 1200 20000 223e46b7
+_tt4_gallery 2300 20000 36976b41
