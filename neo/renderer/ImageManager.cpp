@@ -750,7 +750,9 @@ idImageManager::EndLevelLoad
 */
 void idImageManager::EndLevelLoad() {
 	insideLevelLoad = false;
-	firstViewNext = true;
+	firstView = true;
+	firstViewRaised = 0;
+	firstViewFrames = 0;
 
 	common->Printf( "----- idImageManager::EndLevelLoad -----\n" );
 	int start = Sys_Milliseconds();
@@ -778,8 +780,6 @@ idImageManager::PumpStreaming
 ===============
 */
 void idImageManager::PumpStreaming() {
-	firstView = firstViewNext;
-	firstViewNext = false;
 	if ( streamer == nullptr ) {
 		return;
 	}

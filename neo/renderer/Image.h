@@ -289,8 +289,9 @@ public:
 	// Plan D: hands what the streaming thread read to the backend, at the start of a backend frame
 	void				PumpStreaming();
 	idImageStreamer *	streamer = nullptr;
-	bool				firstView = false;			// this frame is the first after a level load
-	bool				firstViewNext = false;
+	bool				firstView = false;			// no 3D view drawn since a level load
+	int					firstViewRaised = 0;
+	int					firstViewFrames = 0;
 
 	// Loads unloaded level images
 	int					LoadLevelImages( bool pacifier );
