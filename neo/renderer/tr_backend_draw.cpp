@@ -2023,16 +2023,23 @@ static softParticleMode_t RB_SoftParticleMode( const drawSurf_t * surf, uint64 s
 	return GLS_SoftParticleMode( stateBits );
 }
 
-// texture_color_soft over the view's depth, copied at the first soft particle: the copy ends the pass, so it comes
-// before the stage binds anything.
+// The view's depth in _currentDepth, copied once a view at the first draw that reads it: the copy ends the pass,
+// so it comes before the stage binds anything.
+static void RB_CopyViewDepth() {
+	if ( backEnd.softParticleDepth ) {
+		return;
+	}
+	const idScreenRect & viewport = backEnd.viewDef->viewport;
+	renderLog.OpenBlock( "RB_SoftParticleDepth" );
+	globalImages->currentDepthImage->CopyDepthbuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
+	renderLog.CloseBlock();
+	backEnd.softParticleDepth = true;
+}
+
+// texture_color_soft over the view's depth
 static void RB_BindSoftParticle( const drawSurf_t * surf, softParticleMode_t mode ) {
 	const idScreenRect & viewport = backEnd.viewDef->viewport;
-	if ( !backEnd.softParticleDepth ) {
-		renderLog.OpenBlock( "RB_SoftParticleDepth" );
-		globalImages->currentDepthImage->CopyDepthbuffer( viewport.x1, viewport.y1, viewport.GetWidth(), viewport.GetHeight() );
-		renderLog.CloseBlock();
-		backEnd.softParticleDepth = true;
-	}
+	RB_CopyViewDepth();
 	renderProgManager.BindShader_TextureVertexColorSoft();
 	const float parm[4] = { 1.0f / ( r_softParticleScale.GetFloat() * surf->particleSize ), static_cast<float>( mode ),
 		static_cast<float>( viewport.x1 ), static_cast<float>( viewport.y1 ) };
@@ -2208,7 +2215,21 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 				}
 				renderLog.OpenBlock( "New Shader Stage" );
 
-				renderBackend->State( stageGLState );
+				// a program that maps _currentDepth walks the view's depth: rpSoftParticle.zw is the copy's origin.
+				// It ends its rays at the scene itself, so its surface, only a window on a volume, is not depth tested.
+				uint64 newStageGLState = stageGLState;
+				for ( int j = 0; j < newStage->numFragmentProgramImages; j++ ) {
+					if ( newStage->fragmentProgramImages[j] == globalImages->currentDepthImage ) {
+						newStageGLState = ( newStageGLState & ~GLS_DEPTHFUNC_BITS ) | GLS_DEPTHFUNC_ALWAYS;
+						RB_CopyViewDepth();
+						const idScreenRect & viewport = backEnd.viewDef->viewport;
+						const float depthParm[4] = { 0.0f, 0.0f, static_cast<float>( viewport.x1 ), static_cast<float>( viewport.y1 ) };
+						SetFragmentParm( RENDERPARM_SOFTPARTICLE, depthParm );
+						break;
+					}
+				}
+
+				renderBackend->State( newStageGLState );
 			
 				renderProgManager.BindShader( newStage->glslProgram, newStage->glslProgram );
 

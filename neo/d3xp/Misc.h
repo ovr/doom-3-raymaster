@@ -352,6 +352,7 @@ public:
 	CLASS_PROTOTYPE( idFuncEmitter );
 
 						idFuncEmitter();
+						~idFuncEmitter();
 
 	void				Save( idSaveGame *savefile ) const;
 	void				Restore( idRestoreGame *savefile );
@@ -359,12 +360,19 @@ public:
 	void				Spawn();
 	void				Event_Activate( idEntity *activator );
 
+	void				Event_LightFaded();
+
+	void				Present() override;
+
 	virtual void		WriteToSnapshot( idBitMsg &msg ) const;
 	virtual void		ReadFromSnapshot( const idBitMsg &msg );
 
 private:
 	bool				hidden;
+	qhandle_t			lightHandle;
 
+	void				UpdateLight();
+	void				FreeLight();
 };
 
 

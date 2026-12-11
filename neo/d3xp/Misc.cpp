@@ -1673,8 +1673,11 @@ idFuncEmitter
 */
 
 
+const idEventDef EV_Emitter_LightFaded( "<emitterLightFaded>" );
+
 CLASS_DECLARATION( idStaticEntity, idFuncEmitter )
 EVENT( EV_Activate,				idFuncEmitter::Event_Activate )
+EVENT( EV_Emitter_LightFaded,	idFuncEmitter::Event_LightFaded )
 END_CLASS
 
 /*
@@ -1684,6 +1687,100 @@ idFuncEmitter::idFuncEmitter
 */
 idFuncEmitter::idFuncEmitter() {
 	hidden = false;
+	lightHandle = -1;
+}
+
+/*
+===============
+idFuncEmitter::~idFuncEmitter
+===============
+*/
+idFuncEmitter::~idFuncEmitter() {
+	FreeLight();
+}
+
+/*
+===============
+idFuncEmitter::FreeLight
+===============
+*/
+void idFuncEmitter::FreeLight() {
+	if ( lightHandle != -1 ) {
+		gameRenderWorld->FreeLightDef( lightHandle );
+		lightHandle = -1;
+	}
+}
+
+// how long a light outlives its emitter: its material fades it out over the first part of this
+static const int EMITTER_LIGHT_FADE_MS = 1000;
+
+/*
+===============
+idFuncEmitter::UpdateLight
+
+The light of the particle decl ("light" in a .prt), on the emitter's z. Its material fades it
+in and out from parm4 and parm8, the same two the particles take.
+===============
+*/
+void idFuncEmitter::UpdateLight() {
+	const idDeclParticle *particle = nullptr;
+	const char *modelName = spawnArgs.GetString( "model" );
+	if ( idStr::Length( modelName ) > 4 && idStr::Icmp( modelName + idStr::Length( modelName ) - 4, ".prt" ) == 0 ) {
+		particle = static_cast<const idDeclParticle *>( declManager->FindType( DECL_PARTICLE, modelName, false ) );
+	}
+	const float stopTime = renderEntity.shaderParms[SHADERPARM_PARTICLE_STOPTIME];
+	// start_off stops at 1 ms: such an emitter never burned
+	const bool faded = hidden && ( stopTime <= MS2SEC( 1 ) || gameLocal.time > SEC2MS( stopTime ) + EMITTER_LIGHT_FADE_MS );
+	if ( particle == nullptr || particle->lightRadius <= 0.0f || faded || IsHidden() ) {
+		FreeLight();
+		return;
+	}
+
+	renderLight_t light;
+	memset( &light, 0, sizeof( light ) );
+	light.axis.Identity();
+	light.origin = renderEntity.origin + renderEntity.axis[2] * particle->lightOffset;
+	light.lightRadius.Set( particle->lightRadius, particle->lightRadius, particle->lightRadius );
+	light.pointLight = true;
+	light.noShadows = true;
+	light.shader = particle->lightShader;
+	light.shaderParms[SHADERPARM_RED] = particle->lightColor.x;
+	light.shaderParms[SHADERPARM_GREEN] = particle->lightColor.y;
+	light.shaderParms[SHADERPARM_BLUE] = particle->lightColor.z;
+	light.shaderParms[SHADERPARM_ALPHA] = 1.0f;
+	light.shaderParms[SHADERPARM_TIMEOFFSET] = renderEntity.shaderParms[SHADERPARM_TIMEOFFSET];
+	light.shaderParms[SHADERPARM_DIVERSITY] = renderEntity.shaderParms[SHADERPARM_DIVERSITY];
+	light.shaderParms[SHADERPARM_PARTICLE_STOPTIME] = stopTime;
+
+	if ( lightHandle == -1 ) {
+		lightHandle = gameRenderWorld->AddLightDef( &light );
+	} else {
+		gameRenderWorld->UpdateLightDef( lightHandle, &light );
+	}
+}
+
+/*
+===============
+idFuncEmitter::Present
+===============
+*/
+void idFuncEmitter::Present() {
+	const bool changed = gameLocal.isNewFrame && ( thinkFlags & TH_UPDATEVISUALS ) != 0;
+	idStaticEntity::Present();
+	if ( changed ) {
+		UpdateLight();
+	}
+}
+
+/*
+===============
+idFuncEmitter::Event_LightFaded
+
+Posted at the cut off: by now the light's material has faded it out, and UpdateLight frees it.
+===============
+*/
+void idFuncEmitter::Event_LightFaded() {
+	UpdateLight();
 }
 
 /*
@@ -1717,6 +1814,7 @@ idFuncEmitter::Restore
 */
 void idFuncEmitter::Restore( idRestoreGame *savefile ) {
 	savefile->ReadBool( hidden );
+	UpdateLight();
 }
 
 /*
@@ -1729,9 +1827,12 @@ void idFuncEmitter::Event_Activate( idEntity *activator ) {
 		renderEntity.shaderParms[SHADERPARM_PARTICLE_STOPTIME] = 0;
 		renderEntity.shaderParms[SHADERPARM_TIMEOFFSET] = -MS2SEC( gameLocal.time );
 		hidden = false;
+		CancelEvents( &EV_Emitter_LightFaded );
 	} else {
 		renderEntity.shaderParms[SHADERPARM_PARTICLE_STOPTIME] = MS2SEC( gameLocal.time );
 		hidden = true;
+		CancelEvents( &EV_Emitter_LightFaded );
+		PostEventMS( &EV_Emitter_LightFaded, EMITTER_LIGHT_FADE_MS + 50 );
 	}
 	UpdateVisuals();
 }

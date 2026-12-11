@@ -81,6 +81,15 @@ $materials = Join-Path $stage 'base\materials'
 New-Item -ItemType Directory -Force $materials | Out-Null
 Copy-Item ( Join-Path $repoRoot 'base\materials\rt_*.mtr' ) $materials -Force
 Copy-Item ( Join-Path $repoRoot 'base\materials\hdr.mtr' ) $materials -Force
+# the decl files of base\def, base\particles and base\materials: new decls and decl patches, as run-vdemos.ps1 deploys them
+foreach ( $folder in 'def', 'particles', 'materials' ) {
+	$source = Join-Path $repoRoot "base\$folder"
+	if ( Test-Path $source ) {
+		$target = Join-Path $stage "base\$folder"
+		New-Item -ItemType Directory -Force $target | Out-Null
+		Get-ChildItem $source -File | ForEach-Object { Copy-Item $_.FullName $target -Force }
+	}
+}
 
 # the licenses: ours, and each third party's under its own name
 Copy-Listed $repoRoot $stage 'README.txt', 'COPYING.txt'

@@ -213,6 +213,11 @@ public:
 	idList<idParticleStage *, TAG_IDLIB_LIST_DECL>stages;
 	idBounds				bounds;
 	float					depthHack;
+	// the light an emitter of this system carries, on the emitter's z; 0 radius: none
+	float					lightRadius;
+	float					lightOffset;
+	idVec3					lightColor;
+	const idMaterial *		lightShader;
 
 private:
 	bool					RebuildTextSource();
