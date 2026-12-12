@@ -740,7 +740,7 @@ void idCollisionModelManagerLocal::Translation( trace_t *results, const idVec3 &
 										cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis ) {
 	cmQueryContext_t *ctx = QueryContext();
 
-	const bool validModel = model >= 0 && model <= MAX_SUBMODELS && model <= idCollisionModelManagerLocal::maxModels;
+	const bool validModel = IsQueryHandle( model );
 	idCMTraceStatScope statScope( ctx, CM_STAT_TRANSLATION, validModel ? ModelForHandle( ctx, model ) : NULL, model, start, trm );
 
 	TranslationQuery( ctx, results, start, end, trm, trmAxis, contentMask, model, modelOrigin, modelAxis, false, NULL, 0 );
@@ -774,7 +774,7 @@ int idCollisionModelManagerLocal::TranslationQuery( cmQueryContext_t *ctx, trace
 
 	memset( results, 0, sizeof( *results ) );
 
-	if ( model < 0 || model > MAX_SUBMODELS || model > idCollisionModelManagerLocal::maxModels ) {
+	if ( !IsQueryHandle( model ) ) {
 		common->Printf("idCollisionModelManagerLocal::Translation: invalid model handle\n");
 		return 0;
 	}

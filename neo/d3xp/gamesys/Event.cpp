@@ -38,7 +38,9 @@ Event are used for scheduling tasks and for linking script commands.
 
 #include "../Game_local.h"
 
-#define MAX_EVENTSPERFRAME			4096
+// An event that posts itself again without a delay never lets ServiceEvents end. A frame may
+// serve what a full entity table posts at once: 16 events of each of its 65 536 slots.
+#define MAX_EVENTSPERFRAME			( 1 << 20 )
 
 /***********************************************************************
 
@@ -46,7 +48,7 @@ Event are used for scheduling tasks and for linking script commands.
 
 ***********************************************************************/
 
-idEventDef *idEventDef::eventDefList[MAX_EVENTS];
+idEventDef *idEventDef::eventDefList[MAX_EVENT_DEFS];
 int idEventDef::numEventDefs = 0;
 
 static bool eventError = false;
@@ -147,9 +149,9 @@ idEventDef::idEventDef( const char *command, const char *formatspec, char return
 
 	ev = this;
 
-	if ( numEventDefs >= MAX_EVENTS ) {
+	if ( numEventDefs >= MAX_EVENT_DEFS ) {
 		eventError = true;
-		sprintf( eventErrorMsg, "numEventDefs >= MAX_EVENTS" );
+		sprintf( eventErrorMsg, "numEventDefs >= MAX_EVENT_DEFS" );
 		return;
 	}
 	eventDefList[numEventDefs] = ev;
@@ -206,7 +208,17 @@ const idEventDef *idEventDef::FindEvent( const char *name ) {
 static idLinkList<idEvent> FreeEvents;
 static idLinkList<idEvent> EventQueue;
 static idLinkList<idEvent> FastEventQueue;
-static idEvent EventPool[ MAX_EVENTS ];
+
+// The queued events of all objects live in blocks, made when no event is free. A block never
+// moves and stays until ClearEventList; nothing depends on which event of which block is taken.
+static constexpr int EVENT_BLOCK_SIZE = 4096;
+
+struct eventBlock_t {
+	idEvent			events[EVENT_BLOCK_SIZE];
+	eventBlock_t *	next = nullptr;
+};
+
+static eventBlock_t *EventBlocks = nullptr;		// in the order made
 
 bool idEvent::initialized = false;
 
@@ -223,6 +235,58 @@ idEvent::~idEvent() {
 
 /*
 ================
+idEvent::AddBlock
+================
+*/
+void idEvent::AddBlock() {
+	eventBlock_t *block = new ( TAG_EVENTS ) eventBlock_t;
+	eventBlock_t **link = &EventBlocks;
+	while ( *link != nullptr ) {
+		link = &( *link )->next;
+	}
+	*link = block;
+	for ( idEvent &event : block->events ) {
+		event.Free();
+	}
+}
+
+/*
+================
+idEvent::FreeBlocks
+
+  keeps the first blocks; the events of the others leave their lists as they are destroyed
+================
+*/
+void idEvent::FreeBlocks( int keep ) {
+	eventBlock_t **link = &EventBlocks;
+	for ( ; keep > 0 && *link != nullptr; keep-- ) {
+		link = &( *link )->next;
+	}
+	eventBlock_t *block = *link;
+	*link = nullptr;
+	while ( block != nullptr ) {
+		eventBlock_t *next = block->next;
+		delete block;
+		block = next;
+	}
+}
+
+/*
+================
+idEvent::GetFree
+================
+*/
+idEvent *idEvent::GetFree() {
+	if ( FreeEvents.IsListEmpty() ) {
+		AddBlock();
+	}
+	idEvent *ev = FreeEvents.Next();
+	ev->eventNode.Remove();
+	return ev;
+}
+
+/*
+================
 idEvent::Alloc
 ================
 */
@@ -235,12 +299,7 @@ idEvent *idEvent::Alloc( const idEventDef *evdef, int numargs, va_list args ) {
 	int			i;
 	const char	*materialName;
 
-	if ( FreeEvents.IsListEmpty() ) {
-		gameLocal.Error( "idEvent::Alloc : No more free events" );
-	}
-
-	ev = FreeEvents.Next();
-	ev->eventNode.Remove();
+	ev = GetFree();
 
 	ev->eventdef = evdef;
 
@@ -455,19 +514,22 @@ idEvent::ClearEventList
 ================
 */
 void idEvent::ClearEventList() {
-	int i;
-
 	//
 	// initialize lists
 	//
 	FreeEvents.Clear();
 	EventQueue.Clear();
-   
-	// 
-	// add the events to the free list
+
 	//
-	for( i = 0; i < MAX_EVENTS; i++ ) {
-		EventPool[ i ].Free();
+	// add the events of the first block to the free list, in their order; the other blocks go
+	//
+	FreeBlocks( 1 );
+	if ( EventBlocks == nullptr ) {
+		AddBlock();
+	} else {
+		for ( idEvent &event : EventBlocks->events ) {
+			event.Free();
+		}
 	}
 }
 
@@ -644,7 +706,8 @@ void idEvent::Shutdown() {
 	}
 
 	ClearEventList();
-	
+	FreeBlocks( 0 );
+
 	eventDataAllocator.Shutdown();
 
 	// say it is now shutdown
@@ -772,12 +835,7 @@ void idEvent::Restore( idRestoreGame *savefile ) {
 		savefile->ReadInt( num );
 
 		for ( int i = 0; i < num; i++ ) {
-			if ( FreeEvents.IsListEmpty() ) {
-				gameLocal.Error( "idEvent::Restore : No more free events" );
-			}
-
-			idEvent *event = FreeEvents.Next();
-			event->eventNode.Remove();
+			idEvent *event = GetFree();
 			event->eventNode.AddToEnd( *queue );
 
 			savefile->ReadInt( event->time );

@@ -41,8 +41,11 @@ If you have questions concerning this license or the applicable additional terms
 #define CM_MAX_POLYGON_EDGES				64
 #define CIRCLE_APPROXIMATION_LENGTH			64.0f
 
-#define	MAX_SUBMODELS						2048
-#define	TRACE_MODEL_HANDLE					MAX_SUBMODELS
+// The list of models grows; this only stops a runaway load. The trace model of the
+// calling thread has the handle no model can get.
+#define	CM_MAX_MODELS						( 1 << 22 )
+#define	CM_INITIAL_MODELS					256
+#define	TRACE_MODEL_HANDLE					CM_MAX_MODELS
 
 #define VERTEX_HASH_BOXSIZE					(1<<6)	// must be power of 2
 #define VERTEX_HASH_SIZE					(VERTEX_HASH_BOXSIZE*VERTEX_HASH_BOXSIZE)
@@ -347,7 +350,10 @@ struct cmQueryContext_t {
 	cm_model_t *		trmModel;
 	cm_polygonRef_t *	trmPolygons[MAX_TRACEMODEL_POLYS];
 	cm_brushRef_t *		trmBrushes[1];
-	cm_modelMarks_t		marks[MAX_SUBMODELS + 1];	// by model handle
+	cm_modelMarks_t		trmMarks;
+	// by model handle; grown by its thread when a query asks a handle beyond it
+	cm_modelMarks_t *	marks;
+	int					numMarks;
 	// cm_traceStats
 	int					statPolys;					// polygons tested (after the checkcount test)
 	int					statPolysDeep;				// polygons that passed all the cheap bounding tests
@@ -446,6 +452,10 @@ public:
 private:
 	void			ResetQueryContext( cmQueryContext_t *ctx );
 	void			SetupModelMarks( cm_modelMarks_t *marks, const cm_model_t *model );
+	void			GrowModelMarks( cmQueryContext_t *ctx );
+	void			AssureModelSlot();
+	bool			IsModelHandle( cmHandle_t handle ) const;
+	bool			IsQueryHandle( cmHandle_t handle ) const;
 	cm_modelMarks_t *ModelMarks( cmQueryContext_t *ctx, cmHandle_t handle, const cm_model_t *model );
 	cm_model_t *	ModelForHandle( cmQueryContext_t *ctx, cmHandle_t handle );
 	void			BeginQuery( cm_traceWork_t *tw, cmQueryContext_t *ctx, cmHandle_t handle, cm_model_t *model );
@@ -628,7 +638,8 @@ private:			// collision map data
 	int				buildCheckCount;
 	idList<int>		buildPolygonMarks;
 	idList<int>		buildBrushMarks;
-					// models
+					// models: the handle of a model is its index, in the order loaded. The array moves
+					// when it grows (AssureModelSlot), so it grows only outside a query phase
 	int				maxModels;
 	int				numModels;
 	cm_model_t **	models;
@@ -639,6 +650,17 @@ private:			// collision map data
 	cm_procNode_t *	procNodes;
 };
 
+// a loaded model
+ID_INLINE bool idCollisionModelManagerLocal::IsModelHandle( cmHandle_t handle ) const {
+	return static_cast<unsigned int>( handle ) < static_cast<unsigned int>( numModels );
+}
+
+// what a query may be asked against: a loaded model or the trace model of the thread
+ID_INLINE bool idCollisionModelManagerLocal::IsQueryHandle( cmHandle_t handle ) const {
+	return IsModelHandle( handle ) || handle == TRACE_MODEL_HANDLE;
+}
+
+// handle must be a query handle (IsQueryHandle)
 ID_INLINE cm_model_t *idCollisionModelManagerLocal::ModelForHandle( cmQueryContext_t *ctx, cmHandle_t handle ) {
 	if ( models == nullptr ) {
 		return nullptr;
@@ -653,7 +675,16 @@ ID_INLINE cm_model_t *idCollisionModelManagerLocal::ModelForHandle( cmQueryConte
 }
 
 ID_INLINE cm_modelMarks_t *idCollisionModelManagerLocal::ModelMarks( cmQueryContext_t *ctx, cmHandle_t handle, const cm_model_t *model ) {
-	cm_modelMarks_t *marks = &ctx->marks[handle];
+	cm_modelMarks_t *marks;
+	if ( handle == TRACE_MODEL_HANDLE ) {
+		marks = &ctx->trmMarks;
+	} else {
+		// the table covers every slot of the list at once, so this is taken once per growth of the list
+		if ( handle >= ctx->numMarks ) {
+			GrowModelMarks( ctx );
+		}
+		marks = &ctx->marks[handle];
+	}
 	if ( marks->modelId != model->id ) {
 		SetupModelMarks( marks, model );
 	}

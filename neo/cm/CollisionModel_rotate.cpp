@@ -1271,7 +1271,7 @@ void idCollisionModelManagerLocal::Rotation180( cmQueryContext_t *ctx, trace_t *
 	cm_trmVertex_t *vert;
 	cm_traceWork_t &tw = ctx->rotationWork;
 
-	if ( model < 0 || model > MAX_SUBMODELS || model > idCollisionModelManagerLocal::maxModels ) {
+	if ( !IsQueryHandle( model ) ) {
 		common->Printf("idCollisionModelManagerLocal::Rotation180: invalid model handle\n");
 		return;
 	}
@@ -1624,7 +1624,7 @@ void idCollisionModelManagerLocal::Rotation( trace_t *results, const idVec3 &sta
 
 	cmQueryContext_t *ctx = QueryContext();
 
-	const bool validModel = model >= 0 && model <= MAX_SUBMODELS && model <= idCollisionModelManagerLocal::maxModels;
+	const bool validModel = IsQueryHandle( model );
 	idCMTraceStatScope statScope( ctx, CM_STAT_ROTATION, validModel ? ModelForHandle( ctx, model ) : NULL, model, start, trm );
 
 	assert( ((byte *)&start) < ((byte *)results) || ((byte *)&start) > (((byte *)results) + sizeof( trace_t )) );

@@ -241,11 +241,17 @@ idCollisionModelManagerLocal::ResetQueryContext
 ================
 */
 void idCollisionModelManagerLocal::ResetQueryContext( cmQueryContext_t *ctx ) {
-	for ( cm_modelMarks_t &marks : ctx->marks ) {
-		if ( marks.modelId != 0 ) {
-			Mem_Free( marks.vertices );
-			memset( &marks, 0, sizeof( marks ) );
+	for ( int i = 0; i < ctx->numMarks; i++ ) {
+		if ( ctx->marks[i].modelId != 0 ) {
+			Mem_Free( ctx->marks[i].vertices );
 		}
+	}
+	Mem_Free( ctx->marks );
+	ctx->marks = nullptr;
+	ctx->numMarks = 0;
+	if ( ctx->trmMarks.modelId != 0 ) {
+		Mem_Free( ctx->trmMarks.vertices );
+		memset( &ctx->trmMarks, 0, sizeof( ctx->trmMarks ) );
 	}
 	FreeTrmModelStructure( ctx );
 	CM_FreeTraceStats( ctx->stats );
@@ -284,6 +290,52 @@ void idCollisionModelManagerLocal::SetupModelMarks( cm_modelMarks_t *marks, cons
 	marks->polygons = (int *) ( block + vertexBytes + edgeBytes );
 	marks->brushes = (int *) ( block + vertexBytes + edgeBytes + polygonBytes );
 	marks->modelId = model->id;
+}
+
+/*
+================
+idCollisionModelManagerLocal::GrowModelMarks
+
+  The table of the calling thread gets a slot for every slot of the list of models. Nothing
+  shared is written; the list does not grow while a thread other than the game's may ask.
+================
+*/
+void idCollisionModelManagerLocal::GrowModelMarks( cmQueryContext_t *ctx ) {
+	const int num = maxModels;
+	assert( num > ctx->numMarks );
+	cm_modelMarks_t *grown = (cm_modelMarks_t *) Mem_ClearedAlloc( num * sizeof( cm_modelMarks_t ), TAG_COLLISION );
+	if ( ctx->numMarks > 0 ) {
+		memcpy( grown, ctx->marks, ctx->numMarks * sizeof( cm_modelMarks_t ) );
+	}
+	Mem_Free( ctx->marks );
+	ctx->marks = grown;
+	ctx->numMarks = num;
+}
+
+/*
+================
+idCollisionModelManagerLocal::AssureModelSlot
+
+  models[numModels] can be written after this. The list moves when it grows, so it
+  grows where the models are written anyway: on the game thread, outside a query phase.
+================
+*/
+void idCollisionModelManagerLocal::AssureModelSlot() {
+	assert( !queryPhase && idLib::IsGameThread() && !idParallelJobList::InJob() );
+	if ( numModels < maxModels ) {
+		return;
+	}
+	if ( numModels >= CM_MAX_MODELS ) {
+		common->Error( "idCollisionModelManagerLocal::AssureModelSlot: more than %d collision models", CM_MAX_MODELS );
+	}
+	const int grownMax = Max( maxModels * 2, CM_INITIAL_MODELS );
+	cm_model_t **grown = (cm_model_t **) Mem_ClearedAlloc( grownMax * sizeof( cm_model_t * ), TAG_COLLISION );
+	if ( numModels > 0 ) {
+		memcpy( grown, models, numModels * sizeof( cm_model_t * ) );
+	}
+	Mem_Free( models );
+	models = grown;
+	maxModels = grownMax;
 }
 
 /*
@@ -543,7 +595,7 @@ void idCollisionModelManagerLocal::FreeMap() {
 		return;
 	}
 
-	for ( i = 0; i < maxModels; i++ ) {
+	for ( i = 0; i < numModels; i++ ) {
 		if ( !models[i] ) {
 			continue;
 		}
@@ -3794,7 +3846,7 @@ void idCollisionModelManagerLocal::ModelInfo( cmHandle_t model ) {
 		PrintModelInfo( &modelInfo );
 		return;
 	}
-	if ( model < 0 || model > MAX_SUBMODELS || model > maxModels ) {
+	if ( !IsQueryHandle( model ) ) {
 		common->Printf( "idCollisionModelManagerLocal::ModelInfo: invalid model handle\n" );
 		return;
 	}
@@ -3848,10 +3900,7 @@ void idCollisionModelManagerLocal::BuildModels( const idMapFile *mapFile ) {
 		for ( i = 0; i < mapFile->GetNumEntities(); i++ ) {
 			mapEnt = mapFile->GetEntity(i);
 
-			if ( numModels >= MAX_SUBMODELS ) {
-				common->Error( "idCollisionModelManagerLocal::BuildModels: more than %d collision models", MAX_SUBMODELS );
-				break;
-			}
+			AssureModelSlot();
 			models[numModels] = CollisionModelForMapEntity( mapEnt );
 			if ( models[ numModels] ) {
 				numModels++;
@@ -3940,9 +3989,7 @@ void idCollisionModelManagerLocal::LoadMap( const idMapFile *mapFile ) {
 	Clear();
 
 	// models
-	maxModels = MAX_SUBMODELS;
-	numModels = 0;
-	models = (cm_model_t **) Mem_ClearedAlloc( (maxModels+1) * sizeof(cm_model_t *), TAG_COLLISION );
+	AssureModelSlot();
 
 	// setup hash to speed up finding shared vertices and edges
 	SetupHash();
@@ -3977,7 +4024,7 @@ idCollisionModelManagerLocal::GetModelName
 ===================
 */
 const char *idCollisionModelManagerLocal::GetModelName( cmHandle_t model ) const {
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelBounds: invalid model handle\n" );
 		return "";
 	}
@@ -3991,7 +4038,7 @@ idCollisionModelManagerLocal::GetModelBounds
 */
 bool idCollisionModelManagerLocal::GetModelBounds( cmHandle_t model, idBounds &bounds ) const {
 
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelBounds: invalid model handle\n" );
 		return false;
 	}
@@ -4006,7 +4053,7 @@ idCollisionModelManagerLocal::GetModelContents
 ===================
 */
 bool idCollisionModelManagerLocal::GetModelContents( cmHandle_t model, int &contents ) const {
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelContents: invalid model handle\n" );
 		return false;
 	}
@@ -4022,7 +4069,7 @@ idCollisionModelManagerLocal::GetModelVertex
 ===================
 */
 bool idCollisionModelManagerLocal::GetModelVertex( cmHandle_t model, int vertexNum, idVec3 &vertex ) const {
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelVertex: invalid model handle\n" );
 		return false;
 	}
@@ -4043,7 +4090,7 @@ idCollisionModelManagerLocal::GetModelEdge
 ===================
 */
 bool idCollisionModelManagerLocal::GetModelEdge( cmHandle_t model, int edgeNum, idVec3 &start, idVec3 &end ) const {
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelEdge: invalid model handle\n" );
 		return false;
 	}
@@ -4085,7 +4132,7 @@ static const cm_polygon_t *CM_FindPolygonFeature_r( const cm_node_t *node, const
 bool idCollisionModelManagerLocal::GetModelPolygon( cmHandle_t model, int polygonNum, idFixedWinding &winding ) const {
 	int i, edgeNum;
 
-	if ( model < 0 || model > MAX_SUBMODELS || model >= numModels || !models[model] ) {
+	if ( !IsModelHandle( model ) || !models[model] ) {
 		common->Printf( "idCollisionModelManagerLocal::GetModelPolygon: invalid model handle\n" );
 		return false;
 	}
@@ -4131,10 +4178,7 @@ cmHandle_t idCollisionModelManagerLocal::LoadModel( const char *modelName ) {
 	// from here on the model is loaded into a new slot
 	assert( !queryPhase );
 
-	if ( numModels >= MAX_SUBMODELS ) {
-		common->Error( "idCollisionModelManagerLocal::LoadModel: no free slots\n" );
-		return 0;
-	}
+	AssureModelSlot();
 
 	idStrStatic< MAX_OSPATH > generatedFileName = "generated/collision/";
 	generatedFileName.AppendPath( modelName );
@@ -4165,6 +4209,7 @@ cmHandle_t idCollisionModelManagerLocal::LoadModel( const char *modelName ) {
 	}
 
 	// try to load a .ASE or .LWO model and convert it to a collision model
+	AssureModelSlot();
 	models[ numModels ] = LoadRenderModel( modelName );
 	if ( models[ numModels ] != NULL ) {
 		numModels++;

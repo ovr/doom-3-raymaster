@@ -318,7 +318,7 @@ void idCollisionModelManagerLocal::DrawModel( cmHandle_t handle, const idVec3 &m
 	assert( !idParallelJobList::InJob() );
 
 	cmQueryContext_t *ctx = QueryContext();
-	if ( handle < 0 || handle > MAX_SUBMODELS || handle > maxModels ) {
+	if ( !IsQueryHandle( handle ) ) {
 		return;
 	}
 	model = ModelForHandle( ctx, handle );
@@ -520,7 +520,7 @@ typedef struct {
 	int				polys;
 	int				polysDeep;
 	cmStatKind_t	kind;
-	int				handle;
+	const cm_model_t * model;
 	idVec3			start;
 	idBounds		trmBounds;
 	int				trmVerts;
@@ -530,10 +530,15 @@ typedef struct {
 
 static const int CM_STAT_MAX_WORST = 4;
 
+struct cmStatModel_t {
+	cmStatEntry_t		kinds[CM_STAT_NUM_KINDS];
+	const cm_model_t *	model;
+};
+
 // what the queries of one thread cost since the last summary
 struct cmTraceStats_t {
-	cmStatEntry_t		entries[MAX_SUBMODELS + 1][CM_STAT_NUM_KINDS];
-	const cm_model_t *	models[MAX_SUBMODELS + 1];
+	idList<cmStatModel_t, TAG_COLLISION> models;	// by handle, as far as the handles asked
+	cmStatModel_t		trm;						// the trace model of the thread
 	cmStatWorst_t		worst[CM_STAT_MAX_WORST];
 };
 
@@ -545,7 +550,7 @@ CM_FreeTraceStats
 ================
 */
 void CM_FreeTraceStats( cmTraceStats_t *stats ) {
-	Mem_Free( stats );
+	delete stats;
 }
 
 /*
@@ -555,29 +560,31 @@ CM_PrintTraceStats
 */
 static void CM_PrintTraceStats( cmTraceStats_t &stats ) {
 	struct sortEntry_t {
-		int		handle;
+		const cmStatModel_t * model;
+		int		handle;		// -1 for the trace model
 		int		kind;
 		uint64	usec;
 	};
-	static sortEntry_t sorted[( MAX_SUBMODELS + 1 ) * CM_STAT_NUM_KINDS];
-	int numSorted = 0;
+	idList<sortEntry_t, TAG_COLLISION> sorted;
 	uint64 totalUsec = 0;
 	int totalCalls = 0;
 
-	for ( int i = 0; i <= MAX_SUBMODELS; i++ ) {
+	const auto addModel = [&]( const cmStatModel_t & model, const int handle ) {
 		for ( int k = 0; k < CM_STAT_NUM_KINDS; k++ ) {
-			const cmStatEntry_t & e = stats.entries[i][k];
+			const cmStatEntry_t & e = model.kinds[k];
 			if ( e.calls == 0 ) {
 				continue;
 			}
 			totalUsec += e.usec;
 			totalCalls += e.calls;
-			sorted[numSorted].handle = i;
-			sorted[numSorted].kind = k;
-			sorted[numSorted].usec = e.usec;
-			numSorted++;
+			sorted.Append( sortEntry_t{ &model, handle, k, e.usec } );
 		}
+	};
+	for ( int i = 0; i < stats.models.Num(); i++ ) {
+		addModel( stats.models[i], i );
 	}
+	addModel( stats.trm, -1 );
+	const int numSorted = sorted.Num();
 	if ( numSorted == 0 ) {
 		return;
 	}
@@ -598,8 +605,8 @@ static void CM_PrintTraceStats( cmTraceStats_t &stats ) {
 
 	common->Printf( "cm: %d queries, %.2f ms in the last second\n", totalCalls, totalUsec * 0.001 );
 	for ( int i = 0; i < numTop; i++ ) {
-		const cmStatEntry_t & e = stats.entries[sorted[i].handle][sorted[i].kind];
-		const cm_model_t * m = stats.models[sorted[i].handle];
+		const cmStatEntry_t & e = sorted[i].model->kinds[sorted[i].kind];
+		const cm_model_t * m = sorted[i].model->model;
 		common->Printf( "cm:   %8.2f ms %6d x %-8s %7.0f polys %6.0f deep (max %6d)  model %d '%s' (%d polys, %d nodes)\n",
 						e.usec * 0.001, e.calls, cm_statKindNames[sorted[i].kind],
 						(double)e.polys / e.calls, (double)e.polysDeep / e.calls, e.maxPolys,
@@ -611,7 +618,7 @@ static void CM_PrintTraceStats( cmTraceStats_t &stats ) {
 			if ( w.usec == 0 ) {
 				continue;
 			}
-			const cm_model_t * m = stats.models[w.handle];
+			const cm_model_t * m = w.model;
 			const idVec3 size = w.trmBounds[1] - w.trmBounds[0];
 			common->Printf( "cm:   slow %-8s %6.3f ms %6d polys %6d deep at (%s) trm %d/%d/%d size (%s)  model '%s'\n",
 							cm_statKindNames[w.kind], w.usec * 0.001, w.polys, w.polysDeep, w.start.ToString( 0 ),
@@ -619,7 +626,10 @@ static void CM_PrintTraceStats( cmTraceStats_t &stats ) {
 		}
 	}
 
-	memset( stats.entries, 0, sizeof( stats.entries ) );
+	for ( int i = 0; i < stats.models.Num(); i++ ) {
+		memset( stats.models[i].kinds, 0, sizeof( stats.models[i].kinds ) );
+	}
+	memset( stats.trm.kinds, 0, sizeof( stats.trm.kinds ) );
 	memset( stats.worst, 0, sizeof( stats.worst ) );
 }
 
@@ -631,7 +641,7 @@ idCMTraceStatScope::idCMTraceStatScope
 idCMTraceStatScope::idCMTraceStatScope( cmQueryContext_t *ctx_, cmStatKind_t kind_, const cm_model_t * model_, int handle_, const idVec3 & start_, const idTraceModel * trm_ ) {
 	ctx = ctx_;
 	// only time the outermost query, the queries call each other
-	active = ( ctx->statDepth++ == 0 ) && cm_traceStats.GetInteger() != 0 && handle_ >= 0 && handle_ <= MAX_SUBMODELS;
+	active = ( ctx->statDepth++ == 0 ) && cm_traceStats.GetInteger() != 0 && model_ != nullptr;
 	if ( !active ) {
 		return;
 	}
@@ -660,17 +670,28 @@ idCMTraceStatScope::~idCMTraceStatScope() {
 	const int polysDeep = ctx->statPolysDeep - startPolysDeep;
 
 	if ( ctx->stats == nullptr ) {
-		ctx->stats = (cmTraceStats_t *) Mem_ClearedAlloc( sizeof( cmTraceStats_t ), TAG_COLLISION );
+		ctx->stats = new ( TAG_COLLISION ) cmTraceStats_t;
+		memset( &ctx->stats->trm, 0, sizeof( ctx->stats->trm ) );
+		memset( ctx->stats->worst, 0, sizeof( ctx->stats->worst ) );
 	}
 	cmTraceStats_t & stats = *ctx->stats;
 
-	cmStatEntry_t & e = stats.entries[handle][kind];
+	cmStatModel_t * statModel = &stats.trm;
+	if ( handle != TRACE_MODEL_HANDLE ) {
+		if ( handle >= stats.models.Num() ) {
+			cmStatModel_t none;
+			memset( &none, 0, sizeof( none ) );
+			stats.models.AssureSize( Max( handle + 1, stats.models.Num() * 2 ), none );
+		}
+		statModel = &stats.models[handle];
+	}
+	cmStatEntry_t & e = statModel->kinds[kind];
 	e.calls++;
 	e.usec += usec;
 	e.polys += polys;
 	e.polysDeep += polysDeep;
 	e.maxPolys = Max( e.maxPolys, polys );
-	stats.models[handle] = model;
+	statModel->model = model;
 
 	// keep the slowest queries
 	int slot = 0;
@@ -685,7 +706,7 @@ idCMTraceStatScope::~idCMTraceStatScope() {
 		w.polys = polys;
 		w.polysDeep = polysDeep;
 		w.kind = kind;
-		w.handle = handle;
+		w.model = model;
 		w.start = start;
 		if ( trm != NULL ) {
 			w.trmBounds = trm->bounds;

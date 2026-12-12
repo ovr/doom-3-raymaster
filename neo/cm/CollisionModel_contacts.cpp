@@ -61,7 +61,7 @@ int idCollisionModelManagerLocal::Contacts( contactInfo_t *contacts, const int m
 
 	cmQueryContext_t *ctx = QueryContext();
 
-	const bool validModel = model >= 0 && model <= MAX_SUBMODELS && model <= idCollisionModelManagerLocal::maxModels;
+	const bool validModel = IsQueryHandle( model );
 	idCMTraceStatScope statScope( ctx, CM_STAT_CONTACTS, validModel ? ModelForHandle( ctx, model ) : NULL, model, start, trm );
 
 	// same as Translation but instead of storing the first collision we store all collisions as contacts

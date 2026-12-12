@@ -470,10 +470,7 @@ cm_model_t * idCollisionModelManagerLocal::ParseCollisionModel( idLexer *src ) {
 	cm_model_t *model;
 	idToken token;
 
-	if ( numModels >= MAX_SUBMODELS ) {
-		common->Error( "LoadModel: no free slots" );
-		return NULL;
-	}
+	AssureModelSlot();
 	model = AllocModel();
 	models[numModels ] = model;
 	numModels++;
@@ -570,6 +567,7 @@ bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, uns
 		if ( fileID == CM_FILEID && fileVersion == CM_FILEVERSION && crc == mapFileCRC && numEntries > 0 ) {
 			for ( int i = 0; i < numEntries; i++ ) {
 				cm_model_t *model = LoadBinaryModelFromFile( file, currentTimeStamp );
+				AssureModelSlot();
 				models[ numModels ] = model;
 				numModels++;
 			}
