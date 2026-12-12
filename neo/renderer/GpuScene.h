@@ -290,6 +290,14 @@ struct gpuSceneSkin_t {
 	int prevJointRow; // R_SetupDrawSurfJoints'
 };
 
+// Slots the frame's gathers built, for r_rtStats.
+struct gpuSceneBuilds_t {
+	int built = 0;			 // slots built again
+	int refreshed = 0;		 // slots of which only the material records that follow the time were made again
+	int kept = 0;			 // slots of a material that is not constant that stood: every frame they were built before
+	uint32 microseconds = 0; // BuildSlot's and RefreshSlot's
+};
+
 // What a frame sends (frame memory; the back end fills the textures and joint buffers).
 struct gpuSceneFrame_t {
 	uint32 sceneId;			  // of the render world's scene
@@ -314,6 +322,7 @@ struct gpuSceneFrame_t {
 	gpuSceneLightWrite_t * lights; // all of the frame's
 	int numLights;
 	uint32 gatherMicroseconds; // what the frame's gathers up to this one took on the front end's thread, for r_rtStats
+	gpuSceneBuilds_t builds;
 };
 
 // What UpdateGpuScene gets: the frame with its static buffers and the frame's vertex cache (R27).
@@ -610,7 +619,9 @@ private:
 		gpuSceneGroups_t groups; // its records by instance
 		idBounds bounds[GPU_SCENE_GROUPS];
 		uint64 blasKey[GPU_SCENE_GROUPS] = {};
-		bool animated = false; // a material that is not constant: built again every frame
+		bool animated = false;	  // a material that is not constant: built again when the entity's or the view's parms change
+		bool timeVarying = false; // of them one whose stages change on their own (StagesVaryInTime): refreshed every frame
+		bool timeHidden = false;  // a surface that follows the time is left out by its conditions: built every frame
 		bool skinned = false;
 		bool frame = false;	 // R27: a record of the frame's buffers, or a surface left out for room: built again every frame
 		uint32 gathered = 0; // the gather that took it last: a skipped entity keeps a slot of an older model
@@ -622,6 +633,7 @@ private:
 	};
 
 	void BuildSlot( slot_t & slot, const idRenderEntityLocal & def, const idRenderModel & model, bool skinned );
+	[[nodiscard]] bool RefreshSlot( const slot_t & slot, const idRenderEntityLocal & def );
 	void FreeSlot( slot_t & slot );
 	void Emit( const gpuSceneWrite_t & write ); // a write only when it differs from the held record
 	// The record equal to this one, counted once more; a new one is a write of the frame.
@@ -639,12 +651,17 @@ private:
 		int refs = 0;				  // geometries of live slots that name it; 0 free
 		int hash = 0;
 	};
+	struct refresh_t {
+		int geometry;
+		gpuSceneMaterialWrite_t write;
+	};
 
 	idList<slot_t> slots; // by entityDef index
 	idList<sent_t> sent;  // by geometry index: what the GPU holds since the last full update
 	idGpuSceneRanges geometries;
 	idList<gpuSceneWrite_t> writes;	  // this frame's so far, before the copy into frame memory
 	idList<gpuSceneWrite_t> building; // BuildSlot's records before the slot knows how many it holds
+	idList<refresh_t> refreshing;	  // RefreshSlot's before it knows that the slot stays
 	idList<material_t> materials;
 	idHashIndex materialHash;
 	idList<int> freeMaterials;
@@ -673,7 +690,10 @@ private:
 	uint32 samplerEpoch = 0;	// R_GpuSceneSamplersChanged's count the records were written at
 	bool frameFull = false;		// a gather of gatherFrame did: its updates are full
 	int gatherFrame = -1;
-	uint32 frameGatherMicroseconds = 0; // of gatherFrame's gathers so far
+	uint32 frameGatherMicroseconds = 0;				 // of gatherFrame's gathers so far
+	gpuSceneBuilds_t frameBuilds;					 // of gatherFrame's gathers so far
+	float globalParms[MAX_GLOBAL_SHADER_PARMS] = {}; // of the last gather: a material may read them
+	bool globalParmsHeld = false;
 	int gatherCount = 0;
 	uint32 frameFirstGather = 1; // gatherCount of gatherFrame's first gather
 };
