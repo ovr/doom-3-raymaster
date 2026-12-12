@@ -74,6 +74,13 @@ std::vector<std::unique_ptr<imageStreamRequest_t>> idImageStreamer::Take( uint64
 	return taken;
 }
 
+void idImageStreamer::Return( std::vector<std::unique_ptr<imageStreamRequest_t>> & rest, size_t first ) {
+	std::scoped_lock lock( mutex );
+	for ( size_t i = rest.size(); i > first; i-- ) {
+		read.push_front( std::move( rest[i - 1] ) );
+	}
+}
+
 int idImageStreamer::Pending() const {
 	std::scoped_lock lock( mutex );
 	return static_cast<int>( queued.size() + read.size() ) + reading;

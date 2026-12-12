@@ -177,6 +177,7 @@ private:
 	int					StreamTail() const;
 	void				RaiseLevels( const idBinaryImage * inMemory, int level = 0 );
 	void				LowerLevels( int level );
+	void				SetBackendLevels( int first );
 	int					RecentLevel() const;
 	bool				BakesInBackground() const;
 	void				StartBake( const char * generatedName, byte * pic );
@@ -309,7 +310,7 @@ public:
 	// What the streamed textures hold against their files' every level, to the console.
 	void				PrintStreaming() const;
 	// Plan D, S4: past the pool the levels above those the frames need go, then every texture takes a level less.
-	void				BalanceStreaming();
+	void				BalanceStreaming( uint64 start, uint64 microseconds );
 	int					streamFrame = 0;			// one more each backend frame
 	int					streamBias = 0;				// levels every streamed texture is asked coarser
 	int					biasFrame = 0;				// the frame the bias last changed
@@ -322,9 +323,14 @@ public:
 	uint64				debugUploadMax = 0;
 	uint64				frameStreamMicroseconds = 0;
 	uint64				debugStreamMax = 0;
+	uint64				frameLevelsMicroseconds = 0;	// of it in SetTextureLevels
+	uint64				debugLevelsMax = 0;
+	uint64				frameAtOnceMicroseconds = 0;	// of it in RaiseLevels, read on the main thread
+	uint64				debugAtOnceMax = 0;
 	int					debugLastPrint = 0;
 	idImageStreamer *	streamer = nullptr;
 	bool				firstView = false;			// no 3D view drawn since a level load
+	bool				streamWait = false;			// a view's textures are read at once (the editor's previews)
 	int					firstViewRaised = 0;
 	int					firstViewFrames = 0;
 

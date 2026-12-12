@@ -35,7 +35,7 @@ If you have questions concerning this license or the applicable additional terms
 
 idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
 	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
-idCVar r_texStreaming( "r_texStreaming", "0", CVAR_RENDERER | CVAR_BOOL,
+idCVar r_texStreaming( "r_texStreaming", "1", CVAR_RENDERER | CVAR_BOOL,
 	"a 2D material map is loaded as its small levels first, the large ones follow; 0: all levels at once" );
 idCVar image_streamTail( "image_streamTail", "64", CVAR_RENDERER | CVAR_INTEGER,
 	"the levels up to this size in pixels stay loaded when a texture is streamed", 4, 4096 );
@@ -43,6 +43,8 @@ idCVar r_texStreamingHold( "r_texStreamingHold", "0", CVAR_RENDERER | CVAR_BOOL,
 idCVar r_texStreamingSync( "r_texStreamingSync", "0", CVAR_RENDERER | CVAR_BOOL,
 	"a texture used in a frame gets its levels before it is drawn, read on the main thread: frames that repeat (vdemo)" );
 idCVar r_texUploadMB( "r_texUploadMB", "16", CVAR_RENDERER | CVAR_INTEGER, "the megabytes of streamed levels a frame hands to the GPU", 1, 4096 );
+idCVar r_texStreamMs( "r_texStreamMs", "1", CVAR_RENDERER | CVAR_FLOAT,
+	"the milliseconds of the main thread a frame spends handing streamed levels to the GPU and lowering textures, one texture at least", 0.1f, 100.0f );
 idCVar r_texPoolMB( "r_texPoolMB", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"the megabytes the levels of streamed textures may hold; 0: half of the video memory budget", 0, 1 << 20 );
 idCVar r_texStreamingDebug( "r_texStreamingDebug", "0", CVAR_RENDERER | CVAR_BOOL,
@@ -736,6 +738,7 @@ void idImage::Touch( bool view, int level ) {
 	// what the first view after a load draws is waited for, as under the loading screen, even when the
 	// scene's records asked for it first
 	const bool firstView = view && globalImages->firstView;
+	const bool wait = firstView || ( view && globalImages->streamWait );
 	if ( streamTailLevel > 0 ) {
 		const int frame = globalImages->streamFrame;
 		const int window = frame / STREAM_WINDOW_FRAMES;
@@ -744,10 +747,10 @@ void idImage::Touch( bool view, int level ) {
 		usedWindow[window & 1] = window;
 		usedFrame = frame;
 	}
-	if ( baking || level >= residentLevel || ( streamPending && !firstView ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+	if ( baking || level >= residentLevel || ( streamPending && !wait ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
 		return;
 	}
-	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || firstView ) {
+	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || wait ) {
 		if ( streamPending ) {
 			streamGeneration++;
 			streamPending = false;
@@ -836,7 +839,7 @@ void idImage::LowerLevels( int level ) {
 		streamPending = false;
 		globalImages->streamer->Cancel( this );
 	}
-	renderBackend->SetTextureLevels( handle, level );
+	SetBackendLevels( level );
 	residentLevel = level;
 	globalImages->debugLowered++;
 }
@@ -931,7 +934,7 @@ void idImage::ApplyBaked( imageBakeJob_t & job ) {
 	if ( handle == textureHandle_t::NONE ) {
 		return;
 	}
-	renderBackend->SetTextureLevels( handle, 0 );
+	SetBackendLevels( 0 );
 	residentLevel = 0;
 	for ( int i = 0; i < job.baked->NumImages(); i++ ) {
 		const bimageImage_t & img = job.baked->GetImageHeader( i );
@@ -964,7 +967,7 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 		return;
 	}
 	const int tailLevel = residentLevel;
-	renderBackend->SetTextureLevels( handle, first );
+	SetBackendLevels( first );
 	residentLevel = first;
 	globalImages->debugRaised++;
 	globalImages->frameUploadBytes += LevelBytes( first ) - LevelBytes( tailLevel );
@@ -973,6 +976,17 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 			SubImageUpload( r.place.level, 0, r.place.width, r.place.height, r.data.data() );
 		}
 	}
+}
+
+/*
+===============
+SetBackendLevels
+===============
+*/
+void idImage::SetBackendLevels( int first ) {
+	const uint64 start = Sys_Microseconds();
+	renderBackend->SetTextureLevels( handle, first );
+	globalImages->frameLevelsMicroseconds += Sys_Microseconds() - start;
 }
 
 /*
@@ -989,7 +1003,11 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
 	// r_texStreamingDebug's time of the frame
 	struct spent_t {
 		uint64 start = Sys_Microseconds();
-		~spent_t() { globalImages->frameStreamMicroseconds += Sys_Microseconds() - start; }
+		~spent_t() {
+			const uint64 spent = Sys_Microseconds() - start;
+			globalImages->frameStreamMicroseconds += spent;
+			globalImages->frameAtOnceMicroseconds += spent;
+		}
 	} spent;
 	idBinaryImage upper( streamName );
 	const idBinaryImage * source = inMemory;
@@ -1004,7 +1022,7 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
 		source = &upper;
 	}
 	const int tailLevel = residentLevel;
-	renderBackend->SetTextureLevels( handle, level );
+	SetBackendLevels( level );
 	residentLevel = level;
 	globalImages->debugRaised++;
 	globalImages->frameUploadBytes += LevelBytes( level ) - LevelBytes( tailLevel );

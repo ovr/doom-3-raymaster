@@ -520,9 +520,9 @@ public:
 	// until uploaded or copied. NONE on failure.
 	virtual textureHandle_t	CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName,
 								int firstLevel = 0 ) = 0;
-	// Plan D: a 2D SAMPLED texture keeps the levels from firstLevel on. The levels it held before and still holds keep
-	// their contents, the others are undefined until uploaded; draws issued earlier read the old levels (R4). The
-	// handle stays; the GPU scene's records that name it are rewritten.
+	// A 2D SAMPLED texture keeps the levels from firstLevel on, under the same handle. Levels it still holds keep their
+	// contents, the others are undefined until uploaded; draws issued earlier read the old levels (R4), and the GPU
+	// scene's records that name it are rewritten. Cheap enough for a frame (streaming calls it each one).
 	virtual void			SetTextureLevels( textureHandle_t texture, int firstLevel ) = 0;
 	// The video memory the system lets the process use, in bytes; 0 unknown.
 	[[nodiscard]] virtual uint64 VideoMemoryBudget() const { return 0; }
