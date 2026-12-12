@@ -686,10 +686,13 @@ void idD3D12TextureStore::DestroyAll() {
 	}
 	table.ForEach( [this]( textureHandle_t, const d3d12Texture_t & texture ) { samplers.Release( texture.samplerSlot ); } );
 	table.Clear();
-	heaps.DestroyAll();
 	fallbacks = {};
 	bytes = 0;
 	classBytes = {};
+}
+
+void idD3D12TextureStore::DestroyHeaps() {
+	heaps.DestroyAll();
 }
 
 idD3D12TextureCheck::idD3D12TextureCheck( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) : device( owner ),

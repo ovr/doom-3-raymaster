@@ -321,7 +321,6 @@ This should not be done during normal game-play, if you can avoid it.
 */
 void idImage::AllocImage( int firstLevel ) {
 	PurgeImage();
-	residentLevel = 0;
 
 	// if we don't have a rendering context, just return after we
 	// have filled in the parms.  We must have the values set, or
@@ -373,17 +372,21 @@ idImage::PurgeImage
 ========================
 */
 void idImage::PurgeImage() {
+	if ( !R_ImageBackendCallable( GetName() ) ) {
+		// off the main thread the texture leaks, as its OpenGL name did; its streaming state is the main thread's
+		handle = textureHandle_t::NONE;
+		if ( renderBackend != nullptr ) {
+			return;
+		}
+	}
 	// a request or bake in flight comes back to another generation and is dropped
 	streamGeneration++;
 	streamPending = false;
+	streamFailed = false;
 	baking = false;
+	residentLevel = 0;
 	if ( globalImages->streamer != nullptr ) {
 		globalImages->streamer->Cancel( this );
-	}
-	if ( !R_ImageBackendCallable( GetName() ) ) {
-		// off the main thread the texture leaks, as its OpenGL name did
-		handle = textureHandle_t::NONE;
-		return;
 	}
 	if ( handle != textureHandle_t::NONE ) {
 		renderBackend->DestroyTexture( handle );
@@ -712,16 +715,7 @@ void idImage::ActuallyLoadImage() {
 	}
 	// the levels above the tail come when the texture is used (Touch); a rebaked image has them at hand
 	streamName = im.GetName();
-	streamPath.Clear();
-	streamPlaces.Clear();
-	if ( tailLevel > 0 && levelsInFile && im.Located() ) {
-		streamPath = im.OsPath();
-		for ( int i = 0; i < im.Places().Num(); i++ ) {
-			if ( im.Places()[i].level < tailLevel ) {
-				streamPlaces.Append( im.Places()[i] );
-			}
-		}
-	}
+	LocateStreamLevels( levelsInFile ? &im : nullptr, streamTail );
 	if ( tailLevel > 0 && !levelsInFile && !r_texStreamingHold.GetBool() ) {
 		RaiseLevels( &im );
 	}
@@ -747,7 +741,8 @@ void idImage::Touch( bool view, int level ) {
 		usedWindow[window & 1] = window;
 		usedFrame = frame;
 	}
-	if ( baking || level >= residentLevel || ( streamPending && !wait ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+	if ( baking || streamFailed || level >= residentLevel || ( streamPending && !wait ) || handle == textureHandle_t::NONE
+		|| r_texStreamingHold.GetBool() ) {
 		return;
 	}
 	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || wait ) {
@@ -839,9 +834,10 @@ void idImage::LowerLevels( int level ) {
 		streamPending = false;
 		globalImages->streamer->Cancel( this );
 	}
-	SetBackendLevels( level );
-	residentLevel = level;
-	globalImages->debugLowered++;
+	if ( SetBackendLevels( level ) ) {
+		residentLevel = level;
+		globalImages->debugLowered++;
+	}
 }
 
 // on the streamer's thread
@@ -922,7 +918,8 @@ void idImage::StartBake( const char * generatedName, byte * pic ) {
 ===============
 ApplyBaked
 
-The bake is done: the main thread writes the generated file and uploads every level
+The bake is done: the main thread writes the generated file and uploads every level. From then on the image
+streams as one loaded from that file: its tail stays, the levels above it are read again.
 ===============
 */
 void idImage::ApplyBaked( imageBakeJob_t & job ) {
@@ -934,7 +931,12 @@ void idImage::ApplyBaked( imageBakeJob_t & job ) {
 	if ( handle == textureHandle_t::NONE ) {
 		return;
 	}
-	SetBackendLevels( 0 );
+	const int streamTail = StreamTail();
+	streamTailLevel = ( streamTail > 0 ) ? R_TailLevel( opts.width, opts.height, opts.numLevels, streamTail ) : 0;
+	LocateStreamLevels( nullptr, streamTail );
+	if ( !SetBackendLevels( 0 ) ) {
+		return;
+	}
 	residentLevel = 0;
 	for ( int i = 0; i < job.baked->NumImages(); i++ ) {
 		const bimageImage_t & img = job.baked->GetImageHeader( i );
@@ -954,20 +956,22 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 		return;
 	}
 	streamPending = false;
-	if ( !request.ok ) {
-		idLib::Warning( "%s: the streaming thread could not read %s", GetName(), request.osPath.c_str() );
-		RaiseLevels( nullptr );
-		return;
-	}
 	int first = residentLevel;
 	for ( const imageStreamRead_t & r : request.reads ) {
 		first = Min( first, r.place.level );
+	}
+	if ( !request.ok ) {
+		idLib::Warning( "%s: the streaming thread could not read %s", GetName(), request.osPath.c_str() );
+		RaiseLevels( nullptr, first );
+		return;
 	}
 	if ( handle == textureHandle_t::NONE || first >= residentLevel ) {
 		return;
 	}
 	const int tailLevel = residentLevel;
-	SetBackendLevels( first );
+	if ( !SetBackendLevels( first ) ) {
+		return;
+	}
 	residentLevel = first;
 	globalImages->debugRaised++;
 	globalImages->frameUploadBytes += LevelBytes( first ) - LevelBytes( tailLevel );
@@ -980,13 +984,46 @@ void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
 
 /*
 ===============
+LocateStreamLevels
+
+Where the streaming thread reads the levels above the tail: in the file loaded, or with NULL in the one just
+written, whose headers are read again
+===============
+*/
+void idImage::LocateStreamLevels( const idBinaryImage * loaded, int streamTail ) {
+	streamPath.Clear();
+	streamPlaces.Clear();
+	if ( streamTailLevel <= 0 || handle == textureHandle_t::NONE ) {
+		return;
+	}
+	idBinaryImage written( streamName );
+	if ( loaded == nullptr ) {
+		if ( binaryFileTime == FILE_NOT_FOUND_TIMESTAMP || written.LoadFromGeneratedFile( sourceFileTime, streamTail, streamTailLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
+			return;
+		}
+		loaded = &written;
+	}
+	if ( !loaded->Located() ) {
+		return;
+	}
+	streamPath = loaded->OsPath();
+	for ( int i = 0; i < loaded->Places().Num(); i++ ) {
+		if ( loaded->Places()[i].level < streamTailLevel ) {
+			streamPlaces.Append( loaded->Places()[i] );
+		}
+	}
+}
+
+/*
+===============
 SetBackendLevels
 ===============
 */
-void idImage::SetBackendLevels( int first ) {
+bool idImage::SetBackendLevels( int first ) {
 	const uint64 start = Sys_Microseconds();
-	renderBackend->SetTextureLevels( handle, first );
+	const bool changed = renderBackend->SetTextureLevels( handle, first );
 	globalImages->frameLevelsMicroseconds += Sys_Microseconds() - start;
+	return changed;
 }
 
 /*
@@ -1016,13 +1053,15 @@ void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
 		const int largest = ( level > 0 ) ? Max( 1, Max( opts.width >> level, opts.height >> level ) ) : 0;
 		if ( upper.LoadFromGeneratedFile( sourceFileTime, largest, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
 			idLib::Warning( "%s: the levels above the tail could not be read", GetName() );
-			streamPending = true; // not asked again until it loads again
+			streamFailed = true;
 			return;
 		}
 		source = &upper;
 	}
 	const int tailLevel = residentLevel;
-	SetBackendLevels( level );
+	if ( !SetBackendLevels( level ) ) {
+		return;
+	}
 	residentLevel = level;
 	globalImages->debugRaised++;
 	globalImages->frameUploadBytes += LevelBytes( level ) - LevelBytes( tailLevel );

@@ -57,6 +57,8 @@ void idImageStreamer::Cancel( const idImage * image ) {
 	std::scoped_lock lock( mutex );
 	std::erase_if( queued, [image]( const std::unique_ptr<imageStreamRequest_t> & r ) { return r->image == image; } );
 	std::erase_if( read, [image]( const std::unique_ptr<imageStreamRequest_t> & r ) { return r->image == image; } );
+	std::erase_if( bakes, [image]( const std::unique_ptr<imageBakeJob_t> & job ) { return job->image == image; } );
+	std::erase_if( baked, [image]( const std::unique_ptr<imageBakeJob_t> & job ) { return job->image == image; } );
 }
 
 std::vector<std::unique_ptr<imageStreamRequest_t>> idImageStreamer::Take( uint64 budget, bool wait ) {

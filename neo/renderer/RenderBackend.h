@@ -522,8 +522,9 @@ public:
 								int firstLevel = 0 ) = 0;
 	// A 2D SAMPLED texture keeps the levels from firstLevel on, under the same handle. Levels it still holds keep their
 	// contents, the others are undefined until uploaded; draws issued earlier read the old levels (R4), and the GPU
-	// scene's records that name it are rewritten. Cheap enough for a frame (streaming calls it each one).
-	virtual void			SetTextureLevels( textureHandle_t texture, int firstLevel ) = 0;
+	// scene's records that name it are rewritten. Cheap enough for a frame (streaming calls it each one). False when
+	// nothing changed: the same levels, or no memory for the new surface.
+	virtual bool			SetTextureLevels( textureHandle_t texture, int firstLevel ) = 0;
 	// The video memory the system lets the process use, in bytes; 0 unknown.
 	[[nodiscard]] virtual uint64 VideoMemoryBudget() const { return 0; }
 	// Removes the texture from the latch; the memory is released after the next Present.

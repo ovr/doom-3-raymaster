@@ -311,13 +311,17 @@ void idGpuScene::WantGeometry( int geometry, float footprint ) {
 		if ( perforated && t == static_cast<int>( gpuSceneTexture_t::ALPHA ) ) {
 			span = 0.0f;
 		}
-		if ( image->wantGather != gpuSceneWantGather ) {
-			image->wantGather = gpuSceneWantGather;
-			image->wantIndex = wants.Num();
-			wants.Append( { image, span } );
-		} else {
-			wants[image->wantIndex].span = Min( wants[image->wantIndex].span, span );
-		}
+		Want( *image, span );
+	}
+}
+
+void idGpuScene::Want( idImage & image, float span ) {
+	if ( image.wantGather != gpuSceneWantGather ) {
+		image.wantGather = gpuSceneWantGather;
+		image.wantIndex = wants.Num();
+		wants.Append( { &image, span } );
+	} else {
+		wants[image.wantIndex].span = Min( wants[image.wantIndex].span, span );
 	}
 }
 
@@ -536,6 +540,9 @@ void idGpuScene::GatherLights( idRenderWorldLocal & world, const viewDef_t & vie
 				write.material = shader;
 				write.images[0] = stage.texture.image;
 				write.images[1] = light.falloffImage;
+				// a light lights every pixel of its volume: its finest levels
+				Want( *write.images[0], 0.0f );
+				Want( *write.images[1], 0.0f );
 			}
 		}
 	}

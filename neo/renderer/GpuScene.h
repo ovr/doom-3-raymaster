@@ -640,6 +640,7 @@ private:
 	void ReleaseMaterials( int firstGeometry, int numGeometries );
 	void GatherLights( idRenderWorldLocal & world, const viewDef_t & view );
 	void WantGeometry( int geometry, float footprint );
+	void Want( idImage & image, float span );
 
 	struct sent_t {
 		gpuSceneGeometry_t record;

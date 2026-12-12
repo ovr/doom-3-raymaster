@@ -76,7 +76,7 @@ public:
 		graph = frameGraph;
 		groups = passGroups;
 	}
-	// The texture has another view (SetLevels): the records that name it get it, written into the table at once.
+	// The texture has another view (SetLevels): the material and light records that name it get it, written at once.
 	void TextureViewChanged( textureHandle_t texture );
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
@@ -147,8 +147,9 @@ private:
 	d3d12Descriptor_t lightSrv;
 	int lightCapacity = 0;
 	int numLights = 0;
-	std::vector<gpuSceneLight_t> lightScratch;
-	std::vector<textureHandle_t> lightTextures; // SAMPLED ones the lights view, for TextureReads
+	std::vector<gpuSceneLight_t> lightScratch;						 // the records of the last update
+	std::vector<std::array<textureHandle_t, 2>> lightRecordTextures; // by light, the SAMPLED textures it views
+	std::vector<textureHandle_t> lightTextures;						 // SAMPLED ones the lights view, for TextureReads
 	bufferHandle_t staticVertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t staticIndexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;
