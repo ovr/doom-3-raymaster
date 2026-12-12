@@ -166,13 +166,16 @@ textureHandle_t idRenderBackendD3D12::CreateTexture( const idImageOpts & opts, t
 }
 
 // R4 as an upload: the draws before it read the old surface.
-void idRenderBackendD3D12::SetTextureLevels( textureHandle_t texture, int firstLevel ) {
-	if ( context ) {
-		context->recorder.EndPass();
-		if ( context->textures.SetLevels( texture, firstLevel ) ) {
-			context->gpuScene.TextureViewChanged( texture );
-		}
+bool idRenderBackendD3D12::SetTextureLevels( textureHandle_t texture, int firstLevel ) {
+	if ( !context ) {
+		return false;
 	}
+	context->recorder.EndPass();
+	if ( !context->textures.SetLevels( texture, firstLevel ) ) {
+		return false;
+	}
+	context->gpuScene.TextureViewChanged( texture );
+	return true;
 }
 
 uint64 idRenderBackendD3D12::VideoMemoryBudget() const {

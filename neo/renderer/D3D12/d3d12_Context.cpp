@@ -257,6 +257,7 @@ idD3D12Context::~idD3D12Context() {
 	shaders.DestroyAll();
 	resourcePool.FreeAll();
 	graveyard.CollectAll();
+	textures.DestroyHeaps();
 	device.DrainMessages();
 }
 

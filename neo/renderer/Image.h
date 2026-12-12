@@ -177,7 +177,8 @@ private:
 	int					StreamTail() const;
 	void				RaiseLevels( const idBinaryImage * inMemory, int level = 0 );
 	void				LowerLevels( int level );
-	void				SetBackendLevels( int first );
+	void				LocateStreamLevels( const idBinaryImage * loaded, int streamTail );
+	bool				SetBackendLevels( int first ); // false: the texture kept its levels
 	int					RecentLevel() const;
 	bool				BakesInBackground() const;
 	void				StartBake( const char * generatedName, byte * pic );
@@ -210,6 +211,7 @@ private:
 	idList<bimageLevelPlace_t>	streamPlaces;	// the levels below the tail in it
 	uint32				streamGeneration = 0;	// a new one when the texture goes
 	bool				streamPending = false;
+	bool				streamFailed = false;	// the generated file could not be read: not asked again until it loads again
 	bool				baking = false;			// on the streamer's thread; the texture holds a placeholder
 	int					streamTailLevel = 0;	// the level it was created from: what it keeps at least; 0 not streamed
 	int					usedFrame = -1000000;	// idImageManager::streamFrame of its last Touch

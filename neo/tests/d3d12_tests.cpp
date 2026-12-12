@@ -318,6 +318,7 @@ public:
 		buffers.DestroyAll();
 		textures.DestroyAll();
 		graveyard.CollectAll();
+		textures.DestroyHeaps();
 	}
 	idTestGpu( const idTestGpu & ) = delete;
 	idTestGpu & operator=( const idTestGpu & ) = delete;
@@ -1492,6 +1493,27 @@ void Test_ImageStreamer() {
 		bakedInOrder &= baked[i]->image == images[i] && baked[i]->height == static_cast<int>( i ) * 10 && baked[i]->pic == nullptr;
 	}
 	Check( bakedInOrder, va( "three bakes, in order: %d", static_cast<int>( baked.size() ) ) );
+
+	// a purged image's bake waiting behind another goes, its source freed
+	static std::atomic<bool> gate;
+	gate = false;
+	for ( int i = 0; i < 3; i++ ) {
+		auto job = std::make_unique<imageBakeJob_t>();
+		job->image = images[i];
+		job->pic = static_cast<byte *>( Mem_Alloc( 64, TAG_IMAGE ) );
+		job->run = []( imageBakeJob_t & held ) {
+			while ( !gate.load() ) {
+				std::this_thread::yield();
+			}
+			Mem_Free( held.pic );
+			held.pic = nullptr;
+		};
+		streamer.Bake( std::move( job ) );
+	}
+	streamer.Cancel( images[1] );
+	gate = true;
+	const std::vector<std::unique_ptr<imageBakeJob_t>> left = streamer.TakeBaked( true );
+	Check( left.size() == 2 && left[0]->image == images[0] && left[1]->image == images[2], va( "Cancel drops the queued bake: %d left", static_cast<int>( left.size() ) ) );
 	streamer.Stop();
 	std::filesystem::remove( path );
 }
@@ -9987,6 +10009,11 @@ void TextureResidency( idTestGpu & gpu ) {
 	gpuSceneTestFrame_t frame( 7, 1, true, 4 );
 	frame.Write( 0, handle, textureHandle_t::NONE );
 	frame.Write( 1, textureHandle_t::NONE, textureHandle_t::NONE );
+	gpuSceneLightWrite_t projected;
+	memset( &projected, 0, sizeof( projected ) );
+	projected.textures[0] = handle;
+	frame.frame.lights = &projected;
+	frame.frame.numLights = 1;
 	Check( scene.Update( frame.Update() ) && scene.Valid(), "a scene naming the texture" );
 	const int diffuse = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
 	const uint32 fallback = gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
@@ -10005,6 +10032,15 @@ void TextureResidency( idTestGpu & gpu ) {
 		Check( material.textures[diffuse] == want && scene.Materials()[static_cast<size_t>( index )].textures[diffuse] == want,
 			va( "material %d: view %u on the GPU, %u in the mirror, want %u", index, material.textures[diffuse], scene.Materials()[static_cast<size_t>( index )].textures[diffuse], want ) );
 	}
+	gpuSceneLight_t light;
+	memset( &light, 0, sizeof( light ) );
+	if ( scene.LightBuffer() != nullptr ) {
+		const std::vector<byte> bytes = gpu.Read( *scene.LightBuffer(), &scene.LightBufferState(), 0, sizeof( light ) );
+		if ( bytes.size() == sizeof( light ) ) {
+			memcpy( &light, bytes.data(), sizeof( light ) );
+		}
+	}
+	Check( light.projection == view && light.falloff == fallback, va( "the light: projection %u, falloff %u, want %u and %u", light.projection, light.falloff, view, fallback ) );
 
 	// in a frame's graph: a pass that waits names the old surface, the copies are passes after it (RG3)
 	upload( 0, 2 );

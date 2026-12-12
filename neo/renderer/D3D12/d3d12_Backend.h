@@ -71,7 +71,7 @@ public:
 
 	textureHandle_t CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName,
 		int firstLevel = 0 ) override;
-	void SetTextureLevels( textureHandle_t texture, int firstLevel ) override;
+	bool SetTextureLevels( textureHandle_t texture, int firstLevel ) override;
 	[[nodiscard]] uint64 VideoMemoryBudget() const override;
 	void UploadTexture( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels, int pixelPitch ) override;
 	void SetTextureSampler( textureHandle_t texture, const samplerDesc_t & sampler ) override;

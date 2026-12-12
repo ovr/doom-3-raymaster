@@ -191,7 +191,8 @@ public:
 	// visit( handle, texture ) in handle index order; it must not create or destroy.
 	template<typename F>
 	void ForEach( F && visit ) { table.ForEach( std::forward<F>( visit ) ); }
-	void DestroyAll(); // Shutdown, the GPU idle
+	void DestroyAll();	 // Shutdown, the GPU idle
+	void DestroyHeaps(); // after the graveyard's CollectAll: a placed surface buried last lives in one
 	[[nodiscard]] int Num() const { return table.Num(); }
 	[[nodiscard]] uint64 Bytes() const { return bytes; }
 	[[nodiscard]] uint64 Bytes( d3d12TextureClass_t textureClass ) const { return classBytes[static_cast<size_t>( textureClass )]; }

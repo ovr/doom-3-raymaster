@@ -54,7 +54,7 @@ public:
 	~idImageStreamer() { Stop(); }
 
 	void Request( std::unique_ptr<imageStreamRequest_t> request );
-	// drops the image's queued requests; one being read comes back and its generation drops it
+	// drops the image's queued requests and bakes; one being read or baked comes back and its generation drops it
 	void Cancel( const idImage * image );
 	// What is read, in order, up to budget bytes (one request at least); with wait, once every request is read.
 	std::vector<std::unique_ptr<imageStreamRequest_t>> Take( uint64 budget, bool wait );
