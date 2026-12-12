@@ -204,7 +204,8 @@ void idGameLocal::Clear() {
 		persistentPlayerInfo[i].Clear();
 	}
 	memset( entities, 0, sizeof( entities ) );
-	memset( spawnIds, -1, sizeof( spawnIds ) );
+	memset( spawnIds, 0, sizeof( spawnIds ) );
+	memset( spawnGenerations, 0, sizeof( spawnGenerations ) );
 	firstFreeEntityIndex[0] = 0;
 	firstFreeEntityIndex[1] = ENTITYNUM_FIRST_NON_REPLICATED;
 	num_entities = 0;
@@ -238,6 +239,9 @@ void idGameLocal::Clear() {
 	mapFile = NULL;
 	spawnCount = INITIAL_SPAWN_COUNT;
 	mapSpawnCount = 0;
+	mapRestartSpawns = false;
+	snapshotSpawnEntityNum = -1;
+	snapshotSpawnId = 0;
 	camera = NULL;
 	aasList.Clear();
 	aasNames.Clear();
@@ -489,7 +493,7 @@ void idGameLocal::WriteSaveState( idFile *f, idFile *strings, saveSnapshot_t *ch
 		f->ForceFlush();
 	}
 
-	// go through all entities and threads and add them to the object list
+	// go through all entities and threads and add them to the object list, in the order of the slots
 	for( i = 0; i < MAX_GENTITIES; i++ ) {
 		ent = entities[i];
 
@@ -537,16 +541,26 @@ void idGameLocal::WriteSaveState( idFile *f, idFile *strings, saveSnapshot_t *ch
 	}
 
 	savegame.MarkSection( "entityTable" );
+	// Every slot that was ever used: a free one keeps its generation, or a handle of an entity that is
+	// gone would find the next entity of the slot after the load.
+	int numSlots = 0;
 	for( i = 0; i < MAX_GENTITIES; i++ ) {
-		savegame.WriteObject( entities[ i ] );
-		savegame.WriteInt( spawnIds[ i ] );
+		if ( spawnGenerations[ i ] != 0 ) {
+			numSlots++;
+		}
+	}
+	savegame.WriteInt( numSlots );
+	for( i = 0; i < MAX_GENTITIES; i++ ) {
+		if ( spawnGenerations[ i ] != 0 ) {
+			savegame.WriteInt( i );
+			savegame.WriteObject( entities[ i ] );
+			savegame.WriteInt( spawnIds[ i ] );
+			savegame.WriteInt( spawnGenerations[ i ] );
+		}
 	}
 	savegame.MarkSection( "gameLocal" );
 
-	// There shouldn't be any non-replicated entities in SP,
-	// so we shouldn't have to save the first free replicated entity index.
-	savegame.WriteInt( firstFreeEntityIndex[0] );
-	savegame.WriteInt( num_entities );
+	// num_entities and the first free slots follow from the table
 
 	// enityHash is restored by idEntity::Restore setting the entity name.
 
@@ -940,7 +954,8 @@ void idGameLocal::LoadMap( const char * mapName, int randseed ) {
 
 	// initialize all entities for this game
 	memset( entities, 0, sizeof( entities ) );
-	memset( spawnIds, -1, sizeof( spawnIds ) );
+	memset( spawnIds, 0, sizeof( spawnIds ) );
+	memset( spawnGenerations, 0, sizeof( spawnGenerations ) );
 	spawnCount = INITIAL_SPAWN_COUNT;
 	
 	spawnedEntities.Clear();
@@ -966,6 +981,7 @@ void idGameLocal::LoadMap( const char * mapName, int randseed ) {
 	// range are NEVER anything but clients
 	num_entities			= MAX_CLIENTS;
 	firstFreeEntityIndex[0]	= MAX_CLIENTS;
+	firstFreeEntityIndex[1]	= ENTITYNUM_FIRST_NON_REPLICATED;
 
 	// reset the random number generator.
 	random.SetSeed( common->IsMultiplayer() ? randseed : 0 );
@@ -1094,10 +1110,11 @@ void idGameLocal::LocalMapRestart( ) {
 		gameSoundWorld->SetSlowmoSpeed( 1.0f );
 	}
 
-	// the spawnCount is reset to zero temporarily to spawn the map entities with the same spawnId
-	// if we don't do that, network clients are confused and don't show any map entities
+	// The map entities spawn with the spawn id of the first start (mapRestartSpawns): if we don't do that,
+	// network clients are confused and don't show any map entities. MapPopulate counts them from spawnCount.
 	latchSpawnCount = spawnCount;
 	spawnCount = INITIAL_SPAWN_COUNT;
+	mapRestartSpawns = true;
 
 	gamestate = GAMESTATE_STARTUP;
 
@@ -1107,9 +1124,9 @@ void idGameLocal::LocalMapRestart( ) {
 
 	MapPopulate();
 
-	// once the map is populated, set the spawnCount back to where it was so we don't risk any collision
-	// (note that if there are no players in the game, we could just leave it at it's current value)
-	spawnCount = latchSpawnCount;
+	// later entities go on from the generations their slots had before the restart, so no handle collides
+	mapRestartSpawns = false;
+	spawnCount += latchSpawnCount - INITIAL_SPAWN_COUNT;
 
 	// setup the client entities again
 	for ( i = 0; i < MAX_CLIENTS; i++ ) {
@@ -1265,8 +1282,8 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 	// load the map needed for this savegame
 	LoadMap( mapName, 0 );
 
-	if ( saveGameVersion < BUILD_NUMBER_X64 ) {
-		Warning( "savegame version %d is from the 32-bit build, which has a different layout", saveGameVersion );
+	if ( saveGameVersion != BUILD_NUMBER ) {
+		Warning( "savegame version %d is not this build's %d, which has a different layout", saveGameVersion, BUILD_NUMBER );
 		return false;
 	}
 
@@ -1306,15 +1323,41 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 		savegame.ReadDict( &persistentPlayerInfo[ i ] );
 	}
 
-	for( i = 0; i < MAX_GENTITIES; i++ ) {
-		savegame.ReadObject( reinterpret_cast<idClass *&>( entities[ i ] ) );
-		savegame.ReadInt( spawnIds[ i ] );
+	// LoadMap left the table empty
+	savegame.ReadInt( num );
+	for( i = 0; i < num; i++ ) {
+		int slot, id, generation;
+		savegame.ReadInt( slot );
+		if ( slot < 0 || slot >= MAX_GENTITIES ) {
+			savegame.Error( "idGameLocal::InitFromSaveGame: entity slot %d out of range", slot );
+		}
+		savegame.ReadObject( reinterpret_cast<idClass *&>( entities[ slot ] ) );
+		savegame.ReadInt( id );
+		savegame.ReadInt( generation );
+		spawnIds[ slot ] = static_cast<uint16>( id );
+		spawnGenerations[ slot ] = static_cast<uint16>( generation );
 
 		// restore the entityNumber
-		if ( entities[ i ] != NULL ) {
-			entities[ i ]->entityNumber = i;
+		if ( entities[ slot ] != NULL ) {
+			entities[ slot ]->entityNumber = slot;
 		}
 	}
+
+	// A spawn takes the first free slot from firstFreeEntityIndex on and every slot below it is used,
+	// so the first free slot itself gives the same numbers as the index the saved game had.
+	num_entities = MAX_CLIENTS;
+	for( i = ENTITYNUM_WORLD - 1; i >= MAX_CLIENTS; i-- ) {
+		if ( entities[ i ] != NULL ) {
+			num_entities = i + 1;
+			break;
+		}
+	}
+	for( i = MAX_CLIENTS; i < ENTITYNUM_MAX_NORMAL && entities[ i ] != NULL; i++ ) {
+	}
+	firstFreeEntityIndex[0] = i;
+	for( i = ENTITYNUM_FIRST_NON_REPLICATED; i < ENTITYNUM_MAX_NORMAL && entities[ i ] != NULL; i++ ) {
+	}
+	firstFreeEntityIndex[1] = i;
 
 	// Connect players with lobby users
 	// There should only be 1 player and 1 lobby user, but I'm using a loop just to be safe
@@ -1328,9 +1371,6 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 		}
 		lobbyUserIDs[i] = lobby.GetLobbyUserIdByOrdinal( lobbyUserNum++ );
 	}
-
-	savegame.ReadInt( firstFreeEntityIndex[0] );
-	savegame.ReadInt( num_entities );
 
 	// enityHash is restored by idEntity::Restore setting the entity name.
 
@@ -1515,7 +1555,7 @@ void idGameLocal::MapClear( bool clearClients ) {
 		// ~idEntity is in charge of setting the pointer to NULL
 		// it will also clear pending events for this entity
 		assert( !entities[ i ] );
-		spawnIds[ i ] = -1;
+		spawnIds[ i ] = 0;
 	}
 
 	entityHash.Clear( 1024, MAX_GENTITIES );
@@ -3338,10 +3378,6 @@ void idGameLocal::RegisterEntity( idEntity *ent, int forceSpawnId, const idDict 
 
 	ent->fl.skipReplication = spawnArgsToCopy.GetBool( "net_skip_replication", false );
 
-	if ( spawnCount >= ( 1 << ( 32 - GENTITYNUM_BITS ) ) ) {
-		Error( "idGameLocal::RegisterEntity: spawn count overflow" );
-	}
-
 	if ( !spawnArgsToCopy.GetInt( "spawn_entnum", "0", spawn_entnum ) ) {
 		const int freeListType = ( common->IsMultiplayer() && ent->GetSkipReplication() ) ? 1 : 0;
 		const int maxEntityNum = ( common->IsMultiplayer() && !ent->GetSkipReplication() ) ? ENTITYNUM_FIRST_NON_REPLICATED : ENTITYNUM_MAX_NORMAL;
@@ -3358,8 +3394,32 @@ void idGameLocal::RegisterEntity( idEntity *ent, int forceSpawnId, const idDict 
 		firstFreeEntityIndex[ freeListType ] = freeIndex;
 	}
 	
+	if ( spawn_entnum < 0 || spawn_entnum >= ENTITYNUM_NONE ) {
+		Error( "idGameLocal::RegisterEntity: entity number %d out of range", spawn_entnum );
+	}
+
+	if ( forceSpawnId <= 0 && spawn_entnum == snapshotSpawnEntityNum ) {
+		forceSpawnId = snapshotSpawnId;
+	}
+	if ( forceSpawnId > 0 ) {
+		// a client takes what the server gave
+		spawnIds[ spawn_entnum ] = static_cast<uint16>( forceSpawnId );
+		spawnGenerations[ spawn_entnum ] = spawnIds[ spawn_entnum ];
+	} else {
+		if ( mapRestartSpawns ) {
+			spawnIds[ spawn_entnum ] = 1;
+			spawnGenerations[ spawn_entnum ] = Max( spawnGenerations[ spawn_entnum ], spawnIds[ spawn_entnum ] );
+		} else {
+			spawnIds[ spawn_entnum ] = static_cast<uint16>( NextEntityGeneration( spawnGenerations[ spawn_entnum ] ) );
+			spawnGenerations[ spawn_entnum ] = spawnIds[ spawn_entnum ];
+		}
+		spawnCount++;
+	}
+	if ( spawn_entnum == snapshotSpawnEntityNum ) {
+		snapshotSpawnEntityNum = -1;
+	}
+
 	entities[ spawn_entnum ] = ent;
-	spawnIds[ spawn_entnum ] = ( forceSpawnId >= 0 ) ? forceSpawnId : spawnCount++;
 	ent->entityNumber = spawn_entnum;
 	ent->spawnNode.AddToEnd( spawnedEntities );
 
@@ -3367,8 +3427,8 @@ void idGameLocal::RegisterEntity( idEntity *ent, int forceSpawnId, const idDict 
 	idDict copiedArgs = spawnArgsToCopy;
 	ent->spawnArgs.TransferKeyValues( copiedArgs );
 
-	if ( spawn_entnum >= num_entities ) {
-		num_entities++;
+	if ( spawn_entnum < ENTITYNUM_WORLD && spawn_entnum >= num_entities ) {
+		num_entities = spawn_entnum + 1;
 	}
 }
 
@@ -3392,7 +3452,11 @@ void idGameLocal::UnregisterEntity( idEntity *ent ) {
 	if ( ( ent->entityNumber != ENTITYNUM_NONE ) && ( entities[ ent->entityNumber ] == ent ) ) {
 		ent->spawnNode.Remove();
 		entities[ ent->entityNumber ] = NULL;
-		spawnIds[ ent->entityNumber ] = -1;
+		spawnIds[ ent->entityNumber ] = 0;
+
+		while ( num_entities > MAX_CLIENTS && entities[ num_entities - 1 ] == NULL ) {
+			num_entities--;
+		}
 
 		int freeListType = ( common->IsMultiplayer() && ent->entityNumber >= ENTITYNUM_FIRST_NON_REPLICATED ) ? 1 : 0;
 
@@ -4785,8 +4849,8 @@ const idMaterial *idGameLocal::GetGlobalMaterial() {
 idGameLocal::GetSpawnId
 ================
 */
-int idGameLocal::GetSpawnId( const idEntity* ent ) const {
-	return ( gameLocal.spawnIds[ ent->entityNumber ] << GENTITYNUM_BITS ) | ent->entityNumber;
+uint32 idGameLocal::GetSpawnId( const idEntity* ent ) const {
+	return EntityHandle( ent->entityNumber, gameLocal.spawnIds[ ent->entityNumber ] );
 }
 
 

@@ -1014,7 +1014,6 @@ void Cmd_PopLight_f( const idCmdArgs &args ) {
 	idMapEntity *mapEnt;
 	idMapFile	*mapFile = gameLocal.GetLevelMap();
 	idLight		*lastLight;
-	int			last;
 
 	if ( !gameLocal.CheatsOk() ) {
 		return;
@@ -1023,16 +1022,13 @@ void Cmd_PopLight_f( const idCmdArgs &args ) {
 	bool removeFromMap = ( args.Argc() > 1 );
 
 	lastLight = NULL;
-	last = -1;
 	for( ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
 		if ( !ent->IsType( idLight::Type ) ) {
 			continue;
 		}
 
-		if ( gameLocal.spawnIds[ ent->entityNumber ] > last ) {
-			last = gameLocal.spawnIds[ ent->entityNumber ];
-			lastLight = static_cast<idLight*>( ent );
-		}
+		// the list is in the order of the spawns
+		lastLight = static_cast<idLight*>( ent );
 	}
 
 	if ( lastLight ) {

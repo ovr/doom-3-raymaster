@@ -8555,8 +8555,8 @@ void idPlayer::Damage( idEntity *inflictor, idEntity *attacker, const idVec3 &di
 		msg.InitWrite( msgBuffer, sizeof( msgBuffer ) );
 		msg.BeginWriting();
 
-		msg.WriteShort( attacker->GetEntityNumber() );
-		msg.WriteShort( GetEntityNumber() );		// victim
+		msg.WriteBits( attacker->GetEntityNumber(), GENTITYNUM_BITS );
+		msg.WriteBits( GetEntityNumber(), GENTITYNUM_BITS );		// victim
 		msg.WriteVectorFloat( dir );
 		msg.WriteLong( damageDef->Index() );
 		msg.WriteFloat( damageScale );

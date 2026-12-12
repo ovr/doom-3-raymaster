@@ -777,7 +777,7 @@ private:
 		idAngles			viewAngles = ang_zero;
 		idAngles			extraAngles = ang_zero;		// view bob and kick
 		ticViewMode_t		mode = ticViewMode_t::FIRST_PERSON;
-		int					camera = 0;					// spawn id of the camera entity, 0 = none
+		uint32				camera = 0;					// spawn id of the camera entity, 0 = none
 		int					cameraCut = 0;
 		int					viewCut = 0;				// the snaps so far: renderView_t::viewCut
 		int					framenum = -1;

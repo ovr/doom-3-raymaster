@@ -38,9 +38,13 @@ static const int SNAP_PORTALS = 2;
 static const int SNAP_PLAYERSTATE = SNAP_PORTALS + 1;
 static const int SNAP_PLAYERSTATE_END = SNAP_PLAYERSTATE + MAX_PLAYERS;
 static const int SNAP_ENTITIES = SNAP_PLAYERSTATE_END;
-static const int SNAP_ENTITIES_END = SNAP_ENTITIES + MAX_GENTITIES;
-static const int SNAP_LAST_CLIENT_FRAME = SNAP_ENTITIES_END;
+static const int SNAP_ENTITIES_END = SNAP_ENTITIES + ENTITYNUM_FIRST_NON_REPLICATED;
+static const int SNAP_WORLD = SNAP_ENTITIES_END;
+static const int SNAP_LAST_CLIENT_FRAME = SNAP_WORLD + 1;
 static const int SNAP_LAST_CLIENT_FRAME_END = SNAP_LAST_CLIENT_FRAME + MAX_PLAYERS;
+
+// a snapshot numbers its objects in 16 bits and ends its list with 0xFFFF
+static_assert( SNAP_LAST_CLIENT_FRAME_END < 0xFFFF );
 
 /*
 ===============================================================================
@@ -391,7 +395,7 @@ void idGameLocal::ServerWriteSnapshot( idSnapShot & ss ) {
 		}
 
 		msg.InitWrite( buffer, sizeof( buffer ) );
-		msg.WriteBits( spawnIds[ ent->entityNumber ], 32 - GENTITYNUM_BITS );
+		msg.WriteBits( spawnIds[ ent->entityNumber ], ENTITY_GENERATION_BITS );
 		msg.WriteBits( ent->GetType()->typeNum, idClass::GetTypeNumBits() );
 		msg.WriteBits( ServerRemapDecl( -1, DECL_ENTITYDEF, ent->entityDefNumber ), entityDefBits );
 		
@@ -402,7 +406,12 @@ void idGameLocal::ServerWriteSnapshot( idSnapShot & ss ) {
 			ent->WriteToSnapshot( msg );
 		}
 
-		ss.S_AddObject( SNAP_ENTITIES + ent->entityNumber, ~0U, msg, ent->GetName() );
+		// the world has an object of its own: its slot is above the replicated ones
+		if ( ent->entityNumber == ENTITYNUM_WORLD ) {
+			ss.S_AddObject( SNAP_WORLD, ~0U, msg, ent->GetName() );
+		} else if ( verify( ent->entityNumber < ENTITYNUM_FIRST_NON_REPLICATED ) ) {
+			ss.S_AddObject( SNAP_ENTITIES + ent->entityNumber, ~0U, msg, ent->GetName() );
+		}
 	}
 
 	// Free PVS handles for all the players
@@ -424,8 +433,8 @@ void idGameLocal::NetworkEventWarning( const entityNetEvent_t *event, const char
 	int length = 0;
 	va_list argptr;
 
-	int entityNum	= event->spawnId & ( ( 1 << GENTITYNUM_BITS ) - 1 );
-	int id			= event->spawnId >> GENTITYNUM_BITS;
+	int entityNum	= EntityHandleSlot( event->spawnId );
+	int id			= EntityHandleGeneration( event->spawnId );
 
 	length += idStr::snPrintf( buf+length, sizeof(buf)-1-length, "event %d for entity %d %d: ", event->event, entityNum, id );
 	va_start( argptr, fmt );
@@ -559,8 +568,8 @@ void idGameLocal::ServerProcessReliableMessage( int clientNum, int type, const i
 			break;
 		}
 		case GAME_RELIABLE_MESSAGE_CLIENT_HITSCAN_HIT: {
-			const int attackerNum = msg.ReadShort();
-			const int victimNum = msg.ReadShort();
+			const int attackerNum = msg.ReadBits( GENTITYNUM_BITS );
+			const int victimNum = msg.ReadBits( GENTITYNUM_BITS );
 			idVec3 dir;
 			msg.ReadVectorFloat( dir );
 			const int damageDefIndex = msg.ReadLong();
@@ -710,11 +719,11 @@ void idGameLocal::ClientReadSnapshot( const idSnapShot & ss ) {
 			usercmdLastClientMilliseconds[playerNumber] = msg.ReadLong();
 			continue;
 		}
-		if ( snapObjectNum < SNAP_ENTITIES || snapObjectNum >= SNAP_ENTITIES_END ) {
+		if ( snapObjectNum < SNAP_ENTITIES || snapObjectNum > SNAP_WORLD ) {
 			continue;
 		}
 
-		int entityNumber = snapObjectNum - SNAP_ENTITIES;
+		int entityNumber = ( snapObjectNum == SNAP_WORLD ) ? ENTITYNUM_WORLD : snapObjectNum - SNAP_ENTITIES;
 
 		if ( msg.GetSize() == 0 ) {
 			delete entities[entityNumber];
@@ -723,7 +732,7 @@ void idGameLocal::ClientReadSnapshot( const idSnapShot & ss ) {
 
 		bool debug = false;
 
-		int spawnId = msg.ReadBits( 32 - GENTITYNUM_BITS );
+		int spawnId = msg.ReadBits( ENTITY_GENERATION_BITS );
 		int typeNum = msg.ReadBits( idClass::GetTypeNumBits() );
 		int entityDefNumber = ClientRemapDecl( DECL_ENTITYDEF, msg.ReadBits( entityDefBits ) );
 		const int predictedKey = msg.ReadBits( 32 );
@@ -788,7 +797,9 @@ void idGameLocal::ClientReadSnapshot( const idSnapShot & ss ) {
 		if ( !ent || ent->GetType()->typeNum != typeNum || ent->entityDefNumber != entityDefNumber || spawnId != spawnIds[ entityNumber ] ) {
 			delete ent;
 
-			spawnCount = spawnId;
+			// the entity spawned into this slot takes the server's generation
+			snapshotSpawnEntityNum = entityNumber;
+			snapshotSpawnId = spawnId;
 
 			if ( entityNumber < MAX_CLIENTS ) {
 				commonLocal.GetUCmdMgr().ResetPlayer( entityNumber );
@@ -885,7 +896,7 @@ void idGameLocal::ClientProcessEntityNetworkEventQueue() {
 		idEntityPtr< idEntity > entPtr;
 			
 		if( !entPtr.SetSpawnId( event->spawnId ) ) {
-			if( !gameLocal.entities[ event->spawnId & ( ( 1 << GENTITYNUM_BITS ) - 1 ) ] ) {
+			if( !gameLocal.entities[ EntityHandleSlot( event->spawnId ) ] ) {
 				// if new entity exists in this position, silently ignore
 				NetworkEventWarning( event, "Entity does not exist any longer, or has not been spawned yet." );
 			}
