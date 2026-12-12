@@ -8,6 +8,8 @@
 #include "../renderer/tr_local.h"
 #include "../renderer/Aces2.h"
 #include "../renderer/BlueNoise.h"
+#include "../renderer/ImageStreamer.h"
+#include "../renderer/TexMetric.h"
 #include "../renderer/D3D12/d3d12_Buffers.h"
 #include "../renderer/D3D12/d3d12_Copies.h"
 #include "../renderer/D3D12/d3d12_Draw.h"
@@ -31,6 +33,7 @@
 #include "../renderer/D3D12/d3d12_Textures.h"
 #include "../renderer/D3D12/d3d12_Timers.h"
 #include "../renderer/DXT/DXTCodec.h"
+#include "../renderer/BlockEncoder.h"
 
 #if defined( USE_NRD )
 #include <NRD.h>
@@ -749,6 +752,18 @@ void Test_FormatTable() {
 			false, false, NONE },
 		{ "NONE", FMT_NONE, CFM_DEFAULT, SAMPLED, 64, 64, true, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, 0, 0,
 			false, false, NONE },
+		{ "BC4 (a mask, read as .g)", FMT_BC4, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, R, R, ONE ),
+			8, 8, true, true, NONE },
+		{ "BC4 green alpha (a coverage)", FMT_BC4, CFM_GREEN_ALPHA, SAMPLED, 64, 64, false, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN,
+			Mapping( ONE, ONE, ONE, R ), 8, 8, true, true, NONE },
+		{ "BC5 (a normal map, .wy)", FMT_BC5, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, G, ONE, R ),
+			16, 16, true, true, NONE },
+		{ "BC6H", FMT_BC6H, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_UNKNOWN, IDENTITY, 16, 16, true, true, NONE },
+		{ "BC7", FMT_BC7, CFM_DEFAULT, SAMPLED, 64, 64, false, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_UNKNOWN, IDENTITY, 16, 16, true, true, NONE },
+		{ "BC4 6x6 with OPTIONS8", FMT_BC4, CFM_DEFAULT, SAMPLED, 6, 6, true, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_UNKNOWN, Mapping( R, R, R, ONE ),
+			8, 8, true, true, NONE },
+		{ "BC7 6x6 without OPTIONS8: no decoder", FMT_BC7, CFM_DEFAULT, SAMPLED, 6, 6, false, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN,
+			D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, 0, 0, false, false, NONE },
 	};
 	for ( const formatRow_t & row : rows ) {
 		const d3d12FormatInfo_t info = D3D12_FormatFor( row.format, row.color, row.role, row.width, row.height, row.unalignedBlocks );
@@ -1326,6 +1341,400 @@ void UnalignedBlocks( idTestGpu & gpu ) {
 	CheckNoLayerErrors( gpu );
 }
 
+// A picture for the encoders: a hue ramp across, a luminance ramp down, fine stripes over it and an alpha ramp;
+// as a normal map, bumps; as a mask, soft rings.
+[[nodiscard]] std::vector<byte> EncoderPicture( int size, int kind ) {
+	std::vector<byte> rgba( static_cast<size_t>( size ) * size * 4 );
+	for ( int y = 0; y < size; y++ ) {
+		for ( int x = 0; x < size; x++ ) {
+			byte * p = rgba.data() + ( y * size + x ) * 4;
+			const float u = ( x + 0.5f ) / size, v = ( y + 0.5f ) / size;
+			if ( kind == 0 ) {
+				const float stripes = 0.08f * idMath::Sin( ( x + y ) * 0.7f );
+				for ( int c = 0; c < 3; c++ ) {
+					const float hue = 0.5f + 0.5f * idMath::Cos( idMath::TWO_PI * ( u + c / 3.0f ) );
+					p[c] = static_cast<byte>( idMath::ClampInt( 0, 255, idMath::Ftoi( ( ( 0.2f + 0.8f * v ) * hue + stripes ) * 255.0f + 0.5f ) ) );
+				}
+				p[3] = static_cast<byte>( idMath::Ftoi( u * 255.0f ) );
+			} else if ( kind == 1 ) {
+				const float dx = 0.6f * idMath::Sin( u * idMath::TWO_PI * 8.0f ), dy = 0.6f * idMath::Sin( v * idMath::TWO_PI * 8.0f );
+				idVec3 n( -dx, -dy, 1.0f );
+				n.Normalize();
+				p[0] = static_cast<byte>( idMath::Ftoi( ( n.x * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[1] = static_cast<byte>( idMath::Ftoi( ( n.y * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[2] = static_cast<byte>( idMath::Ftoi( ( n.z * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+				p[3] = 255;
+			} else {
+				const float r = idMath::Sqrt( ( u - 0.5f ) * ( u - 0.5f ) + ( v - 0.5f ) * ( v - 0.5f ) );
+				p[0] = p[1] = p[2] = static_cast<byte>( idMath::Ftoi( ( 0.5f + 0.5f * idMath::Cos( r * 40.0f ) ) * 255.0f + 0.5f ) );
+				p[3] = 255;
+			}
+		}
+	}
+	return rgba;
+}
+
+// PSNR of channels [first, first + count) of b against a, RGBA both.
+[[nodiscard]] double Psnr( const std::vector<byte> & a, const std::vector<byte> & b, int first, int count, int otherFirst = -1 ) {
+	double sum = 0.0;
+	const size_t texels = a.size() / 4;
+	for ( size_t i = 0; i < texels; i++ ) {
+		for ( int c = 0; c < count; c++ ) {
+			const double d = static_cast<double>( a[i * 4 + first + c] ) - b[i * 4 + ( otherFirst < 0 ? first : otherFirst ) + c];
+			sum += d * d;
+		}
+	}
+	const double mse = sum / ( texels * count );
+	return ( mse <= 0.0 ) ? 99.0 : 10.0 * std::log10( 255.0 * 255.0 / mse );
+}
+
+// S3: a triangle's texture coordinates per unit as reads take them, and the level a span needs.
+void Test_TexMetric() {
+	const auto equal = []( float a, float b ) { return idMath::Fabs( a - b ) <= 1e-4f * idMath::Fabs( b ); };
+	const idVec3 o( 0, 0, 0 ), x( 100, 0, 0 ), y( 0, 100, 0 ), z( 0, 0, 100 );
+	const idVec2 t0( 0, 0 );
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 1 ) ), 0.01f ), "a unit per hundred" );
+	Check( equal( R_TriangleTexDensity( o, z, x, t0, idVec2( 0, 1 ), idVec2( 1, 0 ) ), 0.01f ), "in another plane, turned" );
+	Check( equal( R_TriangleTexDensity( o, x, y, idVec2( 3, 5 ), idVec2( 1, 5 ), idVec2( 3, 4 ) ), 0.01f ), "mirrored, moved, twice as fine along one side" );
+	// the larger over 16 below the root of the product
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 0.01f ) ), 0.01f / 16.0f ), "stretched: the anisotropy's most" );
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 0, 1e-6f ) ), 1e-5f ), "stretched further: the cone's" );
+	// J = [ 1 1 ; 0 1 ] / 100: the singular values are the golden ratio and its inverse
+	Check( equal( R_TriangleTexDensity( o, x, y, t0, idVec2( 1, 0 ), idVec2( 1, 1 ) ), 0.0061803f ), "sheared" );
+	Check( R_TriangleTexDensity( o, x, y, t0, t0, t0 ) == 0.0f, "flat in its coordinates: 0" );
+	Check( R_TriangleTexDensity( o, x, idVec3( 200, 0, 0 ), t0, idVec2( 1, 0 ), idVec2( 0, 1 ) ) < 0.0f, "no area: nothing reads it" );
+
+	Check( R_SpanLevel( 0.0f, 1024, 1024, 11, 0.0f ) == 0, "unknown: level 0" );
+	Check( R_SpanLevel( idMath::INFINITY - idMath::INFINITY, 1024, 1024, 11, 0.0f ) == 0, "not a number: level 0" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, 0.0f ) == 2, "8 texels a pixel read level 3, a margin of one" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, -1.0f ) == 1, "a negative bias reads finer" );
+	Check( R_SpanLevel( 8.0f / 1024.0f, 1024, 1024, 11, 1.0f ) == 2, "a positive one is not counted" );
+	Check( R_SpanLevel( 1.9f / 1024.0f, 1024, 1024, 11, 0.0f ) == 0, "under two texels: level 0" );
+	Check( R_SpanLevel( 16.0f / 256.0f, 1024, 256, 11, 0.0f ) == 3, "the shorter side counts" );
+	Check( R_SpanLevel( 1e6f, 1024, 1024, 11, 0.0f ) == 10, "no further than the last level" );
+}
+
+// S2: the streaming thread reads each request's levels at their offsets from a file of its own, in the order
+// asked; Take hands them out up to a budget (one at least), and a file it cannot open comes back not ok.
+void Test_ImageStreamer() {
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "d3d12tests_streamer.bin";
+	std::vector<byte> bytes( 1 << 20 );
+	for ( size_t i = 0; i < bytes.size(); i++ ) {
+		bytes[i] = static_cast<byte>( ( i * 31 ) ^ ( i >> 8 ) );
+	}
+	{
+		FILE * file = nullptr;
+		if ( !Check( fopen_s( &file, path.string().c_str(), "wb" ) == 0 && file != nullptr, "the test file" ) ) {
+			return;
+		}
+		fwrite( bytes.data(), 1, bytes.size(), file );
+		fclose( file );
+	}
+	idImage * const images[] = { reinterpret_cast<idImage *>( 0x10 ), reinterpret_cast<idImage *>( 0x20 ), reinterpret_cast<idImage *>( 0x30 ) };
+	const auto request = [&]( idImage * image, const char * osPath, std::initializer_list<std::pair<int64, int>> ranges ) {
+		auto made = std::make_unique<imageStreamRequest_t>();
+		made->image = image;
+		made->generation = 7;
+		made->osPath = osPath;
+		int level = 0;
+		for ( const auto & [offset, size] : ranges ) {
+			made->reads.push_back( { { level++, 4, 4, size, offset }, {} } );
+		}
+		return made;
+	};
+	idImageStreamer streamer;
+	streamer.Request( request( images[0], path.string().c_str(), { { 300000, 65536 }, { 17, 1000 } } ) );
+	streamer.Request( request( images[1], path.string().c_str(), { { 900000, 100000 } } ) );
+	streamer.Request( request( images[2], "no/such/file.bimage", { { 0, 16 } } ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> first = streamer.Take( 1, true );
+	Check( first.size() == 1 && first[0]->image == images[0] && streamer.Pending() == 2, va( "a budget of one byte takes one request, %d", static_cast<int>( first.size() ) ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> rest = streamer.Take( UINT64_MAX, false );
+	Check( rest.size() == 2 && rest[0]->image == images[1] && rest[1]->image == images[2] && streamer.Pending() == 0, "then the rest, in order" );
+	bool same = first.size() == 1 && first[0]->ok && rest.size() == 2 && rest[0]->ok;
+	for ( const imageStreamRequest_t * r : { same ? first[0].get() : nullptr, same ? rest[0].get() : nullptr } ) {
+		for ( size_t i = 0; r != nullptr && i < r->reads.size(); i++ ) {
+			const imageStreamRead_t & read = r->reads[i];
+			same &= read.data.size() == static_cast<size_t>( read.place.dataSize )
+				&& memcmp( read.data.data(), bytes.data() + read.place.offset, read.data.size() ) == 0;
+		}
+	}
+	Check( same && first[0]->Bytes() == 66536 && first[0]->generation == 7, "the bytes at each offset" );
+	Check( rest.size() == 2 && !rest[1]->ok, "a file it cannot open is not ok" );
+	streamer.Stop();
+	streamer.Request( request( images[0], path.string().c_str(), { { 0, 4096 } } ) );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> again = streamer.Take( UINT64_MAX, true );
+	Check( again.size() == 1 && again[0]->ok, "a request after Stop starts the thread again" );
+	for ( idImage * image : images ) {
+		streamer.Request( request( image, path.string().c_str(), { { 0, 16 } } ) );
+	}
+	std::vector<std::unique_ptr<imageStreamRequest_t>> three = streamer.Take( UINT64_MAX, true );
+	streamer.Return( three, 1 );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> back = streamer.Take( 1, false );
+	Check( three.size() == 3 && three[0] != nullptr && back.size() == 1 && back[0]->image == images[1] && streamer.Pending() == 1,
+		"what the main thread had no time for comes back first, in order" );
+
+	// bakes run on a thread of their own, in order, and the job frees its source
+	for ( int i = 0; i < 3; i++ ) {
+		auto job = std::make_unique<imageBakeJob_t>();
+		job->image = images[i];
+		job->width = i;
+		job->pic = static_cast<byte *>( Mem_Alloc( 64, TAG_IMAGE ) );
+		job->run = []( imageBakeJob_t & baked ) {
+			baked.height = baked.width * 10;
+			Mem_Free( baked.pic );
+			baked.pic = nullptr;
+		};
+		streamer.Bake( std::move( job ) );
+	}
+	const std::vector<std::unique_ptr<imageBakeJob_t>> baked = streamer.TakeBaked( true );
+	bool bakedInOrder = baked.size() == 3;
+	for ( size_t i = 0; bakedInOrder && i < baked.size(); i++ ) {
+		bakedInOrder &= baked[i]->image == images[i] && baked[i]->height == static_cast<int>( i ) * 10 && baked[i]->pic == nullptr;
+	}
+	Check( bakedInOrder, va( "three bakes, in order: %d", static_cast<int>( baked.size() ) ) );
+	streamer.Stop();
+	std::filesystem::remove( path );
+}
+
+// F2: R_EncodeBlocks (bc7enc's BC7, rgbcx's BC5 and BC4) gives the same bytes for 1 and 4 threads and beats id's fast
+// DXT on the same picture: BC7 against DXT1 (RGB), BC5 against DXT5 with x in alpha (x, y), BC4 against DXT1's green.
+// D3D12_TESTS_ENCODE_BENCH=1 also prints the seconds of BC7 and of id's fast DXT5 at 1024, 2048 and 4096.
+void Test_BlockEncoder() {
+	constexpr int SIZE = 256;
+	const size_t texels = static_cast<size_t>( SIZE ) * SIZE;
+	idDxtEncoder dxt;
+	idDxtDecoder undxt;
+	struct encoderCase_t {
+		textureFormat_t format;
+		int kind;
+	};
+	for ( const encoderCase_t & test : { encoderCase_t{ FMT_BC7, 0 }, encoderCase_t{ FMT_BC5, 1 }, encoderCase_t{ FMT_BC4, 2 } } ) {
+		const std::vector<byte> picture = EncoderPicture( SIZE, test.kind );
+		const size_t bytes = ( test.format == FMT_BC4 ) ? texels / 2 : texels;
+		std::vector<byte> one( bytes ), four( bytes );
+		R_EncodeBlocks( test.format, picture.data(), SIZE, SIZE, one.data(), 1, 1 );
+		R_EncodeBlocks( test.format, picture.data(), SIZE, SIZE, four.data(), 1, 4 );
+		Check( one == four, va( "format %d: the same blocks for 1 and 4 threads", test.format ) );
+		std::vector<byte> decoded( texels * 4 ), old( texels * 4 );
+		Check( R_DecodeBlocks( test.format, one.data(), SIZE, SIZE, decoded.data() ), "R_DecodeBlocks" );
+		double ours = 0.0, ids = 0.0;
+		if ( test.format == FMT_BC7 ) {
+			std::vector<byte> blocks( texels / 2 );
+			dxt.CompressImageDXT1Fast( picture.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT1( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 0, 3 );
+			ids = Psnr( picture, old, 0, 3 );
+			printf( "  BC7 alpha %.2f dB\n", Psnr( picture, decoded, 3, 1 ) );
+		} else if ( test.format == FMT_BC5 ) {
+			std::vector<byte> swizzled = picture;
+			for ( size_t i = 0; i < texels; i++ ) {
+				swizzled[i * 4 + 3] = picture[i * 4];
+			}
+			std::vector<byte> blocks( texels );
+			dxt.CompressImageDXT5Fast( swizzled.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT5( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 0, 2 );
+			ids = ( Psnr( picture, old, 0, 1, 3 ) + Psnr( picture, old, 1, 1 ) ) * 0.5;
+		} else {
+			std::vector<byte> blocks( texels / 2 );
+			dxt.CompressImageDXT1Fast( picture.data(), blocks.data(), SIZE, SIZE );
+			undxt.DecompressImageDXT1( blocks.data(), old.data(), SIZE, SIZE );
+			ours = Psnr( picture, decoded, 1, 1, 0 );
+			ids = Psnr( picture, old, 1, 1 );
+		}
+		printf( "  format %d: %.2f dB, id's fast DXT %.2f dB\n", test.format, ours, ids );
+		Check( ours > ids, va( "format %d: %.2f dB is better than DXT's %.2f dB", test.format, ours, ids ) );
+	}
+	if ( getenv( "D3D12_TESTS_ENCODE_BENCH" ) == nullptr ) {
+		return;
+	}
+	for ( const int size : { 1024, 2048, 4096 } ) {
+		const std::vector<byte> picture = EncoderPicture( size, 0 );
+		std::vector<byte> blocks( static_cast<size_t>( size ) * size );
+		const uint64 start = Sys_Microseconds();
+		R_EncodeBlocks( FMT_BC7, picture.data(), size, size, blocks.data() );
+		const uint64 bc7 = Sys_Microseconds() - start;
+		dxt.CompressImageDXT5Fast( picture.data(), blocks.data(), size, size );
+		const uint64 dxt5 = Sys_Microseconds() - start - bc7;
+		printf( "  %d x %d: BC7 %.2f s on %u threads, id's fast DXT5 %.3f s\n", size, size, bc7 * 1e-6, std::thread::hardware_concurrency() - 1, dxt5 * 1e-6 );
+	}
+}
+
+// Bits of a block, written from bit 0 up as the BC6H and BC7 layouts list them.
+class idBlockBits {
+public:
+	void Put( uint32 value, int count ) {
+		for ( int i = 0; i < count; i++, at++ ) {
+			bytes[at / 8] |= static_cast<byte>( ( ( value >> i ) & 1 ) << ( at % 8 ) );
+		}
+	}
+	[[nodiscard]] int Size() const { return at; }
+	std::array<byte, 16> bytes = {};
+
+private:
+	int at = 0;
+};
+
+// The value of index i of a BC4 block, as D3D's spec gives it: interpolation in float.
+[[nodiscard]] float Bc4Value( int r0, int r1, int i ) {
+	if ( i == 0 || i == 1 ) {
+		return ( i == 0 ? r0 : r1 ) / 255.0f;
+	}
+	if ( r0 > r1 ) {
+		return ( ( 8 - i ) * r0 + ( i - 1 ) * r1 ) / ( 7.0f * 255.0f );
+	}
+	if ( i >= 6 ) {
+		return ( i == 6 ) ? 0.0f : 1.0f;
+	}
+	return ( ( 6 - i ) * r0 + ( i - 1 ) * r1 ) / ( 5.0f * 255.0f );
+}
+
+// A BC4 block of the endpoints whose texel t takes index ( t * step + shift ) % 8.
+[[nodiscard]] std::array<byte, 8> Bc4Block( int r0, int r1, int step, int shift, std::array<float, 16> & values ) {
+	std::array<byte, 8> block = { static_cast<byte>( r0 ), static_cast<byte>( r1 ) };
+	uint64 bits = 0;
+	for ( int t = 0; t < 16; t++ ) {
+		const int index = ( t * step + shift ) % 8;
+		bits |= static_cast<uint64>( index ) << ( 3 * t );
+		values[t] = Bc4Value( r0, r1, index );
+	}
+	for ( int i = 0; i < 6; i++ ) {
+		block[2 + i] = static_cast<byte>( bits >> ( 8 * i ) );
+	}
+	return block;
+}
+
+// The 16 bit half of BC6H's unsigned output, as a float.
+[[nodiscard]] float HalfToFloat( uint32 half ) {
+	const int exponent = ( half >> 10 ) & 31;
+	const float mantissa = static_cast<float>( half & 1023 );
+	return ( exponent == 0 ) ? mantissa / 1024.0f / 16384.0f : std::ldexp( 1.0f + mantissa / 1024.0f, exponent - 15 );
+}
+
+// F1: a known block of each format of plan D gives known texels through its mapping (BC4 as a mask and a coverage,
+// BC5 as a normal map, BC7 in mode 6, BC6H in mode 11), and the check reads the blocks back as uploaded.
+void BlockFormats( idTestGpu & gpu ) {
+	idTestSampler sampler( gpu );
+	if ( !sampler.Ready() ) {
+		return;
+	}
+	gpu.textures.RecordUploads( true );
+	const D3D12_SAMPLER_DESC point = SamplerOf( samplerFilter_t::NEAREST, samplerAddress_t::CLAMP );
+	struct blockCase_t {
+		const char * name;
+		textureFormat_t format;
+		textureColor_t color;
+		std::vector<byte> block;
+		std::array<idVec4, 16> expected;
+		float tolerance;
+	};
+	std::vector<blockCase_t> cases;
+	{
+		std::array<float, 16> a, b, c;
+		const std::array<byte, 8> mask = Bc4Block( 200, 40, 3, 1, a );
+		const std::array<byte, 8> six = Bc4Block( 30, 220, 5, 2, b ); // r0 <= r1: six values, 0 and 1
+		const std::array<byte, 8> y = Bc4Block( 90, 250, 7, 0, c );
+		// as UnalignedBlocks found for DXT: a GPU interpolates BC4 values a few LSB from the spec's float (RX 7900 XTX: 1.1)
+		const float tolerance = 3.5f / 255.0f;
+		blockCase_t bc4 = { "BC4 mask", FMT_BC4, CFM_DEFAULT, { mask.begin(), mask.end() }, {}, tolerance };
+		blockCase_t coverage = { "BC4 coverage", FMT_BC4, CFM_GREEN_ALPHA, { six.begin(), six.end() }, {}, tolerance };
+		blockCase_t bc5 = { "BC5 normal", FMT_BC5, CFM_DEFAULT, { mask.begin(), mask.end() }, {}, tolerance };
+		bc5.block.insert( bc5.block.end(), y.begin(), y.end() );
+		for ( int t = 0; t < 16; t++ ) {
+			bc4.expected[t] = idVec4( a[t], a[t], a[t], 1.0f );
+			coverage.expected[t] = idVec4( 1.0f, 1.0f, 1.0f, b[t] );
+			bc5.expected[t] = idVec4( a[t], c[t], 1.0f, a[t] );
+		}
+		cases.push_back( bc4 );
+		cases.push_back( coverage );
+		cases.push_back( bc5 );
+	}
+	{
+		// BC7 mode 6: RGBA endpoints of 7 bits and a p-bit each, 4-bit indices (texel 0's MSB implied 0)
+		const int e0[4] = { 10, 100, 40, 127 };
+		const int e1[4] = { 120, 20, 90, 64 };
+		const int p0 = 1, p1 = 0;
+		constexpr int WEIGHTS[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+		idBlockBits bits;
+		bits.Put( 1u << 6, 7 );
+		for ( int c = 0; c < 4; c++ ) {
+			bits.Put( e0[c], 7 );
+			bits.Put( e1[c], 7 );
+		}
+		bits.Put( p0, 1 );
+		bits.Put( p1, 1 );
+		blockCase_t bc7 = { "BC7 mode 6", FMT_BC7, CFM_DEFAULT, {}, {}, 0.5f / 255.0f };
+		for ( int t = 0; t < 16; t++ ) {
+			const int index = ( t * 7 ) % 16;
+			bits.Put( index, t == 0 ? 3 : 4 );
+			float v[4];
+			for ( int c = 0; c < 4; c++ ) {
+				const int a8 = ( e0[c] << 1 ) | p0;
+				const int b8 = ( e1[c] << 1 ) | p1;
+				v[c] = ( ( ( 64 - WEIGHTS[index] ) * a8 + WEIGHTS[index] * b8 + 32 ) >> 6 ) / 255.0f;
+			}
+			bc7.expected[t] = idVec4( v[0], v[1], v[2], v[3] );
+		}
+		Check( bits.Size() == 128, va( "BC7 block of %d bits", bits.Size() ) );
+		bc7.block.assign( bits.bytes.begin(), bits.bytes.end() );
+		cases.push_back( bc7 );
+	}
+	{
+		// BC6H mode 11 (5-bit mode 00011): one region, endpoints of 10 bits; equal endpoints make every index the same
+		const uint32 endpoint[3] = { 512, 256, 768 };
+		idBlockBits bits;
+		bits.Put( 3, 5 );
+		for ( int e = 0; e < 2; e++ ) {
+			for ( int c = 0; c < 3; c++ ) {
+				bits.Put( endpoint[c], 10 );
+			}
+		}
+		for ( int t = 0; t < 16; t++ ) {
+			bits.Put( ( t * 5 ) % 8, t == 0 ? 3 : 4 );
+		}
+		Check( bits.Size() == 128, va( "BC6H block of %d bits", bits.Size() ) );
+		blockCase_t bc6 = { "BC6H mode 11", FMT_BC6H, CFM_DEFAULT, { bits.bytes.begin(), bits.bytes.end() }, {}, 1e-3f };
+		float v[3];
+		for ( int c = 0; c < 3; c++ ) {
+			const uint32 unquantized = ( ( endpoint[c] << 16 ) + 0x8000 ) >> 10;
+			v[c] = HalfToFloat( ( unquantized * 31 ) >> 6 );
+		}
+		bc6.expected.fill( idVec4( v[0], v[1], v[2], 1.0f ) );
+		cases.push_back( bc6 );
+	}
+	for ( const blockCase_t & test : cases ) {
+		const textureHandle_t handle = gpu.textures.Create( Opts( test.format, 4, 4, 1, TT_2D, test.color ), textureRole_t::SAMPLED, POINT_CLAMP, test.name );
+		if ( !Check( handle != textureHandle_t::NONE, va( "%s: Create", test.name ) ) ) {
+			continue;
+		}
+		gpu.textures.Upload( handle, 0, 0, 4, 4, test.block.data(), 0 );
+		gpu.textures.MakeReadable( handle );
+		const std::vector<idVec4> sampled = sampler.Sample( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ), textureKind_t::TEX_2D, point, TexelCentres4x4() );
+		for ( size_t t = 0; t < sampled.size(); t++ ) {
+			const idVec4 & want = test.expected[t];
+			const float tolerance = test.tolerance * Max( 1.0f, Max( want.x, Max( want.y, want.z ) ) );
+			Check( Near( sampled[t], want, tolerance ), va( "%s texel %d: %s, expected %s", test.name, static_cast<int>( t ), Text( sampled[t] ), Text( want ) ) );
+		}
+	}
+	idD3D12TextureCheck check( gpu.device, gpu, gpu.barriers, gpu.graveyard );
+	const d3d12TextureCheckResult_t result = check.Run( gpu.textures );
+	Check( result.subresources == static_cast<int>( cases.size() ) && result.mismatches == 0,
+		va( "the blocks read back as uploaded: %d subresources, %d mismatches", result.subresources, result.mismatches ) );
+	CheckNoLayerErrors( gpu );
+}
+
+void Test_WarpBlockFormats() {
+	if ( const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 ) ) {
+		BlockFormats( *gpu );
+	}
+}
+
+void Test_GpuBlockFormats() {
+	if ( const std::unique_ptr<idTestGpu> gpu = CreateHardware( 16 << 20 ) ) {
+		BlockFormats( *gpu );
+	}
+}
+
 void Test_WarpUnalignedBlocks() {
 	if ( const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 ) ) {
 		UnalignedBlocks( *gpu );
@@ -1481,6 +1890,75 @@ void Test_WarpTextureLevels() {
 	gpu->textures.Get( rgba ).uploads[2].hash ^= 1;
 	const d3d12TextureCheckResult_t broken = check.Run( gpu->textures );
 	Check( broken.mismatches == 1, "a wrong hash is one mismatch" );
+	CheckNoLayerErrors( *gpu );
+}
+
+// First fit at each resource's alignment, freed blocks merge, a full heap makes another, an empty one goes once
+// another is empty too, and one larger than a heap is refused.
+void Test_WarpTextureHeaps() {
+	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 );
+	if ( !gpu ) {
+		return;
+	}
+	idD3D12TextureHeaps heaps( gpu->device );
+	const auto desc = []( int size, DXGI_FORMAT format ) {
+		D3D12_RESOURCE_DESC made = {};
+		made.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		made.Width = static_cast<UINT64>( size );
+		made.Height = static_cast<UINT>( size );
+		made.DepthOrArraySize = 1;
+		made.MipLevels = 1;
+		made.Format = format;
+		made.SampleDesc.Count = 1;
+		return made;
+	};
+	const auto format = []( DXGI_FORMAT resource ) {
+		d3d12FormatInfo_t info;
+		info.resource = resource;
+		info.compressed = resource == DXGI_FORMAT_BC1_UNORM;
+		info.blockBytes = info.compressed ? 8 : 4;
+		return info;
+	};
+	d3d12HeapBlock_t firstBlock, bigBlock, thirdBlock;
+	idComPtr<ID3D12Resource> a = heaps.Create( desc( 16, DXGI_FORMAT_BC1_UNORM ), format( DXGI_FORMAT_BC1_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, firstBlock );
+	idComPtr<ID3D12Resource> b = heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, bigBlock );
+	idComPtr<ID3D12Resource> c = heaps.Create( desc( 16, DXGI_FORMAT_BC1_UNORM ), format( DXGI_FORMAT_BC1_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, thirdBlock );
+	if ( !Check( a && b && c, "three placed resources" ) ) {
+		return;
+	}
+	Check( firstBlock.offset == 0 && firstBlock.size <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT && bigBlock.offset % D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT == 0
+			&& bigBlock.size >= 2048ull * 2048 * 4 && thirdBlock.offset == firstBlock.size,
+		va( "first fit: %llu+%llu, %llu+%llu, %llu", static_cast<unsigned long long>( firstBlock.offset ), static_cast<unsigned long long>( firstBlock.size ),
+			static_cast<unsigned long long>( bigBlock.offset ), static_cast<unsigned long long>( bigBlock.size ), static_cast<unsigned long long>( thirdBlock.offset ) ) );
+	b = nullptr;
+	heaps.Free( bigBlock );
+	d3d12HeapBlock_t again;
+	idComPtr<ID3D12Resource> d = heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, again );
+	Check( d && again.heap == bigBlock.heap && again.offset == bigBlock.offset, "a freed block is taken again" );
+	std::vector<idComPtr<ID3D12Resource>> fill;
+	std::vector<d3d12HeapBlock_t> blocks;
+	for ( int i = 0; i < 4; i++ ) {
+		blocks.emplace_back();
+		fill.push_back( heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, blocks.back() ) );
+	}
+	Check( heaps.Heaps() == 2 && blocks.back().heap == 1, va( "a full heap makes another: %d heaps", heaps.Heaps() ) );
+	d3d12HeapBlock_t huge;
+	Check( !heaps.Create( desc( 8192, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, huge ) && huge.size == 0, "larger than a heap: refused" );
+	fill.clear();
+	for ( const d3d12HeapBlock_t & block : blocks ) {
+		heaps.Free( block );
+	}
+	a = c = d = nullptr;
+	heaps.Free( firstBlock );
+	heaps.Free( thirdBlock );
+	heaps.Free( again );
+	Check( heaps.Used() == 0 && heaps.Heaps() == 1, va( "empty: %d heaps stay", heaps.Heaps() ) );
+	d3d12HeapBlock_t whole;
+	idComPtr<ID3D12Resource> e = heaps.Create( desc( 4096, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, whole );
+	Check( e && whole.offset == 0, "the free blocks merged back into one" );
+	e = nullptr;
+	heaps.Free( whole );
+	heaps.DestroyAll();
 	CheckNoLayerErrors( *gpu );
 }
 
@@ -9432,6 +9910,133 @@ struct gpuSceneTestFrame_t {
 	}
 };
 
+// Plan D, S1: a texture made with its tail only takes the rest under the same handle in a new slot; the levels it held
+// are copied (their hashes still match), an upload of a level it lacks is dropped, and the scene's record follows.
+void TextureResidency( idTestGpu & gpu ) {
+	idTestSampler sampler( gpu );
+	if ( !sampler.Ready() ) {
+		return;
+	}
+	gpu.textures.RecordUploads( true );
+	const textureHandle_t handle = gpu.textures.Create( Opts( FMT_RGBA8, 128, 128, 8 ), textureRole_t::SAMPLED, POINT_CLAMP, "test residency", 5 );
+	if ( !Check( handle != textureHandle_t::NONE, "Create from level 5" ) ) {
+		return;
+	}
+	const auto levelColour = []( int level ) { return idVec4( 30 * level / 255.0f, 7 / 255.0f, 9 / 255.0f, 1.0f ); };
+	const auto upload = [&]( int firstLevel, int endLevel ) {
+		for ( int level = firstLevel; level < endLevel; level++ ) {
+			const int size = Max( 1, 128 >> level );
+			const byte colour[4] = { static_cast<byte>( 30 * level ), 7, 9, 255 };
+			std::vector<byte> texels;
+			for ( int i = 0; i < size * size; i++ ) {
+				texels.insert( texels.end(), colour, colour + 4 );
+			}
+			gpu.textures.Upload( handle, level, 0, size, size, texels.data(), 0 );
+		}
+	};
+	// the base of the view is the texture's first resident level
+	const auto sampleLevels = [&]( int firstLevel, const char * what ) {
+		gpu.textures.MakeReadable( handle );
+		std::vector<idVec4> points;
+		for ( int level = firstLevel; level < 8; level++ ) {
+			points.emplace_back( 0.5f, 0.5f, 0.0f, static_cast<float>( level - firstLevel ) );
+		}
+		const std::vector<idVec4> sampled = sampler.Sample( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ), textureKind_t::TEX_2D,
+			SamplerOf( samplerFilter_t::LINEAR_MIP_NEAREST, samplerAddress_t::CLAMP ), points );
+		for ( size_t i = 0; i < sampled.size(); i++ ) {
+			const int level = firstLevel + static_cast<int>( i );
+			Check( Near( sampled[i], levelColour( level ), 0.5f / 255.0f ), va( "%s: level %d reads %s", what, level, Text( sampled[i] ) ) );
+		}
+	};
+	idD3D12TextureCheck check( gpu.device, gpu, gpu.barriers, gpu.graveyard );
+
+	const d3d12Texture_t & tail = gpu.textures.Get( handle );
+	Check( tail.firstLevel == 5 && tail.allLevels == 8 && tail.surface.width == 4 && tail.surface.height == 4 && tail.surface.levels == 3,
+		va( "the tail: levels %d of %d, %d x %d", tail.surface.levels, tail.allLevels, tail.surface.width, tail.surface.height ) );
+	upload( 0, 8 );
+	sampleLevels( 5, "the tail" );
+	const d3d12TextureCheckResult_t tailCheck = check.Run( gpu.textures );
+	Check( tailCheck.subresources == 3 && tailCheck.mismatches == 0, va( "the levels it lacks are dropped: %d subresources", tailCheck.subresources ) );
+
+	const uint32 tailView = gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index;
+	const uint64 tailBytes = gpu.textures.Bytes();
+	const int graves = gpu.graveyard.Pending();
+	Check( gpu.textures.SetLevels( handle, 0 ), "raise to level 0" );
+	const d3d12Texture_t * whole = gpu.textures.Find( handle );
+	if ( !Check( whole != nullptr && whole->firstLevel == 0 && whole->surface.width == 128 && whole->surface.levels == 8, "the same handle holds all 8 levels" ) ) {
+		return;
+	}
+	Check( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index != tailView, "a new view slot" );
+	Check( whole->surface.block.size > 0 && gpu.textures.Heaps().Used() == whole->surface.block.size, "the new surface is placed in a heap" );
+	Check( gpu.graveyard.Pending() > graves, va( "the old surface is buried: %d graves after %d", gpu.graveyard.Pending(), graves ) );
+	Check( gpu.textures.Bytes() > tailBytes && gpu.textures.LevelChanges() == 1, va( "%llu bytes after %llu", static_cast<unsigned long long>( gpu.textures.Bytes() ), static_cast<unsigned long long>( tailBytes ) ) );
+	Check( !gpu.textures.SetLevels( handle, 0 ), "the same levels again change nothing" );
+	upload( 0, 5 );
+	sampleLevels( 0, "raised" );
+	const d3d12TextureCheckResult_t raised = check.Run( gpu.textures );
+	Check( raised.subresources == 8 && raised.mismatches == 0 && raised.unrecorded == 0,
+		va( "the copied levels keep their hashes: %d subresources, %d mismatches", raised.subresources, raised.mismatches ) );
+
+	Check( gpu.textures.SetLevels( handle, 2 ), "lower to level 2" );
+	sampleLevels( 2, "lowered" );
+	const d3d12TextureCheckResult_t lowered = check.Run( gpu.textures );
+	Check( lowered.subresources == 6 && lowered.mismatches == 0, va( "lowered: %d subresources, %d mismatches", lowered.subresources, lowered.mismatches ) );
+
+	// a scene record that names the texture takes its new view
+	idD3D12GpuScene scene( gpu.device, gpu, gpu.graveyard, gpu.srvPool, gpu.barriers, gpu.uploader, gpu.textures, gpu.samplers );
+	gpuSceneTestFrame_t frame( 7, 1, true, 4 );
+	frame.Write( 0, handle, textureHandle_t::NONE );
+	frame.Write( 1, textureHandle_t::NONE, textureHandle_t::NONE );
+	Check( scene.Update( frame.Update() ) && scene.Valid(), "a scene naming the texture" );
+	const int diffuse = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
+	const uint32 fallback = gpu.textures.Fallback( textureKind_t::TEX_2D ).index;
+	Check( gpu.textures.SetLevels( handle, 0 ), "raise again" );
+	const uint32 view = gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index;
+	Check( scene.Materials()[0].textures[diffuse] != view, "the record still holds the old view" );
+	scene.TextureViewChanged( handle );
+	idD3D12GpuScene::table_t & table = scene.MaterialTable();
+	for ( int index = 0; index < 2; index++ ) {
+		gpuSceneMaterial_t material = {};
+		const std::vector<byte> bytes = gpu.Read( *table.buffer.Get(), &table.state, static_cast<uint64>( index ) * sizeof( material ), sizeof( material ) );
+		if ( bytes.size() == sizeof( material ) ) {
+			memcpy( &material, bytes.data(), sizeof( material ) );
+		}
+		const uint32 want = ( index == 0 ) ? view : fallback;
+		Check( material.textures[diffuse] == want && scene.Materials()[static_cast<size_t>( index )].textures[diffuse] == want,
+			va( "material %d: view %u on the GPU, %u in the mirror, want %u", index, material.textures[diffuse], scene.Materials()[static_cast<size_t>( index )].textures[diffuse], want ) );
+	}
+
+	// in a frame's graph: a pass that waits names the old surface, the copies are passes after it (RG3)
+	upload( 0, 2 );
+	gpu.textures.MakeReadable( handle );
+	idD3D12UploadPages constants( gpu.device, 1 << 20, L"test constants page" );
+	const idD3D12ComputeRootSignature computeRoot( gpu.device, gpu.library );
+	idD3D12ResourcePool pool( gpu.device, gpu.graveyard, gpu.srvPool, gpu.rtvPool );
+	idD3D12RenderGraph graph( gpu.device, gpu, gpu.barriers, pool, gpu.srvPool, gpu.rtvPool, constants, computeRoot );
+	gpu.graveyard.SetBuried( [&graph]( const ID3D12Pageable & object ) { graph.Retire( object ); } );
+	gpu.textures.SetGraph( &graph );
+	gpu.uploader.SetInFrame( true, &graph );
+	graph.BeginFrame( { false, false, nullptr, false } );
+	d3d12TextureSurface_t & before = gpu.textures.Find( handle )->surface;
+	ID3D12Resource * const oldResource = before.resource.Get();
+	const d3d12GraphResource_t sampledBefore = graph.Import( "test sampled", { oldResource, &before.state } );
+	graph.AddPass( "sample it", d3d12GraphPass_t::COPY, { { sampledBefore, d3d12GraphAccess_t::COPY_SOURCE } }, []( idD3D12GraphContext & ) {}, true );
+	Check( gpu.textures.SetLevels( handle, 1 ), "lower to level 1 in a frame" );
+	Check( !graph.Names( *oldResource ), "the old surface is named no more" );
+	graph.Execute();
+	graph.EndFrame();
+	gpu.uploader.SetInFrame( false );
+	gpu.textures.SetGraph( nullptr );
+	gpu.graveyard.SetBuried( nullptr );
+	sampleLevels( 1, "lowered in a graph" );
+	const d3d12TextureCheckResult_t inGraph = check.Run( gpu.textures );
+	Check( inGraph.subresources == 7 && inGraph.mismatches == 0, va( "in a graph: %d subresources, %d mismatches", inGraph.subresources, inGraph.mismatches ) );
+	gpu.textures.Destroy( handle );
+	gpu.WaitIdle();
+	Check( gpu.textures.Heaps().Used() == 0 && gpu.textures.Heaps().Heaps() == 1, "the blocks come back after the wait, one empty heap stays" );
+	CheckNoLayerErrors( gpu );
+}
+
 // Writes in runs, a geometry's material with the views of SAMPLED textures and their samplers (the fallbacks for the
 // rest), growth by a GPU copy, the instance table, the same update again as a no-op, a frame's later gather, and the
 // refusals of R15: a gap, an older update, another scene, a destroyed texture a held record views; a full one recovers.
@@ -9645,7 +10250,12 @@ void GpuSceneSpaces( idTestGpu & gpu ) {
 	Space 0 is zeros: a draw that read it would cover nothing. The id is the third record of a draw from the tables,
 	with GBUFFER_ID_NO_REFLECT in the weapon's space, and the flags alone with parms.
 */
-void GBufferScene( idTestGpu & gpu ) {
+// The stripe 0 albedo of the run with a YCoCg diffuse, which the run with its RGB in BC7 is held to.
+std::optional<uint32> gbufferYCoCgAlbedo;
+
+// rgbDiffuse: the diffuse map is BC7 holding what the YCoCg one decodes to (image_modernFormats); colorFlags and
+// MAT_DIFFUSE_RGB must tell both paths.
+void GBufferSceneOf( idTestGpu & gpu, bool rgbDiffuse ) {
 	constexpr int SIZE = idTestRecorder::SIZE;
 	constexpr int STRIPE = SIZE / gbufferQuads_t::STRIPES;
 	constexpr int DIFFUSE_MAP = static_cast<int>( gpuSceneTexture_t::DIFFUSE );
@@ -9689,7 +10299,34 @@ void GBufferScene( idTestGpu & gpu ) {
 		made.push_back( handle );
 		return handle;
 	};
-	const textureHandle_t images[7] = { texture( BUMP, 1, "test bump" ), texture( SPECULAR, 1, "test specular" ), texture( DIFFUSE, 1, "test diffuse" ),
+	// include/ycocg.hlsli's ConvertYCoCgToRGB of DIFFUSE, in 8 bits, as solid BC7
+	const auto rgbTexture = [&]() {
+		const float co = DIFFUSE[0] / 255.0f, cg = DIFFUSE[1] / 255.0f, y = DIFFUSE[3] / 255.0f;
+		const float scale = 1.0f / ( DIFFUSE[2] / 255.0f * 31.875f + 1.0f );
+		const float rgb[3] = { co * scale - cg * scale + y, cg * scale - 0.50196078f * scale + y, -co * scale - cg * scale + 1.00392156f * scale + y };
+		std::array<byte, 64> solid;
+		for ( int t = 0; t < 16; t++ ) {
+			for ( int c = 0; c < 3; c++ ) {
+				solid[t * 4 + c] = static_cast<byte>( idMath::Ftoi( idMath::ClampFloat( 0.0f, 1.0f, rgb[c] ) * 255.0f + 0.5f ) );
+			}
+			solid[t * 4 + 3] = 255;
+		}
+		std::array<byte, 16> block;
+		R_EncodeBlocks( FMT_BC7, solid.data(), 4, 4, block.data(), 0, 1 );
+		std::array<byte, 64> decoded;
+		const bool read = R_DecodeBlocks( FMT_BC7, block.data(), 4, 4, decoded.data() );
+		int worst = 0;
+		for ( int i = 0; i < 64; i++ ) {
+			worst = Max( worst, std::abs( decoded[i] - solid[i] ) );
+		}
+		Check( read && worst <= 1, va( "the solid BC7 diffuse within 1 of the colour (%d)", worst ) );
+		const textureHandle_t handle = gpu.textures.Create( Opts( FMT_BC7, 4, 4, 1 ), textureRole_t::SAMPLED, POINT_CLAMP, "test rgb diffuse" );
+		gpu.textures.Upload( handle, 0, 0, 4, 4, block.data(), 0 );
+		made.push_back( handle );
+		return handle;
+	};
+	const textureHandle_t images[7] = { texture( BUMP, 1, "test bump" ), texture( SPECULAR, 1, "test specular" ),
+		rgbDiffuse ? rgbTexture() : texture( DIFFUSE, 1, "test diffuse" ),
 		texture( ROUGHNESS, 1, "test roughness" ), texture( METALNESS, 1, "test metalness" ), texture( OCCLUSION, 1, "test occlusion" ),
 		texture( OCCLUSION, 1, "test height" ) };
 	const textureHandle_t alpha = texture( ALPHA[0], 2, "test alpha" );
@@ -9970,6 +10607,19 @@ void GBufferScene( idTestGpu & gpu ) {
 			va( "the weapon keeps its F0 and albedo, with a roughness of 1: %08x beside %08x", withParms.material[weapon], withParms.material[weapon - STRIPE] ) );
 		Check( HalfPair( withParms.motion[weapon] ).Compare( idVec2( 8.0f, 0.0f ), 1e-2f ) && withParms.motion[weapon - STRIPE] == 0,
 			va( "the weapon's space moves 8 pixels, the other none: %s", HalfPair( withParms.motion[weapon] ).ToString( 3 ) ) );
+		const uint32 albedo = withParms.albedo[weapon - STRIPE];
+		if ( !rgbDiffuse ) {
+			gbufferYCoCgAlbedo = albedo;
+		} else if ( gbufferYCoCgAlbedo ) {
+			int worst = 0;
+			for ( int c = 0; c < 3; c++ ) {
+				worst = Max( worst, std::abs( channel( albedo, c ) - channel( *gbufferYCoCgAlbedo, c ) ) );
+			}
+			// the BC7 texel is the YCoCg decode rounded to 8 bits, then within 1 of it
+			Check( worst <= 2, va( "the RGB diffuse gives the YCoCg one's albedo: %08x, YCoCg %08x", albedo, *gbufferYCoCgAlbedo ) );
+		} else {
+			printf( "  without Warp_GBufferScene before it, the albedo is not held to the YCoCg one's\n" );
+		}
 
 		// the perforated stripe: t counts up with the rows
 		const idVec4 through( 0.0f, 0.0f, 0.0f, ALPHA[1][3] / 255.0f * ALPHA_SCALE );
@@ -10012,6 +10662,14 @@ void GBufferScene( idTestGpu & gpu ) {
 		gpu.textures.Destroy( handle );
 	}
 	CheckNoLayerErrors( gpu );
+}
+
+void GBufferScene( idTestGpu & gpu ) {
+	GBufferSceneOf( gpu, false );
+}
+
+void GBufferSceneRgbDiffuse( idTestGpu & gpu ) {
+	GBufferSceneOf( gpu, true );
 }
 
 /*
@@ -18957,6 +19615,9 @@ constexpr testCase_t TESTS[] = {
 	{ "Warp_GravesWaitForWaited", Test_WarpGravesWaitForWaited },
 	{ "Warp_PagesRetireByWaited", Test_WarpPagesRetireByWaited },
 	{ "Format_Table", Test_FormatTable },
+	{ "BlockEncoder", Test_BlockEncoder },
+	{ "ImageStreamer", Test_ImageStreamer },
+	{ "TexMetric", Test_TexMetric },
 	{ "Sampler_Packing", Test_SamplerPacking },
 	{ "Sampler_Map", Test_SamplerMap },
 	{ "Warp_DescriptorSlots", Test_WarpDescriptorSlots },
@@ -18967,8 +19628,11 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_Borders", Test_GpuBorders },
 	{ "Warp_UnalignedBlocks", Test_WarpUnalignedBlocks },
 	{ "Gpu_UnalignedBlocks", Test_GpuUnalignedBlocks },
+	{ "Warp_BlockFormats", Test_WarpBlockFormats },
+	{ "Gpu_BlockFormats", Test_GpuBlockFormats },
 	{ "Warp_CubeFaces", Test_WarpCubeFaces },
 	{ "Warp_TextureLevels", Test_WarpTextureLevels },
+	{ "Warp_TextureHeaps", Test_WarpTextureHeaps },
 	{ "Warp_TextureGraves", Test_WarpTextureGraves },
 	{ "Dxc_Compile", Test_DxcCompile },
 	{ "Hlsl_Bindless", Test_HlslBindless },
@@ -19150,8 +19814,10 @@ constexpr testCase_t TESTS[] = {
 	{ "GpuScene_Settle", Test_GpuSceneSettle },
 	{ "GpuScene_ShadowSettings", Test_GpuSceneShadowSettings },
 	{ "Warp_GpuScene", OnWarp<GpuScene> },
+	{ "Warp_TextureResidency", OnWarp<TextureResidency> },
 	{ "Warp_GpuSceneSpaces", OnWarp<GpuSceneSpaces> },
 	{ "Warp_GBufferScene", OnWarp<GBufferScene> },
+	{ "Warp_GBufferSceneRgbDiffuse", OnWarp<GBufferSceneRgbDiffuse> },
 	{ "Warp_SceneIndirect", OnWarp<SceneIndirect> },
 	{ "LightClusters_Grid", Test_LightClustersGrid },
 	{ "Warp_LightClusters", OnWarp<LightClusters> },

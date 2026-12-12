@@ -29,6 +29,7 @@ static const uint SCENE_MAT_OCCLUSION = 1u << 2;
 static const uint SCENE_MAT_HEIGHT = 1u << 3;
 static const uint SCENE_MAT_TWO_SIDED = 1u << 5;
 static const uint SCENE_MAT_ALPHA_TEST = 1u << 7;
+static const uint SCENE_MAT_DIFFUSE_RGB = 1u << 9;
 
 // the bytes of gpuSceneMaterial_t's members; a texture's matrix is two rows
 static const uint SCENE_MAT_TEXTURES = 16;

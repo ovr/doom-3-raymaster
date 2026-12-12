@@ -87,9 +87,29 @@ enum textureFormat_t {
 	FMT_X16,			// 16 bpp
 	FMT_Y16_X16,		// 32 bpp
 	FMT_RGB565,			// 16 bpp
+
+	//------------------------
+	// Block compressed formats of images that have a source (plan D); appended, as the .bimage
+	// files store the number
+	//------------------------
+
+	FMT_BC4,			// 4 bpp, one channel: a mask, a coverage
+	FMT_BC5,			// 8 bpp, two channels: a normal map, x in red, y in green
+	FMT_BC6H,			// 8 bpp, unsigned half float RGB
+	FMT_BC7,			// 8 bpp, RGBA
 };
 
 int BitsForFormat( textureFormat_t format );
+
+// The block formats of plan D, which the retail game does not have.
+[[nodiscard]] inline bool IsModernBlockFormat( textureFormat_t format ) {
+	return format == FMT_BC4 || format == FMT_BC5 || format == FMT_BC6H || format == FMT_BC7;
+}
+
+// Stored in 4 x 4 blocks: a level of the chain ends where its size is no multiple of 4.
+[[nodiscard]] inline bool IsBlockFormat( textureFormat_t format ) {
+	return format == FMT_DXT1 || format == FMT_DXT5 || IsModernBlockFormat( format );
+}
 
 /*
 ================================================

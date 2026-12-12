@@ -11,9 +11,10 @@
 #include "d3d12_RenderGraph.h"
 
 #include <functional>
+#include <map>
 
 /*
-	Textures: one committed resource per textureHandle_t, created in COPY_DEST with every level and face
+	Textures: one resource per textureHandle_t (committed; one SetLevels makes is placed), created in COPY_DEST with every level and face
 	(a cube is a 2D array of 6 in GL's face order, subresource = level + face * levels). Uploads are copies
 	recorded in the open list (R4); a texture leaves COPY_DEST only when a pass samples it (Read).
 	Rows are never flipped: row 0 of an upload is row 0 of the texture, as in GL.
@@ -31,6 +32,38 @@
 	size of its creation, so after a copy at another size GL sees an incomplete texture under a mipmap
 	filter and samples (0,0,0,1): SampledView gives the black fallback then (T6).
 */
+
+// A range of one of idD3D12TextureHeaps' heaps.
+struct d3d12HeapBlock_t {
+	uint32 heap = 0;
+	uint64 offset = 0;
+	uint64 size = 0;
+};
+
+// Heaps for the surfaces SetLevels makes: a placed resource costs a small part of a committed one (0.43 ms each on
+// an RX 7900 XTX). First fit at the resource's alignment; free blocks merge, and an empty heap goes once another is.
+class idD3D12TextureHeaps {
+public:
+	static constexpr uint64 HEAP_BYTES = 64ull << 20;
+	explicit idD3D12TextureHeaps( const idD3D12Device & device ) : device( device ) {}
+	// nullptr when it does not fit a heap or the device refuses: the caller makes a committed one
+	[[nodiscard]] idComPtr<ID3D12Resource> Create( const D3D12_RESOURCE_DESC & desc, const d3d12FormatInfo_t & format, D3D12_RESOURCE_STATES initial,
+		d3d12HeapBlock_t & block );
+	void Free( const d3d12HeapBlock_t & block ); // once the GPU is done with the resource; a heap gone ignores it
+	void DestroyAll();							 // after every placed resource
+	[[nodiscard]] int Heaps() const;
+	[[nodiscard]] uint64 Used() const;
+
+private:
+	struct heap_t {
+		idComPtr<ID3D12Heap> heap;
+		std::map<uint64, uint64> free; // offset, size
+		uint64 used = 0;
+	};
+	[[nodiscard]] bool Take( heap_t & heap, uint64 size, uint64 alignment, uint64 & offset );
+	const idD3D12Device & device;
+	std::vector<std::unique_ptr<heap_t>> heaps; // a heap's index stays; a released one is null
+};
 
 // 64-bit hash of bytes, continued from hash; 8 bytes a step. The upload and the check hash the same rows.
 [[nodiscard]] uint64 D3D12_HashBytes( uint64 hash, std::span<const byte> bytes );
@@ -51,8 +84,24 @@ enum class d3d12CopyColor_t : uint8 {
 	FLOAT_LINEAR // RGBA16F: the HDR scene, radiance times PreExposure
 };
 
+// The resource formats r_d3d12Stats counts the texture bytes of.
+enum class d3d12TextureClass_t : uint8 {
+	BC1,
+	BC3,
+	BC4,
+	BC5,
+	BC6H,
+	BC7,
+	RGBA8,
+	FLOAT,
+	OTHER,
+	COUNT
+};
+[[nodiscard]] const char * D3D12_TextureClassName( d3d12TextureClass_t textureClass );
+
 struct d3d12TextureSurface_t {
 	idComPtr<ID3D12Resource> resource;
+	DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // of the resource
 	d3d12ResourceState_t state;
 	d3d12Descriptor_t srv; // in the SRV pool, with the format's mapping
 	d3d12Descriptor_t rtv; // a format with an RTV only (DEPTH_COPY, a linear COLOR_COPY)
@@ -60,10 +109,13 @@ struct d3d12TextureSurface_t {
 	int height = 0;
 	int levels = 0;
 	int faces = 0;
-	uint64 bytes = 0; // GPU memory of the resource
+	uint64 bytes = 0;		// GPU memory of the resource
+	d3d12HeapBlock_t block; // placed in idD3D12TextureHeaps; size 0: committed
 	d3d12CopyColor_t copy = d3d12CopyColor_t::BYTES;
 	[[nodiscard]] bool Float() const { return copy != d3d12CopyColor_t::BYTES; }
 	[[nodiscard]] bool Linear() const { return copy == d3d12CopyColor_t::FLOAT_LINEAR; }
+	// a BC7 diffuse map holds RGB where id's hold YCoCg (image_modernFormats)
+	[[nodiscard]] bool RgbDiffuse() const { return format == DXGI_FORMAT_BC7_UNORM; }
 };
 
 // What a copy writes into its target.
@@ -83,6 +135,8 @@ struct d3d12Texture_t {
 	uint64 sampler = 0;			   // D3D12_PackSampler of the last SetSampler; a colour copy makes it LINEAR + CLAMP
 	uint32 samplerSlot = 0;		   // sampler's slot in the shader-visible sampler heap
 	bool copiedResized = false;	   // the last copy had another size than the creation (T6)
+	int firstLevel = 0;			   // the level of opts that is the surface's level 0 (SetLevels)
+	int allLevels = 1;			   // of opts, as the size allows
 	idStr name;
 	std::vector<d3d12UploadRecord_t> uploads; // by subresource of surface, while uploads are recorded
 
@@ -98,9 +152,19 @@ public:
 		idD3D12Barriers & barriers, bool unalignedBlocks );
 	void CreateDefaults(); // R11: the opaque black 2D and cube an unbound slot samples
 	// Every level of opts; contents undefined until uploaded. NONE for FMT_NONE, a lost device or a full table.
-	[[nodiscard]] textureHandle_t Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name );
+	// firstLevel: the surface holds the levels of opts from it on (SetLevels).
+	[[nodiscard]] textureHandle_t Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name,
+		int firstLevel = 0 );
+	// A 2D SAMPLED texture keeps the levels from firstLevel on: a new surface whose view replaces the old, the levels
+	// both hold copied on the GPU, the others undefined until uploaded; the old surface dies after the open list.
+	// false when nothing changed (a dead handle, another kind or role, the same levels).
+	bool SetLevels( textureHandle_t texture, int firstLevel );
+	// Surfaces SetLevels replaced so far: views kept elsewhere of an older count may name a dead surface.
+	[[nodiscard]] uint64 LevelChanges() const { return levelChanges; }
+	[[nodiscard]] const idD3D12TextureHeaps & Heaps() const { return heaps; }
 	void Destroy( textureHandle_t texture ); // the resource and its views die after the open list
-	// One level of one face (R4); width, height and pixelPitch as UploadTexture gives them.
+	// One level of one face (R4); width, height and pixelPitch as UploadTexture gives them. mipLevel is a level of
+	// opts: one before firstLevel is dropped.
 	void Upload( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels,
 		int pixelPitch );
 	void SetSampler( textureHandle_t texture, const samplerDesc_t & sampler );
@@ -130,6 +194,7 @@ public:
 	void DestroyAll(); // Shutdown, the GPU idle
 	[[nodiscard]] int Num() const { return table.Num(); }
 	[[nodiscard]] uint64 Bytes() const { return bytes; }
+	[[nodiscard]] uint64 Bytes( d3d12TextureClass_t textureClass ) const { return classBytes[static_cast<size_t>( textureClass )]; }
 	[[nodiscard]] int CopySurfacesThisFrame() const { return copySurfaces; } // P1: 0 while the copy sizes repeat
 	// SAMPLED textures destroyed so far: views kept elsewhere (the GPU scene's records) of an older count may be dead.
 	[[nodiscard]] uint64 SampledDestroyed() const { return sampledDestroyed; }
@@ -144,8 +209,9 @@ public:
 
 private:
 	[[nodiscard]] bool CreateSurface( d3d12TextureSurface_t & surface, const d3d12FormatInfo_t & format, textureKind_t kind,
-		int width, int height, int levels, const char * name );
+		int width, int height, int levels, const char * name, bool placed = false );
 	void BurySurface( d3d12TextureSurface_t & surface );		   // after the open list; its bytes leave the total
+	void Count( const d3d12TextureSurface_t & surface, bool add ); // its bytes into the totals or out of them
 	void ChangeSampler( d3d12Texture_t & texture, uint64 packed ); // the new slot first, then the old one released
 	// The rows of one region, converted, into staging and the copy; returns what the check compares.
 	[[nodiscard]] d3d12UploadRecord_t CopyRegion( d3d12TextureSurface_t & surface, const d3d12FormatInfo_t & format, UINT subresource,
@@ -160,12 +226,15 @@ private:
 	idD3D12Barriers & barriers;
 	bool unalignedBlocks;
 	bool recordUploads = false;
+	idD3D12TextureHeaps heaps;
 	idD3D12HandleTable<d3d12Texture_t, textureHandle_t> table;
 	std::array<d3d12TextureSurface_t, 2> fallbacks; // by textureKind_t
 	std::vector<byte> scratch;						// a converted row, or a decoded DXT level
 	std::vector<byte> rowScratch;
 	uint64 bytes = 0;
+	std::array<uint64, static_cast<size_t>( d3d12TextureClass_t::COUNT )> classBytes = {};
 	uint64 sampledDestroyed = 0;
+	uint64 levelChanges = 0;
 	uint64 stateChanges = 0;
 	idD3D12RenderGraph * graph = nullptr;
 	int copySurfaces = 0; // created by PrepareCopyTarget this frame

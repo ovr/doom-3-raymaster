@@ -52,6 +52,7 @@ typedef enum {
 	TD_LOOKUP_TABLE_RGBA,	// RGBA lookup table
 	TD_COVERAGE,			// coverage map for fill depth pass when YCoCG is used
 	TD_DEPTH,				// depth buffer copy for motion blur
+	TD_MASK,				// a material's roughness, metalness, occlusion or height: grey, read from green
 } textureUsage_t;
 
 typedef enum {
@@ -65,6 +66,10 @@ typedef enum {
 #include "BinaryImage.h"
 
 #define	MAX_IMAGE_NAME	256
+
+struct imageStreamRequest_t;
+struct imageBakeJob_t;
+class idImageStreamer;
 
 class idImage {
 public:
@@ -129,7 +134,7 @@ public:
 	// done under any normal circumstances, and probably not at all on consoles.
 	void		Resize( int width, int height );
 
-	bool		IsCompressed() const { return ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ); }
+	bool		IsCompressed() const { return IsBlockFormat( opts.format ); }
 
 	bool		IsLoaded() const { return handle != textureHandle_t::NONE; }
 	// its file was not found: the default image stands in for it
@@ -148,19 +153,41 @@ public:
 	// What the texture is for, read by the next AllocImage: a copy target says so before it is created.
 	void		SetRole( textureRole_t r ) { role = r; }
 
+	// Plan D: a frame reads the texture from level on; one that holds less asks for the rest. view: a draw binds it.
+	void		Touch( bool view, int level );
+	// The finest level a read reaches where a pixel spans span texture coordinates (0: unknown, level 0) under
+	// the view's LOD bias; a level finer than the sampler's, for the rounding of derivatives.
+	int			NeededLevel( float span, float viewLodBias ) const;
+	// The bytes of the levels from first on.
+	uint64		LevelBytes( int first ) const;
+	int			wantGather = 0;	// the front end's: idGpuScene's gather that wanted it last, its entry there
+	int			wantIndex = 0;
+	int			ResidentLevel() const { return residentLevel; }
+	void		ApplyStreamed( imageStreamRequest_t & request );
+	void		ApplyBaked( imageBakeJob_t & job );
+
 	static void			GetGeneratedName( idStr &_name, const textureUsage_t &_usage, const cubeFiles_t &_cube );
 
 private:
 	friend class idImageManager;
 
-	void				AllocImage();
+	void				AllocImage( int firstLevel = 0 );
 	void				DeriveOpts();
+	void				KeepIdFormat();
+	int					StreamTail() const;
+	void				RaiseLevels( const idBinaryImage * inMemory, int level = 0 );
+	void				LowerLevels( int level );
+	void				SetBackendLevels( int first );
+	int					RecentLevel() const;
+	bool				BakesInBackground() const;
+	void				StartBake( const char * generatedName, byte * pic );
 
 	// parameters that define this image
 	idStr				imgName;				// game path, including extension (except for cube maps), may be an image program
 	cubeFiles_t			cubeFiles;				// If this is a cube map, and if so, what kind
 	void				(*generatorFunction)( idImage *image );	// NULL for files
 	textureUsage_t		usage;					// Used to determine the type of compression to use
+	bool				modernFormat = false;	// image_modernFormats: BC7, BC5 or BC4 for an image with a source
 	idImageOpts			opts;					// Parameters that determine the storage method
 
 	// Sampler settings
@@ -177,6 +204,17 @@ private:
 	int					loadMark = 0;			// idImageManager::loadMark when it was loaded
 
 	textureHandle_t		handle = textureHandle_t::NONE;		// the texture of the render backend
+	int					residentLevel = 0;		// the first level the texture holds (r_texStreaming)
+	idStr				streamName;				// the generated file the levels above the tail come from
+	idStr				streamPath;				// its OS file when that is a plain range, for the streaming thread
+	idList<bimageLevelPlace_t>	streamPlaces;	// the levels below the tail in it
+	uint32				streamGeneration = 0;	// a new one when the texture goes
+	bool				streamPending = false;
+	bool				baking = false;			// on the streamer's thread; the texture holds a placeholder
+	int					streamTailLevel = 0;	// the level it was created from: what it keeps at least; 0 not streamed
+	int					usedFrame = -1000000;	// idImageManager::streamFrame of its last Touch
+	int					usedLevel[2] = {};		// the finest level asked in a window of frames, the last two windows
+	int					usedWindow[2] = { -2, -2 };
 	textureRole_t		role = textureRole_t::SAMPLED;
 };
 
@@ -266,6 +304,35 @@ public:
 	void				EndLevelLoad();
 
 	void				Preload( const idPreloadManifest &manifest, const bool & mapPreload );
+
+	// Plan D: hands what the streaming thread read to the backend, at the start of a backend frame
+	void				PumpStreaming();
+	// What the streamed textures hold against their files' every level, to the console.
+	void				PrintStreaming() const;
+	// Plan D, S4: past the pool the levels above those the frames need go, then every texture takes a level less.
+	void				BalanceStreaming( uint64 start, uint64 microseconds );
+	int					streamFrame = 0;			// one more each backend frame
+	int					streamBias = 0;				// levels every streamed texture is asked coarser
+	int					biasFrame = 0;				// the frame the bias last changed
+	uint64				poolBytes = 0;				// 0 no limit
+	uint64				heldBytes = 0;				// of the streamed textures' levels, at the last balance
+	// r_texStreamingDebug's, of the frames since its last line
+	int					debugRaised = 0;
+	int					debugLowered = 0;
+	uint64				frameUploadBytes = 0;
+	uint64				debugUploadMax = 0;
+	uint64				frameStreamMicroseconds = 0;
+	uint64				debugStreamMax = 0;
+	uint64				frameLevelsMicroseconds = 0;	// of it in SetTextureLevels
+	uint64				debugLevelsMax = 0;
+	uint64				frameAtOnceMicroseconds = 0;	// of it in RaiseLevels, read on the main thread
+	uint64				debugAtOnceMax = 0;
+	int					debugLastPrint = 0;
+	idImageStreamer *	streamer = nullptr;
+	bool				firstView = false;			// no 3D view drawn since a level load
+	bool				streamWait = false;			// a view's textures are read at once (the editor's previews)
+	int					firstViewRaised = 0;
+	int					firstViewFrames = 0;
 
 	// Loads unloaded level images
 	int					LoadLevelImages( bool pacifier );

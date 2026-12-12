@@ -187,7 +187,7 @@ float4 InteractionColor( VSOutput input ) {
 	const float4 specMap = DecodeColor( specularMap.Sample( specularSampler, input.specularUV.xy ) );
 
 	const float3 lightVector = normalize( input.lightVector.xyz );
-	const float3 diffuse = DecodeColor( ConvertYCoCgToRGB( YCoCG ) );
+	const float3 diffuse = DecodeColor( DiffuseSample( YCoCG, 3 ) );
 
 	float3 localNormal;
 	localNormal.xy = bump.wy - 0.5;

@@ -7,6 +7,7 @@
 #include "tr_local.h"
 #include "DXT/DXTCodec.h"
 #include "Color/ColorSpace.h"
+#include "BlockEncoder.h"
 
 /*
 	The pixels an image is drawn from, for the tools that make new maps of old ones.
@@ -19,6 +20,9 @@
 	    bump      DXT5, x in alpha, y in green
 	    specular  DXT1
 	    default   DXT5, RGBA
+
+	and the images that have a source (plan D) as BC4 (a mask, a coverage), BC5 (a normal map, x and
+	y) and BC7 (RGBA).
 
 	R_ReadImagePixels undoes that into plain RGBA. An image that has a source file is read from
 	it through its image program, never from the .bimage made of it.
@@ -36,8 +40,31 @@ const imageUsageName_t imageUsageNames[] = {
 	{ "bump", TD_BUMP },
 	{ "specular", TD_SPECULAR },
 	{ "default", TD_DEFAULT },
-	{ "coverage", TD_COVERAGE }
+	{ "coverage", TD_COVERAGE },
+	{ "mask", TD_MASK }
 };
+
+// BC4, BC5 or BC7 blocks into RGBA: a mask grey, a coverage in every channel, a normal map's z from x and y.
+[[nodiscard]] bool DecodeModern( const bimageFile_t & header, const byte * data, byte * rgba, int width, int height ) {
+	const auto format = static_cast<textureFormat_t>( header.format );
+	if ( !R_DecodeBlocks( format, data, width, height, rgba ) ) {
+		return false;
+	}
+	for ( int p = 0; p < width * height; p++ ) {
+		byte * texel = rgba + p * 4;
+		if ( format == FMT_BC5 ) {
+			const float x = texel[0] / 127.5f - 1.0f;
+			const float y = texel[1] / 127.5f - 1.0f;
+			const float z = idMath::Sqrt( Max( 0.0f, 1.0f - x * x - y * y ) );
+			texel[2] = static_cast<byte>( idMath::Ftoi( ( z * 0.5f + 0.5f ) * 255.0f + 0.5f ) );
+			texel[3] = 255;
+		} else if ( format == FMT_BC4 ) {
+			texel[1] = texel[2] = texel[0];
+			texel[3] = ( header.colorFormat == CFM_GREEN_ALPHA ) ? texel[0] : 255;
+		}
+	}
+	return true;
+}
 
 // level 0 of a .bimage as RGBA, width x height; nullptr for a format no material map has
 [[nodiscard]] byte * DecodeBinaryImage( idBinaryImage & im, int & width, int & height ) {
@@ -84,6 +111,10 @@ const imageUsageName_t imageUsageNames[] = {
 					rgba[p * 4 + 3] = 255;
 				}
 			}
+			return rgba;
+		}
+		// the baker writes these only for sizes that are multiples of 4
+		if ( IsModernBlockFormat( static_cast<textureFormat_t>( header.format ) ) && DecodeModern( header, data, rgba, width, height ) ) {
 			return rgba;
 		}
 		switch ( header.format ) {

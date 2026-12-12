@@ -69,6 +69,10 @@ set(D3BFG_PCH "${D3BFG_NEO_DIR}/idlib/precompiled.h")
 if(NOT EXISTS "${D3BFG_ZLIB_DIR}/zlib.h")
 	message(FATAL_ERROR "third_party/zlib is empty: run git submodule update --init")
 endif()
+# bc7enc_rdo (MIT or public domain) encodes the block formats of the images that have a source
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/bc7enc_rdo/bc7enc.h")
+	message(FATAL_ERROR "third_party/bc7enc_rdo is empty: run git submodule update --init")
+endif()
 
 # DXC, the Agility SDK and WARP (tools/d3d12/install-d3d12-sdk.ps1), checked in neo/; NRD's shaders build with its DXC
 set(D3BFG_D3D12_SDK_ROOT "${CMAKE_SOURCE_DIR}/external/d3d12-x64" CACHE PATH

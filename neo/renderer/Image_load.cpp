@@ -30,6 +30,55 @@ If you have questions concerning this license or the applicable additional terms
 #include "../idlib/precompiled.h"
 
 #include "tr_local.h"
+#include "ImageStreamer.h"
+#include "TexMetric.h"
+
+idCVar image_modernFormats( "image_modernFormats", "1", CVAR_RENDERER | CVAR_BOOL,
+	"an image with a source file is baked as BC7, a normal map as BC5, a mask and a coverage as BC4; 0: id's DXT" );
+idCVar r_texStreaming( "r_texStreaming", "1", CVAR_RENDERER | CVAR_BOOL,
+	"a 2D material map is loaded as its small levels first, the large ones follow; 0: all levels at once" );
+idCVar image_streamTail( "image_streamTail", "64", CVAR_RENDERER | CVAR_INTEGER,
+	"the levels up to this size in pixels stay loaded when a texture is streamed", 4, 4096 );
+idCVar r_texStreamingHold( "r_texStreamingHold", "0", CVAR_RENDERER | CVAR_BOOL, "a streamed texture keeps its tail only, to see the streaming" );
+idCVar r_texStreamingSync( "r_texStreamingSync", "0", CVAR_RENDERER | CVAR_BOOL,
+	"a texture used in a frame gets its levels before it is drawn, read on the main thread: frames that repeat (vdemo)" );
+idCVar r_texUploadMB( "r_texUploadMB", "16", CVAR_RENDERER | CVAR_INTEGER, "the megabytes of streamed levels a frame hands to the GPU", 1, 4096 );
+idCVar r_texStreamMs( "r_texStreamMs", "1", CVAR_RENDERER | CVAR_FLOAT,
+	"the milliseconds of the main thread a frame spends handing streamed levels to the GPU and lowering textures, one texture at least", 0.1f, 100.0f );
+idCVar r_texPoolMB( "r_texPoolMB", "0", CVAR_RENDERER | CVAR_INTEGER,
+	"the megabytes the levels of streamed textures may hold; 0: half of the video memory budget", 0, 1 << 20 );
+idCVar r_texStreamingDebug( "r_texStreamingDebug", "0", CVAR_RENDERER | CVAR_BOOL,
+	"prints every second what the streamed textures hold, the pool, the bias and the most a frame spent on them" );
+
+static constexpr int STREAM_WINDOW_FRAMES = 64; // the recent level is the finest of the last two windows
+
+static bool R_MaterialMapUsage( textureUsage_t usage ) {
+	switch ( usage ) {
+		case TD_DIFFUSE:
+		case TD_SPECULAR:
+		case TD_DEFAULT:
+		case TD_BUMP:
+		case TD_COVERAGE:
+		case TD_MASK:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// the first level whose larger side is at most tail; the last level when none is
+static int R_TailLevel( int width, int height, int numLevels, int tail ) {
+	int level = 0;
+	while ( level < numLevels - 1 && Max( Max( 1, width >> level ), Max( 1, height >> level ) ) > tail ) {
+		level++;
+	}
+	return level;
+}
+
+// a base of whole blocks: the new formats are not made for a GPU without unaligned block textures
+static bool R_WholeBlocks( int width, int height ) {
+	return ( width & 3 ) == 0 && ( height & 3 ) == 0;
+}
 
 /*
 ================
@@ -51,6 +100,10 @@ int BitsForFormat( textureFormat_t format ) {
 		case FMT_DEPTH:		return 32;
 		case FMT_X16:		return 16;
 		case FMT_Y16_X16:	return 32;
+		case FMT_BC4:		return 4;
+		case FMT_BC5:		return 8;
+		case FMT_BC6H:		return 8;
+		case FMT_BC7:		return 8;
 		default:
 			assert( 0 );
 			return 0;
@@ -63,6 +116,28 @@ idImage::DeriveOpts
 ========================
 */
 ID_INLINE void idImage::DeriveOpts() {
+
+	if ( opts.format == FMT_NONE && modernFormat ) {
+		// the shaders read them as id's formats: a BC7 diffuse is RGB (colorFlags), BC5 lays x and y as DXT5's .wy
+		opts.colorFormat = CFM_DEFAULT;
+		opts.gammaMips = usage != TD_BUMP;
+		switch ( usage ) {
+			case TD_COVERAGE:
+				opts.format = FMT_BC4;
+				opts.colorFormat = CFM_GREEN_ALPHA;
+				opts.gammaMips = false;
+				break;
+			case TD_BUMP:
+				opts.format = FMT_BC5;
+				break;
+			case TD_MASK:
+				opts.format = FMT_BC4;
+				break;
+			default:
+				opts.format = FMT_BC7;
+				break;
+		}
+	}
 
 	if ( opts.format == FMT_NONE ) {
 		opts.colorFormat = CFM_DEFAULT;
@@ -82,6 +157,7 @@ ID_INLINE void idImage::DeriveOpts() {
 				opts.colorFormat = CFM_YCOCG_DXT5;
 				break;
 			case TD_SPECULAR:
+			case TD_MASK:
 				opts.gammaMips = true;
 				opts.format = FMT_DXT1;
 				opts.colorFormat = CFM_DEFAULT;
@@ -132,13 +208,26 @@ ID_INLINE void idImage::DeriveOpts() {
 			while ( temp_width > 1 || temp_height > 1 ) {
 				temp_width >>= 1;
 				temp_height >>= 1;
-				if ( ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 ) &&
+				if ( IsBlockFormat( opts.format ) &&
 					( ( temp_width & 0x3 ) != 0 || ( temp_height & 0x3 ) != 0 ) ) {
 						break;
 				}
 				opts.numLevels++;
 			}
 		}
+	}
+}
+
+/*
+========================
+idImage::KeepIdFormat
+========================
+*/
+void idImage::KeepIdFormat() {
+	if ( modernFormat ) {
+		modernFormat = false;
+		opts.format = FMT_NONE;
+		DeriveOpts();
 	}
 }
 
@@ -230,8 +319,9 @@ Image, but doesn't put anything in them.
 This should not be done during normal game-play, if you can avoid it.
 ========================
 */
-void idImage::AllocImage() {
+void idImage::AllocImage( int firstLevel ) {
 	PurgeImage();
+	residentLevel = 0;
 
 	// if we don't have a rendering context, just return after we
 	// have filled in the parms.  We must have the values set, or
@@ -241,7 +331,27 @@ void idImage::AllocImage() {
 		return;
 	}
 
-	handle = renderBackend->CreateTexture( opts, role, ResolveSampler(), GetName() );
+	handle = renderBackend->CreateTexture( opts, role, ResolveSampler(), GetName(), firstLevel );
+	streamTailLevel = 0;
+	if ( handle != textureHandle_t::NONE ) {
+		residentLevel = firstLevel;
+		streamTailLevel = firstLevel;
+	}
+}
+
+/*
+========================
+idImage::StreamTail
+
+The tail size when the image is streamed, 0 when all its levels load at once.
+========================
+*/
+int idImage::StreamTail() const {
+	if ( !r_texStreaming.GetBool() || generatorFunction != NULL || cubeFiles != CF_2D || filter != TF_DEFAULT || role != textureRole_t::SAMPLED
+		|| !R_MaterialMapUsage( usage ) ) {
+		return 0;
+	}
+	return image_streamTail.GetInteger();
 }
 
 /*
@@ -263,6 +373,13 @@ idImage::PurgeImage
 ========================
 */
 void idImage::PurgeImage() {
+	// a request or bake in flight comes back to another generation and is dropped
+	streamGeneration++;
+	streamPending = false;
+	baking = false;
+	if ( globalImages->streamer != nullptr ) {
+		globalImages->streamer->Cancel( this );
+	}
 	if ( !R_ImageBackendCallable( GetName() ) ) {
 		// off the main thread the texture leaks, as its OpenGL name did
 		handle = textureHandle_t::NONE;
@@ -441,14 +558,22 @@ void idImage::ActuallyLoadImage() {
 		}
 	}
 
+	// plan D: only an image with a source gets the new formats; a retail .bimage is taken as it is
+	const bool hasSource = sourceFileTime != FILE_NOT_FOUND_TIMESTAMP && sourceFileTime != 0;
+	modernFormat = image_modernFormats.GetBool() && hasSource && cubeFiles == CF_2D && R_MaterialMapUsage( usage );
+	if ( opts.format != FMT_NONE && IsModernBlockFormat( opts.format ) != modernFormat ) {
+		opts.format = FMT_NONE; // reloadImages after the cvar changed
+	}
+
 	// Figure out opts.colorFormat and opts.format so we can make sure the binary image is up to date
 	DeriveOpts();
 
 	idStrStatic< MAX_OSPATH > generatedName = GetName();
 	GetGeneratedName( generatedName, usage, cubeFiles );
 
+	const int streamTail = StreamTail();
 	idBinaryImage im( generatedName );
-	binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+	binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 
 	// BFHACK, do not want to tweak on buildgame so catch these images here
 	if ( binaryFileTime == FILE_NOT_FOUND_TIMESTAMP && fileSystem->UsingResourceFiles() ) {
@@ -457,36 +582,40 @@ void idImage::ActuallyLoadImage() {
 			if ( generatedName.Find( "guis/assets/white#__0000", false ) >= 0 ) {
 				generatedName.Replace( "white#__0000", "white#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "guis/assets/white#__0100", false ) >= 0 ) {
 				generatedName.Replace( "white#__0100", "white#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "textures/black#__0100", false ) >= 0 ) {
 				generatedName.Replace( "black#__0100", "black#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "textures/decals/bulletglass1_d#__0100", false ) >= 0 ) {
 				generatedName.Replace( "bulletglass1_d#__0100", "bulletglass1_d#__0200" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 			if ( generatedName.Find( "models/monsters/skeleton/skeleton01_d#__1000", false ) >= 0 ) {
 				generatedName.Replace( "skeleton01_d#__1000", "skeleton01_d#__0100" );
 				im.SetName( generatedName );
-				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime );
+				binaryFileTime = im.LoadFromGeneratedFile( sourceFileTime, streamTail );
 				break;
 			}
 		}
 	}
 	const bimageFile_t & header = im.GetFileHeader();
+	if ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP && !R_WholeBlocks( header.width, header.height ) ) {
+		KeepIdFormat();
+	}
+	bool levelsInFile = false;	// im holds only the tail, the rest is read from the file
 
 	if ( ( fileSystem->InProductionMode() && binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) || ( ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP )
 		&& ( header.colorFormat == opts.colorFormat )
@@ -499,6 +628,7 @@ void idImage::ActuallyLoadImage() {
 		opts.colorFormat = (textureColor_t)header.colorFormat;
 		opts.format = (textureFormat_t)header.format;
 		opts.textureType = (textureType_t)header.textureType;
+		levelsInFile = im.FirstLevel() > 0;
 		if ( cvarSystem->GetCVarBool( "fs_buildresources" ) ) {
 			// for resource gathering write this image to the preload file for this map
 			fileSystem->AddImagePreload( GetName(), filter, repeat, usage, cubeFiles );
@@ -553,10 +683,17 @@ void idImage::ActuallyLoadImage() {
 				return;
 			}
 
+			if ( !R_WholeBlocks( width, height ) ) {
+				KeepIdFormat();
+			}
 			opts.width = width;
 			opts.height = height;
 			opts.numLevels = 0;
 			DeriveOpts();
+			if ( BakesInBackground() ) {
+				StartBake( im.GetName(), pic );
+				return;
+			}
 			im.Load2DFromMemory( opts.width, opts.height, pic, opts.numLevels, opts.format, opts.colorFormat, opts.gammaMips );
 
 			Mem_Free( pic );
@@ -564,13 +701,336 @@ void idImage::ActuallyLoadImage() {
 		binaryFileTime = im.WriteGeneratedFile( sourceFileTime );
 	}
 
-	AllocImage();
-
+	const int tailLevel = levelsInFile ? im.FirstLevel() : ( streamTail > 0 ? R_TailLevel( opts.width, opts.height, opts.numLevels, streamTail ) : 0 );
+	AllocImage( tailLevel );
 
 	for ( int i = 0; i < im.NumImages(); i++ ) {
 		const bimageImage_t & img = im.GetImageHeader( i );
-		const byte * data = im.GetImageData( i );
-		SubImageUpload( img.level, img.destZ, img.width, img.height, data );
+		if ( img.level >= tailLevel ) {
+			SubImageUpload( img.level, img.destZ, img.width, img.height, im.GetImageData( i ) );
+		}
+	}
+	// the levels above the tail come when the texture is used (Touch); a rebaked image has them at hand
+	streamName = im.GetName();
+	streamPath.Clear();
+	streamPlaces.Clear();
+	if ( tailLevel > 0 && levelsInFile && im.Located() ) {
+		streamPath = im.OsPath();
+		for ( int i = 0; i < im.Places().Num(); i++ ) {
+			if ( im.Places()[i].level < tailLevel ) {
+				streamPlaces.Append( im.Places()[i] );
+			}
+		}
+	}
+	if ( tailLevel > 0 && !levelsInFile && !r_texStreamingHold.GetBool() ) {
+		RaiseLevels( &im );
+	}
+}
+
+/*
+===============
+Touch
+
+Plan D: a texture with its tail only asks for the rest when a frame uses it
+===============
+*/
+void idImage::Touch( bool view, int level ) {
+	// what the first view after a load draws is waited for, as under the loading screen, even when the
+	// scene's records asked for it first
+	const bool firstView = view && globalImages->firstView;
+	const bool wait = firstView || ( view && globalImages->streamWait );
+	if ( streamTailLevel > 0 ) {
+		const int frame = globalImages->streamFrame;
+		const int window = frame / STREAM_WINDOW_FRAMES;
+		int & finest = usedLevel[window & 1];
+		finest = ( usedWindow[window & 1] == window ) ? Min( finest, level ) : level;
+		usedWindow[window & 1] = window;
+		usedFrame = frame;
+	}
+	if ( baking || level >= residentLevel || ( streamPending && !wait ) || handle == textureHandle_t::NONE || r_texStreamingHold.GetBool() ) {
+		return;
+	}
+	if ( r_texStreamingSync.GetBool() || streamPath.IsEmpty() || globalImages->streamer == nullptr || wait ) {
+		if ( streamPending ) {
+			streamGeneration++;
+			streamPending = false;
+			globalImages->streamer->Cancel( this );
+		}
+		globalImages->firstViewRaised += firstView ? 1 : 0;
+		RaiseLevels( nullptr, level );
+		return;
+	}
+	auto request = std::make_unique<imageStreamRequest_t>();
+	request->image = this;
+	request->generation = streamGeneration;
+	request->osPath = streamPath;
+	for ( int i = 0; i < streamPlaces.Num(); i++ ) {
+		if ( streamPlaces[i].level >= level && streamPlaces[i].level < residentLevel ) {
+			request->reads.push_back( { streamPlaces[i], {} } );
+		}
+	}
+	streamPending = true;
+	globalImages->streamer->Request( std::move( request ) );
+}
+
+/*
+===============
+NeededLevel
+
+Plan D's metric: the sampler reads from log2 of the texels a pixel spans plus the LOD biases, a negative one
+nearer; anisotropic filtering and the traced cone read no finer than the span says (R_TriTexDensity)
+===============
+*/
+int idImage::NeededLevel( float span, float viewLodBias ) const {
+	const int level = R_SpanLevel( span, opts.width, opts.height, opts.numLevels, Min( 0.0f, r_lodBias.GetFloat() ) + Min( 0.0f, viewLodBias ) );
+	return Min( level + globalImages->streamBias, Max( 0, opts.numLevels - 1 ) );
+}
+
+/*
+===============
+LevelBytes
+===============
+*/
+uint64 idImage::LevelBytes( int first ) const {
+	const bool block = IsBlockFormat( opts.format );
+	uint64 bytes = 0;
+	for ( int level = Max( 0, first ); level < opts.numLevels; level++ ) {
+		const uint64 width = Max( 1, opts.width >> level );
+		const uint64 height = Max( 1, opts.height >> level );
+		const uint64 pixels = block ? ( ( width + 3 ) & ~3ull ) * ( ( height + 3 ) & ~3ull ) : width * height;
+		bytes += pixels * BitsForFormat( opts.format ) / 8;
+	}
+	return bytes;
+}
+
+/*
+===============
+RecentLevel
+
+The finest level the frames of the last two windows asked for; the tail when none did
+===============
+*/
+int idImage::RecentLevel() const {
+	const int window = globalImages->streamFrame / STREAM_WINDOW_FRAMES;
+	int level = streamTailLevel;
+	for ( int i = 0; i < 2; i++ ) {
+		if ( usedWindow[i] >= window - 1 ) {
+			level = Min( level, usedLevel[i] );
+		}
+	}
+	return level;
+}
+
+/*
+===============
+LowerLevels
+
+Plan D, S4: the levels finer than level go; the GPU copies the rest, nothing is read again
+===============
+*/
+void idImage::LowerLevels( int level ) {
+	level = Min( level, streamTailLevel );
+	if ( handle == textureHandle_t::NONE || baking || level <= residentLevel ) {
+		return;
+	}
+	// a read in flight would come back for levels the texture no longer borders
+	if ( streamPending ) {
+		streamGeneration++;
+		streamPending = false;
+		globalImages->streamer->Cancel( this );
+	}
+	SetBackendLevels( level );
+	residentLevel = level;
+	globalImages->debugLowered++;
+}
+
+// on the streamer's thread
+static void R_BakeJob( imageBakeJob_t & job ) {
+	job.baked = std::make_unique<idBinaryImage>( job.name.c_str() );
+	textureFormat_t format = job.format;
+	textureColor_t colorFormat = job.colorFormat;
+	job.baked->Load2DFromMemory( job.width, job.height, job.pic, job.numLevels, format, colorFormat, job.gammaMips );
+	assert( format == job.format && colorFormat == job.colorFormat ); // the new formats keep theirs
+	Mem_Free( job.pic );
+	job.pic = nullptr;
+}
+
+/*
+===============
+BakesInBackground
+
+The new formats of an image with a source bake on the streamer's thread, unless frames must repeat
+===============
+*/
+bool idImage::BakesInBackground() const {
+	return modernFormat && IsModernBlockFormat( opts.format ) && opts.numLevels > 1 && StreamTail() > 0 && !r_texStreamingSync.GetBool()
+		&& globalImages->streamer != nullptr && R_IsInitialized() && R_ImageBackendCallable( GetName() );
+}
+
+/*
+===============
+StartBake
+
+Until the bake is done the texture holds its last level, the source's average colour
+===============
+*/
+void idImage::StartBake( const char * generatedName, byte * pic ) {
+	const int last = opts.numLevels - 1;
+	const int width = Max( 1, opts.width >> last );
+	const int height = Max( 1, opts.height >> last );
+	uint64 sum[4] = {};
+	const int64 pixels = static_cast<int64>( opts.width ) * opts.height;
+	for ( int64 i = 0; i < pixels; i++ ) {
+		for ( int c = 0; c < 4; c++ ) {
+			sum[c] += pic[i * 4 + c];
+		}
+	}
+	std::vector<byte> flat( static_cast<size_t>( width ) * height * 4 );
+	for ( size_t i = 0; i < flat.size(); i++ ) {
+		flat[i] = static_cast<byte>( sum[i & 3] / static_cast<uint64>( Max<int64>( 1, pixels ) ) );
+	}
+	idBinaryImage tail( generatedName );
+	textureFormat_t format = opts.format;
+	textureColor_t colorFormat = opts.colorFormat;
+	tail.Load2DFromMemory( width, height, flat.data(), 1, format, colorFormat, opts.gammaMips );
+	AllocImage( last );
+	streamName = generatedName;
+	streamPath.Clear();
+	streamPlaces.Clear();
+	if ( handle == textureHandle_t::NONE ) {
+		Mem_Free( pic );
+		return;
+	}
+	SubImageUpload( last, 0, width, height, tail.GetImageData( 0 ) );
+	auto job = std::make_unique<imageBakeJob_t>();
+	job->image = this;
+	job->generation = streamGeneration;
+	job->name = generatedName;
+	job->width = opts.width;
+	job->height = opts.height;
+	job->numLevels = opts.numLevels;
+	job->format = opts.format;
+	job->colorFormat = opts.colorFormat;
+	job->gammaMips = opts.gammaMips;
+	job->pic = pic;
+	job->run = R_BakeJob;
+	baking = true;
+	globalImages->streamer->Bake( std::move( job ) );
+}
+
+/*
+===============
+ApplyBaked
+
+The bake is done: the main thread writes the generated file and uploads every level
+===============
+*/
+void idImage::ApplyBaked( imageBakeJob_t & job ) {
+	if ( job.generation != streamGeneration || !baking ) {
+		return;
+	}
+	baking = false;
+	binaryFileTime = job.baked->WriteGeneratedFile( sourceFileTime );
+	if ( handle == textureHandle_t::NONE ) {
+		return;
+	}
+	SetBackendLevels( 0 );
+	residentLevel = 0;
+	for ( int i = 0; i < job.baked->NumImages(); i++ ) {
+		const bimageImage_t & img = job.baked->GetImageHeader( i );
+		SubImageUpload( img.level, img.destZ, img.width, img.height, job.baked->GetImageData( i ) );
+	}
+}
+
+/*
+===============
+ApplyStreamed
+
+The levels the streaming thread read, on the main thread
+===============
+*/
+void idImage::ApplyStreamed( imageStreamRequest_t & request ) {
+	if ( request.generation != streamGeneration ) {
+		return;
+	}
+	streamPending = false;
+	if ( !request.ok ) {
+		idLib::Warning( "%s: the streaming thread could not read %s", GetName(), request.osPath.c_str() );
+		RaiseLevels( nullptr );
+		return;
+	}
+	int first = residentLevel;
+	for ( const imageStreamRead_t & r : request.reads ) {
+		first = Min( first, r.place.level );
+	}
+	if ( handle == textureHandle_t::NONE || first >= residentLevel ) {
+		return;
+	}
+	const int tailLevel = residentLevel;
+	SetBackendLevels( first );
+	residentLevel = first;
+	globalImages->debugRaised++;
+	globalImages->frameUploadBytes += LevelBytes( first ) - LevelBytes( tailLevel );
+	for ( const imageStreamRead_t & r : request.reads ) {
+		if ( r.place.level < tailLevel ) {
+			SubImageUpload( r.place.level, 0, r.place.width, r.place.height, r.data.data() );
+		}
+	}
+}
+
+/*
+===============
+SetBackendLevels
+===============
+*/
+void idImage::SetBackendLevels( int first ) {
+	const uint64 start = Sys_Microseconds();
+	renderBackend->SetTextureLevels( handle, first );
+	globalImages->frameLevelsMicroseconds += Sys_Microseconds() - start;
+}
+
+/*
+===============
+RaiseLevels
+
+The levels from level on at once on the main thread, from memory or, with NULL, from the generated file
+===============
+*/
+void idImage::RaiseLevels( const idBinaryImage * inMemory, int level ) {
+	if ( handle == textureHandle_t::NONE || level >= residentLevel ) {
+		return;
+	}
+	// r_texStreamingDebug's time of the frame
+	struct spent_t {
+		uint64 start = Sys_Microseconds();
+		~spent_t() {
+			const uint64 spent = Sys_Microseconds() - start;
+			globalImages->frameStreamMicroseconds += spent;
+			globalImages->frameAtOnceMicroseconds += spent;
+		}
+	} spent;
+	idBinaryImage upper( streamName );
+	const idBinaryImage * source = inMemory;
+	if ( source == nullptr ) {
+		// the file's levels larger than level's are skipped
+		const int largest = ( level > 0 ) ? Max( 1, Max( opts.width >> level, opts.height >> level ) ) : 0;
+		if ( upper.LoadFromGeneratedFile( sourceFileTime, largest, residentLevel ) == FILE_NOT_FOUND_TIMESTAMP ) {
+			idLib::Warning( "%s: the levels above the tail could not be read", GetName() );
+			streamPending = true; // not asked again until it loads again
+			return;
+		}
+		source = &upper;
+	}
+	const int tailLevel = residentLevel;
+	SetBackendLevels( level );
+	residentLevel = level;
+	globalImages->debugRaised++;
+	globalImages->frameUploadBytes += LevelBytes( level ) - LevelBytes( tailLevel );
+	for ( int i = 0; i < source->NumImages(); i++ ) {
+		const bimageImage_t & img = source->GetImageHeader( i );
+		if ( img.level >= level && img.level < tailLevel ) {
+			SubImageUpload( img.level, img.destZ, img.width, img.height, source->GetImageData( i ) );
+		}
 	}
 }
 
@@ -597,6 +1057,7 @@ void idImage::Bind( int slot ) {
 	if ( handle == textureHandle_t::NONE ) {
 		return;
 	}
+	Touch( true, NeededLevel( backEnd.texSpan, renderBackend->GetTextureLodBias() ) );
 
 	// bind the texture
 	if ( opts.textureType == TT_2D ) {
@@ -720,6 +1181,10 @@ void idImage::Print() const {
 		NAME_FORMAT( DEPTH );
 		NAME_FORMAT( X16 );
 		NAME_FORMAT( Y16_X16 );
+		NAME_FORMAT( BC4 );
+		NAME_FORMAT( BC5 );
+		NAME_FORMAT( BC6H );
+		NAME_FORMAT( BC7 );
 		default:
 			common->Printf( "<%3i>", opts.format );
 			break;
@@ -759,6 +1224,13 @@ void idImage::Print() const {
 	}
 
 	common->Printf( "%4ik ", StorageSize() / 1024 );
+
+	// plan D: the first level held, the one recent frames asked for, the count
+	if ( streamTailLevel > 0 ) {
+		common->Printf( "%2i/%2i/%2i ", residentLevel, RecentLevel(), opts.numLevels );
+	} else {
+		common->Printf( "         " );
+	}
 
 	common->Printf( " %s\n", GetName() );
 }

@@ -2126,8 +2126,8 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			const materialExtraMap_t map = !token.Icmp( "roughnessmap" ) ? MXM_ROUGHNESS : !token.Icmp( "metalnessmap" ) ? MXM_METALNESS
 				: !token.Icmp( "aomap" ) ? MXM_OCCLUSION : MXM_HEIGHT;
 			extraMaps[map] = R_ParsePastImageProgram( src );
-			// a mask as a specular map is stored: DXT1, read from its green channel
-			extraImages[map] = globalImages->ImageFromFile( extraMaps[map], TF_DEFAULT, TR_REPEAT, TD_SPECULAR );
+			// read from its green channel: DXT1 as a specular map, or BC4
+			extraImages[map] = globalImages->ImageFromFile( extraMaps[map], TF_DEFAULT, TR_REPEAT, TD_MASK );
 			// parallaxmap <image> [scale]
 			if ( map == MXM_HEIGHT && src.ReadTokenOnLine( &token ) ) {
 				// a negative depth is two tokens

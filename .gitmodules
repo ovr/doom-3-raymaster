@@ -14,3 +14,6 @@
 	path = third_party/FidelityFX-SDK
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
 	shallow = true
+[submodule "third_party/bc7enc_rdo"]
+	path = third_party/bc7enc_rdo
+	url = https://github.com/richgel999/bc7enc_rdo.git

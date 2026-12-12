@@ -39,6 +39,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "tr_local.h"
 #include "dxt/DXTCodec.h"
 #include "color/ColorSpace.h"
+#include "BlockEncoder.h"
 
 idCVar image_highQualityCompression( "image_highQualityCompression", "0", CVAR_BOOL, "Use high quality (slow) compression" );
 
@@ -90,7 +91,7 @@ void idBinaryImage::Load2DFromMemory( int width, int height, const byte * pic_co
 		byte * dxtPic = pic;
 		int	dxtWidth = 0;
 		int	dxtHeight = 0;
-		if ( textureFormat == FMT_DXT5 || textureFormat == FMT_DXT1 ) {
+		if ( IsBlockFormat( textureFormat ) ) {
 			if ( ( scaledWidth & 3 ) || ( scaledHeight & 3 ) ) {
 				dxtWidth = ( scaledWidth + 3 ) & ~3;
 				dxtHeight = ( scaledHeight + 3 ) & ~3;
@@ -142,6 +143,10 @@ void idBinaryImage::Load2DFromMemory( int width, int height, const byte * pic_co
 					dxt.CompressImageDXT5Fast( dxtPic, img.data, dxtWidth, dxtHeight );
 				}
 			}
+		} else if ( textureFormat == FMT_BC7 || textureFormat == FMT_BC5 || textureFormat == FMT_BC4 ) {
+			// plan D: BC4 takes green, where a mask's grey and a coverage's alpha (copied above) are
+			img.Alloc( dxtWidth * dxtHeight * BitsForFormat( textureFormat ) / 8 );
+			R_EncodeBlocks( textureFormat, dxtPic, dxtWidth, dxtHeight, img.data, 1 );
 		} else if ( textureFormat == FMT_LUM8 || textureFormat == FMT_INT8 ) {
 			// LUM8 and INT8 just read the red channel
 			img.Alloc( scaledWidth * scaledHeight );
@@ -316,7 +321,8 @@ ID_TIME_T idBinaryImage::WriteGeneratedFile( ID_TIME_T sourceFileTime ) {
 	}
 	idLib::Printf( "Writing %s\n", binaryFileName.c_str() );
 
-	fileData.headerMagic = BIMAGE_MAGIC;
+	// a format an older exe does not know gets a version it refuses, so that it compresses the image again
+	fileData.headerMagic = IsModernBlockFormat( static_cast<textureFormat_t>( fileData.format ) ) ? BIMAGE_MAGIC_MODERN : BIMAGE_MAGIC;
 	fileData.sourceFileTime = sourceFileTime;
 
 	file->WriteBig( fileData.sourceFileTime );
@@ -347,14 +353,14 @@ idBinaryImage::LoadFromGeneratedFile
 Load the preprocessed image from the generated folder.
 ==========================
 */
-ID_TIME_T idBinaryImage::LoadFromGeneratedFile( ID_TIME_T sourceFileTime ) {
+ID_TIME_T idBinaryImage::LoadFromGeneratedFile( ID_TIME_T sourceFileTime, int tailSize, int endLevel ) {
 	idStr binaryFileName;
 	MakeGeneratedFileName( binaryFileName );
 	idFileLocal bFile = fileSystem->OpenFileRead( binaryFileName );
 	if ( bFile == NULL ) {
 		return FILE_NOT_FOUND_TIMESTAMP;
 	}
-	if ( LoadFromGeneratedFile( bFile, sourceFileTime ) ) {
+	if ( LoadFromGeneratedFile( bFile, sourceFileTime, tailSize, endLevel ) ) {
 		return bFile->Timestamp();
 	}
 	return FILE_NOT_FOUND_TIMESTAMP;
@@ -367,7 +373,7 @@ idBinaryImage::LoadFromGeneratedFile
 Load the preprocessed image from the generated folder.
 ==========================
 */
-bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileTime ) {
+bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileTime, int tailSize, int endLevel ) {
 	if ( bFile->Read( &fileData, sizeof( fileData ) ) <= 0 ) {
 		return false;
 	}
@@ -381,7 +387,7 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 	swap.Big( fileData.height );
 	swap.Big( fileData.numLevels );
 
-	if ( BIMAGE_MAGIC != fileData.headerMagic ) {
+	if ( fileData.headerMagic != BIMAGE_MAGIC && fileData.headerMagic != BIMAGE_MAGIC_MODERN ) {
 		return false;
 	}
 	// A source file that exists decides, also in production mode: a map that was written again is
@@ -397,9 +403,15 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 	}
 
 	images.SetNum( numImages );
+	firstLevel = -1;
+	int64 base = 0;
+	located = fileData.textureType == TT_2D && bFile->OsLocation( osPath, base );
+	places.Clear();
+	const bool ranged = fileData.textureType == TT_2D && ( tailSize > 0 || endLevel < fileData.numLevels );
 
+	int kept = 0;
 	for ( int i = 0; i < numImages; i++ ) {
-		idBinaryImageData &img = images[ i ];
+		idBinaryImageData &img = images[ kept ];
 		if ( bFile->Read( &img, sizeof( bimageImage_t ) ) <= 0 ) {
 			return false;
 		}
@@ -416,6 +428,24 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 		// sizes are still retained, so the stored data size may be larger than
 		// just the multiplication of dimensions
 		assert( img.dataSize >= img.width * img.height * BitsForFormat( (textureFormat_t)fileData.format ) / 8 );
+		if ( ranged && img.level >= endLevel ) {
+			break;
+		}
+		if ( located ) {
+			places.Append( { img.level, img.width, img.height, img.dataSize, base + bFile->Tell() } );
+		}
+		// the last level always stays, whatever its size
+		if ( ranged && tailSize > 0 && Max( img.width, img.height ) > tailSize && img.level < fileData.numLevels - 1 ) {
+			if ( bFile->Seek( img.dataSize, FS_SEEK_CUR ) != 0 ) {
+				return false;
+			}
+			img.dataSize = 0;
+			continue;
+		}
+		if ( firstLevel < 0 ) {
+			firstLevel = img.level;
+		}
+		kept++;
 		img.Alloc( img.dataSize );
 		if ( img.data == NULL ) {
 			return false;
@@ -425,6 +455,8 @@ bool idBinaryImage::LoadFromGeneratedFile( idFile * bFile, ID_TIME_T sourceFileT
 			return false;
 		}
 	}
+	images.SetNum( kept );
+	firstLevel = Max( 0, firstLevel );
 
 	return true;
 }

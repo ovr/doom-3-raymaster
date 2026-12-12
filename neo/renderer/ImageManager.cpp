@@ -31,11 +31,19 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "tr_local.h"
+#include "ImageStreamer.h"
 
 // do this with a pointer, in case we want to make the actual manager
 // a private virtual subclass
 idImageManager	imageManager;
 idImageManager * globalImages = &imageManager;
+
+extern idCVar r_texStreamingSync;
+extern idCVar r_texUploadMB;
+extern idCVar r_texStreamMs;
+extern idCVar r_texStreaming;
+extern idCVar r_texPoolMB;
+extern idCVar r_texStreamingDebug;
 
 idCVar preLoad_Images( "preLoad_Images", "1", CVAR_SYSTEM | CVAR_BOOL, "preload images during beginlevelload" );
 
@@ -64,6 +72,10 @@ void R_ReloadImages_f( const idCmdArgs &args ) {
 	}
 
 	globalImages->ReloadImages( all );
+}
+
+static void R_TexStreaming_f( const idCmdArgs & args ) {
+	globalImages->PrintStreaming();
 }
 
 typedef struct {
@@ -156,7 +168,7 @@ void R_ListImages_f( const idCmdArgs &args ) {
 		return;
 	}
 
-	const char *header = "       -w-- -h-- filt -fmt-- wrap  size --name-------\n";
+	const char *header = "       -w-- -h-- filt -fmt-- wrap  size held/want/all --name-------\n";
 	common->Printf( "\n%s", header );
 
 	totalSize = 0;
@@ -607,6 +619,7 @@ Init
 ===============
 */
 void idImageManager::Init() {
+	streamer = new idImageStreamer;
 
 	images.Resize( 1024, 1024 );
 	imageHash.ResizeIndex( 1024 );
@@ -615,6 +628,7 @@ void idImageManager::Init() {
 
 	cmdSystem->AddCommand( "reloadImages", R_ReloadImages_f, CMD_FL_RENDERER, "reloads images" );
 	cmdSystem->AddCommand( "listImages", R_ListImages_f, CMD_FL_RENDERER, "lists images" );
+	cmdSystem->AddCommand( "texStreaming", R_TexStreaming_f, CMD_FL_RENDERER, "what the streamed textures hold against all their levels" );
 	cmdSystem->AddCommand( "exportImage", R_ExportImage_f, CMD_FL_RENDERER, "writes an image's pixels, its .bimage decoded, as a TGA into fs_savepath" );
 	cmdSystem->AddCommand( "reloadImage", R_ReloadImage_f, CMD_FL_RENDERER, "reads again the images of a name whose source file changed" );
 	cmdSystem->AddCommand( "combineCubeImages", R_CombineCubeImages_f, CMD_FL_RENDERER, "combines six images for roq compression" );
@@ -628,6 +642,8 @@ Shutdown
 ===============
 */
 void idImageManager::Shutdown() {
+	delete streamer;
+	streamer = nullptr;
 	images.DeleteContents( true );
 	imageHash.Clear();
 
@@ -743,15 +759,169 @@ idImageManager::EndLevelLoad
 */
 void idImageManager::EndLevelLoad() {
 	insideLevelLoad = false;
+	firstView = true;
+	firstViewRaised = 0;
+	firstViewFrames = 0;
 
 	common->Printf( "----- idImageManager::EndLevelLoad -----\n" );
 	int start = Sys_Milliseconds();
 	int	loadCount = LoadLevelImages( true );
 
 	int	end = Sys_Milliseconds();
-	common->Printf( "%5i images loaded in %5.1f seconds\n", loadCount, (end-start) * 0.001 );
+	// what plan D's streaming is measured against: the bytes of the whole level, all levels of every image
+	int64 residentBytes = 0;
+	int resident = 0;
+	for ( int i = 0; i < images.Num(); i++ ) {
+		if ( images[i]->IsLoaded() ) {
+			residentBytes += images[i]->StorageSize();
+			resident++;
+		}
+	}
+	common->Printf( "%5i images loaded in %5.1f seconds; %i images resident, %.1f MB\n", loadCount, ( end - start ) * 0.001, resident,
+		residentBytes / ( 1024.0 * 1024.0 ) );
 	common->Printf( "----------------------------------------\n" );
 	//R_ListImages_f( idCmdArgs( "sorted sorted", false ) );
+}
+
+/*
+===============
+idImageManager::PumpStreaming
+===============
+*/
+void idImageManager::PumpStreaming() {
+	if ( streamer == nullptr ) {
+		return;
+	}
+	// the frame before's: its binds raised in it, the pump went first
+	debugUploadMax = Max( debugUploadMax, frameUploadBytes );
+	debugStreamMax = Max( debugStreamMax, frameStreamMicroseconds );
+	debugLevelsMax = Max( debugLevelsMax, frameLevelsMicroseconds );
+	debugAtOnceMax = Max( debugAtOnceMax, frameAtOnceMicroseconds );
+	frameLevelsMicroseconds = frameAtOnceMicroseconds = 0;
+	frameUploadBytes = 0;
+	const uint64 start = Sys_Microseconds();
+	streamFrame++;
+	const bool sync = r_texStreamingSync.GetBool();
+	const uint64 budget = sync ? UINT64_MAX : static_cast<uint64>( r_texUploadMB.GetInteger() ) << 20;
+	const uint64 microseconds = sync ? UINT64_MAX : static_cast<uint64>( r_texStreamMs.GetFloat() * 1000.0f );
+	std::vector<std::unique_ptr<imageStreamRequest_t>> taken = streamer->Take( budget, sync );
+	size_t applied = 0;
+	for ( ; applied < taken.size() && ( applied == 0 || Sys_Microseconds() - start < microseconds ); applied++ ) {
+		taken[applied]->image->ApplyStreamed( *taken[applied] );
+	}
+	streamer->Return( taken, applied );
+	for ( const std::unique_ptr<imageBakeJob_t> & job : streamer->TakeBaked( sync ) ) {
+		job->image->ApplyBaked( *job );
+	}
+	BalanceStreaming( start, microseconds );
+	frameStreamMicroseconds = Sys_Microseconds() - start;
+	if ( r_texStreamingDebug.GetBool() && Sys_Milliseconds() - debugLastPrint >= 1000 ) {
+		debugLastPrint = Sys_Milliseconds();
+		common->Printf( "texture streaming: %.1f of %s MB held, bias %d, %d raised, %d lowered, at most %.1f MB and %.2f ms a frame (new surfaces %.2f, read at once %.2f)\n",
+			heldBytes / ( 1024.0 * 1024.0 ), poolBytes > 0 ? va( "%.0f", poolBytes / ( 1024.0 * 1024.0 ) ) : "unlimited", streamBias, debugRaised,
+			debugLowered, debugUploadMax / ( 1024.0 * 1024.0 ), debugStreamMax / 1000.0, debugLevelsMax / 1000.0,
+			debugAtOnceMax / 1000.0 );
+		debugRaised = debugLowered = 0;
+		debugUploadMax = debugStreamMax = debugLevelsMax = debugAtOnceMax = 0;
+	}
+}
+
+/*
+===============
+idImageManager::BalanceStreaming
+
+Over the pool: the textures no frame used for a while go back to their tails, the oldest first, then the others
+to the levels recent frames asked for; when that is not enough every texture is asked a level coarser. The bias
+eases once the held levels stay under three quarters of the pool for a while.
+===============
+*/
+void idImageManager::BalanceStreaming( uint64 start, uint64 microseconds ) {
+	static constexpr int IDLE_FRAMES = 120;
+	static constexpr int BIAS_FRAMES = 60; // between two changes of the bias
+	static constexpr int MAX_BIAS = 4;
+	static constexpr int MAX_LOWERED = 64; // a frame's
+	if ( !r_texStreaming.GetBool() ) {
+		streamBias = 0;
+		return;
+	}
+	if ( r_texPoolMB.GetInteger() > 0 ) {
+		poolBytes = static_cast<uint64>( r_texPoolMB.GetInteger() ) << 20;
+	} else if ( poolBytes == 0 || streamFrame % 60 == 0 ) {
+		poolBytes = renderBackend->VideoMemoryBudget() / 2;
+	}
+	struct candidate_t {
+		idImage * image;
+		int level;
+	};
+	idList<candidate_t> candidates;
+	uint64 held = 0;
+	for ( int i = 0; i < images.Num(); i++ ) {
+		idImage & image = *images[i];
+		if ( image.streamTailLevel <= 0 || image.handle == textureHandle_t::NONE ) {
+			continue;
+		}
+		held += image.LevelBytes( image.residentLevel );
+		if ( image.baking || image.residentLevel >= image.streamTailLevel ) {
+			continue;
+		}
+		const int level = ( streamFrame - image.usedFrame > IDLE_FRAMES ) ? image.streamTailLevel : image.RecentLevel();
+		if ( level > image.residentLevel ) {
+			candidates.Append( { &image, level } );
+		}
+	}
+	heldBytes = held;
+	if ( poolBytes == 0 || held <= poolBytes ) {
+		if ( streamBias > 0 && held < poolBytes / 4 * 3 && streamFrame - biasFrame >= BIAS_FRAMES ) {
+			streamBias--;
+			biasFrame = streamFrame;
+		}
+		return;
+	}
+	std::sort( candidates.Ptr(), candidates.Ptr() + candidates.Num(),
+		[]( const candidate_t & a, const candidate_t & b ) { return a.image->usedFrame < b.image->usedFrame; } );
+	int lowered = 0;
+	for ( int i = 0; i < candidates.Num() && held > poolBytes && lowered < MAX_LOWERED && ( lowered == 0 || Sys_Microseconds() - start < microseconds );
+		  i++ ) {
+		idImage & image = *candidates[i].image;
+		const uint64 before = image.LevelBytes( image.residentLevel );
+		image.LowerLevels( candidates[i].level );
+		held -= before - image.LevelBytes( image.residentLevel );
+		lowered++;
+	}
+	heldBytes = held;
+	if ( held > poolBytes && lowered == candidates.Num() && streamBias < MAX_BIAS && streamFrame - biasFrame >= BIAS_FRAMES ) {
+		streamBias++;
+		biasFrame = streamFrame;
+	}
+}
+
+/*
+===============
+idImageManager::PrintStreaming
+===============
+*/
+void idImageManager::PrintStreaming() const {
+	int streamed = 0, fewer = 0;
+	uint64 held = 0, whole = 0;
+	for ( int i = 0; i < images.Num(); i++ ) {
+		const idImage & image = *images[i];
+		if ( !image.IsLoaded() || image.StreamTail() <= 0 ) {
+			continue;
+		}
+		const idImageOpts & opts = image.GetOpts();
+		const bool block = IsBlockFormat( opts.format );
+		for ( int level = 0; level < opts.numLevels; level++ ) {
+			const uint64 width = Max( 1, opts.width >> level ), height = Max( 1, opts.height >> level );
+			const uint64 pixels = block ? ( ( width + 3 ) & ~3ull ) * ( ( height + 3 ) & ~3ull ) : width * height;
+			const uint64 bytes = pixels * BitsForFormat( opts.format ) / 8;
+			whole += bytes;
+			held += ( level >= image.ResidentLevel() ) ? bytes : 0;
+		}
+		streamed++;
+		fewer += ( image.ResidentLevel() > 0 ) ? 1 : 0;
+	}
+	common->Printf( "texture streaming: %d of %d streamed textures hold fewer levels, %.1f of %.1f MB\n", fewer, streamed,
+		held / ( 1024.0 * 1024.0 ), whole / ( 1024.0 * 1024.0 ) );
 }
 
 /*

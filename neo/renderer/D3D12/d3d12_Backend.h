@@ -69,7 +69,10 @@ public:
 	uint64 GetFrameGpuMicroseconds() override;
 	void ReadOutputPixels( int x, int y, int width, int height, byte * rgb ) override;
 
-	textureHandle_t CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName ) override;
+	textureHandle_t CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName,
+		int firstLevel = 0 ) override;
+	void SetTextureLevels( textureHandle_t texture, int firstLevel ) override;
+	[[nodiscard]] uint64 VideoMemoryBudget() const override;
 	void UploadTexture( textureHandle_t texture, int mipLevel, int face, int width, int height, const void * pixels, int pixelPitch ) override;
 	void SetTextureSampler( textureHandle_t texture, const samplerDesc_t & sampler ) override;
 	void CopyOutputToTexture( textureHandle_t texture, int x, int y, int width, int height ) override;

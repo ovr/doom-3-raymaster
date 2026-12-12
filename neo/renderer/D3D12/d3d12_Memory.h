@@ -306,6 +306,10 @@ public:
 	// texture stays in COPY_DEST. Call it right after filling the span, before anything submits.
 	void TextureRegion( ID3D12Resource & texture, d3d12ResourceState_t & state, UINT subresource,
 		const d3d12UploadSpan_t & span, const D3D12_SUBRESOURCE_FOOTPRINT & footprint, UINT rows );
+	// One subresource of source → one of target of the same size and format, on the GPU (a texture's levels moving
+	// to a surface of other levels); target stays in COPY_DEST.
+	void TextureCopy( ID3D12Resource & target, d3d12ResourceState_t & targetState, UINT targetSubresource, ID3D12Resource & source,
+		d3d12ResourceState_t & sourceState, UINT sourceSubresource );
 	[[nodiscard]] uint64 BytesThisFrame() const { return bytesThisFrame; }
 	void ResetFrameCounters() { bytesThisFrame = 0; }
 

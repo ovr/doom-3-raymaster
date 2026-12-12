@@ -76,6 +76,8 @@ public:
 		graph = frameGraph;
 		groups = passGroups;
 	}
+	// The texture has another view (SetLevels): the records that name it get it, written into the table at once.
+	void TextureViewChanged( textureHandle_t texture );
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
 	// The reads of a material's textures that the graph must transition (TextureStore::Read), for a draw from the tables.
@@ -85,7 +87,8 @@ public:
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
 	[[nodiscard]] d3d12Descriptor_t LightBufferSrv() const { return lightSrv; }
 	[[nodiscard]] int NumLights() const { return numLights; }
-	// A material written since the last full update has a roughness or a metalness map: the passes that read them.
+	// A material written since the last full update has a roughness or a metalness map, or an RGB diffuse: the
+	// passes that read the material's flags (RT_PBR).
 	[[nodiscard]] bool HasPbr() const { return pbr; }
 	// The last update asked for the acceleration structures.
 	[[nodiscard]] bool Traces() const { return traces; }

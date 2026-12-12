@@ -8,7 +8,7 @@ Runs the visual demos (base/vdemos/*.vdemo) in a retail install and collects the
 .DESCRIPTION
 Deploys Doom3BFG.exe (+ pdb, + FFmpeg DLLs, + DXC and the Agility runtime in D3D12\) from a build dir, base/vdemos, base/shaders
 (the HLSL that DXC compiles) and our own maps (base/maps/rt/*.map, which the demos compile with their build directive; stale .map
-files there are removed) with their textures and materials (base/textures/rt, base/materials/rt_*.mtr) and the decl files of base/def,
+files there are removed) with their textures and materials (base/textures/rt, base/materials/rt_*.mtr, the .bimage files of make_texlab.py --images) and the decl files of base/def,
 base/particles and base/materials (new decls and decl patches) into the game dir,
 starts the game in a 1280x720 window with an isolated fs_savepath (the
 real config in Saved Games is never read or written), runs "vdemo <demos> quit" and copies into
@@ -161,6 +161,12 @@ if ( -not $NoDeploy ) {
 		}
 	}
 	[System.IO.File]::WriteAllLines( $declList, [string[]] $deployed, ( New-Object System.Text.UTF8Encoding $false ) )
+	# the wall images of rt/texlab (about 1.4 GB of .bimage files, not in the repo): written once, a stamp keeps them
+	& python ( Join-Path $repoRoot 'tools\rt\make_texlab.py' ) --images ( Join-Path $GameDir 'base' )
+	if ( $LASTEXITCODE -ne 0 ) {
+		Write-Error 'tools\rt\make_texlab.py --images failed'
+		exit 2
+	}
 	# the textures of our effects: the folder textures\fire is ours alone
 	$fireTarget = Join-Path $GameDir 'base\textures\fire'
 	if ( Test-Path $fireTarget ) { Remove-Item -Recurse -Force $fireTarget }

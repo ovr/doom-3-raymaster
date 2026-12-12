@@ -281,6 +281,46 @@ static void R_GpuSceneMaterial( const idMaterial & shader, const float * regs, g
 	solid = perforated && !found[static_cast<int>( gpuSceneTexture_t::ALPHA )];
 }
 
+static int gpuSceneWantGather = 0; // of every scene: idImage::wantGather
+
+// The fewest texture coordinates a unit of the vertex coordinates moves by through a stage matrix.
+static float R_GpuSceneMatrixLeastScale( const idVec4 matrix[2] ) {
+	const float a = matrix[0].x, b = matrix[0].y, c = matrix[1].x, d = matrix[1].y;
+	const float sum = a * a + b * b + c * c + d * d;
+	const float det = idMath::Fabs( a * d - b * c );
+	const float larger = idMath::Sqrt( 0.5f * ( sum + idMath::Sqrt( Max( 0.0f, sum * sum - 4.0f * det * det ) ) ) );
+	return ( larger > 0.0f ) ? det / larger : 0.0f;
+}
+
+// Plan D: what a geometry's material reads where a pixel spans footprint units of its model. A ray's alpha test
+// of a perforated one takes the cone of its origin, which may be finer than the eye's there: every level.
+void idGpuScene::WantGeometry( int geometry, float footprint ) {
+	const int index = owned[geometry];
+	if ( index < 0 ) {
+		return;
+	}
+	const gpuSceneMaterialWrite_t & material = materials[index].held;
+	const bool perforated = ( sent[geometry].record.flags & gpuSceneGeometry_t::GEO_OPAQUE ) == 0;
+	for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
+		idImage * image = material.images[t];
+		if ( image == nullptr ) {
+			continue;
+		}
+		const int row = ( t < GPU_SCENE_TEXTURES ) ? t : static_cast<int>( gpuSceneTexture_t::DIFFUSE );
+		float span = densities[geometry] * footprint * R_GpuSceneMatrixLeastScale( material.record.matrices[row] );
+		if ( perforated && t == static_cast<int>( gpuSceneTexture_t::ALPHA ) ) {
+			span = 0.0f;
+		}
+		if ( image->wantGather != gpuSceneWantGather ) {
+			image->wantGather = gpuSceneWantGather;
+			image->wantIndex = wants.Num();
+			wants.Append( { image, span } );
+		} else {
+			wants[image->wantIndex].span = Min( wants[image->wantIndex].span, span );
+		}
+	}
+}
+
 void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, const idRenderModel & model, bool skinned ) {
 	slot.model = &model;
 	slot.modified = def.lastModifiedFrameNum;
@@ -385,10 +425,16 @@ void idGpuScene::BuildSlot( slot_t & slot, const idRenderEntityLocal & def, cons
 	}
 	while ( owned.Num() < geometries.Capacity() ) {
 		owned.Append( -1 );
+		densities.Append( 0.0f );
+		surfaceBounds.Append( bounds_zero );
 	}
 	for ( int k = 0; k < building.Num(); k++ ) {
 		building[k].index = slot.firstGeometry + k;
 		owned[building[k].index] = static_cast<int>( building[k].record.material );
+		// a skinned or frame surface moves its vertices: every level
+		const srfTriangles_t & tri = *model.Surface( static_cast<int>( building[k].record.surface ) )->geometry;
+		densities[building[k].index] = ( skinned || tri.staticModelWithJoints != nullptr ) ? 0.0f : tri.texDensity;
+		surfaceBounds[building[k].index] = tri.bounds;
 		Emit( building[k] );
 	}
 }
@@ -572,6 +618,8 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 		materialHash.Clear();
 		freeMaterials.Clear();
 		owned.Clear();
+		densities.Clear();
+		surfaceBounds.Clear();
 		materialWrites.SetNum( 0 );
 		numMaterials = 0;
 		frameFull = true;
@@ -579,6 +627,9 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	}
 	// another view of the frame (a portal sky's before the player's) keeps the frame's writes and adds its own
 	gatherCount++;
+	gpuSceneWantGather++;
+	wants.SetNum( 0 );
+	const texViewSpread_t texView = R_TexViewSpread( view );
 	instances.SetNum( 0 );
 	untraced.SetNum( 0 );
 	skins.SetNum( 0 );
@@ -686,6 +737,13 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 				instance.mask = mask;
 				instance.skinnedVerts = static_cast<uint32>( slot.groups.skinnedVerts[group] );
 				instance.blasKey = slot.blasKey[group];
+				// each surface by its own bounds; a unit of the model is this many of the world at most
+				const float scale = Max( parms.axis[0].Length(), Max( parms.axis[1].Length(), parms.axis[2].Length() ) );
+				for ( int g = first; g < first + counts[group]; g++ ) {
+					idBounds world;
+					world.FromTransformedBounds( surfaceBounds[g], parms.origin, parms.axis );
+					WantGeometry( g, R_TexFootprint( texView, world ) / Max( scale, 1e-6f ) );
+				}
 				if ( skinned ) {
 					instance.jointCache = joints->jointsInvertedBuffer;
 					instance.numJoints = joints->numInvertedJoints;
@@ -749,6 +807,9 @@ void idGpuScene::Gather( idRenderWorldLocal & world, viewDef_t & view ) {
 	out->numLights = lights.Num();
 	out->lights = static_cast<gpuSceneLightWrite_t *>( R_FrameAlloc( Max( 1, lights.Num() ) * sizeof( gpuSceneLightWrite_t ), FRAME_ALLOC_GPU_SCENE ) );
 	memcpy( out->lights, lights.Ptr(), lights.Num() * sizeof( gpuSceneLightWrite_t ) );
+	out->numWants = wants.Num();
+	out->wants = static_cast<gpuSceneWant_t *>( R_FrameAlloc( Max( 1, wants.Num() ) * sizeof( gpuSceneWant_t ), FRAME_ALLOC_GPU_SCENE ) );
+	memcpy( out->wants, wants.Ptr(), wants.Num() * sizeof( gpuSceneWant_t ) );
 	frameGatherMicroseconds += static_cast<uint32>( Sys_Microseconds() - gatherStart );
 	out->gatherMicroseconds = frameGatherMicroseconds;
 
@@ -916,7 +977,7 @@ The back end
 */
 
 // An image's texture. It may be purged although its material is not, and a record may name one no draw has bound
-// yet: Bind loads on demand, so must this.
+// yet: Bind loads on demand, so must this. Its levels come by the frame's wants.
 static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 	if ( image == nullptr ) {
 		return textureHandle_t::NONE;
@@ -925,6 +986,13 @@ static textureHandle_t RB_GpuSceneTexture( idImage * image ) {
 		image->ActuallyLoadImage();
 	}
 	return image->Handle();
+}
+
+void RB_GpuSceneWants( const gpuSceneFrame_t & frame, float viewLodBias ) {
+	for ( int i = 0; i < frame.numWants; i++ ) {
+		idImage & image = *frame.wants[i].image;
+		image.Touch( false, image.NeededLevel( frame.wants[i].span, viewLodBias ) );
+	}
 }
 
 bool RB_UpdateGpuScene( gpuSceneFrame_t & frame, bool & applied ) {

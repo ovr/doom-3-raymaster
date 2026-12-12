@@ -20,3 +20,11 @@ float3 ConvertYCoCgToRGB( float4 YCoCg ) {
 	rgbColor.z = dot( YCoCg, matrixCoCg1YtoRGB1Z );
 	return rgbColor;
 }
+
+// A diffuse map's sample: YCoCg decoded, or as it is when the map holds RGB (BC7, image_modernFormats).
+float3 DiffuseColor( float4 texel, bool rgb ) {
+	if ( rgb ) {
+		return texel.rgb;
+	}
+	return ConvertYCoCgToRGB( texel );
+}

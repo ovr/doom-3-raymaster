@@ -160,8 +160,23 @@ void idRenderBackendD3D12::ReadOutputPixels( int x, int y, int width, int height
 }
 
 // Legal at any time (R2); before Init and after Shutdown there is no texture.
-textureHandle_t idRenderBackendD3D12::CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName ) {
-	return context ? context->textures.Create( opts, role, sampler, debugName ) : textureHandle_t::NONE;
+textureHandle_t idRenderBackendD3D12::CreateTexture( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * debugName,
+	int firstLevel ) {
+	return context ? context->textures.Create( opts, role, sampler, debugName, firstLevel ) : textureHandle_t::NONE;
+}
+
+// R4 as an upload: the draws before it read the old surface.
+void idRenderBackendD3D12::SetTextureLevels( textureHandle_t texture, int firstLevel ) {
+	if ( context ) {
+		context->recorder.EndPass();
+		if ( context->textures.SetLevels( texture, firstLevel ) ) {
+			context->gpuScene.TextureViewChanged( texture );
+		}
+	}
+}
+
+uint64 idRenderBackendD3D12::VideoMemoryBudget() const {
+	return context ? context->device.VideoMemory().budget : 0;
 }
 
 // R4: the draws before it read the old contents, so their pass is recorded first.

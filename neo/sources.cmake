@@ -69,6 +69,9 @@ set(EXTERNAL_SOURCES
 	../third_party/zlib/trees.c
 	../third_party/zlib/uncompr.c
 	../third_party/zlib/zutil.c
+	../third_party/bc7enc_rdo/bc7decomp.cpp
+	../third_party/bc7enc_rdo/bc7enc.cpp
+	../third_party/bc7enc_rdo/rgbcx.cpp
 	renderer/jpeg-6/jcapimin.cpp
 	renderer/jpeg-6/jccoefct.cpp
 	renderer/jpeg-6/jccolor.cpp
@@ -344,6 +347,7 @@ set(ENGINE_SOURCES
 	framework/VisualDemo.cpp
 	framework/Zip.cpp
 	renderer/BinaryImage.cpp
+	renderer/BlockEncoder.cpp
 	renderer/BufferObject.cpp
 	renderer/Cinematic.cpp
 	renderer/FFmpegDecoder.cpp
@@ -362,6 +366,7 @@ set(ENGINE_SOURCES
 	renderer/Image_process.cpp
 	renderer/Image_program.cpp
 	renderer/ImageManager.cpp
+	renderer/ImageStreamer.cpp
 	renderer/Interaction.cpp
 	renderer/Material.cpp
 	renderer/MonoFont.cpp

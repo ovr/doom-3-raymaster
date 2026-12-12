@@ -236,6 +236,7 @@ bool idEditorPreview::TakeFailed( job_t & job ) {
 	drawing = false;
 	drawnSize = 0;
 	globalImages->SetLoadMark( 0 );
+	globalImages->streamWait = false;
 	job = queue[0];
 	queue.RemoveIndex( 0 );
 	return true;
@@ -256,6 +257,8 @@ bool idEditorPreview::Draw() {
 
 	// until Finish(): the images this picture loads, in Show() or when the back end binds them
 	globalImages->SetLoadMark( PREVIEW_LOAD_MARK );
+	// a picture is read back once: no streamed level may come after it
+	globalImages->streamWait = true;
 	drawing = true;
 	common->DPrintf( "preview: %s\n", queue[0].name.c_str() );
 	renderView_t view;
@@ -281,6 +284,7 @@ bool idEditorPreview::Finish( job_t & job, idList<byte> & rgb ) {
 	drawnSize = 0;
 	drawing = false;
 	globalImages->SetLoadMark( 0 );
+	globalImages->streamWait = false;
 	// Thousands of pictures in a row would keep every texture of the game loaded. What the map
 	// uses of them loads again when it is drawn.
 	if ( ++sincePurge >= PURGE_EVERY ) {

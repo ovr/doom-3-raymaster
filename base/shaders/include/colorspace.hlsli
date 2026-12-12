@@ -6,6 +6,7 @@
 
 #include "bindless.hlsli"
 #include "srgb.hlsli"
+#include "ycocg.hlsli"
 
 /*
 	The colour rules of the HDR scene (R13 of RenderBackend.h). The scene holds radiance times preExposure in
@@ -17,6 +18,7 @@
 	  bit 8      the linear phase: the draw goes into the linear HDR scene
 	  bit 9      the output is radiance that the blend adds; without it, a factor the blend multiplies by
 	  bit 10     the gamma phase: the draw goes into the scene's sRGB encoding
+	  bits 16-23 slot n holds an RGB diffuse map, not YCoCg (DiffuseSample)
 
 	  DecodeColor( c )         an 8-bit colour (texture, parm, vertex colour) to linear in the linear phase
 	  SceneColor( c, slot )    a sample of slot: 8-bit decoded in the linear phase; a float copy divided by
@@ -33,6 +35,7 @@ static const uint COLOR_FLOAT_SLOTS = 0xFF;
 static const uint COLOR_HDR_PHASE = 1u << 8;
 static const uint COLOR_RADIANCE = 1u << 9;
 static const uint COLOR_GAMMA_PHASE = 1u << 10;
+static const uint COLOR_RGB_SLOTS_SHIFT = 16;
 
 // The linear phase: the colours decode.
 bool HdrPhase() {
@@ -49,6 +52,11 @@ float3 DecodeColor( float3 c ) {
 
 float4 DecodeColor( float4 c ) {
 	return float4( DecodeColor( c.rgb ), c.a );
+}
+
+// The diffuse map of slot as RGB, before DecodeColor.
+float3 DiffuseSample( float4 c, uint slot ) {
+	return DiffuseColor( c, ( ( colorFlags >> ( COLOR_RGB_SLOTS_SHIFT + slot ) ) & 1 ) != 0 );
 }
 
 float4 SceneColor( float4 c, uint slot ) {

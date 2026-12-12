@@ -55,11 +55,32 @@ void SwapRow565( const byte * from, byte * to, int width ) {
 }
 
 [[nodiscard]] const char * FormatName( textureFormat_t format ) {
-	constexpr const char * NAMES[] = { "NONE", "RGBA8", "XRGB8", "ALPHA", "L8A8", "LUM8", "INT8", "DXT1", "DXT5", "DEPTH", "X16", "Y16_X16", "RGB565" };
+	constexpr const char * NAMES[] = { "NONE", "RGBA8", "XRGB8", "ALPHA", "L8A8", "LUM8", "INT8", "DXT1", "DXT5", "DEPTH", "X16", "Y16_X16", "RGB565", "BC4", "BC5", "BC6H", "BC7" };
 	return ( format >= 0 && format < static_cast<int>( std::size( NAMES ) ) ) ? NAMES[format] : "?";
 }
 
+[[nodiscard]] d3d12TextureClass_t ClassOf( DXGI_FORMAT format ) {
+	switch ( format ) {
+		case DXGI_FORMAT_BC1_UNORM:			 return d3d12TextureClass_t::BC1;
+		case DXGI_FORMAT_BC3_UNORM:			 return d3d12TextureClass_t::BC3;
+		case DXGI_FORMAT_BC4_UNORM:			 return d3d12TextureClass_t::BC4;
+		case DXGI_FORMAT_BC5_UNORM:			 return d3d12TextureClass_t::BC5;
+		case DXGI_FORMAT_BC6H_UF16:			 return d3d12TextureClass_t::BC6H;
+		case DXGI_FORMAT_BC7_UNORM:			 return d3d12TextureClass_t::BC7;
+		case DXGI_FORMAT_R8G8B8A8_UNORM:	 return d3d12TextureClass_t::RGBA8;
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R32_FLOAT:			 return d3d12TextureClass_t::FLOAT;
+		default:							 return d3d12TextureClass_t::OTHER;
+	}
+}
+
 } // namespace
+
+const char * D3D12_TextureClassName( d3d12TextureClass_t textureClass ) {
+	constexpr const char * NAMES[] = { "BC1", "BC3", "BC4", "BC5", "BC6H", "BC7", "RGBA8", "float", "other" };
+	static_assert( std::size( NAMES ) == static_cast<size_t>( d3d12TextureClass_t::COUNT ) );
+	return NAMES[static_cast<size_t>( textureClass )];
+}
 
 uint64 D3D12_HashBytes( uint64 hash, std::span<const byte> bytes ) {
 	constexpr uint64 K = 0x9FB21C651E98DF25ull;
@@ -82,7 +103,145 @@ idD3D12TextureStore::idD3D12TextureStore( const idD3D12Device & owner, idD3D12Gr
 																																		  samplers( samplerHeap ),
 																																		  uploader( copies ),
 																																		  barriers( batch ),
-																																		  unalignedBlocks( unaligned ) {
+																																		  unalignedBlocks( unaligned ),
+																																		  heaps( owner ) {
+}
+
+// 4 KB placement takes a base level of at most 16 tiles of 4 KB (64 x 64 elements of a byte ... 16 x 16 of 16 bytes)
+static bool D3D12_SmallPlacement( const D3D12_RESOURCE_DESC & desc, const d3d12FormatInfo_t & format ) {
+	static constexpr uint64 TILES[5][2] = { { 64, 64 }, { 64, 32 }, { 32, 32 }, { 32, 16 }, { 16, 16 } };
+	if ( !std::has_single_bit( static_cast<unsigned>( format.blockBytes ) ) || format.blockBytes > 16 ) {
+		return false;
+	}
+	const uint64 * tile = TILES[std::countr_zero( static_cast<unsigned>( format.blockBytes ) )];
+	const uint64 block = format.compressed ? 4 : 1;
+	const uint64 width = ( desc.Width + block - 1 ) / block;
+	const uint64 height = ( desc.Height + block - 1 ) / block;
+	return ( width + tile[0] - 1 ) / tile[0] * ( ( height + tile[1] - 1 ) / tile[1] ) * desc.DepthOrArraySize <= 16;
+}
+
+idComPtr<ID3D12Resource> idD3D12TextureHeaps::Create( const D3D12_RESOURCE_DESC & desc, const d3d12FormatInfo_t & format, D3D12_RESOURCE_STATES initial,
+	d3d12HeapBlock_t & block ) {
+	D3D12_RESOURCE_DESC placed = desc;
+	placed.Alignment = D3D12_SmallPlacement( desc, format ) ? D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT : 0;
+	D3D12_RESOURCE_ALLOCATION_INFO info = device.Get().GetResourceAllocationInfo( 0, 1, &placed );
+	if ( placed.Alignment != 0 && info.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT ) {
+		placed.Alignment = 0;
+		info = device.Get().GetResourceAllocationInfo( 0, 1, &placed );
+	}
+	if ( info.SizeInBytes == UINT64_MAX || info.SizeInBytes > HEAP_BYTES ) {
+		return nullptr;
+	}
+	uint64 offset = 0;
+	size_t index = 0;
+	while ( index < heaps.size() && ( heaps[index] == nullptr || !Take( *heaps[index], info.SizeInBytes, info.Alignment, offset ) ) ) {
+		index++;
+	}
+	if ( index == heaps.size() ) {
+		D3D12_HEAP_DESC heapDesc = {};
+		heapDesc.SizeInBytes = HEAP_BYTES;
+		heapDesc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+		heapDesc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		heapDesc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
+		auto made = std::make_unique<heap_t>();
+		if ( !device.Check( device.Get().CreateHeap( &heapDesc, IID_PPV_ARGS( &made->heap ) ), "CreateHeap (textures)" ) ) {
+			return nullptr;
+		}
+		made->heap->SetName( L"doom3 texture heap" );
+		made->free[0] = HEAP_BYTES;
+		for ( index = 0; index < heaps.size() && heaps[index] != nullptr; index++ ) {
+		}
+		if ( index == heaps.size() ) {
+			heaps.push_back( nullptr );
+		}
+		heaps[index] = std::move( made );
+		if ( !Take( *heaps[index], info.SizeInBytes, info.Alignment, offset ) ) {
+			return nullptr;
+		}
+	}
+	idComPtr<ID3D12Resource> resource;
+	const d3d12HeapBlock_t taken = { static_cast<uint32>( index ), offset, info.SizeInBytes };
+	if ( FAILED( device.Get().CreatePlacedResource( heaps[index]->heap.Get(), offset, &placed, initial, nullptr, IID_PPV_ARGS( &resource ) ) ) ) {
+		Free( taken );
+		return nullptr;
+	}
+	block = taken;
+	return resource;
+}
+
+bool idD3D12TextureHeaps::Take( heap_t & heap, uint64 size, uint64 alignment, uint64 & offset ) {
+	for ( auto range = heap.free.begin(); range != heap.free.end(); ++range ) {
+		const uint64 start = ( range->first + alignment - 1 ) / alignment * alignment;
+		const uint64 end = range->first + range->second;
+		if ( start + size > end ) {
+			continue;
+		}
+		const uint64 before = start - range->first;
+		heap.free.erase( range );
+		if ( before > 0 ) {
+			heap.free[start - before] = before;
+		}
+		if ( start + size < end ) {
+			heap.free[start + size] = end - start - size;
+		}
+		heap.used += size;
+		offset = start;
+		return true;
+	}
+	return false;
+}
+
+void idD3D12TextureHeaps::Free( const d3d12HeapBlock_t & block ) {
+	if ( block.size == 0 || block.heap >= heaps.size() || heaps[block.heap] == nullptr ) {
+		return;
+	}
+	heap_t & heap = *heaps[block.heap];
+	heap.used -= block.size;
+	uint64 start = block.offset;
+	uint64 size = block.size;
+	auto next = heap.free.lower_bound( start );
+	if ( next != heap.free.begin() ) {
+		auto previous = std::prev( next );
+		if ( previous->first + previous->second == start ) {
+			start = previous->first;
+			size += previous->second;
+			heap.free.erase( previous );
+		}
+	}
+	if ( next != heap.free.end() && next->first == block.offset + block.size ) {
+		size += next->second;
+		heap.free.erase( next );
+	}
+	heap.free[start] = size;
+	if ( heap.used == 0 ) {
+		// one empty heap stays for the next raise
+		for ( size_t i = 0; i < heaps.size(); i++ ) {
+			if ( i != block.heap && heaps[i] != nullptr && heaps[i]->used == 0 ) {
+				heaps[block.heap] = nullptr;
+				break;
+			}
+		}
+	}
+}
+
+void idD3D12TextureHeaps::DestroyAll() {
+	heaps.clear();
+}
+
+int idD3D12TextureHeaps::Heaps() const {
+	int count = 0;
+	for ( const std::unique_ptr<heap_t> & heap : heaps ) {
+		count += ( heap != nullptr ) ? 1 : 0;
+	}
+	return count;
+}
+
+uint64 idD3D12TextureHeaps::Used() const {
+	uint64 used = 0;
+	for ( const std::unique_ptr<heap_t> & heap : heaps ) {
+		used += ( heap != nullptr ) ? heap->used : 0;
+	}
+	return used;
 }
 
 // Never uploaded again, so they go to ALL_SHADER_RESOURCE for good.
@@ -103,7 +262,7 @@ void idD3D12TextureStore::CreateDefaults() {
 }
 
 bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const d3d12FormatInfo_t & format, textureKind_t kind, int width,
-	int height, int levels, const char * name ) {
+	int height, int levels, const char * name, bool placed ) {
 	const int faces = ( kind == textureKind_t::TEX_CUBE ) ? 6 : 1;
 	D3D12_RESOURCE_DESC desc = {};
 	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -118,11 +277,17 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 	const D3D12_RESOURCE_STATES initial = D3D12_CreatedTextureState( device, D3D12_RESOURCE_STATE_COPY_DEST );
-	if ( !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr, IID_PPV_ARGS( &surface.resource ) ),
-			 "CreateCommittedResource (texture)" ) ) {
+	surface.block = {};
+	if ( placed && desc.Flags == D3D12_RESOURCE_FLAG_NONE ) {
+		surface.resource = heaps.Create( desc, format, initial, surface.block );
+	}
+	if ( !surface.resource
+		&& !device.Check( device.Get().CreateCommittedResource( &heap, D3D12_HEAP_FLAG_NONE, &desc, initial, nullptr, IID_PPV_ARGS( &surface.resource ) ),
+			"CreateCommittedResource (texture)" ) ) {
 		return false;
 	}
 	surface.resource->SetName( WideName( "doom3 texture ", name ).c_str() );
+	surface.format = format.resource;
 	surface.state = {};
 	surface.state.current = initial;
 	surface.state.sampledUnnamed = true; // Read
@@ -130,7 +295,7 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	surface.height = height;
 	surface.levels = levels;
 	surface.faces = faces;
-	surface.bytes = device.Get().GetResourceAllocationInfo( 0, 1, &desc ).SizeInBytes;
+	surface.bytes = ( surface.block.size > 0 ) ? surface.block.size : device.Get().GetResourceAllocationInfo( 0, 1, &desc ).SizeInBytes;
 
 	D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
 	view.Format = format.srv;
@@ -154,7 +319,8 @@ bool idD3D12TextureStore::CreateSurface( d3d12TextureSurface_t & surface, const 
 	return true;
 }
 
-textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name ) {
+textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRole_t role, const samplerDesc_t & sampler, const char * name,
+	int firstLevel ) {
 	const char * debugName = ( name != nullptr ) ? name : "";
 	const textureKind_t kind = ( opts.textureType == TT_CUBIC ) ? textureKind_t::TEX_CUBE : textureKind_t::TEX_2D;
 	const int width = Max( 1, opts.width );
@@ -172,11 +338,14 @@ textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRo
 	texture.sampler = D3D12_PackSampler( sampler );
 	texture.name = debugName;
 	const int levels = idMath::ClampInt( 1, MaxLevels( width, height ), opts.numLevels );
-	if ( !CreateSurface( texture.surface, format, kind, width, height, levels, debugName ) ) {
+	texture.allLevels = levels;
+	texture.firstLevel = ( kind == textureKind_t::TEX_2D && role == textureRole_t::SAMPLED ) ? idMath::ClampInt( 0, levels - 1, firstLevel ) : 0;
+	const int first = texture.firstLevel;
+	if ( !CreateSurface( texture.surface, format, kind, Max( 1, width >> first ), Max( 1, height >> first ), levels - first, debugName ) ) {
 		return textureHandle_t::NONE;
 	}
 	texture.samplerSlot = samplers.Acquire( texture.sampler );
-	bytes += texture.surface.bytes;
+	Count( texture.surface, true );
 	// a full table leaves the record untouched
 	const textureHandle_t handle = table.Add( std::move( texture ) );
 	if ( handle == textureHandle_t::NONE ) {
@@ -188,9 +357,23 @@ textureHandle_t idD3D12TextureStore::Create( const idImageOpts & opts, textureRo
 	return handle;
 }
 
+void idD3D12TextureStore::Count( const d3d12TextureSurface_t & surface, bool add ) {
+	uint64 & total = classBytes[static_cast<size_t>( ClassOf( surface.format ) )];
+	if ( add ) {
+		bytes += surface.bytes;
+		total += surface.bytes;
+	} else {
+		bytes -= surface.bytes;
+		total -= surface.bytes;
+	}
+}
+
 void idD3D12TextureStore::BurySurface( d3d12TextureSurface_t & surface ) {
-	bytes -= surface.bytes;
+	Count( surface, false );
 	graveyard.Bury( std::move( surface.resource ) );
+	if ( surface.block.size > 0 ) {
+		graveyard.Bury( [this, block = surface.block] { heaps.Free( block ); } );
+	}
 	graveyard.Bury( srvPool, surface.srv );
 	graveyard.Bury( rtvPool, surface.rtv );
 	surface = {};
@@ -274,7 +457,7 @@ d3d12TextureSurface_t * idD3D12TextureStore::PrepareCopyTarget( textureHandle_t 
 			if ( !CreateSurface( created, format, textureKind_t::TEX_2D, width, height, 1, texture->name.c_str() ) ) {
 				return nullptr;
 			}
-			bytes += created.bytes;
+			Count( created, true );
 			copySurfaces++;
 			BurySurface( texture->spare );
 			texture->spare = std::move( texture->surface );
@@ -303,6 +486,7 @@ void idD3D12TextureStore::Upload( textureHandle_t handle, int mipLevel, int face
 		return;
 	}
 	d3d12TextureSurface_t & surface = texture->surface;
+	mipLevel -= texture->firstLevel;
 	if ( mipLevel < 0 || mipLevel >= surface.levels || face < 0 || face >= surface.faces || surface.Float() ) {
 		return; // a float copy has no level of the texture's format
 	}
@@ -399,6 +583,51 @@ d3d12UploadRecord_t idD3D12TextureStore::CopyRegion( d3d12TextureSurface_t & sur
 	return result;
 }
 
+bool idD3D12TextureStore::SetLevels( textureHandle_t handle, int firstLevel ) {
+	d3d12Texture_t * texture = table.Find( handle );
+	if ( texture == nullptr || texture->kind != textureKind_t::TEX_2D || texture->role != textureRole_t::SAMPLED || texture->surface.Float() ) {
+		return false;
+	}
+	firstLevel = idMath::ClampInt( 0, texture->allLevels - 1, firstLevel );
+	const int oldFirst = texture->firstLevel;
+	if ( firstLevel == oldFirst || !texture->surface.resource ) {
+		return false;
+	}
+	d3d12TextureSurface_t created;
+	const int width = Max( 1, Max( 1, texture->opts.width ) >> firstLevel );
+	const int height = Max( 1, Max( 1, texture->opts.height ) >> firstLevel );
+	if ( !CreateSurface( created, texture->format, textureKind_t::TEX_2D, width, height, texture->allLevels - firstLevel, texture->name.c_str(), true ) ) {
+		return false;
+	}
+	Count( created, true );
+	if ( texture->surface.state.pending >= 0 ) {
+		barriers.Flush();
+	}
+	// the old surface moves out of the record first: the copies name it where it stays until it is buried
+	d3d12TextureSurface_t old = std::move( texture->surface );
+	if ( graph != nullptr ) {
+		graph->Moved( *old.resource.Get(), old.state );
+	}
+	texture->surface = std::move( created );
+	for ( int level = Max( firstLevel, oldFirst ); level < texture->allLevels; level++ ) {
+		uploader.TextureCopy( *texture->surface.resource.Get(), texture->surface.state, static_cast<UINT>( level - firstLevel ), *old.resource.Get(), old.state,
+			static_cast<UINT>( level - oldFirst ) );
+	}
+	if ( !texture->uploads.empty() ) {
+		// the records of the copied levels follow them; a new level has none until uploaded
+		std::vector<d3d12UploadRecord_t> moved( static_cast<size_t>( texture->surface.levels ) );
+		for ( int level = Max( firstLevel, oldFirst ); level < texture->allLevels; level++ ) {
+			moved[static_cast<size_t>( level - firstLevel )] = texture->uploads[static_cast<size_t>( level - oldFirst )];
+		}
+		texture->uploads = std::move( moved );
+	}
+	BurySurface( old );
+	texture->firstLevel = firstLevel;
+	levelChanges++;
+	stateChanges++;
+	return true;
+}
+
 void idD3D12TextureStore::SetSampler( textureHandle_t handle, const samplerDesc_t & sampler ) {
 	if ( d3d12Texture_t * texture = table.Find( handle ) ) {
 		ChangeSampler( *texture, D3D12_PackSampler( sampler ) );
@@ -457,8 +686,10 @@ void idD3D12TextureStore::DestroyAll() {
 	}
 	table.ForEach( [this]( textureHandle_t, const d3d12Texture_t & texture ) { samplers.Release( texture.samplerSlot ); } );
 	table.Clear();
+	heaps.DestroyAll();
 	fallbacks = {};
 	bytes = 0;
+	classBytes = {};
 }
 
 idD3D12TextureCheck::idD3D12TextureCheck( const idD3D12Device & owner, idD3D12Submitter & submit, idD3D12Barriers & batch, idD3D12Graveyard & graves ) : device( owner ),
