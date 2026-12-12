@@ -1168,7 +1168,8 @@ idTrigger_Touch::TouchEntities
 void idTrigger_Touch::TouchEntities() {
 	int numClipModels, i;
 	idBounds bounds;
-	idClipModel *cm, *clipModelList[ MAX_GENTITIES ];
+	idClipModel *cm;
+	idClipModelList clipModelList;
 
 	if ( clipModel == NULL || scriptFunction == NULL ) {
 		return;

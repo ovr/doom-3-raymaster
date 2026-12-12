@@ -3877,7 +3877,7 @@ idEntity::TouchTriggers
 bool idEntity::TouchTriggers() const {
 	int				i, numClipModels, numEntities;
 	idClipModel *	cm;
-	idClipModel *	clipModels[ MAX_GENTITIES ];
+	idClipModelList	clipModels;
 	idEntity *		ent;
 	trace_t			trace;
 

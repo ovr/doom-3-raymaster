@@ -333,11 +333,11 @@ void idAF::ChangePose( idEntity *ent, int time ) {
 idAF::EntitiesTouchingAF
 ================
 */
-int idAF::EntitiesTouchingAF( afTouch_t touchList[ MAX_GENTITIES ] ) const {
+int idAF::EntitiesTouchingAF( afTouch_t *touchList ) const {
 	int i, j, numClipModels;
 	idAFBody *body;
 	idClipModel *cm;
-	idClipModel *clipModels[ MAX_GENTITIES ];
+	idClipModelList clipModels;
 	int numTouching;
 
 	if ( !IsLoaded() ) {

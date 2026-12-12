@@ -157,8 +157,10 @@ clipQueryContext_t::~clipQueryContext_t() {
 		}
 		registry.numOrphansDropped += numMessagesDropped;
 	}
-	for ( int i = 0; i < lists.Num(); i++ ) {
-		Mem_Free( lists[i] );
+	for ( auto &blocks : lists ) {
+		for ( int i = 0; i < blocks.Num(); i++ ) {
+			Mem_Free( blocks[i] );
+		}
 	}
 }
 
@@ -167,8 +169,8 @@ clipQueryContext_t::~clipQueryContext_t() {
 clipQueryContext_t::AddList
 ===============
 */
-void clipQueryContext_t::AddList() {
-	lists.Append( (idClipModel **) Mem_Alloc( MAX_GENTITIES * sizeof( idClipModel * ), TAG_PHYSICS_CLIP ) );
+void clipQueryContext_t::AddList( int wide ) {
+	lists[wide].Append( Mem_Alloc( MAX_GENTITIES * ( wide ? CLIP_LIST_WIDE_SIZE : sizeof( void * ) ), TAG_PHYSICS_CLIP ) );
 }
 
 /*

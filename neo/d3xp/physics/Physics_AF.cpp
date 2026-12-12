@@ -6284,14 +6284,30 @@ static bool AF_IsInvalidFloats( const float *p, int n ) {
 	return false;
 }
 
+// The entity numbers whose invalid state was reported: each once, 64 since the game started.
+static struct afInvalidReports_t {
+	static constexpr int MAX_REPORTS = 64;
+	idSysMutex	mutex;
+	int			entities[MAX_REPORTS];
+	int			num = 0;
+
+	// false when the entity was reported before, or the reports are used up
+	bool Add( int entityNum ) {
+		idScopedCriticalSection lock( mutex );
+		if ( num >= MAX_REPORTS || std::find( entities, entities + num, entityNum ) != entities + num ) {
+			return false;
+		}
+		entities[num++] = entityNum;
+		return true;
+	}
+} af_invalidReports;
+
 /*
 ================
 idPhysics_AF::CheckForInvalidState
 ================
 */
 bool idPhysics_AF::CheckForInvalidState( const char *stage ) const {
-	static int reportedEntities[MAX_GENTITIES];
-	static int reportCount = 0;
 
 	if ( !af_checkInvalid.GetBool() ) {
 		return false;
@@ -6310,11 +6326,9 @@ bool idPhysics_AF::CheckForInvalidState( const char *stage ) const {
 			continue;
 		}
 		const int entityNum = self ? self->entityNumber : 0;
-		if ( reportedEntities[entityNum] != 0 || reportCount >= 64 ) {
+		if ( !af_invalidReports.Add( entityNum ) ) {
 			return true;
 		}
-		reportedEntities[entityNum] = 1;
-		reportCount++;
 		gameLocal.Warning( "AF invalid state after '%s': entity '%s' body %d '%s' (%d bodies) at time %d, timeStep %f, atRest %d\n",
 						stage, self ? self->name.c_str() : "?", i, b->GetName().c_str(), bodies.Num(), gameLocal.time, current.lastTimeStep, current.atRest );
 		gameLocal.Printf( "  origin (%s) vel (%s) force (%s)\n",

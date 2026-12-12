@@ -5508,7 +5508,7 @@ the focus and sending it a mouse move event
 ================
 */
 void idPlayer::UpdateFocus() {
-	idClipModel *clipModelList[ MAX_GENTITIES ];
+	idClipModelList clipModelList;
 	idClipModel *clip;
 	int			listedClipModels;
 	idEntity	*oldFocus;

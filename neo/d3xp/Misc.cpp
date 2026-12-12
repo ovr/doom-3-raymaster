@@ -379,7 +379,7 @@ idPathCorner *idPathCorner::RandomPath( const idEntity *source, const idEntity *
 	int	num;
 	int which;
 	idEntity *ent;
-	idPathCorner *path[ MAX_GENTITIES ];
+	idTouchList<idPathCorner *> path;
 
 	num = 0;
 	for( i = 0; i < source->targets.Num(); i++ ) {
@@ -3613,7 +3613,7 @@ void idShockwave::Think() {
 
 		// Find all clipmodels between currentSize and newSize
 		idVec3		pos, end;
-		idClipModel *clipModelList[ MAX_GENTITIES ];
+		idClipModelList clipModelList;
 		idClipModel *clip;
 		idEntity	*ent;
 		int			i, listedClipModels;

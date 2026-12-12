@@ -282,8 +282,9 @@ struct clipQueryContext_t {
 	const idClipModel * const *	skipModels = nullptr;	// of the query of a batch that runs: taken as disabled
 	int						numSkipModels = 0;
 	idList<int>				touchMarks;			// by idClipModel::index: the stamp of the listing that took the model
-	idList<idClipModel **>	lists;				// for idClipModelList, kept for the next query
-	int						numListsUsed = 0;
+							// the blocks of idTouchList by the size of an element ([1] the wide ones), kept for the next list
+	idList<void *>			lists[2];
+	int						numListsUsed[2] = {};
 							// statistics
 	int						numTranslations = 0;
 	int						numRotations = 0;
@@ -302,7 +303,7 @@ struct clipQueryContext_t {
 	int						order = 0;			// among the contexts, by the first query of their threads
 
 							~clipQueryContext_t();
-	void					AddList();
+	void					AddList( int wide );
 	void					ClearStatistics();
 };
 
@@ -315,32 +316,45 @@ ID_INLINE void clipQueryContext_t::ClearStatistics() {
 	}
 }
 
-// A list for MAX_GENTITIES clip models, from the query context of the thread.
-// The lists are a stack: the one taken last is given back first.
-class idClipModelList {
+// A list for MAX_GENTITIES elements, from the query context of the thread, in place of an array on the stack.
+// The lists are a stack: the one taken last is given back first. The elements are not initialized.
+template< class type >
+class idTouchList {
 public:
-	explicit				idClipModelList( clipQueryContext_t &ctx );
-							~idClipModelList();
-							idClipModelList( const idClipModelList & ) = delete;
-	idClipModelList &		operator=( const idClipModelList & ) = delete;
+							idTouchList();		// of the calling thread
+	explicit				idTouchList( clipQueryContext_t &ctx );
+							~idTouchList();
+							idTouchList( const idTouchList & ) = delete;
+	idTouchList &			operator=( const idTouchList & ) = delete;
 
-							operator idClipModel **() const { return list; }
+							operator type *() const { return list; }
 
 private:
+	// a block holds MAX_GENTITIES elements of one pointer, a wide one of CLIP_LIST_WIDE_SIZE
+	static constexpr int	WIDE = ( sizeof( type ) > sizeof( void * ) ) ? 1 : 0;
+
 	clipQueryContext_t &	ctx;
-	idClipModel **			list;
+	type *					list;
 };
 
-ID_INLINE idClipModelList::idClipModelList( clipQueryContext_t &ctx_ ) : ctx( ctx_ ) {
-	if ( ctx.numListsUsed == ctx.lists.Num() ) {
-		ctx.AddList();
+inline constexpr size_t CLIP_LIST_WIDE_SIZE = 3 * sizeof( void * );
+
+using idClipModelList = idTouchList<idClipModel *>;
+using idEntityList = idTouchList<idEntity *>;
+
+template< class type >
+ID_INLINE idTouchList<type>::idTouchList( clipQueryContext_t &ctx_ ) : ctx( ctx_ ) {
+	static_assert( sizeof( type ) <= CLIP_LIST_WIDE_SIZE && alignof( type ) <= alignof( void * ) && std::is_trivially_destructible_v<type> );
+	if ( ctx.numListsUsed[WIDE] == ctx.lists[WIDE].Num() ) {
+		ctx.AddList( WIDE );
 	}
-	list = ctx.lists[ctx.numListsUsed++];
+	list = static_cast<type *>( ctx.lists[WIDE][ctx.numListsUsed[WIDE]++] );
 }
 
-ID_INLINE idClipModelList::~idClipModelList() {
-	assert( ctx.numListsUsed > 0 && ctx.lists[ctx.numListsUsed - 1] == list );
-	ctx.numListsUsed--;
+template< class type >
+ID_INLINE idTouchList<type>::~idTouchList() {
+	assert( ctx.numListsUsed[WIDE] > 0 && ctx.lists[WIDE][ctx.numListsUsed[WIDE] - 1] == list );
+	ctx.numListsUsed[WIDE]--;
 }
 
 enum clipQueryKind_t {
@@ -496,6 +510,10 @@ ID_INLINE clipQueryContext_t &idClip::QueryContext() {
 	assert( clip_queryPhase || idLib::IsGameThread() );
 	clipQueryContext_t *ctx = clip_threadContext;
 	return ( ctx != nullptr ) ? *ctx : MakeQueryContext();
+}
+
+template< class type >
+ID_INLINE idTouchList<type>::idTouchList() : idTouchList( idClip::QueryContext() ) {
 }
 
 ID_INLINE const idBounds & idClip::GetWorldBounds() const {

@@ -2222,7 +2222,7 @@ void idBFGProjectile::Launch( const idVec3 &start, const idVec3 &dir, const idVe
 	// damage is not applied until the projectile explodes
 
 	idEntity *	ent;
-	idEntity *	entityList[ MAX_GENTITIES ];
+	idEntityList	entityList;
 	int			numListedEntities;
 	idBounds	bounds;
 	idVec3		damagePoint;

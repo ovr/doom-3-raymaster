@@ -155,7 +155,8 @@ void idForce_Field::Evaluate( int time ) {
 	int numClipModels, i;
 	idBounds bounds;
 	idVec3 force, torque, angularVelocity;
-	idClipModel *cm, *clipModelList[ MAX_GENTITIES ];
+	idClipModel *cm;
+	idClipModelList clipModelList;
 
 	assert( clipModel );
 

@@ -1282,7 +1282,7 @@ void idAI::KickObstacles( const idVec3 &dir, float force, idEntity *alwaysKick )
 	idBounds clipBounds;
 	idEntity *obEnt;
 	idClipModel *clipModel;
-	idClipModel *clipModelList[ MAX_GENTITIES ];
+	idClipModelList clipModelList;
 	int clipmask;
 	idVec3 org;
 	idVec3 forceVec;
@@ -4535,8 +4535,8 @@ idAI::PushWithAF
 */
 void idAI::PushWithAF() {
 	int i, j;
-	afTouch_t touchList[ MAX_GENTITIES ];
-	idEntity *pushed_ents[ MAX_GENTITIES ];
+	idTouchList<afTouch_t> touchList;
+	idEntityList pushed_ents;
 	idEntity *ent;
 	idVec3 vel;
 	int num_pushed;

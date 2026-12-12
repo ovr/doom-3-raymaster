@@ -63,7 +63,7 @@ idAI_Vagary::Event_ChooseObjectToThrow
 */
 void idAI_Vagary::Event_ChooseObjectToThrow( const idVec3 &mins, const idVec3 &maxs, float speed, float minDist, float offset ) {
 	idEntity *	ent;
-	idEntity *	entityList[ MAX_GENTITIES ];
+	idEntityList	entityList;
 	int			numListedEntities;
 	int			i, index;
 	float		dist;

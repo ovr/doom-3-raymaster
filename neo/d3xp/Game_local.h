@@ -581,12 +581,12 @@ private:
 	idEventQueue			eventQueue;
 	idEventQueue			savedEventQueue;
 
-	idStaticList<spawnSpot_t, MAX_GENTITIES> spawnSpots;
-	idStaticList<idEntity *, MAX_GENTITIES> initialSpots;
+	idList<spawnSpot_t>		spawnSpots;
+	idList<idEntity *>		initialSpots;
 	int						currentInitialSpot;
 
-	idStaticList<spawnSpot_t, MAX_GENTITIES> teamSpawnSpots[2];
-	idStaticList<idEntity *, MAX_GENTITIES> teamInitialSpots[2];
+	idList<spawnSpot_t>		teamSpawnSpots[2];
+	idList<idEntity *>		teamInitialSpots[2];
 	int						teamCurrentInitialSpot[2];
 
 	struct netInterpolationInfo_t {		// Was in GameTimeManager.h in id5, needed common place to put this.
