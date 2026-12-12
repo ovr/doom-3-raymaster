@@ -183,6 +183,7 @@ public:
 
 	virtual idGame *			Game() { return game; }
 	virtual idRenderWorld *		RW() { return renderWorld; }
+	virtual idParallelJobList *	GameJobList() { return gameJobList; }
 	virtual idSoundWorld *		SW() { return soundWorld; }
 	virtual idSoundWorld *		MenuSW() { return menuSoundWorld; }
 	virtual idSession *			Session() { return session; }
@@ -293,6 +294,7 @@ private:
 
 	// The main render world and sound world
 	idRenderWorld *		renderWorld;
+	idParallelJobList *	gameJobList;
 	idSoundWorld *		soundWorld;
 
 	// The renderer and sound system will write changes to writeDemo.

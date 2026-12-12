@@ -320,7 +320,7 @@ int GetObstacles( const idPhysics *physics, const idAAS *aas, const idEntity *ig
 	idBox box;
 	idEntity *obEnt;
 	idClipModel *clipModel;
-	idClipModel *clipModelList[ MAX_GENTITIES ];
+	idClipModelList clipModelList;
 
 	numObstacles = 0;
 

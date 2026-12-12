@@ -3355,6 +3355,7 @@ idAFConstraint_ConeLimit::idAFConstraint_ConeLimit() {
 	InitSize( 1 );
 	fl.allowPrimary = false;
 	fl.frameConstraint = true;
+	epsilon = LCP_EPSILON;
 }
 
 /*
@@ -3605,6 +3606,7 @@ idAFConstraint_PyramidLimit::idAFConstraint_PyramidLimit() {
 	InitSize( 1 );
 	fl.allowPrimary = false;
 	fl.frameConstraint = true;
+	epsilon = LCP_EPSILON;
 }
 
 /*
@@ -5602,15 +5604,26 @@ void idPhysics_AF::CheckForCollisions( float timeStep ) {
 	}
 }
 
+// What EvaluateContacts asks in one batch, kept by the thread from call to call.
+struct afContactBatch_t {
+	idList<clipQuery_t>			queries;
+	idList<clipQueryResult_t>	results;
+	idList<int>					bodies;			// the body of each query
+	idList<contactInfo_t>		contacts;
+	idList<const idClipModel *>	skipModels;
+};
+
+static thread_local afContactBatch_t af_contactBatch;
+
 /*
 ================
 idPhysics_AF::EvaluateContacts
 ================
 */
 bool idPhysics_AF::EvaluateContacts() {
+	const int MAX_BODY_CONTACTS = 10;
 	int i, j, k, numContacts, numBodyContacts;
 	idAFBody *body;
-	contactInfo_t contactInfo[10];
 	idEntity *passEntity;
 	idVecX dir( 6, VECX_ALLOCA( 6 ) );
 
@@ -5626,8 +5639,19 @@ bool idPhysics_AF::EvaluateContacts() {
 		return false;
 	}
 
-	// find all the contacts
-	for ( i = 0; i < bodies.Num(); i++ ) {
+	// The contacts of the bodies are one batch: nothing moves between them. SetupCollisionForBody disables
+	// bodies for the query of one body: the batch runs with all of them enabled and each query skips its own.
+	afContactBatch_t &batch = af_contactBatch;
+	const int numBodies = bodies.Num();
+	batch.queries.SetNum( numBodies );
+	batch.results.SetNum( numBodies );
+	batch.bodies.SetNum( numBodies );
+	batch.contacts.SetNum( numBodies * MAX_BODY_CONTACTS );
+	batch.skipModels.SetNum( numBodies * numBodies );
+
+	int numQueries = 0;
+	int numSkipModels = 0;
+	for ( i = 0; i < numBodies; i++ ) {
 		body = bodies[i];
 
 		if ( body->clipMask == 0 ) {
@@ -5641,8 +5665,41 @@ bool idPhysics_AF::EvaluateContacts() {
 		dir.SubVec3(0).Normalize();
 		dir.SubVec3(1).Normalize();
 
-		numContacts = gameLocal.clip.Contacts( contactInfo, 10, body->current->worldOrigin, dir.SubVec6(0), 2.0f, //CONTACT_EPSILON,
-						body->clipModel, body->current->worldAxis, body->clipMask, passEntity );
+		clipQuery_t &query = batch.queries[numQueries];
+		query.kind = CLIP_QUERY_CONTACTS;
+		query.contentMask = body->clipMask;
+		query.mdl = body->clipModel;
+		query.passEntity = passEntity;
+		query.start = body->current->worldOrigin;
+		query.trmAxis = body->current->worldAxis;
+		query.dir = dir.SubVec6(0);
+		query.depth = 2.0f; //CONTACT_EPSILON
+		query.contacts = batch.contacts.Ptr() + numQueries * MAX_BODY_CONTACTS;
+		query.maxContacts = MAX_BODY_CONTACTS;
+		query.skipModels = batch.skipModels.Ptr() + numSkipModels;
+		query.numSkipModels = 0;
+		for ( j = 0; j < numBodies; j++ ) {
+			if ( !bodies[j]->clipModel->IsEnabled() ) {
+				batch.skipModels[numSkipModels++] = bodies[j]->clipModel;
+				query.numSkipModels++;
+			}
+		}
+		batch.bodies[numQueries++] = i;
+	}
+
+	if ( numQueries > 0 ) {
+		for ( j = 0; j < numBodies; j++ ) {
+			bodies[j]->clipModel->Enable();
+		}
+		gameLocal.clip.RunQueries( std::span( batch.queries.Ptr(), numQueries ), std::span( batch.results.Ptr(), numQueries ) );
+		// later queries of the tic see the bodies as the query of the last body left them
+		SetupCollisionForBody( bodies[batch.bodies[numQueries - 1]] );
+	}
+
+	for ( int n = 0; n < numQueries; n++ ) {
+		i = batch.bodies[n];
+		const contactInfo_t *contactInfo = batch.queries[n].contacts;
+		numContacts = batch.results[n].count;
 
 #if 1
 		// merge nearby contacts between the same bodies
@@ -6163,9 +6220,9 @@ int idPhysics_AF::GetContents( int id ) const {
 idPhysics_AF::GetBounds
 ================
 */
-const idBounds &idPhysics_AF::GetBounds( int id ) const {
+idBounds idPhysics_AF::GetBounds( int id ) const {
 	int i;
-	static idBounds relBounds;
+	idBounds relBounds;
 
 	if ( id >= 0 && id < bodies.Num() ) {
 		return bodies[id]->GetClipModel()->GetBounds();
@@ -6192,9 +6249,9 @@ const idBounds &idPhysics_AF::GetBounds( int id ) const {
 idPhysics_AF::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_AF::GetAbsBounds( int id ) const {
+idBounds idPhysics_AF::GetAbsBounds( int id ) const {
 	int i;
-	static idBounds absBounds;
+	idBounds absBounds;
 
 	if ( id >= 0 && id < bodies.Num() ) {
 		return bodies[id]->GetClipModel()->GetAbsBounds();
@@ -6227,14 +6284,30 @@ static bool AF_IsInvalidFloats( const float *p, int n ) {
 	return false;
 }
 
+// The entity numbers whose invalid state was reported: each once, 64 since the game started.
+static struct afInvalidReports_t {
+	static constexpr int MAX_REPORTS = 64;
+	idSysMutex	mutex;
+	int			entities[MAX_REPORTS];
+	int			num = 0;
+
+	// false when the entity was reported before, or the reports are used up
+	bool Add( int entityNum ) {
+		idScopedCriticalSection lock( mutex );
+		if ( num >= MAX_REPORTS || std::find( entities, entities + num, entityNum ) != entities + num ) {
+			return false;
+		}
+		entities[num++] = entityNum;
+		return true;
+	}
+} af_invalidReports;
+
 /*
 ================
 idPhysics_AF::CheckForInvalidState
 ================
 */
 bool idPhysics_AF::CheckForInvalidState( const char *stage ) const {
-	static int reportedEntities[MAX_GENTITIES];
-	static int reportCount = 0;
 
 	if ( !af_checkInvalid.GetBool() ) {
 		return false;
@@ -6253,11 +6326,9 @@ bool idPhysics_AF::CheckForInvalidState( const char *stage ) const {
 			continue;
 		}
 		const int entityNum = self ? self->entityNumber : 0;
-		if ( reportedEntities[entityNum] != 0 || reportCount >= 64 ) {
+		if ( !af_invalidReports.Add( entityNum ) ) {
 			return true;
 		}
-		reportedEntities[entityNum] = 1;
-		reportCount++;
 		gameLocal.Warning( "AF invalid state after '%s': entity '%s' body %d '%s' (%d bodies) at time %d, timeStep %f, atRest %d\n",
 						stage, self ? self->name.c_str() : "?", i, b->GetName().c_str(), bodies.Num(), gameLocal.time, current.lastTimeStep, current.atRest );
 		gameLocal.Printf( "  origin (%s) vel (%s) force (%s)\n",
@@ -6555,14 +6626,12 @@ void idPhysics_AF::DebugDraw() {
 				cvarSystem->SetCVarString( "cm_drawColor", colorCyan.ToString( 0 ) );
 				constrainedBody1 = constraint->body1;
 				if ( constrainedBody1 ) {
-					collisionModelManager->DrawModel( constrainedBody1->clipModel->Handle(), constrainedBody1->clipModel->GetOrigin(),
-											constrainedBody1->clipModel->GetAxis(), vec3_origin, 0.0f );
+					constrainedBody1->clipModel->DebugDraw( vec3_origin, 0.0f );
 				}
 				cvarSystem->SetCVarString( "cm_drawColor", colorBlue.ToString( 0 ) );
 				constrainedBody2 = constraint->body2;
 				if ( constrainedBody2 ) {
-					collisionModelManager->DrawModel( constrainedBody2->clipModel->Handle(), constrainedBody2->clipModel->GetOrigin(),
-											constrainedBody2->clipModel->GetAxis(), vec3_origin, 0.0f );
+					constrainedBody2->clipModel->DebugDraw( vec3_origin, 0.0f );
 				}
 				cvarSystem->SetCVarString( "cm_drawColor", colorRed.ToString( 0 ) );
 			}
@@ -6573,8 +6642,7 @@ void idPhysics_AF::DebugDraw() {
 		highlightBody = GetBody( af_highlightBody.GetString() );
 		if ( highlightBody ) {
 			cvarSystem->SetCVarString( "cm_drawColor", colorYellow.ToString( 0 ) );
-			collisionModelManager->DrawModel( highlightBody->clipModel->Handle(), highlightBody->clipModel->GetOrigin(),
-									highlightBody->clipModel->GetAxis(), vec3_origin, 0.0f );
+			highlightBody->clipModel->DebugDraw( vec3_origin, 0.0f );
 			cvarSystem->SetCVarString( "cm_drawColor", colorRed.ToString( 0 ) );
 		}
 	}
@@ -6588,8 +6656,7 @@ void idPhysics_AF::DebugDraw() {
 			if ( body == highlightBody ) {
 				continue;
 			}
-			collisionModelManager->DrawModel( body->clipModel->Handle(), body->clipModel->GetOrigin(),
-										body->clipModel->GetAxis(), vec3_origin, 0.0f );
+			body->clipModel->DebugDraw( vec3_origin, 0.0f );
 			//DrawTraceModelSilhouette( gameLocal.GetLocalPlayer()->GetEyePosition(), body->clipModel );
 		}
 	}
@@ -6820,7 +6887,8 @@ void idPhysics_AF::Save( idSaveGame *saveFile ) const {
 		constraints[i]->Save( saveFile );
 	}
 
-	saveFile->WriteBool( changedAF );
+	// Restore sets it to rebuild the trees, which are not saved
+	saveFile->WriteBool( saveFile->IsCheckSave() ? true : changedAF );
 
 	saveFile->WriteFloat( linearFriction );
 	saveFile->WriteFloat( angularFriction );
@@ -6984,8 +7052,10 @@ void idPhysics_AF::BuildTrees() {
 	}
 
 	if ( forceTotalMass > 0.0f ) {
+		// Masses an earlier build scaled sum to the forced mass but for rounding. Scaling them again
+		// would move every mass by a bit at each rebuild, and a load rebuilds the trees.
 		scale = forceTotalMass / totalMass;
-		for ( i = 0; i < bodies.Num(); i++ ) {
+		for ( i = 0; idMath::Fabs( scale - 1.0f ) > 1e-5f && i < bodies.Num(); i++ ) {
 			b = bodies[i];
 			b->mass *= scale;
 			b->invMass = 1.0f / b->mass;
@@ -7731,7 +7801,7 @@ void idPhysics_AF::SetAngularVelocity( const idVec3 &newAngularVelocity, int id 
 idPhysics_AF::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_AF::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_AF::GetLinearVelocity( int id ) const {
 	if ( id < 0 || id >= bodies.Num() ) {
 		return vec3_origin;
 	}
@@ -7745,7 +7815,7 @@ const idVec3 &idPhysics_AF::GetLinearVelocity( int id ) const {
 idPhysics_AF::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_AF::GetAngularVelocity( int id ) const {
+idVec3 idPhysics_AF::GetAngularVelocity( int id ) const {
 	if ( id < 0 || id >= bodies.Num() ) {
 		return vec3_origin;
 	}
@@ -7773,7 +7843,7 @@ void idPhysics_AF::ClipTranslation( trace_t &results, const idVec3 &translation,
 			if ( model ) {
 				gameLocal.clip.TranslationModel( bodyResults, body->current->worldOrigin, body->current->worldOrigin + translation,
 									body->clipModel, body->current->worldAxis, body->clipMask,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				gameLocal.clip.Translation( bodyResults, body->current->worldOrigin, body->current->worldOrigin + translation,
@@ -7809,7 +7879,7 @@ void idPhysics_AF::ClipRotation( trace_t &results, const idRotation &rotation, c
 			if ( model ) {
 				gameLocal.clip.RotationModel( bodyResults, body->current->worldOrigin, rotation,
 									body->clipModel, body->current->worldAxis, body->clipMask,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				gameLocal.clip.Rotation( bodyResults, body->current->worldOrigin, rotation,
@@ -7844,7 +7914,7 @@ int idPhysics_AF::ClipContents( const idClipModel *model ) const {
 			if ( model ) {
 				contents |= gameLocal.clip.ContentsModel( body->current->worldOrigin,
 									body->clipModel, body->current->worldAxis, -1,
-										model->Handle(), model->GetOrigin(), model->GetAxis() );
+										model );
 			}
 			else {
 				contents |= gameLocal.clip.Contents( body->current->worldOrigin,

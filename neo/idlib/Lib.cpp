@@ -50,6 +50,7 @@ idFileSystem *	idLib::fileSystem	= NULL;
 int				idLib::frameNumber	= 0;
 bool			idLib::mainThreadInitialized = 0;
 ID_TLS			idLib::isMainThread = 0;
+thread_local bool	idLib::isGameThread = false;
 
 char idException::error[2048];
 

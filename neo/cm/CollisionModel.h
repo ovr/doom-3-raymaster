@@ -95,6 +95,9 @@ public:
 
 	virtual void			Preload( const char *mapName ) = 0;
 
+	// In a query phase the models are only read: loading and freeing assert.
+	virtual void			SetQueryPhase( bool queryPhase ) = 0;
+
 	// Gets the clip handle for a model.
 	virtual cmHandle_t		LoadModel( const char *modelName ) = 0;
 	// Sets up a trace model for collision with other trace models.
@@ -131,6 +134,20 @@ public:
 	virtual int				Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
 								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
 								cmHandle_t model, const idVec3 &modelOrigin, const idMat3 &modelAxis ) = 0;
+
+	// The same queries against a trace model: the query lays it out in the trace model slot of its thread.
+	virtual void			Translation( trace_t *results, const idVec3 &start, const idVec3 &end,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) = 0;
+	virtual void			Rotation( trace_t *results, const idVec3 &start, const idRotation &rotation,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) = 0;
+	virtual int				Contents( const idVec3 &start,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) = 0;
+	virtual int				Contacts( contactInfo_t *contacts, const int maxContacts, const idVec3 &start, const idVec6 &dir, const float depth,
+								const idTraceModel *trm, const idMat3 &trmAxis, int contentMask,
+								const idTraceModel &modelTrm, const idMaterial *modelMaterial, const idVec3 &modelOrigin, const idMat3 &modelAxis ) = 0;
 
 	// Tests collision detection.
 	virtual void			DebugOutput( const idVec3 &origin ) = 0;

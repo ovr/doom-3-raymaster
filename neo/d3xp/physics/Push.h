@@ -65,24 +65,27 @@ public:
 					// move all pushed entities back to their previous position
 	void			RestorePushedEntityPositions();
 					// returns the number of pushed entities
-	int				GetNumPushedEntities() const { return numPushed; }
+	int				GetNumPushedEntities() const { return pushed.Num(); }
 					// get the ith pushed entity
-	idEntity *		GetPushedEntity( int i ) const { assert( i >= 0 && i < numPushed ); return pushed[i].ent; }
+	idEntity *		GetPushedEntity( int i ) const { return pushed[i].ent; }
 
 private:
 	struct pushed_s {
 		idEntity *	ent;					// pushed entity
 		idAngles	deltaViewAngles;		// actor delta view angles
-	}				pushed[MAX_GENTITIES];	// pushed entities
-	int				numPushed;				// number of pushed entities
+	};
+	idList<pushed_s>	pushed;				// pushed entities; emptied without giving its memory back
 
+#ifdef NEW_PUSH
 	struct pushedGroup_s {
 		idEntity *	ent;
 		float		fraction;
 		bool		groundContact;
 		bool		test;
-	}				pushedGroup[MAX_GENTITIES];
+	};
+	idList<pushedGroup_s>	pushedGroup;	// at least pushedGroupSize of them
 	int				pushedGroupSize;
+#endif
 
 private:
 	void			SaveEntityPosition( idEntity *ent );

@@ -29,5 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 const int BUILD_NUMBER_SAVE_VERSION_CHANGE			= 1400;		// Altering saves so that the version goes in the Details file that we read in during the enumeration phase
 const int BUILD_NUMBER_X64							= 1401;		// x64: event, script and trace_t layouts changed, older saves don't load
 
-const int BUILD_NUMBER = BUILD_NUMBER_X64;
+const int BUILD_NUMBER_ENTITY_HANDLES				= 1402;		// 65 536 entities: the entity table and the entity handles changed, older saves don't load
+
+const int BUILD_NUMBER = BUILD_NUMBER_ENTITY_HANDLES;
 const int BUILD_NUMBER_MINOR = 0;

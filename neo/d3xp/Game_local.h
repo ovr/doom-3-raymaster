@@ -69,12 +69,39 @@ class idMenuHandler_Shell;
 
 const int MAX_CLIENTS			= MAX_PLAYERS;
 const int MAX_CLIENTS_IN_PVS	= MAX_CLIENTS >> 3;
-const int GENTITYNUM_BITS		= 12;
+const int GENTITYNUM_BITS		= 16;
 const int MAX_GENTITIES			= 1 << GENTITYNUM_BITS;
 const int ENTITYNUM_NONE		= MAX_GENTITIES - 1;
 const int ENTITYNUM_WORLD		= MAX_GENTITIES - 2;
 const int ENTITYNUM_MAX_NORMAL	= MAX_GENTITIES - 2;
-const int ENTITYNUM_FIRST_NON_REPLICATED	= ENTITYNUM_MAX_NORMAL - 256;
+// Multiplayer only: replicated entities stay below it, because a snapshot numbers its objects in 16 bits
+// and holds 4096 of them; the others take the slots from it on. A single player game uses every slot.
+const int ENTITYNUM_FIRST_NON_REPLICATED	= 3838;
+
+// An entity handle (idEntityPtr, the spawn id on the wire): the slot below, the generation of the slot above.
+// 0 is no entity: a generation is never 0. Accepted: after 65 535 reuses of its slot the handle of an
+// entity that is gone finds the entity that has its generation again.
+const int ENTITY_GENERATION_BITS	= 32 - GENTITYNUM_BITS;
+const int MAX_ENTITY_GENERATION		= ( 1 << ENTITY_GENERATION_BITS ) - 1;
+
+constexpr uint32 EntityHandle( int slot, int generation ) {
+	return ( static_cast<uint32>( generation ) << GENTITYNUM_BITS ) | static_cast<uint32>( slot );
+}
+constexpr int EntityHandleSlot( uint32 handle ) {
+	return static_cast<int>( handle & ( MAX_GENTITIES - 1 ) );
+}
+constexpr int EntityHandleGeneration( uint32 handle ) {
+	return static_cast<int>( handle >> GENTITYNUM_BITS );
+}
+constexpr int NextEntityGeneration( int generation ) {
+	return ( generation >= MAX_ENTITY_GENERATION ) ? 1 : generation + 1;
+}
+
+static_assert( EntityHandleSlot( EntityHandle( ENTITYNUM_MAX_NORMAL - 1, MAX_ENTITY_GENERATION ) ) == ENTITYNUM_MAX_NORMAL - 1 );
+static_assert( EntityHandleGeneration( EntityHandle( ENTITYNUM_MAX_NORMAL - 1, MAX_ENTITY_GENERATION ) ) == MAX_ENTITY_GENERATION );
+static_assert( EntityHandle( ENTITYNUM_NONE, MAX_ENTITY_GENERATION ) == 0xFFFFFFFFu && EntityHandle( 0, 1 ) == 0x10000u );
+static_assert( NextEntityGeneration( 0 ) == 1 && NextEntityGeneration( MAX_ENTITY_GENERATION ) == 1 );
+static_assert( NextEntityGeneration( MAX_ENTITY_GENERATION - 1 ) == MAX_ENTITY_GENERATION );
 
 //============================================================================
 
@@ -106,13 +133,12 @@ class idWeapon;
 
 const int MAX_GAME_MESSAGE_SIZE		= 8192;
 const int MAX_ENTITY_STATE_SIZE		= 512;
-const int ENTITY_PVS_SIZE			= ((MAX_GENTITIES+31)>>5);
 const int NUM_RENDER_PORTAL_BITS	= idMath::BitsForInteger( PS_BLOCK_ALL );
 
 const int MAX_EVENT_PARAM_SIZE		= 128;
 
 typedef struct entityNetEvent_s {
-	int						spawnId;
+	uint32					spawnId;
 	int						event;
 	int						time;
 	int						paramsSize;
@@ -207,8 +233,8 @@ public:
 							operator type * () const { return GetEntity(); }
 
 	// synchronize entity pointers over the network
-	int						GetSpawnId() const { return spawnId; }
-	bool					SetSpawnId( int id );
+	uint32					GetSpawnId() const { return spawnId; }
+	bool					SetSpawnId( uint32 id );
 	bool					UpdateSpawnId();
 
 	bool					IsValid() const;
@@ -216,7 +242,7 @@ public:
 	int						GetEntityNum() const;
 
 private:
-	int						spawnId;
+	uint32					spawnId;
 };
 
 struct timeState_t {
@@ -249,9 +275,10 @@ public:
 	idArray< lobbyUserID_t, MAX_CLIENTS >	lobbyUserIDs;	// Maps from a client (player) number to a lobby user
 	idDict					persistentPlayerInfo[MAX_CLIENTS];
 	idEntity *				entities[MAX_GENTITIES];// index to entities
-	int						spawnIds[MAX_GENTITIES];// for use in idEntityPtr
+	uint16					spawnIds[MAX_GENTITIES];// the generation of the entity in the slot, 0 for a free slot; for use in idEntityPtr
+	uint16					spawnGenerations[MAX_GENTITIES];	// the last generation given out in the slot: a free slot keeps it
 	idArray< int, 2 >		firstFreeEntityIndex;	// first free index in the entities array. [0] for replicated entities, [1] for non-replicated
-	int						num_entities;			// current number <= MAX_GENTITIES
+	int						num_entities;			// the highest used slot below the world's, plus one; at least MAX_CLIENTS
 	idHashIndex				entityHash;				// hash table to quickly find entities by name
 	idWorldspawn *			world;					// world entity
 	idLinkList<idEntity>	spawnedEntities;		// all spawned entities
@@ -352,6 +379,7 @@ public:
 	virtual void			InitFromNewMap( const char *mapName, idRenderWorld *renderWorld, idSoundWorld *soundWorld, int gameType, int randSeed );
 	virtual bool			InitFromSaveGame( const char *mapName, idRenderWorld *renderWorld, idSoundWorld *soundWorld, idFile * saveGameFile, idFile * stringTableFile, int saveGameVersion );
 	virtual void			SaveGame( idFile *saveGameFile, idFile *stringTableFile );
+	void					WriteSaveState( idFile *saveGameFile, idFile *stringTableFile, saveSnapshot_t *check );
 	virtual void			GetSaveGameDetails( idSaveGameDetails & gameDetails );
 	virtual void			MapShutdown();
 	virtual void			CacheDictionaryMedia( const idDict *dict );
@@ -416,7 +444,7 @@ public:
 	gameState_t				GameState() const;
 	idEntity *				SpawnEntityType( const idTypeInfo &classdef, const idDict *args = NULL, bool bIsClientReadSnapshot = false );
 	bool					SpawnEntityDef( const idDict &args, idEntity **ent = NULL, bool setDefaults = true );
-	int						GetSpawnId( const idEntity *ent ) const;
+	uint32					GetSpawnId( const idEntity *ent ) const;
 
 	const idDeclEntityDef *	FindEntityDef( const char *name, bool makeDefault = true ) const;
 	const idDict *			FindEntityDefDict( const char *name, bool makeDefault = true ) const;
@@ -550,8 +578,11 @@ private:
 	idMapFile *				mapFile;				// will be NULL during the game unless in-game editing is used
 	bool					mapCycleLoaded;
 
-	int						spawnCount;
+	int						spawnCount;				// the entities spawned so far; no part of a handle
 	int						mapSpawnCount;			// it's handy to know which entities are part of the map
+	bool					mapRestartSpawns;		// a restarted map spawns its entities: they take the generation of the first start
+	int						snapshotSpawnEntityNum;	// the slot whose next entity takes the generation the server gave, -1 = none
+	int						snapshotSpawnId;
 
 	idLocationEntity **		locationEntities;		// for location names, etc
 
@@ -580,12 +611,12 @@ private:
 	idEventQueue			eventQueue;
 	idEventQueue			savedEventQueue;
 
-	idStaticList<spawnSpot_t, MAX_GENTITIES> spawnSpots;
-	idStaticList<idEntity *, MAX_GENTITIES> initialSpots;
+	idList<spawnSpot_t>		spawnSpots;
+	idList<idEntity *>		initialSpots;
 	int						currentInitialSpot;
 
-	idStaticList<spawnSpot_t, MAX_GENTITIES> teamSpawnSpots[2];
-	idStaticList<idEntity *, MAX_GENTITIES> teamInitialSpots[2];
+	idList<spawnSpot_t>		teamSpawnSpots[2];
+	idList<idEntity *>		teamInitialSpots[2];
 	int						teamCurrentInitialSpot[2];
 
 	struct netInterpolationInfo_t {		// Was in GameTimeManager.h in id5, needed common place to put this.
@@ -672,12 +703,14 @@ ID_INLINE idEntityPtr<type>::idEntityPtr() {
 
 template< class type >
 ID_INLINE void idEntityPtr<type>::Save( idSaveGame *savefile ) const {
-	savefile->WriteInt( spawnId );
+	savefile->WriteInt( static_cast<int>( spawnId ) );
 }
 
 template< class type >
 ID_INLINE void idEntityPtr<type>::Restore( idRestoreGame *savefile ) {
-	savefile->ReadInt( spawnId );
+	int id;
+	savefile->ReadInt( id );
+	spawnId = static_cast<uint32>( id );
 }
 
 template< class type >
@@ -685,7 +718,7 @@ ID_INLINE idEntityPtr<type> &idEntityPtr<type>::operator=( const type *ent ) {
 	if ( ent == NULL ) {
 		spawnId = 0;
 	} else {
-		spawnId = ( gameLocal.spawnIds[ent->entityNumber] << GENTITYNUM_BITS ) | ent->entityNumber;
+		spawnId = EntityHandle( ent->entityNumber, gameLocal.spawnIds[ent->entityNumber] );
 	}
 	return *this;
 }
@@ -698,13 +731,14 @@ ID_INLINE idEntityPtr< type > &idEntityPtr<type>::operator=( const idEntityPtr &
 
 
 template< class type >
-ID_INLINE bool idEntityPtr<type>::SetSpawnId( int id ) {
+ID_INLINE bool idEntityPtr<type>::SetSpawnId( uint32 id ) {
 	// the reason for this first check is unclear:
 	// the function returning false may mean the spawnId is already set right, or the entity is missing
 	if ( id == spawnId ) {
 		return false;
 	}
-	if ( ( id >> GENTITYNUM_BITS ) == gameLocal.spawnIds[ id & ( ( 1 << GENTITYNUM_BITS ) - 1 ) ] ) {
+	const int generation = EntityHandleGeneration( id );
+	if ( generation != 0 && generation == gameLocal.spawnIds[ EntityHandleSlot( id ) ] ) {
 		spawnId = id;
 		return true;
 	}
@@ -713,13 +747,16 @@ ID_INLINE bool idEntityPtr<type>::SetSpawnId( int id ) {
 
 template< class type >
 ID_INLINE bool idEntityPtr<type>::IsValid() const {
-	return ( gameLocal.spawnIds[ spawnId & ( ( 1 << GENTITYNUM_BITS ) - 1 ) ] == ( spawnId >> GENTITYNUM_BITS ) );
+	// a free slot holds 0, which no handle of an entity has
+	const int generation = EntityHandleGeneration( spawnId );
+	return ( generation != 0 && gameLocal.spawnIds[ EntityHandleSlot( spawnId ) ] == generation );
 }
 
 template< class type >
 ID_INLINE type *idEntityPtr<type>::GetEntity() const {
-	int entityNum = spawnId & ( ( 1 << GENTITYNUM_BITS ) - 1 );
-	if ( ( gameLocal.spawnIds[ entityNum ] == ( spawnId >> GENTITYNUM_BITS ) ) ) {
+	// the null handle finds a free slot 0 "equal" and gets its NULL
+	const int entityNum = EntityHandleSlot( spawnId );
+	if ( gameLocal.spawnIds[ entityNum ] == EntityHandleGeneration( spawnId ) ) {
 		return static_cast<type *>( gameLocal.entities[ entityNum ] );
 	}
 	return NULL;
@@ -727,7 +764,7 @@ ID_INLINE type *idEntityPtr<type>::GetEntity() const {
 
 template< class type >
 ID_INLINE int idEntityPtr<type>::GetEntityNum() const {
-	return ( spawnId & ( ( 1 << GENTITYNUM_BITS ) - 1 ) );
+	return EntityHandleSlot( spawnId );
 }
 
 //  ===========================================================================

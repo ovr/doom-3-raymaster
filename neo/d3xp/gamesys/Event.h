@@ -46,7 +46,7 @@ Event are used for scheduling tasks and for linking script commands.
 #define	D_EVENT_ENTITY_NULL			'E'			// event can handle NULL entity pointers
 #define D_EVENT_TRACE				't'
 
-#define MAX_EVENTS					4096
+#define MAX_EVENT_DEFS				4096		// event definitions (idEventDef); queued events have no limit
 
 // One argument as handed to an event handler: an int, a pointer, or a float's bits in the low
 // 32 bits. Pointer-sized, so each slot maps onto one register or stack slot of the Win64 call.
@@ -75,7 +75,7 @@ private:
 	int							eventnum;
 	const idEventDef *			next;
 
-	static idEventDef *			eventDefList[MAX_EVENTS];
+	static idEventDef *			eventDefList[MAX_EVENT_DEFS];
 	static int					numEventDefs;
 
 public:
@@ -100,16 +100,19 @@ class idRestoreGame;
 
 class idEvent {
 private:
-	const idEventDef			*eventdef;
-	byte						*data;
-	int							time;
-	idClass						*object;
-	const idTypeInfo			*typeinfo;
+	const idEventDef			*eventdef = nullptr;
+	byte						*data = nullptr;
+	int							time = 0;
+	idClass						*object = nullptr;
+	const idTypeInfo			*typeinfo = nullptr;
 
 	idLinkList<idEvent>			eventNode;
 
 	static idDynamicBlockAlloc<byte, 16 * 1024, 256> eventDataAllocator;
 
+	static idEvent				*GetFree();
+	static void					AddBlock();
+	static void					FreeBlocks( int keep );
 	void						GetArgs( eventArg_t args[ D_EVENT_MAXARGS ] );
 	void						SaveArgs( idSaveGame *savefile ) const;
 	void						RestoreArgs( idRestoreGame *savefile );

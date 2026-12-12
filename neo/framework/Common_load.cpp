@@ -1060,6 +1060,9 @@ void idCommonLocal::OnLoadFilesCompleted( idSaveLoadParms & parms ) {
 		if ( ( gamename != GAME_NAME ) || ( mapname.IsEmpty() ) || ( parms.description.GetSaveVersion() > BUILD_NUMBER ) ) {
 			// if this isn't a savegame for the correct game, abort loadgame
 			common->Warning( "Attempted to load an invalid savegame" );
+		} else if ( parms.description.GetSaveVersion() != BUILD_NUMBER ) {
+			// nothing in the stream tells its layout: an older one would be misread
+			common->Warning( "Savegame not loaded: it was written by build %d, this build reads the saves of build %d only", parms.description.GetSaveVersion(), BUILD_NUMBER );
 		} else {
 			common->DPrintf( "loading savegame\n" );
 

@@ -1968,7 +1968,7 @@ void idPhysics_Player::SetLinearVelocity( const idVec3 &newLinearVelocity, int i
 idPhysics_Player::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_Player::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_Player::GetLinearVelocity( int id ) const {
 	return current.velocity;
 }
 

@@ -73,7 +73,12 @@ bool AssertFailed( const char * file, int line, const char * expression ) {
 		}
 	}
 
-	idLib::Warning( "ASSERTION FAILED! %s(%d): '%s'", file, line, expression );
+	// common's Warning drops what is not said on the main thread; a print from another thread is queued
+	if ( idLib::IsMainThread() ) {
+		idLib::Warning( "ASSERTION FAILED! %s(%d): '%s'", file, line, expression );
+	} else {
+		idLib::Printf( "WARNING: ASSERTION FAILED! %s(%d): '%s'\n", file, line, expression );
+	}
 
 	if ( IsDebuggerPresent() || com_assertOutOfDebugger.GetBool() ) {
 			__debugbreak();

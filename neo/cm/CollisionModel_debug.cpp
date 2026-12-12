@@ -198,7 +198,7 @@ void idCollisionModelManagerLocal::DrawEdge( cm_model_t *model, int edgeNum, con
 idCollisionModelManagerLocal::DrawPolygon
 ================
 */
-void idCollisionModelManagerLocal::DrawPolygon( cm_model_t *model, cm_polygon_t *p, const idVec3 &origin, const idMat3 &axis, const idVec3 &viewOrigin ) {
+void idCollisionModelManagerLocal::DrawPolygon( cm_modelMarks_t *marks, int checkCount, cm_model_t *model, cm_polygon_t *p, const idVec3 &origin, const idMat3 &axis, const idVec3 &viewOrigin ) {
 	int i, edgeNum;
 	cm_edge_t *edge;
 	idVec3 center, end, dir;
@@ -241,11 +241,10 @@ void idCollisionModelManagerLocal::DrawPolygon( cm_model_t *model, cm_polygon_t 
 	} else {
 		for ( i = 0; i < p->numEdges; i++ ) {
 			edgeNum = p->edges[i];
-			edge = model->edges + abs(edgeNum);
-			if ( edge->checkcount == checkCount ) {
+			if ( marks->edges[abs(edgeNum)].checkcount == checkCount ) {
 				continue;
 			}
-			edge->checkcount = checkCount;
+			marks->edges[abs(edgeNum)].checkcount = checkCount;
 			DrawEdge( model, edgeNum, origin, axis );
 		}
 	}
@@ -256,7 +255,7 @@ void idCollisionModelManagerLocal::DrawPolygon( cm_model_t *model, cm_polygon_t 
 idCollisionModelManagerLocal::DrawNodePolygons
 ================
 */
-void idCollisionModelManagerLocal::DrawNodePolygons( cm_model_t *model, cm_node_t *node,
+void idCollisionModelManagerLocal::DrawNodePolygons( cm_modelMarks_t *marks, int checkCount, cm_model_t *model, cm_node_t *node,
 										   const idVec3 &origin, const idMat3 &axis,
 										   const idVec3 &viewOrigin, const float radius ) {
 	int i;
@@ -280,15 +279,15 @@ void idCollisionModelManagerLocal::DrawNodePolygons( cm_model_t *model, cm_node_
 					continue;
 				}
 			}
-			if ( p->checkcount == checkCount ) {
+			if ( marks->polygons[p->index] == checkCount ) {
 				continue;
 			}
 			if ( !( p->contents & cm_contentsFlagByIndex[cm_drawMask.GetInteger()] ) ) {
 				continue;
 			}
 
-			DrawPolygon( model, p, origin, axis, viewOrigin );
-			p->checkcount = checkCount;
+			DrawPolygon( marks, checkCount, model, p, origin, axis, viewOrigin );
+			marks->polygons[p->index] = checkCount;
 		}
 		if ( node->planeType == -1 ) {
 			break;
@@ -298,7 +297,7 @@ void idCollisionModelManagerLocal::DrawNodePolygons( cm_model_t *model, cm_node_
 		} else if ( radius && viewOrigin[node->planeType] < node->planeDist - radius  ) {
 			node = node->children[1];
 		} else {
-			DrawNodePolygons( model, node->children[1], origin, axis, viewOrigin, radius );
+			DrawNodePolygons( marks, checkCount, model, node->children[1], origin, axis, viewOrigin, radius );
 			node = node->children[0];
 		}
 	}
@@ -315,7 +314,15 @@ void idCollisionModelManagerLocal::DrawModel( cmHandle_t handle, const idVec3 &m
 	cm_model_t *model;
 	idVec3 viewPos;
 
-	if ( handle < 0 && handle >= numModels ) {
+	// cm_color is shared: drawn from the game thread only
+	assert( !idParallelJobList::InJob() );
+
+	cmQueryContext_t *ctx = QueryContext();
+	if ( !IsQueryHandle( handle ) ) {
+		return;
+	}
+	model = ModelForHandle( ctx, handle );
+	if ( model == NULL ) {
 		return;
 	}
 
@@ -324,10 +331,8 @@ void idCollisionModelManagerLocal::DrawModel( cmHandle_t handle, const idVec3 &m
 		cm_drawColor.ClearModified();
 	}
 
-	model = models[ handle ];
 	viewPos = (viewOrigin - modelOrigin) * modelAxis.Transpose();
-	checkCount++;
-	DrawNodePolygons( model, model->node, modelOrigin, modelAxis, viewPos, radius );
+	DrawNodePolygons( ModelMarks( ctx, handle, model ), ++ctx->checkCount, model, model->node, modelOrigin, modelAxis, viewPos, radius );
 }
 
 /*
@@ -377,6 +382,8 @@ void idCollisionModelManagerLocal::DebugOutput( const idVec3 &origin ) {
 	if ( !cm_testCollision.GetBool() ) {
 		return;
 	}
+	// the test keeps its state in statics: game thread only
+	assert( !idParallelJobList::InJob() );
 
 	testend = (idVec3 *) Mem_Alloc( cm_testTimes.GetInteger() * sizeof(idVec3), TAG_COLLISION );
 
@@ -498,9 +505,6 @@ void idCollisionModelManagerLocal::DebugOutput( const idVec3 &origin ) {
 
 idCVar cm_traceStats( "cm_traceStats", "0", CVAR_GAME | CVAR_INTEGER, "print collision query statistics once a second: 1 = per model summary, 2 = also the slowest queries" );
 
-int cm_statPolys = 0;
-int cm_statPolysDeep = 0;
-
 static const char * cm_statKindNames[CM_STAT_NUM_KINDS] = { "trans", "rot", "contents", "contacts" };
 
 typedef struct {
@@ -516,7 +520,7 @@ typedef struct {
 	int				polys;
 	int				polysDeep;
 	cmStatKind_t	kind;
-	int				handle;
+	const cm_model_t * model;
 	idVec3			start;
 	idBounds		trmBounds;
 	int				trmVerts;
@@ -526,42 +530,61 @@ typedef struct {
 
 static const int CM_STAT_MAX_WORST = 4;
 
-static cmStatEntry_t	cm_statEntries[MAX_SUBMODELS + 1][CM_STAT_NUM_KINDS];
-static const cm_model_t * cm_statModels[MAX_SUBMODELS + 1];
-static cmStatWorst_t	cm_statWorst[CM_STAT_MAX_WORST];
-static int				cm_statDepth = 0;
+struct cmStatModel_t {
+	cmStatEntry_t		kinds[CM_STAT_NUM_KINDS];
+	const cm_model_t *	model;
+};
+
+// what the queries of one thread cost since the last summary
+struct cmTraceStats_t {
+	idList<cmStatModel_t, TAG_COLLISION> models;	// by handle, as far as the handles asked
+	cmStatModel_t		trm;						// the trace model of the thread
+	cmStatWorst_t		worst[CM_STAT_MAX_WORST];
+};
+
 static int				cm_statLastPrint = 0;
+
+/*
+================
+CM_FreeTraceStats
+================
+*/
+void CM_FreeTraceStats( cmTraceStats_t *stats ) {
+	delete stats;
+}
 
 /*
 ================
 CM_PrintTraceStats
 ================
 */
-static void CM_PrintTraceStats() {
+static void CM_PrintTraceStats( cmTraceStats_t &stats ) {
 	struct sortEntry_t {
-		int		handle;
+		const cmStatModel_t * model;
+		int		handle;		// -1 for the trace model
 		int		kind;
 		uint64	usec;
 	};
-	static sortEntry_t sorted[( MAX_SUBMODELS + 1 ) * CM_STAT_NUM_KINDS];
-	int numSorted = 0;
+	idList<sortEntry_t, TAG_COLLISION> sorted;
 	uint64 totalUsec = 0;
 	int totalCalls = 0;
 
-	for ( int i = 0; i <= MAX_SUBMODELS; i++ ) {
+	const auto addModel = [&]( const cmStatModel_t & model, const int handle ) {
 		for ( int k = 0; k < CM_STAT_NUM_KINDS; k++ ) {
-			const cmStatEntry_t & e = cm_statEntries[i][k];
+			const cmStatEntry_t & e = model.kinds[k];
 			if ( e.calls == 0 ) {
 				continue;
 			}
 			totalUsec += e.usec;
 			totalCalls += e.calls;
-			sorted[numSorted].handle = i;
-			sorted[numSorted].kind = k;
-			sorted[numSorted].usec = e.usec;
-			numSorted++;
+			sorted.Append( sortEntry_t{ &model, handle, k, e.usec } );
 		}
+	};
+	for ( int i = 0; i < stats.models.Num(); i++ ) {
+		addModel( stats.models[i], i );
 	}
+	addModel( stats.trm, -1 );
+	const int numSorted = sorted.Num();
 	if ( numSorted == 0 ) {
 		return;
 	}
@@ -582,8 +605,8 @@ static void CM_PrintTraceStats() {
 
 	common->Printf( "cm: %d queries, %.2f ms in the last second\n", totalCalls, totalUsec * 0.001 );
 	for ( int i = 0; i < numTop; i++ ) {
-		const cmStatEntry_t & e = cm_statEntries[sorted[i].handle][sorted[i].kind];
-		const cm_model_t * m = cm_statModels[sorted[i].handle];
+		const cmStatEntry_t & e = sorted[i].model->kinds[sorted[i].kind];
+		const cm_model_t * m = sorted[i].model->model;
 		common->Printf( "cm:   %8.2f ms %6d x %-8s %7.0f polys %6.0f deep (max %6d)  model %d '%s' (%d polys, %d nodes)\n",
 						e.usec * 0.001, e.calls, cm_statKindNames[sorted[i].kind],
 						(double)e.polys / e.calls, (double)e.polysDeep / e.calls, e.maxPolys,
@@ -591,11 +614,11 @@ static void CM_PrintTraceStats() {
 	}
 	if ( cm_traceStats.GetInteger() >= 2 ) {
 		for ( int i = 0; i < CM_STAT_MAX_WORST; i++ ) {
-			const cmStatWorst_t & w = cm_statWorst[i];
+			const cmStatWorst_t & w = stats.worst[i];
 			if ( w.usec == 0 ) {
 				continue;
 			}
-			const cm_model_t * m = cm_statModels[w.handle];
+			const cm_model_t * m = w.model;
 			const idVec3 size = w.trmBounds[1] - w.trmBounds[0];
 			common->Printf( "cm:   slow %-8s %6.3f ms %6d polys %6d deep at (%s) trm %d/%d/%d size (%s)  model '%s'\n",
 							cm_statKindNames[w.kind], w.usec * 0.001, w.polys, w.polysDeep, w.start.ToString( 0 ),
@@ -603,8 +626,11 @@ static void CM_PrintTraceStats() {
 		}
 	}
 
-	memset( cm_statEntries, 0, sizeof( cm_statEntries ) );
-	memset( cm_statWorst, 0, sizeof( cm_statWorst ) );
+	for ( int i = 0; i < stats.models.Num(); i++ ) {
+		memset( stats.models[i].kinds, 0, sizeof( stats.models[i].kinds ) );
+	}
+	memset( stats.trm.kinds, 0, sizeof( stats.trm.kinds ) );
+	memset( stats.worst, 0, sizeof( stats.worst ) );
 }
 
 /*
@@ -612,9 +638,10 @@ static void CM_PrintTraceStats() {
 idCMTraceStatScope::idCMTraceStatScope
 ================
 */
-idCMTraceStatScope::idCMTraceStatScope( cmStatKind_t kind_, const cm_model_t * model_, int handle_, const idVec3 & start_, const idTraceModel * trm_ ) {
+idCMTraceStatScope::idCMTraceStatScope( cmQueryContext_t *ctx_, cmStatKind_t kind_, const cm_model_t * model_, int handle_, const idVec3 & start_, const idTraceModel * trm_ ) {
+	ctx = ctx_;
 	// only time the outermost query, the queries call each other
-	active = ( cm_statDepth++ == 0 ) && cm_traceStats.GetInteger() != 0 && handle_ >= 0 && handle_ <= MAX_SUBMODELS;
+	active = ( ctx->statDepth++ == 0 ) && cm_traceStats.GetInteger() != 0 && model_ != nullptr;
 	if ( !active ) {
 		return;
 	}
@@ -623,8 +650,8 @@ idCMTraceStatScope::idCMTraceStatScope( cmStatKind_t kind_, const cm_model_t * m
 	handle = handle_;
 	start = start_;
 	trm = trm_;
-	startPolys = cm_statPolys;
-	startPolysDeep = cm_statPolysDeep;
+	startPolys = ctx->statPolys;
+	startPolysDeep = ctx->statPolysDeep;
 	startTime = Sys_Microseconds();
 }
 
@@ -634,36 +661,52 @@ idCMTraceStatScope::~idCMTraceStatScope
 ================
 */
 idCMTraceStatScope::~idCMTraceStatScope() {
-	cm_statDepth--;
+	ctx->statDepth--;
 	if ( !active ) {
 		return;
 	}
 	const uint64 usec = Sys_Microseconds() - startTime;
-	const int polys = cm_statPolys - startPolys;
-	const int polysDeep = cm_statPolysDeep - startPolysDeep;
+	const int polys = ctx->statPolys - startPolys;
+	const int polysDeep = ctx->statPolysDeep - startPolysDeep;
 
-	cmStatEntry_t & e = cm_statEntries[handle][kind];
+	if ( ctx->stats == nullptr ) {
+		ctx->stats = new ( TAG_COLLISION ) cmTraceStats_t;
+		memset( &ctx->stats->trm, 0, sizeof( ctx->stats->trm ) );
+		memset( ctx->stats->worst, 0, sizeof( ctx->stats->worst ) );
+	}
+	cmTraceStats_t & stats = *ctx->stats;
+
+	cmStatModel_t * statModel = &stats.trm;
+	if ( handle != TRACE_MODEL_HANDLE ) {
+		if ( handle >= stats.models.Num() ) {
+			cmStatModel_t none;
+			memset( &none, 0, sizeof( none ) );
+			stats.models.AssureSize( Max( handle + 1, stats.models.Num() * 2 ), none );
+		}
+		statModel = &stats.models[handle];
+	}
+	cmStatEntry_t & e = statModel->kinds[kind];
 	e.calls++;
 	e.usec += usec;
 	e.polys += polys;
 	e.polysDeep += polysDeep;
 	e.maxPolys = Max( e.maxPolys, polys );
-	cm_statModels[handle] = model;
+	statModel->model = model;
 
 	// keep the slowest queries
 	int slot = 0;
 	for ( int i = 1; i < CM_STAT_MAX_WORST; i++ ) {
-		if ( cm_statWorst[i].usec < cm_statWorst[slot].usec ) {
+		if ( stats.worst[i].usec < stats.worst[slot].usec ) {
 			slot = i;
 		}
 	}
-	if ( usec > cm_statWorst[slot].usec ) {
-		cmStatWorst_t & w = cm_statWorst[slot];
+	if ( usec > stats.worst[slot].usec ) {
+		cmStatWorst_t & w = stats.worst[slot];
 		w.usec = usec;
 		w.polys = polys;
 		w.polysDeep = polysDeep;
 		w.kind = kind;
-		w.handle = handle;
+		w.model = model;
 		w.start = start;
 		if ( trm != NULL ) {
 			w.trmBounds = trm->bounds;
@@ -676,9 +719,14 @@ idCMTraceStatScope::~idCMTraceStatScope() {
 		}
 	}
 
+	// The game thread prints the summary, of its own queries. What worker threads count in
+	// their contexts would have to be added to it here.
+	if ( idParallelJobList::InJob() ) {
+		return;
+	}
 	const int now = Sys_Milliseconds();
 	if ( now - cm_statLastPrint >= 1000 ) {
 		cm_statLastPrint = now;
-		CM_PrintTraceStats();
+		CM_PrintTraceStats( stats );
 	}
 }

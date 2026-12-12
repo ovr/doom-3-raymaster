@@ -224,6 +224,8 @@ public:
 	static idThread				*GetThread( int num );
 	static void					ListThreads_f( const idCmdArgs &args );
 	static void					Restart();
+	static int					GetThreadIndex() { return threadIndex; }
+	static void					SetThreadIndex( int index ) { threadIndex = index; }
 	static void					ObjectMoveDone( int threadnum, idEntity *obj );
 								
 	static idList<idThread*>&	GetThreads ();

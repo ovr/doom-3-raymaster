@@ -44,3 +44,35 @@ void Sys_CPUCount( int & numLogicalCPUCores, int & numPhysicalCPUCores, int & nu
 	numPhysicalCPUCores = info.dwNumberOfProcessors;
 	numCPUPackages = 1;
 }
+
+// A thread of idSysThread asks idLib::sys for the processor and sets FTZ/DAZ as the game's threads do;
+// nothing else of it is called.
+class idSysTestStub final : public idSys {
+public:
+	void			DebugPrintf( const char *, ... ) override {}
+	void			DebugVPrintf( const char *, va_list ) override {}
+
+	double			GetClockTicks() override { return 0.0; }
+	double			ClockTicksPerSecond() override { return 1.0; }
+	cpuid_t			GetProcessorId() override { return (cpuid_t)( CPUID_SSE | CPUID_SSE2 | CPUID_FTZ | CPUID_DAZ ); }
+	const char *	GetProcessorString() override { return "test"; }
+	void			FPU_SetFTZ( bool enable ) override { _mm_setcsr( enable ? ( _mm_getcsr() | 0x8000 ) : ( _mm_getcsr() & ~0x8000u ) ); }
+	void			FPU_SetDAZ( bool enable ) override { _mm_setcsr( enable ? ( _mm_getcsr() | 0x0040 ) : ( _mm_getcsr() & ~0x0040u ) ); }
+
+	bool			LockMemory( void *, int ) override { return false; }
+	bool			UnlockMemory( void *, int ) override { return false; }
+
+	void *			DLL_Load( const char * ) override { return NULL; }
+	void *			DLL_GetProcAddress( void *, const char * ) override { return NULL; }
+	void			DLL_Unload( void * ) override {}
+	void			DLL_GetFileName( const char *, char *, int ) override {}
+
+	sysEvent_t		GenerateMouseButtonEvent( int, bool ) override { return sysEvent_t(); }
+	sysEvent_t		GenerateMouseMoveEvent( int, int ) override { return sysEvent_t(); }
+
+	void			OpenURL( const char *, bool ) override {}
+	void			StartProcess( const char *, bool ) override {}
+};
+
+static idSysTestStub	sysTestStub;
+idSys *			sys = &sysTestStub;

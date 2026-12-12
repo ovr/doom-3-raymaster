@@ -88,6 +88,7 @@ be called directly in the foreground thread for comparison.
 ===============
 */
 int idGameThread::Run() {
+	idLib::SetGameThread();
 	// an ERP_DROP error must not unwind into idSysThread, which exits the process without a word
 	try {
 		RunFrame();
@@ -737,7 +738,7 @@ void idCommonLocal::Frame() {
 		// Ideally, the usercmds would be built in another thread so you could
 		// still get 60hz control accuracy when the game is running slower.
 		for ( int i = 0 ; i < numGameFrames ; i++ ) {
-			newCmd.clientGameMilliseconds = FRAME_TO_MSEC( gameFrame-numGameFrames+i+1 );
+			newCmd.clientGameMilliseconds = FRAME_TO_MSEC( gameFrame - visualDemo->SkippedGameFrames() - numGameFrames + i + 1 );
 			userCmdMgr.PutUserCmdForPlayer( game->GetLocalClientNum(), newCmd );
 		}
 

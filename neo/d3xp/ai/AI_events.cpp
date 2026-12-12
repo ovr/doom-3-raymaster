@@ -853,7 +853,7 @@ void idAI::Event_CanBecomeSolid() {
 	bool		returnValue = true;
 	idEntity *	hit;
 	idClipModel *cm;
-	idClipModel *clipModels[ MAX_GENTITIES ];
+	idClipModelList clipModels;
 
 	num = gameLocal.clip.ClipModelsTouchingBounds( physicsObj.GetAbsBounds(), MASK_MONSTERSOLID, clipModels, MAX_GENTITIES );
 	for ( i = 0; i < num; i++ ) {
@@ -2294,7 +2294,7 @@ void idAI::Event_GetRandomTarget( const char *type ) {
 	int	num;
 	int which;
 	idEntity *ent;
-	idEntity *ents[ MAX_GENTITIES ];
+	idEntityList ents;
 
 	num = 0;
 	for( i = 0; i < targets.Num(); i++ ) {
@@ -2703,7 +2703,7 @@ idAI::Event_FindActorsInBounds
 */
 void idAI::Event_FindActorsInBounds( const idVec3 &mins, const idVec3 &maxs ) {
 	idEntity *	ent;
-	idEntity *	entityList[ MAX_GENTITIES ];
+	idEntityList	entityList;
 	int			numListedEntities;
 	int			i;
 

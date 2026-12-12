@@ -181,7 +181,7 @@ void idMenuScreen_Shell_Save::UpdateSaveEnumerations() {
 				const idSaveGameDetails & details = sortedSaves[slot];
 				if ( details.damaged ) {
 					slotSaveName =  va( S_COLOR_RED "%s", idLocalization::GetString( "#str_swf_corrupt_file" ) );
-				} else if ( details.GetSaveVersion() > BUILD_NUMBER ) {
+				} else if ( details.GetSaveVersion() != BUILD_NUMBER ) {
 					slotSaveName =  va( S_COLOR_RED "%s", idLocalization::GetString( "#str_swf_wrong_version" ) );
 				} else {
 					if ( details.slotName.Icmp( "autosave" ) == 0 ) {

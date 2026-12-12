@@ -103,8 +103,8 @@ public:	// common physics interface
 	virtual void				SetClipMask( int mask, int id = -1 ) = 0;
 	virtual int					GetClipMask( int id = -1 ) const = 0;
 								// get the bounds of a specific clip model or the whole physics object
-	virtual const idBounds &	GetBounds( int id = -1 ) const = 0;
-	virtual const idBounds &	GetAbsBounds( int id = -1 ) const = 0;
+	virtual idBounds			GetBounds( int id = -1 ) const = 0;
+	virtual idBounds			GetAbsBounds( int id = -1 ) const = 0;
 								// evaluate the physics with the given time step, returns true if the object moved
 	virtual bool				Evaluate( int timeStepMSec, int endTimeMSec ) = 0;
 								// Interpolate between the two known snapshots with the given fraction, used for MP clients.
@@ -141,8 +141,8 @@ public:	// common physics interface
 	virtual void				SetLinearVelocity( const idVec3 &newLinearVelocity, int id = 0 ) = 0;
 	virtual void				SetAngularVelocity( const idVec3 &newAngularVelocity, int id = 0 ) = 0;
 								// get linear and angular velocity
-	virtual const idVec3 &		GetLinearVelocity( int id = 0 ) const = 0;
-	virtual const idVec3 &		GetAngularVelocity( int id = 0 ) const = 0;
+	virtual idVec3				GetLinearVelocity( int id = 0 ) const = 0;
+	virtual idVec3				GetAngularVelocity( int id = 0 ) const = 0;
 								// gravity
 	virtual void				SetGravity( const idVec3 &newGravity ) = 0;
 	virtual const idVec3 &		GetGravity() const = 0;

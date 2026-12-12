@@ -1,0 +1,9 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg3_cinematic_ref: 07_cinematic as plain LDR frames, the reference of _sg3_cinematic.
+# The save streams of tics 1202 and 2300 go to sgtest/sg3_ref (tools/gametest/run_saves.py compares).
+include 07_cinematic
+include _sg_setup
+at 1202 dumpSaveGame sg3_ref_early
+at 2300 dumpSaveGame sg3_ref

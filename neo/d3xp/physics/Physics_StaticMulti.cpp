@@ -310,9 +310,9 @@ int idPhysics_StaticMulti::GetClipMask( int id ) const {
 idPhysics_StaticMulti::GetBounds
 ================
 */
-const idBounds &idPhysics_StaticMulti::GetBounds( int id ) const {
+idBounds idPhysics_StaticMulti::GetBounds( int id ) const {
 	int i;
-	static idBounds bounds;
+	idBounds bounds;
 
 	if ( id >= 0 && id < clipModels.Num() ) {
 		if ( clipModels[id] ) {
@@ -343,9 +343,9 @@ const idBounds &idPhysics_StaticMulti::GetBounds( int id ) const {
 idPhysics_StaticMulti::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_StaticMulti::GetAbsBounds( int id ) const {
+idBounds idPhysics_StaticMulti::GetAbsBounds( int id ) const {
 	int i;
-	static idBounds absBounds;
+	idBounds absBounds;
 
 	if ( id >= 0 && id < clipModels.Num() ) {
 		if ( clipModels[id] ) {
@@ -713,7 +713,7 @@ void idPhysics_StaticMulti::SetAngularVelocity( const idVec3 &newAngularVelocity
 idPhysics_StaticMulti::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_StaticMulti::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_StaticMulti::GetLinearVelocity( int id ) const {
 	return vec3_origin;
 }
 
@@ -722,7 +722,7 @@ const idVec3 &idPhysics_StaticMulti::GetLinearVelocity( int id ) const {
 idPhysics_StaticMulti::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_StaticMulti::GetAngularVelocity( int id ) const {
+idVec3 idPhysics_StaticMulti::GetAngularVelocity( int id ) const {
 	return vec3_origin;
 }
 
@@ -740,7 +740,7 @@ idPhysics_StaticMulti::GetGravity
 ================
 */
 const idVec3 &idPhysics_StaticMulti::GetGravity() const {
-	static idVec3 gravity( 0, 0, -g_gravity.GetFloat() );
+	static const idVec3 gravity( 0, 0, -g_gravity.GetFloat() );
 	return gravity;
 }
 
@@ -750,7 +750,7 @@ idPhysics_StaticMulti::GetGravityNormal
 ================
 */
 const idVec3 &idPhysics_StaticMulti::GetGravityNormal() const {
-	static idVec3 gravity( 0, 0, -1 );
+	static const idVec3 gravity( 0, 0, -1 );
 	return gravity;
 }
 
@@ -787,7 +787,7 @@ int idPhysics_StaticMulti::ClipContents( const idClipModel *model ) const {
 		if ( clipModels[i] ) {
 			if ( model ) {
 				contents |= gameLocal.clip.ContentsModel( clipModels[i]->GetOrigin(), clipModels[i], clipModels[i]->GetAxis(), -1,
-											model->Handle(), model->GetOrigin(), model->GetAxis() );
+											model );
 			} else {
 				contents |= gameLocal.clip.Contents( clipModels[i]->GetOrigin(), clipModels[i], clipModels[i]->GetAxis(), -1, NULL );
 			}
@@ -880,8 +880,8 @@ idPhysics_StaticMulti::GetContact
 ================
 */
 const contactInfo_t &idPhysics_StaticMulti::GetContact( int num ) const {
-	static contactInfo_t info;
-	memset( &info, 0, sizeof( info ) );
+	// static storage: all zero
+	static const contactInfo_t info = {};
 	return info;
 }
 

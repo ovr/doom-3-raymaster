@@ -86,6 +86,7 @@ idProjectile::idProjectile() :
 	thrust_end			= 0;
 	smokeFly			= NULL;
 	smokeFlyTime		= 0;
+	originalTimeGroup	= TIME_GROUP1;
 	state				= SPAWNED;
 	lightOffset			= vec3_zero;
 	lightStartTime		= 0;
@@ -135,7 +136,7 @@ void idProjectile::Save( idSaveGame *savefile ) const {
 	savefile->WriteInt( thrust_end );
 
 	savefile->WriteRenderLight( renderLight );
-	savefile->WriteInt( (int)lightDefHandle );
+	savefile->WriteHandle( (int)lightDefHandle );
 	savefile->WriteVec3( lightOffset );
 	savefile->WriteInt( lightStartTime );
 	savefile->WriteInt( lightEndTime );
@@ -170,6 +171,10 @@ void idProjectile::Restore( idRestoreGame *savefile ) {
 	savefile->ReadInt( thrust_end );
 
 	savefile->ReadRenderLight( renderLight );
+#ifdef ID_PC
+	// not in the save; Spawn and Explode always set it, without it the loaded light shines through bodies
+	renderLight.forceShadows = true;
+#endif
 	savefile->ReadInt( (int &)lightDefHandle );
 	savefile->ReadVec3( lightOffset );
 	savefile->ReadInt( lightStartTime );
@@ -2060,11 +2065,11 @@ void idBFGProjectile::Save( idSaveGame *savefile ) const {
 	for ( i = 0; i < beamTargets.Num(); i++ ) {
 		beamTargets[i].target.Save( savefile );
 		savefile->WriteRenderEntity( beamTargets[i].renderEntity );
-		savefile->WriteInt( beamTargets[i].modelDefHandle );
+		savefile->WriteHandle( beamTargets[i].modelDefHandle );
 	}
 
 	savefile->WriteRenderEntity( secondModel );
-	savefile->WriteInt( secondModelDefHandle );
+	savefile->WriteHandle( secondModelDefHandle );
 	savefile->WriteInt( nextDamageTime );
 	savefile->WriteString( damageFreq );
 }
@@ -2217,7 +2222,7 @@ void idBFGProjectile::Launch( const idVec3 &start, const idVec3 &dir, const idVe
 	// damage is not applied until the projectile explodes
 
 	idEntity *	ent;
-	idEntity *	entityList[ MAX_GENTITIES ];
+	idEntityList	entityList;
 	int			numListedEntities;
 	idBounds	bounds;
 	idVec3		damagePoint;

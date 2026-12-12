@@ -230,7 +230,7 @@ int idPhysics_Actor::GetContents( int id ) const {
 idPhysics_Actor::GetBounds
 ================
 */
-const idBounds &idPhysics_Actor::GetBounds( int id ) const {
+idBounds idPhysics_Actor::GetBounds( int id ) const {
 	return clipModel->GetBounds();
 }
 
@@ -239,7 +239,7 @@ const idBounds &idPhysics_Actor::GetBounds( int id ) const {
 idPhysics_Actor::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_Actor::GetAbsBounds( int id ) const {
+idBounds idPhysics_Actor::GetAbsBounds( int id ) const {
 	return clipModel->GetAbsBounds();
 }
 
@@ -291,7 +291,7 @@ void idPhysics_Actor::ClipTranslation( trace_t &results, const idVec3 &translati
 	if ( model ) {
 		gameLocal.clip.TranslationModel( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
 								clipModel, clipModel->GetAxis(), clipMask,
-								model->Handle(), model->GetOrigin(), model->GetAxis() );
+								model );
 	}
 	else {
 		gameLocal.clip.Translation( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
@@ -308,7 +308,7 @@ void idPhysics_Actor::ClipRotation( trace_t &results, const idRotation &rotation
 	if ( model ) {
 		gameLocal.clip.RotationModel( results, clipModel->GetOrigin(), rotation,
 								clipModel, clipModel->GetAxis(), clipMask,
-								model->Handle(), model->GetOrigin(), model->GetAxis() );
+								model );
 	}
 	else {
 		gameLocal.clip.Rotation( results, clipModel->GetOrigin(), rotation,
@@ -324,7 +324,7 @@ idPhysics_Actor::ClipContents
 int idPhysics_Actor::ClipContents( const idClipModel *model ) const {
 	if ( model ) {
 		return gameLocal.clip.ContentsModel( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1,
-									model->Handle(), model->GetOrigin(), model->GetAxis() );
+									model );
 	}
 	else {
 		return gameLocal.clip.Contents( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1, NULL );

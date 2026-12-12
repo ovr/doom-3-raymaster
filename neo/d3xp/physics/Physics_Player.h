@@ -131,7 +131,7 @@ public:	// common physics interface
 
 	void					SetLinearVelocity( const idVec3 &newLinearVelocity, int id = 0 );
 
-	const idVec3 &			GetLinearVelocity( int id = 0 ) const;
+	idVec3					GetLinearVelocity( int id = 0 ) const;
 
 	bool					ClientPusherLocked( bool & justBecameUnlocked );
 	void					SetPushed( int deltaTime );

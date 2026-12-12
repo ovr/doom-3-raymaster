@@ -167,6 +167,7 @@ idCommonLocal::idCommonLocal() :
 	aviDemoShortName.Clear();
 
 	renderWorld = NULL;
+	gameJobList = NULL;
 	soundWorld = NULL;
 	menuSoundWorld = NULL;
 	readDemo = NULL;
@@ -1030,6 +1031,7 @@ void idCommonLocal::Init( int argc, const char * const * argv, const char *cmdli
 
 		// init the parallel job manager
 		parallelJobManager->Init();
+		gameJobList = parallelJobManager->AllocJobList( JOBLIST_GAME, JOBLIST_PRIORITY_HIGH, 2048, 0, NULL );
 
 		// exec the startup scripts
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec default.cfg\n" );
@@ -1102,9 +1104,10 @@ void idCommonLocal::Init( int argc, const char * const * argv, const char *cmdli
 		InitLanguageDict();
 
 		// spawn the game thread, even if we are going to run without SMP
-		// one meg stack, because it can parse decls from gui surfaces (unfortunately)
+		// The reserve of the main thread, which runs the same game code while a map loads: it can parse decls
+		// from gui surfaces (unfortunately). The demos go 141 KB deep (155 KB in Debug).
 		// use a lower priority so job threads can run on the same core
-		gameThread.StartWorkerThread( "Game/Draw", CORE_1B, THREAD_BELOW_NORMAL, 0x100000 );
+		gameThread.StartWorkerThread( "Game/Draw", CORE_1B, THREAD_BELOW_NORMAL, 16 * 1024 * 1024 );
 		// boost this thread's priority, so it will prevent job threads from running while
 		// the render back end still has work to do
 
@@ -1328,6 +1331,9 @@ void idCommonLocal::Shutdown() {
 	// unload the game dll
 	printf( "UnloadGameDLL();\n" );
 	UnloadGameDLL();
+
+	parallelJobManager->FreeJobList( gameJobList );
+	gameJobList = NULL;
 
 	printf( "saveFile.Clear( true );\n" );
 	saveFile.Clear( true );

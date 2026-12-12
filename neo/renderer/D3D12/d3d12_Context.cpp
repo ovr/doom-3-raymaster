@@ -421,7 +421,7 @@ void idD3D12Context::BeginFrame( int width, int height ) {
 		Resize( width, height );
 	}
 	recorder.BeginFrame( r_d3d12SubmitDraws.GetInteger() );
-	const int lists = 1 + cvarSystem->GetCVarInteger( "jobs_numThreads" );
+	const int lists = 1 + parallelJobManager->GetNumProcessingUnits();
 	recorder.SetParallelLists( r_d3d12GraphParallel.GetBool() ? lists : 1 );
 	uploader.SetInFrame( true, &graph, &groups );
 	skinning.End();

@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg1_physics: 03_physics saved and loaded at tic 700, between the two rockets, with crates, barrels, ragdolls and monsters in the room.
+# Its frames from there and its saves of tics 702 and 1500 must be those of _sg1_physics_ref;
+# the save before the load and the one right after it go to sgtest/sg1_before and _after.
+include 03_physics
+include _sg_setup
+set g_saveGameCheckDump sg1
+saveload 700
+at 702 dumpSaveGame sg1_load_early
+at 1500 dumpSaveGame sg1_load

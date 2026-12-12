@@ -38,7 +38,7 @@ idPush::InitSavingPushedEntityPositions
 ============
 */
 void idPush::InitSavingPushedEntityPositions() {
-	numPushed = 0;
+	pushed.SetNum( 0 );
 }
 
 /*
@@ -47,33 +47,24 @@ idPush::SaveEntityPosition
 ============
 */
 void idPush::SaveEntityPosition( idEntity *ent ) {
-	int i;
-
 	// if already saved the physics state for this entity
-	for ( i = 0; i < numPushed; i++ ) {
+	for ( int i = 0; i < pushed.Num(); i++ ) {
 		if ( pushed[i].ent == ent ) {
 			return;
 		}
 	}
 
-	// don't overflow
-	if ( numPushed >= MAX_GENTITIES ) {
-		gameLocal.Error( "more than MAX_GENTITIES pushed entities" );
-		return;
-	}
-
-	pushed[numPushed].ent = ent;
+	pushed_s &save = pushed.Alloc();
+	save.ent = ent;
 
 	// if the entity is an actor
 	if ( ent->IsType( idActor::Type ) ) {
 		// save the delta view angles
-		pushed[numPushed].deltaViewAngles = static_cast<idActor *>(ent)->GetDeltaViewAngles();
+		save.deltaViewAngles = static_cast<idActor *>(ent)->GetDeltaViewAngles();
 	}
 
 	// save the physics state
 	ent->GetPhysics()->SaveState();
-
-	numPushed++;
 }
 
 /*
@@ -82,9 +73,7 @@ idPush::RestorePushedEntityPositions
 ============
 */
 void idPush::RestorePushedEntityPositions() {
-	int i;
-
-	for ( i = 0; i < numPushed; i++ ) {
+	for ( int i = 0; i < pushed.Num(); i++ ) {
 
 		// if the entity is an actor
 		if ( pushed[i].ent->IsType( idActor::Type ) ) {
@@ -193,6 +182,7 @@ idPush::AddEntityToPushedGroup
 void idPush::AddEntityToPushedGroup( idEntity *ent, float fraction, bool groundContact ) {
 	int i, j;
 
+	pushedGroup.AssureSize( pushedGroupSize + 1 );
 	for ( i = 0; i < pushedGroupSize; i++ ) {
 		if ( ent == pushedGroup[i].ent ) {
 			if ( fraction > pushedGroup[i].fraction ) {
@@ -311,7 +301,8 @@ idPush::ClipTranslationalPush
 float idPush::ClipTranslationalPush( trace_t &results, idEntity *pusher, const int flags,
 										const idVec3 &newOrigin, const idVec3 &translation ) {
 	int i, j, numListedEntities;
-	idEntity *curPusher, *ent, *entityList[ MAX_GENTITIES ];
+	idEntity *curPusher, *ent;
+	idEntityList entityList;
 	float fraction;
 	bool groundContact, blocked = false;
 	float totalMass;
@@ -353,6 +344,7 @@ float idPush::ClipTranslationalPush( trace_t &results, idEntity *pusher, const i
 	}
 
 	// put the pusher in the group of pushed physics objects
+	pushedGroup.AssureSize( 1 );
 	pushedGroup[0].ent = pusher;
 	pushedGroup[0].fraction = 1.0f;
 	pushedGroup[0].groundContact = true;
@@ -507,7 +499,8 @@ idPush::ClipRotationalPush
 float idPush::ClipRotationalPush( trace_t &results, idEntity *pusher, const int flags,
 									const idMat3 &newAxis, const idRotation &rotation ) {
 	int i, j, numListedEntities;
-	idEntity *curPusher, *ent, *entityList[ MAX_GENTITIES ];
+	idEntity *curPusher, *ent;
+	idEntityList entityList;
 	float fraction;
 	bool groundContact, blocked = false;
 	float totalMass;
@@ -550,6 +543,7 @@ float idPush::ClipRotationalPush( trace_t &results, idEntity *pusher, const int 
 	}
 
 	// put the pusher in the group of pushed physics objects
+	pushedGroup.AssureSize( 1 );
 	pushedGroup[0].ent = pusher;
 	pushedGroup[0].fraction = 1.0f;
 	pushedGroup[0].groundContact = true;
@@ -1042,7 +1036,8 @@ idPush::ClipTranslationalPush
 float idPush::ClipTranslationalPush( trace_t &results, idEntity *pusher, const int flags,
 										const idVec3 &newOrigin, const idVec3 &translation ) {
 	int			i, listedEntities, res;
-	idEntity	*check, *entityList[ MAX_GENTITIES ];
+	idEntity	*check;
+	idEntityList	entityList;
 	idBounds	bounds, pushBounds;
 	idVec3		clipMove, clipOrigin, oldOrigin, dir, impulse;
 	trace_t		pushResults;
@@ -1222,7 +1217,8 @@ idPush::ClipRotationalPush
 float idPush::ClipRotationalPush( trace_t &results, idEntity *pusher, const int flags,
 									const idMat3 &newAxis, const idRotation &rotation ) {
 	int			i, listedEntities, res;
-	idEntity	*check, *entityList[ MAX_GENTITIES ];
+	idEntity	*check;
+	idEntityList	entityList;
 	idBounds	bounds, pushBounds;
 	idRotation	clipRotation;
 	idMat3		clipAxis, oldAxis;

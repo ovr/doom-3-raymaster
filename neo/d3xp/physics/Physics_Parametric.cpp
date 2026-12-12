@@ -547,7 +547,7 @@ int idPhysics_Parametric::GetContents( int id ) const {
 idPhysics_Parametric::GetBounds
 ================
 */
-const idBounds &idPhysics_Parametric::GetBounds( int id ) const {
+idBounds idPhysics_Parametric::GetBounds( int id ) const {
 	if ( clipModel ) {
 		return clipModel->GetBounds();
 	}
@@ -559,7 +559,7 @@ const idBounds &idPhysics_Parametric::GetBounds( int id ) const {
 idPhysics_Parametric::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_Parametric::GetAbsBounds( int id ) const {
+idBounds idPhysics_Parametric::GetAbsBounds( int id ) const {
 	if ( clipModel ) {
 		return clipModel->GetAbsBounds();
 	}
@@ -894,11 +894,8 @@ void idPhysics_Parametric::SetAngularVelocity( const idVec3 &newAngularVelocity,
 idPhysics_Parametric::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_Parametric::GetLinearVelocity( int id ) const {
-	static idVec3 curLinearVelocity;
-
-	curLinearVelocity = current.linearExtrapolation.GetCurrentSpeed( gameLocal.time );
-	return curLinearVelocity;
+idVec3 idPhysics_Parametric::GetLinearVelocity( int id ) const {
+	return current.linearExtrapolation.GetCurrentSpeed( gameLocal.time );
 }
 
 /*
@@ -906,13 +903,11 @@ const idVec3 &idPhysics_Parametric::GetLinearVelocity( int id ) const {
 idPhysics_Parametric::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_Parametric::GetAngularVelocity( int id ) const {
-	static idVec3 curAngularVelocity;
+idVec3 idPhysics_Parametric::GetAngularVelocity( int id ) const {
 	idAngles angles;
 
 	angles = current.angularExtrapolation.GetCurrentSpeed( gameLocal.time );
-	curAngularVelocity = angles.ToAngularVelocity();
-	return curAngularVelocity;
+	return angles.ToAngularVelocity();
 }
 
 /*

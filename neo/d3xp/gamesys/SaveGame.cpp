@@ -101,26 +101,29 @@ idSaveGame::Close
 ================
 */
 void idSaveGame::Close() {
+	MarkSection( "sound" );
 	WriteSoundCommands();
 
 	// read trace models
+	MarkSection( "traceModels" );
 	idClipModel::SaveTraceModels( this );
 
 	for( int i = 1; i < objects.Num(); i++ ) {
-		CallSave_r( objects[ i ]->GetType(), objects[ i ] );
+		CallSave_r( objects[ i ]->GetType(), objects[ i ], i );
 	}
 
 	objects.Clear();
 
-	// Save out the string table at the end of the file
-	for ( int i = 0; i < stringTable.Num(); ++i ) {
+	// Save out the string table at the end of the file (a check save wrote its texts already)
+	for ( int i = 0; regionLog == nullptr && i < stringTable.Num(); ++i ) {
 		stringFile->WriteString( stringTable[i].string );
 	}
 
 	stringHash.Free();
 	stringTable.Clear();
 
-	if ( file->Length() > MIN_SAVEGAME_SIZE_BYTES || stringFile->Length() > MAX_SAVEGAME_STRING_TABLE_SIZE ) {
+	// a stream to compare is not compressed and goes to no save slot
+	if ( regionLog == nullptr && ( file->Length() > MIN_SAVEGAME_SIZE_BYTES || stringFile->Length() > MAX_SAVEGAME_STRING_TABLE_SIZE ) ) {
 		idLib::FatalError( "OVERFLOWED SAVE GAME FILE BUFFER" );
 	}
 
@@ -168,19 +171,91 @@ void idSaveGame::WriteObjectList() {
 
 /*
 ================
+ObjectIdentity
+================
+*/
+static int ObjectIdentity( const idClass * obj ) {
+	if ( obj == nullptr ) {
+		return 0;
+	}
+	if ( obj->IsType( idEntity::Type ) ) {
+		return 0x40000000 | static_cast<const idEntity *>( obj )->entityNumber;
+	}
+	if ( obj->IsType( idThread::Type ) ) {
+		return 0x20000000 | const_cast<idThread *>( static_cast<const idThread *>( obj ) )->GetThreadNum();
+	}
+	return -1;
+}
+
+/*
+================
 idSaveGame::CallSave_r
 ================
 */
-void idSaveGame::CallSave_r( const idTypeInfo *cls, const idClass *obj ) {
+void idSaveGame::CallSave_r( const idTypeInfo *cls, const idClass *obj, int objectIndex ) {
 	if ( cls->super ) {
-		CallSave_r( cls->super, obj );
+		CallSave_r( cls->super, obj, objectIndex );
 		if ( cls->super->Save == cls->Save ) {
 			// don't call save on this inheritance level since the function was called in the super class
 			return;
 		}
 	}
-	
+
+	// an embedded object (index 0) stays inside its owner's region
+	if ( regionLog != nullptr && objectIndex > 0 ) {
+		saveRegion_t & region = regionLog->Alloc();
+		region.offset = file->Tell();
+		region.object = objectIndex;
+		region.id = ObjectIdentity( obj );
+		region.objectClass = obj->GetClassname();
+		region.level = cls->classname;
+		if ( obj->IsType( idEntity::Type ) ) {
+			region.name = static_cast<const idEntity *>( obj )->GetName();
+		} else if ( obj->IsType( idThread::Type ) ) {
+			region.name = const_cast<idThread *>( static_cast<const idThread *>( obj ) )->GetThreadName();
+		}
+	}
+
 	( obj->*cls->Save )( this );
+}
+
+/*
+================
+idSaveGame::SetCheckLog
+================
+*/
+void idSaveGame::SetCheckLog( saveSnapshot_t * snapshot ) {
+	regionLog = ( snapshot != nullptr ) ? &snapshot->regions : nullptr;
+	fieldLog = ( snapshot != nullptr ) ? &snapshot->fields : nullptr;
+}
+
+/*
+================
+idSaveGame::fieldScope_t::fieldScope_t
+================
+*/
+idSaveGame::fieldScope_t::fieldScope_t( idSaveGame & owner, const std::source_location & loc ) : owner( owner ) {
+	if ( owner.fieldLog != nullptr ) {
+		saveField_t & field = owner.fieldLog->Alloc();
+		field.depth = owner.fieldDepth;
+		field.offset = owner.file->Tell();
+		field.file = loc.file_name();
+		field.line = static_cast<int>( loc.line() );
+	}
+	owner.fieldDepth++;
+}
+
+/*
+================
+idSaveGame::MarkSection
+================
+*/
+void idSaveGame::MarkSection( const char * name ) {
+	if ( regionLog != nullptr ) {
+		saveRegion_t & region = regionLog->Alloc();
+		region.offset = file->Tell();
+		region.level = name;
+	}
 }
 
 /*
@@ -197,7 +272,8 @@ void idSaveGame::AddObject( const idClass *obj ) {
 idSaveGame::Write
 ================
 */
-void idSaveGame::Write( const void *buffer, int len ) {
+void idSaveGame::Write( const void *buffer, int len, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->Write( buffer, len );
 }
 
@@ -206,8 +282,19 @@ void idSaveGame::Write( const void *buffer, int len ) {
 idSaveGame::WriteInt
 ================
 */
-void idSaveGame::WriteInt( const int value ) {
+void idSaveGame::WriteInt( const int value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( value );
+}
+
+/*
+================
+idSaveGame::WriteHandle
+================
+*/
+void idSaveGame::WriteHandle( const int value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
+	WriteInt( ( regionLog != nullptr && value != -1 ) ? 0 : value );
 }
 
 /*
@@ -215,7 +302,8 @@ void idSaveGame::WriteInt( const int value ) {
 idSaveGame::WriteJoint
 ================
 */
-void idSaveGame::WriteJoint( const jointHandle_t value ) {
+void idSaveGame::WriteJoint( const jointHandle_t value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( (int&)value );
 }
 
@@ -224,7 +312,8 @@ void idSaveGame::WriteJoint( const jointHandle_t value ) {
 idSaveGame::WriteShort
 ================
 */
-void idSaveGame::WriteShort( const short value ) {
+void idSaveGame::WriteShort( const short value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( value );
 }
 
@@ -233,7 +322,8 @@ void idSaveGame::WriteShort( const short value ) {
 idSaveGame::WriteByte
 ================
 */
-void idSaveGame::WriteByte( const byte value ) {
+void idSaveGame::WriteByte( const byte value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->Write( &value, sizeof( value ) );
 }
 
@@ -242,7 +332,8 @@ void idSaveGame::WriteByte( const byte value ) {
 idSaveGame::WriteSignedChar
 ================
 */
-void idSaveGame::WriteSignedChar( const signed char value ) {
+void idSaveGame::WriteSignedChar( const signed char value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->Write( &value, sizeof( value ) );
 }
 
@@ -251,7 +342,8 @@ void idSaveGame::WriteSignedChar( const signed char value ) {
 idSaveGame::WriteFloat
 ================
 */
-void idSaveGame::WriteFloat( const float value ) {
+void idSaveGame::WriteFloat( const float value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( value );
 }
 
@@ -260,7 +352,8 @@ void idSaveGame::WriteFloat( const float value ) {
 idSaveGame::WriteBool
 ================
 */
-void idSaveGame::WriteBool( const bool value ) {
+void idSaveGame::WriteBool( const bool value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBool( value );
 }
 
@@ -269,14 +362,36 @@ void idSaveGame::WriteBool( const bool value ) {
 idSaveGame::WriteString
 ================
 */  
-void idSaveGame::WriteString( const char *string ) {
+void idSaveGame::WriteString( const char *string, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( string == NULL || *string == 0 ) {
 		WriteInt( -1 );
 		return;
 	}
 
-	// If we already have this string in our hash, write out of the offset in the table and return
 	int hash = stringHash.GenerateKey( string );
+
+	if ( regionLog != nullptr ) {
+		// a check save writes the checksum of the text, and the text once to the strings file
+		const int checksum = static_cast<int>( MD4_BlockChecksum( string, idStr::Length( string ) ) );
+		bool known = false;
+		for ( int i = stringHash.First( hash ); i != -1 && !known; i = stringHash.Next( i ) ) {
+			known = ( stringTable[i].string.Cmp( string ) == 0 );
+		}
+		if ( !known ) {
+			stringTableIndex_s & checked = stringTable.Alloc();
+			checked.offset = checksum;
+			checked.string = string;
+			stringHash.Add( hash, stringTable.Num() - 1 );
+			stringFile->Printf( "%08x\t", static_cast<unsigned int>( checksum ) );
+			stringFile->Write( string, idStr::Length( string ) );
+			stringFile->Write( "\n", 1 );
+		}
+		WriteInt( checksum );
+		return;
+	}
+
+	// If we already have this string in our hash, write out of the offset in the table and return
 	for ( int i = stringHash.First( hash); i != -1; i = stringHash.Next( i ) ) {
 		if ( stringTable[i].string.Cmp( string ) == 0 ) {
 			WriteInt( stringTable[i].offset );
@@ -299,7 +414,8 @@ void idSaveGame::WriteString( const char *string ) {
 idSaveGame::WriteVec2
 ================
 */
-void idSaveGame::WriteVec2( const idVec2 &vec ) {
+void idSaveGame::WriteVec2( const idVec2 &vec, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( vec );
 }
 
@@ -308,7 +424,8 @@ void idSaveGame::WriteVec2( const idVec2 &vec ) {
 idSaveGame::WriteVec3
 ================
 */
-void idSaveGame::WriteVec3( const idVec3 &vec ) {
+void idSaveGame::WriteVec3( const idVec3 &vec, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( vec );
 }
 
@@ -317,7 +434,8 @@ void idSaveGame::WriteVec3( const idVec3 &vec ) {
 idSaveGame::WriteVec4
 ================
 */
-void idSaveGame::WriteVec4( const idVec4 &vec ) {
+void idSaveGame::WriteVec4( const idVec4 &vec, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( vec );
 }
 
@@ -326,7 +444,8 @@ void idSaveGame::WriteVec4( const idVec4 &vec ) {
 idSaveGame::WriteVec6
 ================
 */
-void idSaveGame::WriteVec6( const idVec6 &vec ) {
+void idSaveGame::WriteVec6( const idVec6 &vec, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( vec );
 }
 
@@ -335,7 +454,8 @@ void idSaveGame::WriteVec6( const idVec6 &vec ) {
 idSaveGame::WriteBounds
 ================
 */
-void idSaveGame::WriteBounds( const idBounds &bounds ) {
+void idSaveGame::WriteBounds( const idBounds &bounds, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( bounds );
 }
 
@@ -344,8 +464,8 @@ void idSaveGame::WriteBounds( const idBounds &bounds ) {
 idSaveGame::WriteBounds
 ================
 */
-void idSaveGame::WriteWinding( const idWinding &w )
-{
+void idSaveGame::WriteWinding( const idWinding &w, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int i, num;
 	num = w.GetNumPoints();
 	file->WriteBig( num );
@@ -361,7 +481,8 @@ void idSaveGame::WriteWinding( const idWinding &w )
 idSaveGame::WriteMat3
 ================
 */
-void idSaveGame::WriteMat3( const idMat3 &mat ) {
+void idSaveGame::WriteMat3( const idMat3 &mat, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( mat );
 }
 
@@ -370,7 +491,8 @@ void idSaveGame::WriteMat3( const idMat3 &mat ) {
 idSaveGame::WriteAngles
 ================
 */
-void idSaveGame::WriteAngles( const idAngles &angles ) {
+void idSaveGame::WriteAngles( const idAngles &angles, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	file->WriteBig( angles );
 }
 
@@ -379,8 +501,14 @@ void idSaveGame::WriteAngles( const idAngles &angles ) {
 idSaveGame::WriteObject
 ================
 */
-void idSaveGame::WriteObject( const idClass *obj ) {
+void idSaveGame::WriteObject( const idClass *obj, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int index;
+
+	if ( regionLog != nullptr ) {
+		WriteInt( ObjectIdentity( obj ) );
+		return;
+	}
 
 	index = objects.FindIndex( obj );
 	if ( index < 0 ) {
@@ -398,8 +526,9 @@ void idSaveGame::WriteObject( const idClass *obj ) {
 idSaveGame::WriteStaticObject
 ================
 */
-void idSaveGame::WriteStaticObject( const idClass &obj ) {
-	CallSave_r( obj.GetType(), &obj );
+void idSaveGame::WriteStaticObject( const idClass &obj, const std::source_location & ) {
+	// no field of its own: the Writes of the embedded object's Save are the fields
+	CallSave_r( obj.GetType(), &obj, 0 );
 }
 
 /*
@@ -407,7 +536,8 @@ void idSaveGame::WriteStaticObject( const idClass &obj ) {
 idSaveGame::WriteDict
 ================
 */
-void idSaveGame::WriteDict( const idDict *dict ) {
+void idSaveGame::WriteDict( const idDict *dict, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int num;
 	int i;
 	const idKeyValue *kv;
@@ -419,6 +549,16 @@ void idSaveGame::WriteDict( const idDict *dict ) {
 		WriteInt( num );
 		for( i = 0; i < num; i++ ) {
 			kv = dict->GetKeyVal( i );
+			if ( regionLog != nullptr ) {
+				// the string pools of dicts ignore case: a loaded dict can spell the same text another way
+				idStr key = kv->GetKey();
+				idStr value = kv->GetValue();
+				key.ToLower();
+				value.ToLower();
+				WriteString( key );
+				WriteString( value );
+				continue;
+			}
 			WriteString( kv->GetKey() );
 			WriteString( kv->GetValue() );
 		}
@@ -430,7 +570,8 @@ void idSaveGame::WriteDict( const idDict *dict ) {
 idSaveGame::WriteMaterial
 ================
 */
-void idSaveGame::WriteMaterial( const idMaterial *material ) {
+void idSaveGame::WriteMaterial( const idMaterial *material, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( !material ) {
 		WriteString( "" );
 	} else {
@@ -443,7 +584,8 @@ void idSaveGame::WriteMaterial( const idMaterial *material ) {
 idSaveGame::WriteSkin
 ================
 */
-void idSaveGame::WriteSkin( const idDeclSkin *skin ) {
+void idSaveGame::WriteSkin( const idDeclSkin *skin, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( !skin ) {
 		WriteString( "" );
 	} else {
@@ -456,7 +598,8 @@ void idSaveGame::WriteSkin( const idDeclSkin *skin ) {
 idSaveGame::WriteParticle
 ================
 */
-void idSaveGame::WriteParticle( const idDeclParticle *particle ) {
+void idSaveGame::WriteParticle( const idDeclParticle *particle, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( !particle ) {
 		WriteString( "" );
 	} else {
@@ -469,7 +612,8 @@ void idSaveGame::WriteParticle( const idDeclParticle *particle ) {
 idSaveGame::WriteFX
 ================
 */
-void idSaveGame::WriteFX( const idDeclFX *fx ) {
+void idSaveGame::WriteFX( const idDeclFX *fx, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( !fx ) {
 		WriteString( "" );
 	} else {
@@ -482,7 +626,8 @@ void idSaveGame::WriteFX( const idDeclFX *fx ) {
 idSaveGame::WriteModelDef
 ================
 */
-void idSaveGame::WriteModelDef( const idDeclModelDef *modelDef ) {
+void idSaveGame::WriteModelDef( const idDeclModelDef *modelDef, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( !modelDef ) {
 		WriteString( "" );
 	} else {
@@ -495,7 +640,8 @@ void idSaveGame::WriteModelDef( const idDeclModelDef *modelDef ) {
 idSaveGame::WriteSoundShader
 ================
 */
-void idSaveGame::WriteSoundShader( const idSoundShader *shader ) {
+void idSaveGame::WriteSoundShader( const idSoundShader *shader, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	const char *name;
 
 	if ( !shader ) {
@@ -511,7 +657,8 @@ void idSaveGame::WriteSoundShader( const idSoundShader *shader ) {
 idSaveGame::WriteModel
 ================
 */
-void idSaveGame::WriteModel( const idRenderModel *model ) {
+void idSaveGame::WriteModel( const idRenderModel *model, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	const char *name;
 
 	if ( !model ) {
@@ -527,7 +674,8 @@ void idSaveGame::WriteModel( const idRenderModel *model ) {
 idSaveGame::WriteUserInterface
 ================
 */
-void idSaveGame::WriteUserInterface( const idUserInterface *ui, bool unique ) {
+void idSaveGame::WriteUserInterface( const idUserInterface *ui, bool unique, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	const char *name;
 
 	if ( !ui ) {
@@ -547,7 +695,8 @@ void idSaveGame::WriteUserInterface( const idUserInterface *ui, bool unique ) {
 idSaveGame::WriteRenderEntity
 ================
 */
-void idSaveGame::WriteRenderEntity( const renderEntity_t &renderEntity ) {
+void idSaveGame::WriteRenderEntity( const renderEntity_t &renderEntity, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int i;
 
 	WriteModel( renderEntity.hModel );
@@ -603,7 +752,8 @@ void idSaveGame::WriteRenderEntity( const renderEntity_t &renderEntity ) {
 idSaveGame::WriteRenderLight
 ================
 */
-void idSaveGame::WriteRenderLight( const renderLight_t &renderLight ) {
+void idSaveGame::WriteRenderLight( const renderLight_t &renderLight, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int i;
 
 	WriteMat3( renderLight.axis );
@@ -648,7 +798,8 @@ void idSaveGame::WriteRenderLight( const renderLight_t &renderLight ) {
 idSaveGame::WriteRefSound
 ================
 */
-void idSaveGame::WriteRefSound( const refSound_t &refSound ) {
+void idSaveGame::WriteRefSound( const refSound_t &refSound, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( refSound.referenceSound ) {
 		WriteInt( refSound.referenceSound->Index() );
 	} else {
@@ -673,7 +824,8 @@ void idSaveGame::WriteRefSound( const refSound_t &refSound ) {
 idSaveGame::WriteRenderView
 ================
 */
-void idSaveGame::WriteRenderView( const renderView_t &view ) {
+void idSaveGame::WriteRenderView( const renderView_t &view, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int i;
 
 	WriteInt( view.viewID );
@@ -701,7 +853,8 @@ void idSaveGame::WriteRenderView( const renderView_t &view ) {
 idSaveGame::WriteUsercmd
 ===================
 */
-void idSaveGame::WriteUsercmd( const usercmd_t &usercmd ) {
+void idSaveGame::WriteUsercmd( const usercmd_t &usercmd, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	WriteByte( usercmd.buttons );
 	WriteSignedChar( usercmd.forwardmove );
 	WriteSignedChar( usercmd.rightmove );
@@ -719,7 +872,8 @@ void idSaveGame::WriteUsercmd( const usercmd_t &usercmd ) {
 idSaveGame::WriteContactInfo
 ===================
 */
-void idSaveGame::WriteContactInfo( const contactInfo_t &contactInfo ) {
+void idSaveGame::WriteContactInfo( const contactInfo_t &contactInfo, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	WriteInt( (int)contactInfo.type );
 	WriteVec3( contactInfo.point );
 	WriteVec3( contactInfo.normal );
@@ -737,7 +891,8 @@ void idSaveGame::WriteContactInfo( const contactInfo_t &contactInfo ) {
 idSaveGame::WriteTrace
 ===================
 */
-void idSaveGame::WriteTrace( const trace_t &trace ) {
+void idSaveGame::WriteTrace( const trace_t &trace, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	WriteFloat( trace.fraction );
 	WriteVec3( trace.endpos );
 	WriteMat3( trace.endAxis );
@@ -749,27 +904,35 @@ void idSaveGame::WriteTrace( const trace_t &trace ) {
  idRestoreGame::WriteTraceModel
  ===================
  */
-void idSaveGame::WriteTraceModel( const idTraceModel &trace ) {
+void idSaveGame::WriteTraceModel( const idTraceModel &trace, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	int j, k;
-	
+
+	// the entries past the counts are never set, a check save leaves them out
+	const bool used = ( regionLog != nullptr );
+	const int numVerts = used ? trace.numVerts : MAX_TRACEMODEL_VERTS;
+	const int numEdges = used ? trace.numEdges : MAX_TRACEMODEL_EDGES;
+	const int numPolys = used ? trace.numPolys : MAX_TRACEMODEL_POLYS;
+
 	WriteInt( (int&)trace.type );
 	WriteInt( trace.numVerts );
-	for ( j = 0; j < MAX_TRACEMODEL_VERTS; j++ ) {
+	for ( j = 0; j < numVerts; j++ ) {
 		WriteVec3( trace.verts[j] );
 	}
 	WriteInt( trace.numEdges );
-	for ( j = 0; j < (MAX_TRACEMODEL_EDGES+1); j++ ) {
+	for ( j = used ? 1 : 0; j < ( numEdges + 1 ); j++ ) {
 		WriteInt( trace.edges[j].v[0] );
 		WriteInt( trace.edges[j].v[1] );
 		WriteVec3( trace.edges[j].normal );
 	}
 	WriteInt( trace.numPolys );
-	for ( j = 0; j < MAX_TRACEMODEL_POLYS; j++ ) {
+	for ( j = 0; j < numPolys; j++ ) {
 		WriteVec3( trace.polys[j].normal );
 		WriteFloat( trace.polys[j].dist );
 		WriteBounds( trace.polys[j].bounds );
 		WriteInt( trace.polys[j].numEdges );
-		for ( k = 0; k < MAX_TRACEMODEL_POLYEDGES; k++ ) {
+		const int numPolyEdges = used ? trace.polys[j].numEdges : MAX_TRACEMODEL_POLYEDGES;
+		for ( k = 0; k < numPolyEdges; k++ ) {
 			WriteInt( trace.polys[j].edges[k] );
 		}
 	}
@@ -787,7 +950,8 @@ void idSaveGame::WriteTraceModel( const idTraceModel &trace ) {
 idSaveGame::WriteClipModel
 ===================
 */
-void idSaveGame::WriteClipModel( const idClipModel *clipModel ) {
+void idSaveGame::WriteClipModel( const idClipModel *clipModel, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	if ( clipModel != NULL ) {
 		WriteBool( true );
 		clipModel->Save( this );
@@ -801,7 +965,8 @@ void idSaveGame::WriteClipModel( const idClipModel *clipModel ) {
 idSaveGame::WriteSoundCommands
 ===================
 */
-void idSaveGame::WriteSoundCommands() {
+void idSaveGame::WriteSoundCommands( const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	gameSoundWorld->WriteToSaveGame( file );
 }
 
@@ -810,7 +975,8 @@ void idSaveGame::WriteSoundCommands() {
 idSaveGame::WriteBuildNumber
 ======================
 */
-void idSaveGame::WriteBuildNumber( const int value ) {
+void idSaveGame::WriteBuildNumber( const int value, const std::source_location & loc ) {
+	fieldScope_t fieldScope( *this, loc );
 	WriteInt( BUILD_NUMBER );
 }
 
@@ -910,8 +1076,18 @@ void idRestoreGame::RestoreObjects() {
 	for( i = 1; i < objects.Num(); i++ ) {
 		if ( objects[ i ]->IsType( idEntity::Type ) ) {
 			idEntity *ent = static_cast<idEntity *>( objects[ i ] );
+			// presenting puts an entity on the active list for a moment: one that was not on it in
+			// the save goes off it again at once, not at the end of the first tic
+			const bool wasActive = ent->IsActive();
+			const bool wasPending = ( ent->thinkFlags & TH_UPDATEVISUALS ) != 0;
 			ent->UpdateVisuals();
 			ent->Present();
+			if ( wasPending ) {
+				// an entity that never presents itself keeps the flag for good
+				ent->BecomeActive( TH_UPDATEVISUALS );
+			} else if ( !wasActive && ent->IsActive() && ent->thinkFlags == 0 ) {
+				ent->activeNode.Remove();
+			}
 		}
 	}
 

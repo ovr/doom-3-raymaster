@@ -1168,7 +1168,8 @@ idTrigger_Touch::TouchEntities
 void idTrigger_Touch::TouchEntities() {
 	int numClipModels, i;
 	idBounds bounds;
-	idClipModel *cm, *clipModelList[ MAX_GENTITIES ];
+	idClipModel *cm;
+	idClipModelList clipModelList;
 
 	if ( clipModel == NULL || scriptFunction == NULL ) {
 		return;
@@ -1191,7 +1192,7 @@ void idTrigger_Touch::TouchEntities() {
 		}
 		
 		if ( !gameLocal.clip.ContentsModel( cm->GetOrigin(), cm, cm->GetAxis(), -1,
-									clipModel->Handle(), clipModel->GetOrigin(), clipModel->GetAxis() ) ) {
+									clipModel ) ) {
 			continue;
 		}
 

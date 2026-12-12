@@ -56,6 +56,10 @@ public:
 	// the demo began, so HUD animations, text effects and their random seeds repeat between runs.
 	[[nodiscard]] virtual int	GuiMilliseconds() const = 0;
 
+	// Engine game frames that passed while a demo's saveload loaded its save. The usercmd's client
+	// time leaves them out, so the player's 16/17 msec steps go on as in the unsaved game.
+	[[nodiscard]] virtual int	SkippedGameFrames() const = 0;
+
 	// once per frame before the game thread starts: runs the timeline commands of this frame's
 	// tics, replaces the player's usercmd and tags the frame the game thread is about to build
 	virtual void			RunFrame( bool gameRunning, int numGameFrames, float renderAlpha, usercmd_t & cmd ) = 0;

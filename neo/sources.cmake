@@ -143,6 +143,7 @@ set(GAME_D3XP_SOURCES
 	d3xp/gamesys/Class.cpp
 	d3xp/gamesys/Event.cpp
 	d3xp/gamesys/SaveGame.cpp
+	d3xp/gamesys/SaveGameCheck.cpp
 	d3xp/gamesys/SysCmds.cpp
 	d3xp/gamesys/SysCvar.cpp
 	d3xp/Grabber.cpp
@@ -214,6 +215,7 @@ set(GAME_D3XP_SOURCES
 	d3xp/Mover.cpp
 	d3xp/MultiplayerGame.cpp
 	d3xp/physics/Clip.cpp
+	d3xp/physics/ClipTest.cpp
 	d3xp/physics/Force.cpp
 	d3xp/physics/Force_Constant.cpp
 	d3xp/physics/Force_Drag.cpp

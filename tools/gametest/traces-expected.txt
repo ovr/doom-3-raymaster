@@ -1,0 +1,15 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# The hashes of testTraces in the demos base/vdemos/_tt*.vdemo: <demo> <tic> <queries> <hash>.
+# Written by tools/gametest/run_traces.py --update.
+_tt1_physics 700 20000 70e7a4bd
+_tt1_physics 1500 20000 730af2c9
+_tt2_monsters 900 20000 d7a664f6
+_tt2_monsters 1700 20000 e79bbb33
+_tt3_dropship 2000 20000 3da7fa87
+_tt3_dropship 3200 20000 1d8439ad
+_tt4_gallery 1200 20000 992257dd
+_tt4_gallery 2300 20000 64067834
+_tt5_ragdolls 150 20000 c264b7c1
+_tt5_ragdolls 600 20000 4bf00768

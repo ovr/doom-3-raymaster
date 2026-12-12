@@ -2565,6 +2565,7 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 
 	// create combat collision hull for exact collision detection
 	SetCombatModel();
+	LinkCombat();
 
 	int weaponToggleCount;
 	savefile->ReadInt(weaponToggleCount);
@@ -5507,7 +5508,7 @@ the focus and sending it a mouse move event
 ================
 */
 void idPlayer::UpdateFocus() {
-	idClipModel *clipModelList[ MAX_GENTITIES ];
+	idClipModelList clipModelList;
 	idClipModel *clip;
 	int			listedClipModels;
 	idEntity	*oldFocus;
@@ -8554,8 +8555,8 @@ void idPlayer::Damage( idEntity *inflictor, idEntity *attacker, const idVec3 &di
 		msg.InitWrite( msgBuffer, sizeof( msgBuffer ) );
 		msg.BeginWriting();
 
-		msg.WriteShort( attacker->GetEntityNumber() );
-		msg.WriteShort( GetEntityNumber() );		// victim
+		msg.WriteBits( attacker->GetEntityNumber(), GENTITYNUM_BITS );
+		msg.WriteBits( GetEntityNumber(), GENTITYNUM_BITS );		// victim
 		msg.WriteVectorFloat( dir );
 		msg.WriteLong( damageDef->Index() );
 		msg.WriteFloat( damageScale );

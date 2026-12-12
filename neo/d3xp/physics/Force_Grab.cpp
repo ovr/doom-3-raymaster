@@ -70,6 +70,8 @@ idForce_Grab::idForce_Grab
 */
 idForce_Grab::idForce_Grab() {
 	damping			= 0.5f;
+	goalPosition.Zero();
+	distanceToGoal	= 0.0f;
 	physics			= NULL;
 	id				= 0;
 }

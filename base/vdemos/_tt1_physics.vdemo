@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _tt1_physics: 03_physics with testTraces in the middle and at the end (crates, barrels and ragdolls in the cpuboss arena).
+# tools/gametest/run_traces.py compares the hashes with tools/gametest/traces-expected.txt; each tic asks
+# twice, the two hashes must be the same. The last tic asks once more on 4 threads, whose answers must be those of the game thread.
+include 03_physics
+at 700 testTraces 20000
+at 700 testTraces 20000
+at 1500 testTraces 20000
+at 1500 testTraces 20000
+at 1500 testTraces 20000 1 4

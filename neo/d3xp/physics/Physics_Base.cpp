@@ -202,7 +202,7 @@ int idPhysics_Base::GetClipMask( int id ) const {
 idPhysics_Base::GetBounds
 ================
 */
-const idBounds &idPhysics_Base::GetBounds( int id ) const {
+idBounds idPhysics_Base::GetBounds( int id ) const {
 	return bounds_zero;
 }
 
@@ -211,7 +211,7 @@ const idBounds &idPhysics_Base::GetBounds( int id ) const {
 idPhysics_Base::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_Base::GetAbsBounds( int id ) const {
+idBounds idPhysics_Base::GetAbsBounds( int id ) const {
 	return bounds_zero;
 }
 
@@ -414,7 +414,7 @@ void idPhysics_Base::SetAngularVelocity( const idVec3 &newAngularVelocity, int i
 idPhysics_Base::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_Base::GetLinearVelocity( int id ) const {
+idVec3 idPhysics_Base::GetLinearVelocity( int id ) const {
 	return vec3_origin;
 }
 
@@ -423,7 +423,7 @@ const idVec3 &idPhysics_Base::GetLinearVelocity( int id ) const {
 idPhysics_Base::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_Base::GetAngularVelocity( int id ) const {
+idVec3 idPhysics_Base::GetAngularVelocity( int id ) const {
 	return vec3_origin;
 }
 

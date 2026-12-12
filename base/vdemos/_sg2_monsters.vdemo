@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# _sg2_monsters: 02_monsters saved and loaded at tic 900, in the fight with the second wave.
+# Its frames from there and its saves of tics 902 and 1700 must be those of _sg2_monsters_ref;
+# the save before the load and the one right after it go to sgtest/sg2_before and _after.
+include 02_monsters
+include _sg_setup
+set g_saveGameCheckDump sg2
+saveload 900
+at 902 dumpSaveGame sg2_load_early
+at 1700 dumpSaveGame sg2_load

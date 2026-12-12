@@ -37,6 +37,7 @@ extern idCVar	g_skipCinematics;
 
 extern idCVar	g_monsters;
 extern idCVar	g_decals;
+extern idCVar	g_smoke;
 extern idCVar	g_knockback;
 extern idCVar	g_skill;
 extern idCVar	g_gravity;
@@ -70,6 +71,8 @@ extern idCVar	g_showTriggers;
 extern idCVar	g_showCollisionWorld;
 extern idCVar	g_showCollisionModels;
 extern idCVar	g_showCollisionTraces;
+extern idCVar	g_parallelQueries;
+extern idCVar	g_parallelQueriesMin;
 extern idCVar	g_maxShowDistance;
 extern idCVar	g_showEntityInfo;
 extern idCVar	g_showviewpos;

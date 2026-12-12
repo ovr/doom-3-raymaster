@@ -406,7 +406,7 @@ idPhysics_RigidBody::DebugDraw
 void idPhysics_RigidBody::DebugDraw() {
 
 	if ( rb_showBodies.GetBool() || ( rb_showActive.GetBool() && current.atRest < 0 ) ) {
-		collisionModelManager->DrawModel( clipModel->Handle(), clipModel->GetOrigin(), clipModel->GetAxis(), vec3_origin, 0.0f );
+		clipModel->DebugDraw( vec3_origin, 0.0f );
 	}
 
 	if ( rb_showMass.GetBool() ) {
@@ -461,6 +461,7 @@ idPhysics_RigidBody::idPhysics_RigidBody() {
 	integrator = new (TAG_PHYSICS) idODE_Euler( sizeof(rigidBodyIState_t) / sizeof(float), RigidBodyDerivatives, this );
 
 	dropToFloor = false;
+	testSolid = false;
 	noImpact = false;
 	noContact = false;
 
@@ -805,7 +806,7 @@ int idPhysics_RigidBody::GetContents( int id ) const {
 idPhysics_RigidBody::GetBounds
 ================
 */
-const idBounds &idPhysics_RigidBody::GetBounds( int id ) const {
+idBounds idPhysics_RigidBody::GetBounds( int id ) const {
 	return clipModel->GetBounds();
 }
 
@@ -814,7 +815,7 @@ const idBounds &idPhysics_RigidBody::GetBounds( int id ) const {
 idPhysics_RigidBody::GetAbsBounds
 ================
 */
-const idBounds &idPhysics_RigidBody::GetAbsBounds( int id ) const {
+idBounds idPhysics_RigidBody::GetAbsBounds( int id ) const {
 	return clipModel->GetAbsBounds();
 }
 
@@ -1275,10 +1276,8 @@ void idPhysics_RigidBody::SetAngularVelocity( const idVec3 &newAngularVelocity, 
 idPhysics_RigidBody::GetLinearVelocity
 ================
 */
-const idVec3 &idPhysics_RigidBody::GetLinearVelocity( int id ) const {
-	static idVec3 curLinearVelocity;
-	curLinearVelocity = current.i.linearMomentum * inverseMass;
-	return curLinearVelocity;
+idVec3 idPhysics_RigidBody::GetLinearVelocity( int id ) const {
+	return current.i.linearMomentum * inverseMass;
 }
 
 /*
@@ -1286,13 +1285,11 @@ const idVec3 &idPhysics_RigidBody::GetLinearVelocity( int id ) const {
 idPhysics_RigidBody::GetAngularVelocity
 ================
 */
-const idVec3 &idPhysics_RigidBody::GetAngularVelocity( int id ) const {
-	static idVec3 curAngularVelocity;
+idVec3 idPhysics_RigidBody::GetAngularVelocity( int id ) const {
 	idMat3 inverseWorldInertiaTensor;
 
 	inverseWorldInertiaTensor = current.i.orientation.Transpose() * inverseInertiaTensor * current.i.orientation;
-	curAngularVelocity = inverseWorldInertiaTensor * current.i.angularMomentum;
-	return curAngularVelocity;
+	return inverseWorldInertiaTensor * current.i.angularMomentum;
 }
 
 /*
@@ -1304,7 +1301,7 @@ void idPhysics_RigidBody::ClipTranslation( trace_t &results, const idVec3 &trans
 	if ( model ) {
 		gameLocal.clip.TranslationModel( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
 											clipModel, clipModel->GetAxis(), clipMask,
-											model->Handle(), model->GetOrigin(), model->GetAxis() );
+											model );
 	}
 	else {
 		gameLocal.clip.Translation( results, clipModel->GetOrigin(), clipModel->GetOrigin() + translation,
@@ -1321,7 +1318,7 @@ void idPhysics_RigidBody::ClipRotation( trace_t &results, const idRotation &rota
 	if ( model ) {
 		gameLocal.clip.RotationModel( results, clipModel->GetOrigin(), rotation,
 											clipModel, clipModel->GetAxis(), clipMask,
-											model->Handle(), model->GetOrigin(), model->GetAxis() );
+											model );
 	}
 	else {
 		gameLocal.clip.Rotation( results, clipModel->GetOrigin(), rotation,
@@ -1337,7 +1334,7 @@ idPhysics_RigidBody::ClipContents
 int idPhysics_RigidBody::ClipContents( const idClipModel *model ) const {
 	if ( model ) {
 		return gameLocal.clip.ContentsModel( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1,
-									model->Handle(), model->GetOrigin(), model->GetAxis() );
+									model );
 	}
 	else {
 		return gameLocal.clip.Contents( clipModel->GetOrigin(), clipModel, clipModel->GetAxis(), -1, NULL );
