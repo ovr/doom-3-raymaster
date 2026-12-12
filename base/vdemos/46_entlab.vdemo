@@ -1,0 +1,37 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 46_entlab: our own map of 3800 entities in one hall (tools/rt/make_entlab.py), 20 s: 1400 static models, 800 brush pillars,
+# 300 movers, 400 crates and barrels, a pen of 300 monsters, under 600 lights. A strafe down the aisle past every band,
+# a flight over the movers, a rocket into a barrel among the crates, then the pen from its corner as the monsters wake
+# (it ends before the smoke of what they throw at the player hides them).
+# com_speeds 1 puts the game time of every tic into the log: what the entities cost (run with vdemo_capture 0 to measure).
+map rt/entlab_4k
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+set com_speeds 1
+at 0 god
+at 0 notarget
+at 0 noclip
+at 2 give all
+impulse 3 9
+# the aisle: looking across the bands, 570 units a second toward the pen
+at 1 setviewpos 160 48 150 90
+move 1 3 pitch=300
+move 20 600 right=127
+# over the movers, toward the crates and the pen
+at 630 setviewpos 3900 900 240 55
+move 630 632 pitch=900
+move 640 840 forward=30 yaw=-9
+# a rocket down into the barrel moveable_223
+at 850 setviewpos 4768 250 200 90
+move 850 852 pitch=1575
+move 880 882 attack
+# the pen from outside its corner; without notarget the monsters see the player and come
+at 1010 setviewpos 4990 90 240 50
+move 1010 1012 pitch=900
+at 1015 notarget
+move 1020 1180 yaw=4
+end 1180
+capture 0 1180 every=10 fps=60
