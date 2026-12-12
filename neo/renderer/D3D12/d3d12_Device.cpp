@@ -847,7 +847,16 @@ void idD3D12Graveyard::Bury( idD3D12SamplerHeap & heap, uint32 slot ) {
 	graves.push_back( { queue.LastSignaled() + 1, nullptr, nullptr, {}, &heap, slot } );
 }
 
+void idD3D12Graveyard::Bury( std::function<void()> release ) {
+	graves.push_back( { queue.LastSignaled() + 1 } );
+	graves.back().release = std::move( release );
+}
+
 void idD3D12Graveyard::Release( grave_t & grave ) {
+	if ( grave.release ) {
+		grave.release();
+		grave.release = nullptr;
+	}
 	if ( grave.pool != nullptr ) {
 		if ( grave.rangeCount > 0 ) {
 			grave.pool->FreeRange( grave.slot, grave.rangeCount );

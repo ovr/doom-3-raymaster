@@ -40,6 +40,7 @@ idImageManager * globalImages = &imageManager;
 
 extern idCVar r_texStreamingSync;
 extern idCVar r_texUploadMB;
+extern idCVar r_texStreamMs;
 extern idCVar r_texStreaming;
 extern idCVar r_texPoolMB;
 extern idCVar r_texStreamingDebug;
@@ -794,26 +795,34 @@ void idImageManager::PumpStreaming() {
 	// the frame before's: its binds raised in it, the pump went first
 	debugUploadMax = Max( debugUploadMax, frameUploadBytes );
 	debugStreamMax = Max( debugStreamMax, frameStreamMicroseconds );
+	debugLevelsMax = Max( debugLevelsMax, frameLevelsMicroseconds );
+	debugAtOnceMax = Max( debugAtOnceMax, frameAtOnceMicroseconds );
+	frameLevelsMicroseconds = frameAtOnceMicroseconds = 0;
 	frameUploadBytes = 0;
 	const uint64 start = Sys_Microseconds();
 	streamFrame++;
 	const bool sync = r_texStreamingSync.GetBool();
 	const uint64 budget = sync ? UINT64_MAX : static_cast<uint64>( r_texUploadMB.GetInteger() ) << 20;
-	for ( const std::unique_ptr<imageStreamRequest_t> & request : streamer->Take( budget, sync ) ) {
-		request->image->ApplyStreamed( *request );
+	const uint64 microseconds = sync ? UINT64_MAX : static_cast<uint64>( r_texStreamMs.GetFloat() * 1000.0f );
+	std::vector<std::unique_ptr<imageStreamRequest_t>> taken = streamer->Take( budget, sync );
+	size_t applied = 0;
+	for ( ; applied < taken.size() && ( applied == 0 || Sys_Microseconds() - start < microseconds ); applied++ ) {
+		taken[applied]->image->ApplyStreamed( *taken[applied] );
 	}
+	streamer->Return( taken, applied );
 	for ( const std::unique_ptr<imageBakeJob_t> & job : streamer->TakeBaked( sync ) ) {
 		job->image->ApplyBaked( *job );
 	}
-	BalanceStreaming();
+	BalanceStreaming( start, microseconds );
 	frameStreamMicroseconds = Sys_Microseconds() - start;
 	if ( r_texStreamingDebug.GetBool() && Sys_Milliseconds() - debugLastPrint >= 1000 ) {
 		debugLastPrint = Sys_Milliseconds();
-		common->Printf( "texture streaming: %.1f of %s MB held, bias %d, %d raised, %d lowered, at most %.1f MB and %.2f ms a frame\n",
+		common->Printf( "texture streaming: %.1f of %s MB held, bias %d, %d raised, %d lowered, at most %.1f MB and %.2f ms a frame (new surfaces %.2f, read at once %.2f)\n",
 			heldBytes / ( 1024.0 * 1024.0 ), poolBytes > 0 ? va( "%.0f", poolBytes / ( 1024.0 * 1024.0 ) ) : "unlimited", streamBias, debugRaised,
-			debugLowered, debugUploadMax / ( 1024.0 * 1024.0 ), debugStreamMax / 1000.0 );
+			debugLowered, debugUploadMax / ( 1024.0 * 1024.0 ), debugStreamMax / 1000.0, debugLevelsMax / 1000.0,
+			debugAtOnceMax / 1000.0 );
 		debugRaised = debugLowered = 0;
-		debugUploadMax = debugStreamMax = 0;
+		debugUploadMax = debugStreamMax = debugLevelsMax = debugAtOnceMax = 0;
 	}
 }
 
@@ -826,7 +835,7 @@ to the levels recent frames asked for; when that is not enough every texture is 
 eases once the held levels stay under three quarters of the pool for a while.
 ===============
 */
-void idImageManager::BalanceStreaming() {
+void idImageManager::BalanceStreaming( uint64 start, uint64 microseconds ) {
 	static constexpr int IDLE_FRAMES = 120;
 	static constexpr int BIAS_FRAMES = 60; // between two changes of the bias
 	static constexpr int MAX_BIAS = 4;
@@ -871,7 +880,8 @@ void idImageManager::BalanceStreaming() {
 	std::sort( candidates.Ptr(), candidates.Ptr() + candidates.Num(),
 		[]( const candidate_t & a, const candidate_t & b ) { return a.image->usedFrame < b.image->usedFrame; } );
 	int lowered = 0;
-	for ( int i = 0; i < candidates.Num() && held > poolBytes && lowered < MAX_LOWERED; i++ ) {
+	for ( int i = 0; i < candidates.Num() && held > poolBytes && lowered < MAX_LOWERED && ( lowered == 0 || Sys_Microseconds() - start < microseconds );
+		  i++ ) {
 		idImage & image = *candidates[i].image;
 		const uint64 before = image.LevelBytes( image.residentLevel );
 		image.LowerLevels( candidates[i].level );

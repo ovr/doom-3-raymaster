@@ -1464,6 +1464,14 @@ void Test_ImageStreamer() {
 	streamer.Request( request( images[0], path.string().c_str(), { { 0, 4096 } } ) );
 	const std::vector<std::unique_ptr<imageStreamRequest_t>> again = streamer.Take( UINT64_MAX, true );
 	Check( again.size() == 1 && again[0]->ok, "a request after Stop starts the thread again" );
+	for ( idImage * image : images ) {
+		streamer.Request( request( image, path.string().c_str(), { { 0, 16 } } ) );
+	}
+	std::vector<std::unique_ptr<imageStreamRequest_t>> three = streamer.Take( UINT64_MAX, true );
+	streamer.Return( three, 1 );
+	const std::vector<std::unique_ptr<imageStreamRequest_t>> back = streamer.Take( 1, false );
+	Check( three.size() == 3 && three[0] != nullptr && back.size() == 1 && back[0]->image == images[1] && streamer.Pending() == 1,
+		"what the main thread had no time for comes back first, in order" );
 
 	// bakes run on a thread of their own, in order, and the job frees its source
 	for ( int i = 0; i < 3; i++ ) {
@@ -1882,6 +1890,75 @@ void Test_WarpTextureLevels() {
 	gpu->textures.Get( rgba ).uploads[2].hash ^= 1;
 	const d3d12TextureCheckResult_t broken = check.Run( gpu->textures );
 	Check( broken.mismatches == 1, "a wrong hash is one mismatch" );
+	CheckNoLayerErrors( *gpu );
+}
+
+// First fit at each resource's alignment, freed blocks merge, a full heap makes another, an empty one goes once
+// another is empty too, and one larger than a heap is refused.
+void Test_WarpTextureHeaps() {
+	const std::unique_ptr<idTestGpu> gpu = CreateWarp( 16 << 20 );
+	if ( !gpu ) {
+		return;
+	}
+	idD3D12TextureHeaps heaps( gpu->device );
+	const auto desc = []( int size, DXGI_FORMAT format ) {
+		D3D12_RESOURCE_DESC made = {};
+		made.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		made.Width = static_cast<UINT64>( size );
+		made.Height = static_cast<UINT>( size );
+		made.DepthOrArraySize = 1;
+		made.MipLevels = 1;
+		made.Format = format;
+		made.SampleDesc.Count = 1;
+		return made;
+	};
+	const auto format = []( DXGI_FORMAT resource ) {
+		d3d12FormatInfo_t info;
+		info.resource = resource;
+		info.compressed = resource == DXGI_FORMAT_BC1_UNORM;
+		info.blockBytes = info.compressed ? 8 : 4;
+		return info;
+	};
+	d3d12HeapBlock_t firstBlock, bigBlock, thirdBlock;
+	idComPtr<ID3D12Resource> a = heaps.Create( desc( 16, DXGI_FORMAT_BC1_UNORM ), format( DXGI_FORMAT_BC1_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, firstBlock );
+	idComPtr<ID3D12Resource> b = heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, bigBlock );
+	idComPtr<ID3D12Resource> c = heaps.Create( desc( 16, DXGI_FORMAT_BC1_UNORM ), format( DXGI_FORMAT_BC1_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, thirdBlock );
+	if ( !Check( a && b && c, "three placed resources" ) ) {
+		return;
+	}
+	Check( firstBlock.offset == 0 && firstBlock.size <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT && bigBlock.offset % D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT == 0
+			&& bigBlock.size >= 2048ull * 2048 * 4 && thirdBlock.offset == firstBlock.size,
+		va( "first fit: %llu+%llu, %llu+%llu, %llu", static_cast<unsigned long long>( firstBlock.offset ), static_cast<unsigned long long>( firstBlock.size ),
+			static_cast<unsigned long long>( bigBlock.offset ), static_cast<unsigned long long>( bigBlock.size ), static_cast<unsigned long long>( thirdBlock.offset ) ) );
+	b = nullptr;
+	heaps.Free( bigBlock );
+	d3d12HeapBlock_t again;
+	idComPtr<ID3D12Resource> d = heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, again );
+	Check( d && again.heap == bigBlock.heap && again.offset == bigBlock.offset, "a freed block is taken again" );
+	std::vector<idComPtr<ID3D12Resource>> fill;
+	std::vector<d3d12HeapBlock_t> blocks;
+	for ( int i = 0; i < 4; i++ ) {
+		blocks.emplace_back();
+		fill.push_back( heaps.Create( desc( 2048, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, blocks.back() ) );
+	}
+	Check( heaps.Heaps() == 2 && blocks.back().heap == 1, va( "a full heap makes another: %d heaps", heaps.Heaps() ) );
+	d3d12HeapBlock_t huge;
+	Check( !heaps.Create( desc( 8192, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, huge ) && huge.size == 0, "larger than a heap: refused" );
+	fill.clear();
+	for ( const d3d12HeapBlock_t & block : blocks ) {
+		heaps.Free( block );
+	}
+	a = c = d = nullptr;
+	heaps.Free( firstBlock );
+	heaps.Free( thirdBlock );
+	heaps.Free( again );
+	Check( heaps.Used() == 0 && heaps.Heaps() == 1, va( "empty: %d heaps stay", heaps.Heaps() ) );
+	d3d12HeapBlock_t whole;
+	idComPtr<ID3D12Resource> e = heaps.Create( desc( 4096, DXGI_FORMAT_R8G8B8A8_UNORM ), format( DXGI_FORMAT_R8G8B8A8_UNORM ), D3D12_RESOURCE_STATE_COPY_DEST, whole );
+	Check( e && whole.offset == 0, "the free blocks merged back into one" );
+	e = nullptr;
+	heaps.Free( whole );
+	heaps.DestroyAll();
 	CheckNoLayerErrors( *gpu );
 }
 
@@ -9890,6 +9967,7 @@ void TextureResidency( idTestGpu & gpu ) {
 		return;
 	}
 	Check( gpu.textures.SampledView( handle, textureKind_t::TEX_2D ).index != tailView, "a new view slot" );
+	Check( whole->surface.block.size > 0 && gpu.textures.Heaps().Used() == whole->surface.block.size, "the new surface is placed in a heap" );
 	Check( gpu.graveyard.Pending() > graves, va( "the old surface is buried: %d graves after %d", gpu.graveyard.Pending(), graves ) );
 	Check( gpu.textures.Bytes() > tailBytes && gpu.textures.LevelChanges() == 1, va( "%llu bytes after %llu", static_cast<unsigned long long>( gpu.textures.Bytes() ), static_cast<unsigned long long>( tailBytes ) ) );
 	Check( !gpu.textures.SetLevels( handle, 0 ), "the same levels again change nothing" );
@@ -9955,6 +10033,7 @@ void TextureResidency( idTestGpu & gpu ) {
 	Check( inGraph.subresources == 7 && inGraph.mismatches == 0, va( "in a graph: %d subresources, %d mismatches", inGraph.subresources, inGraph.mismatches ) );
 	gpu.textures.Destroy( handle );
 	gpu.WaitIdle();
+	Check( gpu.textures.Heaps().Used() == 0 && gpu.textures.Heaps().Heaps() == 1, "the blocks come back after the wait, one empty heap stays" );
 	CheckNoLayerErrors( gpu );
 }
 
@@ -19553,6 +19632,7 @@ constexpr testCase_t TESTS[] = {
 	{ "Gpu_BlockFormats", Test_GpuBlockFormats },
 	{ "Warp_CubeFaces", Test_WarpCubeFaces },
 	{ "Warp_TextureLevels", Test_WarpTextureLevels },
+	{ "Warp_TextureHeaps", Test_WarpTextureHeaps },
 	{ "Warp_TextureGraves", Test_WarpTextureGraves },
 	{ "Dxc_Compile", Test_DxcCompile },
 	{ "Hlsl_Bindless", Test_HlslBindless },

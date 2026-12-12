@@ -58,6 +58,8 @@ public:
 	void Cancel( const idImage * image );
 	// What is read, in order, up to budget bytes (one request at least); with wait, once every request is read.
 	std::vector<std::unique_ptr<imageStreamRequest_t>> Take( uint64 budget, bool wait );
+	// what the main thread had no time for, in front of what is read, in its order
+	void Return( std::vector<std::unique_ptr<imageStreamRequest_t>> & rest, size_t first );
 	int Pending() const;
 	// a thread of its own bakes, so a long bake keeps no read waiting
 	void Bake( std::unique_ptr<imageBakeJob_t> job );
