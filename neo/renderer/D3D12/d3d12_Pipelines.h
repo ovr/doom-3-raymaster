@@ -12,7 +12,7 @@
 #include "d3d12_StateMap.h"
 
 /*
-	The one root signature of every program and every internal pass, version 1.1, 47 DWORDs, with both heaps
+	The one root signature of every program and every internal pass, version 1.1, 55 DWORDs, with both heaps
 	directly indexed (SM 6.6 ResourceDescriptorHeap and SamplerDescriptorHeap):
 
 	  0  VERTEX_PARMS     root CBV b0, vertex shader     the program's vertex parms (GL's _va_[])
@@ -23,6 +23,8 @@
 	                                                     the scene's tables and the draw's records in them
 	  3  TRACE_RESOURCES  12 constants b4, pixel shader   d3d12TraceResources_t: what a tracing program's rays read
 	                                                     (base/shaders/include/rtDraw.hlsli)
+	  4  VOLUME            8 constants b5, vertex shader  d3d12VolumeResources_t: the irradiance volume a volumeLit
+	                                                     draw reads (base/shaders/include/rtVolume.hlsli)
 */
 class idD3D12RootSignature {
 public:
@@ -133,7 +135,7 @@ struct d3d12PipelineName_t {
 // other.
 class idD3D12PipelineLibrary {
 public:
-	static constexpr uint32 VERSION = 11; // bump when the root signature, the pipeline stream or the key's bits change
+	static constexpr uint32 VERSION = 12; // bump when the root signature, the pipeline stream or the key's bits change
 
 	// nullopt: the adapter keeps no pipeline library. A file of another driver, adapter or VERSION, or a corrupt
 	// one, gives an empty library, whose Write then replaces the file.

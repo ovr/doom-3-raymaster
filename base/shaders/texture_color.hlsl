@@ -4,8 +4,10 @@
 
 // A texture times the vertex colour, alpha-tested, through the texture matrix or the texgen (renderprogs/texture_color).
 // SOFT_PARTICLE=1 is texture_color_soft: it fades where it meets the scene's depth (RB_BindSoftParticle).
+// A volumeLit stage's colour is lit by the irradiance volume at the vertex (include/volumeLit.hlsli).
 
 #include "include/common.hlsli"
+#include "include/volumeLit.hlsli"
 
 cbuffer VertexParms : register( b0 ) {
 	float4 rpVertexColorModulate;
@@ -20,6 +22,9 @@ cbuffer VertexParms : register( b0 ) {
 	float4 rpTexGen0S;
 	float4 rpTexGen0T;
 	float4 rpTexGen0Enabled;
+	float4 rpModelMatrixX;
+	float4 rpModelMatrixY;
+	float4 rpModelMatrixZ;
 };
 
 cbuffer PixelParms : register( b1 ) {
@@ -82,6 +87,8 @@ VSOutput VSMain( VSInput input ) {
 
 	const float4 vertexColor = ( DecodeColor( input.color ) * rpVertexColorModulate ) + rpVertexColorAdd;
 	output.color = saturate( vertexColor * rpColor );
+	const float3 world = float3( dot4( modelPosition, rpModelMatrixX ), dot4( modelPosition, rpModelMatrixY ), dot4( modelPosition, rpModelMatrixZ ) );
+	output.color = VolumeLitColor( output.color, world );
 	return output;
 }
 

@@ -31,6 +31,7 @@ struct d3d12Program_t {
 	bool colorConstants = false;			// a stage reads colorFlags or preExposure of b3
 	bool sceneRecords = false;				// a stage reads the scene members of b3: only a draw with sceneRecord set draws
 	bool traces = false;					// the pixel stage reads b4: a draw asks the trace source
+	bool volume = false;					// the vertex stage reads b5: a volumeLit draw asks the volume source
 	uint16 dense = 0;						// pipelineKey_t::program
 	idStr journalName;						// "<vs>|<ps>": stable across runs, unlike handles
 	std::vector<d3d12Pipeline_t> pipelines; // 1-20 keys: a linear search beats a hash

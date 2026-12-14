@@ -34,6 +34,8 @@ If you have questions concerning this license or the applicable additional terms
 idCVar r_drawEyeColor( "r_drawEyeColor", "0", CVAR_RENDERER | CVAR_BOOL, "Draw a colored box, red = left eye, blue = right eye, grey = non-stereo" );
 idCVar r_motionBlur( "r_motionBlur", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "1 - 5, log2 of the number of motion blur samples" );
 idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "fade particles out where they meet the scene behind them, instead of cutting them at a line" );
+idCVar r_rtVolumeLitScale( "r_rtVolumeLitScale", "4", CVAR_RENDERER | CVAR_FLOAT, "a volumeLit stage's colour times the irradiance volume's light at the vertex times this (at most the colour itself): the light where a stage looks as made; 0 = as made everywhere" );
+extern idCVar r_rtIrradianceVolume;
 idCVar r_softParticleScale( "r_softParticleScale", "0.1", CVAR_RENDERER | CVAR_FLOAT, "the depth a particle fades over, times its stage's largest size; more thins the big glows set into walls" );
 idCVar r_skipShaderPasses( "r_skipShaderPasses", "0", CVAR_RENDERER | CVAR_BOOL, "" );
 idCVar r_skipInteractionFastPath( "r_skipInteractionFastPath", "1", CVAR_RENDERER | CVAR_BOOL, "" );
@@ -89,6 +91,17 @@ static float RB_StageEmissive( const idMaterial * shader, float color[4] ) {
 		color[i] /= k;
 	}
 	return scale * idMath::Pow( k, 2.2f );
+}
+
+// volumeLit in the HDR scene: the scale a particle stage's colour is lit by the irradiance volume with, 0 for a stage
+// that filters what is behind it (its colour is not light) and while the volume is off.
+static float RB_StageVolumeLit( const drawSurf_t * surf, uint64 stateBits ) {
+	const float scale = surf->volumeLit * r_rtVolumeLitScale.GetFloat();
+	if ( scale <= 0.0f || !backEnd.hdrPhase || !r_rtIrradianceVolume.GetBool() ) {
+		return 0.0f;
+	}
+	const uint64 src = stateBits & GLS_SRCBLEND_BITS;
+	return ( src == GLS_SRCBLEND_ZERO || src == GLS_SRCBLEND_DST_COLOR ) ? 0.0f : scale;
 }
 
 // The fog's alpha is a distance and a modulate's alpha a weight: only rgb is a colour.
@@ -2346,8 +2359,10 @@ static int RB_DrawShaderPasses( const drawSurf_t * const * const drawSurfs, cons
 
 			// draw it
 			renderBackend->Emissive( emissive );
+			renderBackend->VolumeLit( RB_StageVolumeLit( surf, stageGLState ) );
 			RB_DrawElementsWithCounters( surf );
 			renderBackend->Emissive( 1.0f );
+			renderBackend->VolumeLit( 0.0f );
 
 			RB_FinishStageTexturing( pStage, surf );
 

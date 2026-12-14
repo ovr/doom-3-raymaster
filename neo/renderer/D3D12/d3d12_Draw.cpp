@@ -381,6 +381,7 @@ idD3D12DrawRecorder::command_t idD3D12DrawRecorder::Command( const prepared_t & 
 	const d3d12Program_t & program ) {
 	command_t command;
 	command.prepared = prepared;
+	command.volumeLit = latch.volumeLit;
 	command.parms = Reserve( prepared, latch, dc, program );
 	command.dc = dc;
 	command.dc.parms = nullptr;
@@ -447,6 +448,13 @@ void idD3D12DrawRecorder::Declare( command_t & command, const d3d12Program_t & p
 	if ( program.traces ) {
 		traceReads.clear();
 		command.trace = traceSource ? traceSource( traceReads ) : d3d12TraceResources_t();
+		for ( const d3d12GraphRead_t & read : traceReads ) {
+			Read( read );
+		}
+	}
+	if ( program.volume ) {
+		traceReads.clear();
+		command.volume = ( volumeSource && command.volumeLit > 0.0f ) ? volumeSource( command.volumeLit, traceReads ) : d3d12VolumeResources_t();
 		for ( const d3d12GraphRead_t & read : traceReads ) {
 			Read( read );
 		}
@@ -681,6 +689,7 @@ void idD3D12DrawRecorder::RecordBound( ID3D12GraphicsCommandList4 & list, const 
 	BindParms( list, command, cache );
 	BindResources( list, command, cache, counted );
 	BindTrace( list, command.trace, cache );
+	BindVolume( list, command.volume, cache );
 	BindGeometry( list, command, cache );
 	if ( command.run ) {
 		const d3d12SceneRun_t & run = *command.run;
@@ -755,6 +764,14 @@ void idD3D12DrawRecorder::BindTrace( ID3D12GraphicsCommandList4 & list, const st
 	if ( trace && cache.trace != trace ) {
 		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::TRACE_RESOURCES ), d3d12TraceResources_t::COUNT, trace->indices.data(), 0 );
 		cache.trace = trace;
+	}
+}
+
+// Only a program that reads the volume reads b5.
+void idD3D12DrawRecorder::BindVolume( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12VolumeResources_t> & volume, d3d12BoundState_t & cache ) const {
+	if ( volume && cache.volume != volume ) {
+		list.SetGraphicsRoot32BitConstants( D3D12_Root( d3d12RootSlot_t::VOLUME ), d3d12VolumeResources_t::COUNT, volume->words.data(), 0 );
+		cache.volume = volume;
 	}
 }
 

@@ -54,3 +54,12 @@ float2 RtDisk( float2 u ) {
 	}
 	return radius * float2( cos( angle ), sin( angle ) );
 }
+
+// A direction about normal by the cosine, from u in [0, 1)^2: the disk lifted onto the half sphere.
+float3 RtCosineAbout( float3 normal, float2 u ) {
+	const float2 disk = RtDisk( u );
+	const float3 other = ( abs( normal.z ) < 0.9 ) ? float3( 0.0, 0.0, 1.0 ) : float3( 1.0, 0.0, 0.0 );
+	const float3 right = normalize( cross( other, normal ) );
+	const float3 up = cross( normal, right );
+	return normalize( right * disk.x + up * disk.y + normal * sqrt( max( 1.0 - dot( disk, disk ), 0.0 ) ) );
+}

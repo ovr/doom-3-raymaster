@@ -1,0 +1,24 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 46_volumelit_retail: mc_underground's smoke lit by the irradiance volume (volumeLit): steam in a dim stairwell,
+# a fire jet whose glow stays and whose smoke takes its light, and two reddish steam vents.
+map game/mc_underground
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# steam in the dim stairwell
+at 1 setviewpos 218 420 -20 90
+move 1 200 yaw=6 pitch=1
+# the fire jet and its smoke
+at 201 setviewpos 908 860 262 90
+move 201 400 yaw=6 pitch=1
+# reddish steam over the floor
+at 401 setviewpos 464 130 10 90
+move 401 600 yaw=-6 pitch=1
+# reddish steam by the far pipes
+at 601 setviewpos 3656 -1650 200 90
+move 601 800 yaw=6 pitch=1
+end 800
+capture 5 800 every=10 fps=60

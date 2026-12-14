@@ -137,6 +137,8 @@ d3d12StageReflection_t D3D12_ReflectStage( ID3D12ShaderReflection & reflection, 
 			ReadDrawResources( reflection, bind.Name, result );
 		} else if ( bind.BindPoint == d3d12TraceResources_t::REGISTER && stage == shaderStageType_t::FRAGMENT ) {
 			result.traces = true;
+		} else if ( bind.BindPoint == d3d12VolumeResources_t::REGISTER && stage == shaderStageType_t::VERTEX ) {
+			result.volume = true;
 		}
 	}
 	if ( stage == shaderStageType_t::COMPUTE ) {

@@ -33,8 +33,12 @@ struct rtDebugParms_t {
 	uint32 sceneMaterialsSrv;
 	uint32 frameVerticesSrv; // R27
 	uint32 frameIndexesSrv;
+	float exposure;	  // preExposure
+	uint32 cacheSrv;  // R31, for rtDebug_t::CACHE
+	uint32 volumeSrv; // R32, for rtDebug_t::VOLUME
+	uint32 unused;
 };
-static_assert( sizeof( rtDebugParms_t ) == 144 );
+static_assert( sizeof( rtDebugParms_t ) == 160 );
 
 // b1 of internal/screenLight.hlsl.
 struct screenLightParms_t {
@@ -105,8 +109,13 @@ struct rtReflectParms_t {
 	uint32 idSrv;			 // the G-buffer's id
 	uint32 frameVerticesSrv; // R27
 	uint32 frameIndexesSrv;
+	float lightGrid[4]; // R30: the corner
+	uint32 lightGridSrv;
+	uint32 lightGridWords;
+	uint32 cacheSrv; // R31
+	uint32 unused;
 };
-static_assert( sizeof( rtReflectParms_t ) == 224 );
+static_assert( sizeof( rtReflectParms_t ) == 256 );
 
 // b1 of internal/rtComposite.hlsl.
 struct rtCompositeParms_t {
@@ -210,8 +219,20 @@ struct rtIndirectParms_t {
 	uint32 sceneMaterialsSrv;
 	uint32 frameVerticesSrv; // R27
 	uint32 frameIndexesSrv;
+	float lightGrid[4]; // R30: the corner
+	uint32 lightGridSrv;
+	uint32 lightGridWords;
+	uint32 cacheSrv; // R31
+	uint32 cacheAccumUav;
+	uint32 cacheTouchedUav;
+	uint32 cacheCapacity;
+	uint32 cacheParity;
+	uint32 cachePeriod;
+	float exposure;
+	uint32 bounces;
+	uint32 unused[2];
 };
-static_assert( sizeof( rtIndirectParms_t ) == 208 );
+static_assert( sizeof( rtIndirectParms_t ) == 272 );
 
 // b1 of internal/rtUpsample.hlsl.
 struct rtUpsampleParms_t {
@@ -490,7 +511,7 @@ d3d12TraceResources_t idD3D12RtPasses::DrawResources( idD3D12RenderGraph & graph
 }
 
 void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
-	rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups ) {
+	rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups ) {
 	idD3D12SceneTarget::surface_t & output = scene.Color( false );
 	idD3D12SceneTarget::surface_t & depth = scene.Depth();
 	const renderRect_t rect = SceneRect( scene, viewport );
@@ -525,7 +546,22 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 	base.frameIndexesSrv = rt.FrameIndexesSrv().index;
 	base.mode = static_cast<uint32>( mode );
 	base.linearSampler = linearSampler;
-	graph.AddPass( "rt debug", d3d12GraphPass_t::RASTER, uses, [pso, base, target, depthUse, imports, rect]( idD3D12GraphContext & context ) {
+	base.exposure = preExposure;
+	d3d12GraphResource_t cached;
+	if ( mode == rtDebug_t::CACHE && cache != nullptr && cache->Held() ) {
+		if ( const std::optional<d3d12IrradianceCacheUse_t> read = cache->Use( graph, false ) ) {
+			cached = read->entries;
+			uses.push_back( { cached, d3d12GraphAccess_t::SRV } );
+		}
+	}
+	d3d12GraphResource_t probes;
+	if ( mode == rtDebug_t::VOLUME && volume != nullptr && volume->Held() ) {
+		probes = volume->Use( graph );
+		if ( probes.IsValid() ) {
+			uses.push_back( { probes, d3d12GraphAccess_t::SRV } );
+		}
+	}
+	graph.AddPass( "rt debug", d3d12GraphPass_t::RASTER, uses, [pso, base, target, depthUse, imports, rect, cached, probes]( idD3D12GraphContext & context ) {
 		rtDebugParms_t parms = base;
 		parms.tlasSrv = context.Srv( imports.tlas );
 		parms.recordsSrv = context.Srv( imports.records );
@@ -533,6 +569,8 @@ void idD3D12RtPasses::Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & sc
 		parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
 		parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
 		parms.depthSrv = context.Srv( depthUse );
+		parms.cacheSrv = cached.IsValid() ? context.Srv( cached ) : 0;
+		parms.volumeSrv = probes.IsValid() ? context.Srv( probes ) : 0;
 		const d3d12UploadSpan_t span = context.Parms( parms );
 		context.Draw( *pso, target, 0, rect, span );
 	} );
@@ -707,8 +745,28 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 			uses.push_back( { lights, d3d12GraphAccess_t::SRV } );
 		}
 
+		d3d12LightGridUse_t grid;
+		if ( settings.lightGrid && lightGrid != nullptr ) {
+			grid = lightGrid->Use( graph, gpuScene, view );
+			if ( grid.grid.IsValid() ) {
+				uses.push_back( { grid.grid, d3d12GraphAccess_t::SRV } );
+			}
+		}
+		// only what the indirect light's trace has left: the reflections add no sample
+		d3d12GraphResource_t cached;
+		if ( settings.cache && cache != nullptr && cache->Held() ) {
+			if ( const std::optional<d3d12IrradianceCacheUse_t> read = cache->Use( graph, false ) ) {
+				cached = read->entries;
+				uses.push_back( { cached, d3d12GraphAccess_t::SRV } );
+			}
+		}
+
 		rtReflectParms_t base = {};
 		memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
+		base.lightGrid[0] = grid.origin[0];
+		base.lightGrid[1] = grid.origin[1];
+		base.lightGrid[2] = grid.origin[2];
+		base.lightGridWords = grid.words;
 		base.origin[0] = view.origin[0];
 		base.origin[1] = view.origin[1];
 		base.origin[2] = view.origin[2];
@@ -741,8 +799,10 @@ void idD3D12RtPasses::TraceReflections( idD3D12RenderGraph & graph, idD3D12Scene
 		base.flags = checkerboard ? 1u : 0u;
 		base.phase = ( height - 1 + view.sequence ) & 1u;
 		const uint32 threadsX = checkerboard ? ( width + 1 ) / 2 : width;
-		graph.AddPass( "rt reflect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, normalUse, materialUse, idUse, ray, imports, lights, threadsX]( idD3D12GraphContext & context ) {
+		graph.AddPass( "rt reflect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, normalUse, materialUse, idUse, ray, imports, lights, threadsX, grid = grid.grid, cached]( idD3D12GraphContext & context ) {
 			rtReflectParms_t parms = base;
+			parms.lightGridSrv = grid.IsValid() ? context.Srv( grid ) : 0;
+			parms.cacheSrv = cached.IsValid() ? context.Srv( cached ) : 0;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
 			parms.sceneMaterialsSrv = context.Srv( imports.materials );
@@ -1090,8 +1150,15 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 	}
 	const bool reference = settings.reference;
 	const bool useNrd = !reference && settings.denoiser == rtDenoiser_t::NRD && nrd != nullptr && Whole( rect, viewport );
-	const d3d12ComputePipeline_t * tracePipeline = gpuScene.HasPbr() ? ComputePipeline( indirectPbr, "internal_rtIndirect_pbr", L"doom3 rt indirect pbr" )
-																	 : ComputePipeline( indirect, "internal_rtIndirect", L"doom3 rt indirect" );
+	const bool pbr = gpuScene.HasPbr();
+	const d3d12ComputePipeline_t * tracePipeline = nullptr;
+	if ( settings.bounces > 0 ) {
+		tracePipeline = pbr ? ComputePipeline( indirectBouncesPbr, "internal_rtIndirect_bounces_pbr", L"doom3 rt indirect bounces pbr" )
+							: ComputePipeline( indirectBounces, "internal_rtIndirect_bounces", L"doom3 rt indirect bounces" );
+	} else {
+		tracePipeline = pbr ? ComputePipeline( indirectPbr, "internal_rtIndirect_pbr", L"doom3 rt indirect pbr" )
+							: ComputePipeline( indirect, "internal_rtIndirect", L"doom3 rt indirect" );
+	}
 	if ( tracePipeline == nullptr ) {
 		return;
 	}
@@ -1122,21 +1189,55 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 
 	// the frame's ray
 	d3d12GraphResource_t ray, rayChroma;
+	std::optional<d3d12IrradianceCacheUse_t> cacheUse;
 	if ( trace ) {
 		ray = graph.Create( "rt indirect ray", desc );
 		rayChroma = graph.Create( "rt indirect ray chroma", desc );
 		const traceDepth_t depthRead = TraceDepth( graph, depthUse, sceneWidth, sceneHeight );
 		std::vector<d3d12GraphUse_t> uses = { { depthRead.resource, depthRead.access }, { albedoUse, d3d12GraphAccess_t::SRV },
 			{ ray, d3d12GraphAccess_t::UAV, 0 }, { rayChroma, d3d12GraphAccess_t::UAV, 0 } };
-		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, uses );
+		// what any trace of the scene reads: R32's probes take them too
+		std::vector<d3d12GraphUse_t> sceneUses;
+		const rtSceneImports_t imports = ImportScene( graph, rt, gpuScene, buffers, sceneUses );
 		d3d12GraphResource_t lights;
 		if ( gpuScene.NumLights() > 0 ) {
 			lights = graph.Import( "gpu scene lights", { gpuScene.LightBuffer(), &gpuScene.LightBufferState(), gpuScene.LightBufferSrv(), {}, {}, 0, 0 } );
-			uses.push_back( { lights, d3d12GraphAccess_t::SRV } );
+			sceneUses.push_back( { lights, d3d12GraphAccess_t::SRV } );
+		}
+
+		d3d12LightGridUse_t grid;
+		if ( settings.lightGrid && lightGrid != nullptr ) {
+			grid = lightGrid->Use( graph, gpuScene, view );
+			if ( grid.grid.IsValid() ) {
+				sceneUses.push_back( { grid.grid, d3d12GraphAccess_t::SRV } );
+			}
+		}
+		uses.insert( uses.end(), sceneUses.begin(), sceneUses.end() );
+		// a screenshot reads the cache and adds nothing to it, as it stores no history
+		if ( settings.cache && cache != nullptr ) {
+			cacheUse = cache->Use( graph, view.store );
+			if ( cacheUse ) {
+				uses.push_back( { cacheUse->entries, d3d12GraphAccess_t::SRV } );
+				if ( cacheUse->accum.IsValid() ) {
+					uses.push_back( { cacheUse->accum, d3d12GraphAccess_t::UAV } );
+					uses.push_back( { cacheUse->touched, d3d12GraphAccess_t::UAV } );
+				}
+			}
 		}
 
 		rtIndirectParms_t base = {};
 		memcpy( base.clipToWorld, view.clipToWorld, sizeof( base.clipToWorld ) );
+		base.lightGrid[0] = grid.origin[0];
+		base.lightGrid[1] = grid.origin[1];
+		base.lightGrid[2] = grid.origin[2];
+		base.lightGridWords = grid.words;
+		base.exposure = preExposure;
+		base.bounces = static_cast<uint32>( Max( settings.bounces, 0 ) );
+		if ( cacheUse && cacheUse->accum.IsValid() ) {
+			base.cacheCapacity = cacheUse->capacity;
+			base.cacheParity = cacheUse->parity;
+			base.cachePeriod = idD3D12IrradianceCache::SamplePeriod( width, height );
+		}
 		base.origin[0] = view.origin[0];
 		base.origin[1] = view.origin[1];
 		base.origin[2] = view.origin[2];
@@ -1164,8 +1265,13 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		base.size[0] = width;
 		base.size[1] = height;
 		base.stride = stride;
-		graph.AddPass( "rt indirect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, albedoUse, ray, rayChroma, imports, lights]( idD3D12GraphContext & context ) {
+		const d3d12IrradianceCacheUse_t cached = cacheUse.value_or( d3d12IrradianceCacheUse_t() );
+		graph.AddPass( "rt indirect", d3d12GraphPass_t::ASYNC_COMPUTE, uses, [tracePipeline, base, depth = depthRead.resource, albedoUse, ray, rayChroma, imports, lights, grid = grid.grid, cached]( idD3D12GraphContext & context ) {
 			rtIndirectParms_t parms = base;
+			parms.lightGridSrv = grid.IsValid() ? context.Srv( grid ) : 0;
+			parms.cacheSrv = cached.entries.IsValid() ? context.Srv( cached.entries ) : 0;
+			parms.cacheAccumUav = cached.accum.IsValid() ? context.Uav( cached.accum ) : 0;
+			parms.cacheTouchedUav = cached.touched.IsValid() ? context.Uav( cached.touched ) : 0;
 			parms.tlasSrv = context.Srv( imports.tlas );
 			parms.recordsSrv = context.Srv( imports.records );
 			parms.sceneMaterialsSrv = context.Srv( imports.materials );
@@ -1179,6 +1285,58 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 			const d3d12UploadSpan_t span = context.Parms( parms );
 			context.Dispatch( *tracePipeline, &span, parms.size[0], parms.size[1] );
 		} );
+		if ( cacheUse && cacheUse->accum.IsValid() ) {
+			cache->Resolve( graph, *cacheUse, view, preExposure, settings.cacheHistory );
+		}
+
+		// R32: the probes after the cache, which their hits read; a screenshot leaves them as they are
+		const d3d12ComputePipeline_t * volumePipeline = nullptr;
+		if ( settings.volume && volume != nullptr && view.store ) {
+			volumePipeline = pbr ? ComputePipeline( volumeTracePbr, "internal_rtVolume_pbr", L"doom3 rt volume pbr" )
+								 : ComputePipeline( volumeTrace, "internal_rtVolume", L"doom3 rt volume" );
+		}
+		const d3d12GraphResource_t probes = ( volumePipeline != nullptr ) ? volume->Use( graph ) : d3d12GraphResource_t();
+		if ( probes.IsValid() ) {
+			std::vector<d3d12GraphUse_t> volumeUses = sceneUses;
+			volumeUses.push_back( { probes, d3d12GraphAccess_t::UAV } );
+			const d3d12GraphResource_t cacheEntries = cacheUse ? cacheUse->entries : d3d12GraphResource_t();
+			if ( cacheEntries.IsValid() ) {
+				volumeUses.push_back( { cacheEntries, d3d12GraphAccess_t::SRV } );
+			}
+			rtVolumeParms_t volumeBase = {};
+			volumeBase.eye[0] = view.origin[0];
+			volumeBase.eye[1] = view.origin[1];
+			volumeBase.eye[2] = view.origin[2];
+			volumeBase.limits[0] = base.limits[0];
+			volumeBase.limits[1] = base.limits[1];
+			volumeBase.lightGrid[0] = grid.origin[0];
+			volumeBase.lightGrid[1] = grid.origin[1];
+			volumeBase.lightGrid[2] = grid.origin[2];
+			volumeBase.lightGridWords = grid.words;
+			volumeBase.verticesSrv = base.verticesSrv;
+			volumeBase.indexesSrv = base.indexesSrv;
+			volumeBase.frameVerticesSrv = base.frameVerticesSrv;
+			volumeBase.frameIndexesSrv = base.frameIndexesSrv;
+			volumeBase.numLights = base.numLights;
+			volumeBase.linearSampler = linearSampler;
+			volumeBase.clampSampler = clampSampler;
+			volumeBase.frame = view.sequence;
+			volume->Updated( idVec3( view.origin[0], view.origin[1], view.origin[2] ) );
+			graph.AddPass( "rt volume", d3d12GraphPass_t::ASYNC_COMPUTE, volumeUses, [volumePipeline, volumeBase, imports, lights, grid = grid.grid, cacheEntries, probes]( idD3D12GraphContext & context ) {
+				rtVolumeParms_t parms = volumeBase;
+				parms.tlasSrv = context.Srv( imports.tlas );
+				parms.recordsSrv = context.Srv( imports.records );
+				parms.sceneMaterialsSrv = context.Srv( imports.materials );
+				parms.instancesSrv = imports.table.IsValid() ? context.Srv( imports.table ) : 0;
+				parms.skinnedSrv = imports.skinned.IsValid() ? context.Srv( imports.skinned ) : 0;
+				parms.lightsSrv = lights.IsValid() ? context.Srv( lights ) : 0;
+				parms.lightGridSrv = grid.IsValid() ? context.Srv( grid ) : 0;
+				parms.cacheSrv = cacheEntries.IsValid() ? context.Srv( cacheEntries ) : 0;
+				parms.probesUav = context.Uav( probes );
+				const d3d12UploadSpan_t span = context.Parms( parms );
+				context.Dispatch( *volumePipeline, &span, idD3D12IrradianceVolume::PROBES / 4 * idD3D12IrradianceVolume::RAYS, 1 );
+			} );
+		}
 	}
 
 	d3d12GraphResource_t filtered = ray;

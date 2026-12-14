@@ -227,12 +227,17 @@ idD3D12RootSignature::idD3D12RootSignature( const idD3D12Device & device, const 
 	trace.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
 	trace.Constants = { d3d12TraceResources_t::REGISTER, 0, d3d12TraceResources_t::COUNT };
 	trace.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+	D3D12_ROOT_PARAMETER1 volume = {};
+	volume.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+	volume.Constants = { d3d12VolumeResources_t::REGISTER, 0, d3d12VolumeResources_t::COUNT };
+	volume.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
 	std::array<D3D12_ROOT_PARAMETER1, D3D12_Root( d3d12RootSlot_t::COUNT )> parameters;
 	parameters[D3D12_Root( d3d12RootSlot_t::VERTEX_PARMS )] = RootCbv( 0, D3D12_SHADER_VISIBILITY_VERTEX );
 	parameters[D3D12_Root( d3d12RootSlot_t::FRAGMENT_PARMS )] = RootCbv( 1, D3D12_SHADER_VISIBILITY_PIXEL );
 	parameters[D3D12_Root( d3d12RootSlot_t::DRAW_RESOURCES )] = resources;
 	parameters[D3D12_Root( d3d12RootSlot_t::TRACE_RESOURCES )] = trace;
+	parameters[D3D12_Root( d3d12RootSlot_t::VOLUME )] = volume;
 
 	D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = {};
 	desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;

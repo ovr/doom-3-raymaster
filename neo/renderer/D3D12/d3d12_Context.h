@@ -53,6 +53,9 @@
 	      ├── idD3D12LightClusters            R22: the lights of its table by cluster of a view (r_lightClusterDebug)
 	      ├── idD3D12SceneDraws               R25: a view's commands from the tables, culled for ExecuteIndirect
 	      ├── idD3D12RayTracing               R15: the BLAS cache, the skinned BLAS and the TLAS, built on the graph
+	      ├── idD3D12LightGrid                R30: the lights of its table by cell of the world about the eye
+	      ├── idD3D12IrradianceCache          R31: the light around the eye in the world, over the frames
+	      ├── idD3D12IrradianceVolume         R32: probes in the air about the eye, for what has no surface
 	      ├── idD3D12RtPasses                 R15: the passes that trace them (r_rtDebug)
 	      ├── idD3D12RtHistory                R18: what the traced passes keep per eye for the next frame
 	      ├── idD3D12Nrd                      R18: NRD's instances, textures and pipelines (r_rtDenoiser 1)
@@ -95,6 +98,7 @@
 #include "d3d12_RenderGraph.h"
 #include "d3d12_RtHistory.h"
 #include "d3d12_RtPasses.h"
+#include "d3d12_RtWorld.h"
 #include "d3d12_Textures.h"
 #include "d3d12_Timers.h"
 
@@ -238,6 +242,9 @@ public:
 	idD3D12SceneDraws sceneDraws;
 	idD3D12ScreenFog screenFog;
 	idD3D12RayTracing rayTracing;
+	idD3D12LightGrid lightGrid;
+	idD3D12IrradianceCache irradianceCache;
+	idD3D12IrradianceVolume irradianceVolume;
 	idD3D12RtPasses rtPasses;
 	idD3D12RtHistory rtHistory;
 	idD3D12Nrd nrd;

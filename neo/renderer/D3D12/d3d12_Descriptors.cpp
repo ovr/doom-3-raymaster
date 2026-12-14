@@ -48,6 +48,10 @@ idD3D12DescriptorPool::idD3D12DescriptorPool( const idD3D12Device & owner, D3D12
 			visibleStart = visible->GetCPUDescriptorHandleForHeapStart();
 			visibleGpuStart = visible->GetGPUDescriptorHandleForHeapStart();
 		}
+		// slot 0 stays taken: the shaders read index 0 as "none" (a pass without its cache, grid or table)
+		const d3d12Descriptor_t none = Allocate();
+		assert( none.index == 0 );
+		static_cast<void>( none );
 	}
 }
 

@@ -73,6 +73,7 @@ enum class d3d12RootSlot_t : UINT {
 	FRAGMENT_PARMS,
 	DRAW_RESOURCES,
 	TRACE_RESOURCES,
+	VOLUME,
 	COUNT
 };
 [[nodiscard]] constexpr UINT D3D12_Root( d3d12RootSlot_t slot ) {
@@ -156,6 +157,18 @@ struct d3d12TraceResources_t {
 	std::array<uint32, COUNT> indices = {};
 	constexpr bool operator==( const d3d12TraceResources_t & ) const = default;
 	[[nodiscard]] constexpr bool Valid() const { return ( indices[FLAGS] & VALID ) != 0; }
+};
+
+// b5 of a vertex stage that lights its colour by the irradiance volume (R32, include/rtVolume.hlsli): the probes'
+// SRV (0: none, the colour stays), the eye the volume was updated about, the material's volumeLit scale.
+struct d3d12VolumeResources_t {
+	static constexpr UINT REGISTER = 5;
+	static constexpr uint32 PROBES = 0;
+	static constexpr uint32 EYE = 1; // 3 floats
+	static constexpr uint32 SCALE = 4;
+	static constexpr uint32 COUNT = 8;
+	std::array<uint32, COUNT> words = {};
+	constexpr bool operator==( const d3d12VolumeResources_t & ) const = default;
 };
 
 // "0x887A0005 DXGI_ERROR_DEVICE_REMOVED", or the bare value for a code without a name here.

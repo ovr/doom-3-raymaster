@@ -121,6 +121,7 @@ struct drawSurf_t {
 	bool					screenFogged;		// of a view's draw surface, set by the back end: R24 takes it
 	float					texSpan;			// plan D: texture coordinates a pixel spans at least; 0 unknown, every level
 	float					particleSize;		// frontEndGeo's, which the back end must not read
+	float					volumeLit;			// frontEndGeo's too
 };
 
 // areas have references to hold all the lights and entities in them

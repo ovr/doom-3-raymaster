@@ -191,12 +191,16 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									sceneDraws( device, rootSignature, computeRootSignature, passes, graveyard, barriers, srvPool, buffers, uploader ),
 																									screenFog( device, passes, textures ),
 																									rayTracing( device, *this, graveyard, srvPool, barriers, uploader, buffers ),
+																									lightGrid( device, computeRootSignature, passes, graveyard, srvPool ),
+																									irradianceCache( device, computeRootSignature, passes, graveyard, srvPool ),
+																									irradianceVolume( device, computeRootSignature, passes, graveyard, srvPool ),
 																									rtPasses( device, computeRootSignature, passes, samplers, buffers, textures, barriers ),
 																									rtHistory( device, graveyard, srvPool ),
 																									nrd( device, library, graveyard, srvPool, passes, computeRootSignature ),
 																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( graph, rayTracing, gpuScene, reads ); } );
+	recorder.SetVolumeSource( [this]( float scale, std::vector<d3d12GraphRead_t> & reads ) { return irradianceVolume.Resources( scale, reads ); } );
 	recorder.SetSceneUse( [this]( uint32 material, std::vector<d3d12GraphRead_t> & reads ) { gpuScene.DrawReads( material, reads ); } );
 	recorder.SetSkinning( &skinning );
 	recorder.SetGraph( &graph, &groups );
@@ -216,6 +220,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 	} );
 	graph.SetComputeQueue( &computeQueue );
 	rtPasses.SetNrd( &nrd );
+	rtPasses.SetWorld( &lightGrid, &irradianceCache, &irradianceVolume );
 	groups.SetLog( device.EventLog() );
 	recordJobs = parallelJobManager->AllocJobList( JOBLIST_RENDERER_BACKEND, JOBLIST_PRIORITY_HIGH, idD3D12ParallelLists::MAX_LISTS + 1, 0, nullptr );
 	const d3d12RunJobs_t runJobs = [this]( std::span<const d3d12Job_t> jobs ) {
@@ -830,7 +835,14 @@ bool idD3D12Context::UpdateGpuScene( const gpuSceneUpdate_t & update, gpuSceneSt
 	recorder.EndPass();
 	recorder.SetSceneTables( std::nullopt );
 	lightClusters.Drop();
+	lightGrid.Drop();
+	const uint32 sceneBefore = gpuScene.SceneId();
 	const bool applied = gpuScene.Update( update );
+	// another world: what the cache holds lies in its place
+	if ( gpuScene.SceneId() != sceneBefore ) {
+		irradianceCache.Reset();
+		irradianceVolume.Reset();
+	}
 	if ( applied && gpuScene.Traces() ) {
 		static_cast<void>( rayTracing.Build( graph, gpuScene, ( groups.Depth() > 0 ) ? &groups : nullptr, stats ) );
 	} else {
@@ -898,7 +910,7 @@ void idD3D12Context::DrawRayTracingDebug( rtDebug_t mode, const rtView_t & view,
 		return;
 	}
 	recorder.EndPass();
-	rtPasses.Debug( graph, scene, rayTracing, gpuScene, mode, view, viewport, ( groups.Depth() > 0 ) ? &groups : nullptr );
+	rtPasses.Debug( graph, scene, rayTracing, gpuScene, mode, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }
 
@@ -916,6 +928,12 @@ void idD3D12Context::TraceRayTracedIndirect( const rtIndirectSettings_t & settin
 		return;
 	}
 	recorder.EndPass();
+	if ( !settings.cache && irradianceCache.Held() ) {
+		irradianceCache.Release();
+	}
+	if ( !settings.volume && irradianceVolume.Held() ) {
+		irradianceVolume.Release();
+	}
 	rtPasses.TraceIndirect( graph, scene, rtHistory, rayTracing, gpuScene, settings, view, viewport, preExposure, ( groups.Depth() > 0 ) ? &groups : nullptr );
 	recorder.Invalidate();
 }

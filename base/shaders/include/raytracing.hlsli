@@ -362,6 +362,45 @@ RtHit RtTrace( RtHeap heap, RayDesc ray, uint mask, float pixelSpread, uint samp
 	return hit;
 }
 
+// RtTrace that meets back faces too: hit.frontFace tells the side (R32's probes find the walls they stand in).
+RtHit RtTraceSides( RtHeap heap, RayDesc ray, uint mask, float pixelSpread, uint samplerIndex ) {
+	RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[heap.tlas];
+	// AMD's driver gives a committed non-opaque hit the candidate's t plus TMin (Gpu_RtHit): the query starts at
+	// TMin from there with a TMin of 0, and t counts from the ray's origin again after it
+	const float start = ray.TMin;
+	RayDesc from = ray;
+	from.Origin = ray.Origin + ray.Direction * start;
+	from.TMin = 0.0;
+	from.TMax = ray.TMax - start;
+	RayQuery<RAY_FLAG_NONE> query;
+	query.TraceRayInline( tlas, RAY_FLAG_NONE, mask, from );
+	while ( query.Proceed() ) {
+		if ( query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE
+			&& RtCandidatePasses( heap, query.CandidateInstanceID() + query.CandidateGeometryIndex(), query.CandidateInstanceIndex(),
+				query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(),
+				query.CandidateObjectToWorld3x4(), query.CandidateWorldToObject3x4(), start + query.CandidateTriangleRayT(),
+				pixelSpread, ray.Direction, samplerIndex, false ) ) {
+			query.CommitNonOpaqueTriangleHit();
+		}
+	}
+	RtHit hit = (RtHit)0;
+	hit.hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+	hit.t = ray.TMax;
+	// the committed hit only once there is one: AMD's query that met no instance (an empty TLAS) reads it at address 0
+	if ( hit.hit ) {
+		hit.t = start + query.CommittedRayT();
+		hit.instanceId = query.CommittedInstanceID();
+		hit.instanceIndex = query.CommittedInstanceIndex();
+		hit.record = query.CommittedInstanceID() + query.CommittedGeometryIndex();
+		hit.primitive = query.CommittedPrimitiveIndex();
+		hit.barycentrics = query.CommittedTriangleBarycentrics();
+		hit.frontFace = query.CommittedTriangleFrontFace();
+		hit.objectToWorld = query.CommittedObjectToWorld3x4();
+		hit.worldToObject = query.CommittedWorldToObject3x4();
+	}
+	return hit;
+}
+
 // The casters whose shadows fall on a surface: all of them, but on a local one (MF_NOSELFSHADOW) only those that are
 // not local, as id's stencil shadows drew the local interactions before the local shadows.
 uint RtShadowMask( uint geometryFlags ) {

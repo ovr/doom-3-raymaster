@@ -188,6 +188,7 @@ public:
 	//-----------------------------------
 
 	float					boundsExpansion;	// user tweak to fix poorly calculated bounds
+	float					volumeLit;			// derived: the irradiance volume's light scale (R32); 0: as made
 
 	idBounds				bounds;				// derived
 };
@@ -218,8 +219,12 @@ public:
 	float					lightOffset;
 	idVec3					lightColor;
 	const idMaterial *		lightShader;
+	// "volumeLit <scale>": its smoke stages' scale, 0 = as made; -1 (none): the materials' scale, unless a stage of
+	// another material adds light, which makes a fire, a plasma or a beam of the system and keeps it as made
+	float					volumeLit;
 
 private:
+	void					SetStageVolumeLit();
 	bool					RebuildTextSource();
 	void					GetStageBounds( idParticleStage *stage );
 	idParticleStage *		ParseParticleStage( idLexer &src );
