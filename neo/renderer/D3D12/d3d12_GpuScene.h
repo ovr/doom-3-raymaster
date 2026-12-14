@@ -76,6 +76,8 @@ public:
 		graph = frameGraph;
 		groups = passGroups;
 	}
+	// The texture has another view (SetLevels): the material and light records that name it get it, written at once.
+	void TextureViewChanged( textureHandle_t texture );
 	// What a draw from the tables reads: the space and material tables, uses of its pass.
 	[[nodiscard]] std::array<d3d12GraphRead_t, 2> TableReads();
 	// The reads of a material's textures that the graph must transition (TextureStore::Read), for a draw from the tables.
@@ -85,7 +87,8 @@ public:
 	[[nodiscard]] d3d12ResourceState_t & LightBufferState() { return lightState; }
 	[[nodiscard]] d3d12Descriptor_t LightBufferSrv() const { return lightSrv; }
 	[[nodiscard]] int NumLights() const { return numLights; }
-	// A material written since the last full update has a roughness or a metalness map: the passes that read them.
+	// A material written since the last full update has a roughness or a metalness map, or an RGB diffuse: the
+	// passes that read the material's flags (RT_PBR).
 	[[nodiscard]] bool HasPbr() const { return pbr; }
 	// The last update asked for the acceleration structures.
 	[[nodiscard]] bool Traces() const { return traces; }
@@ -144,8 +147,9 @@ private:
 	d3d12Descriptor_t lightSrv;
 	int lightCapacity = 0;
 	int numLights = 0;
-	std::vector<gpuSceneLight_t> lightScratch;
-	std::vector<textureHandle_t> lightTextures; // SAMPLED ones the lights view, for TextureReads
+	std::vector<gpuSceneLight_t> lightScratch;						 // the records of the last update
+	std::vector<std::array<textureHandle_t, 2>> lightRecordTextures; // by light, the SAMPLED textures it views
+	std::vector<textureHandle_t> lightTextures;						 // SAMPLED ones the lights view, for TextureReads
 	bufferHandle_t staticVertexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t staticIndexBuffer = bufferHandle_t::NONE;
 	bufferHandle_t frameVertexBuffer = bufferHandle_t::NONE;

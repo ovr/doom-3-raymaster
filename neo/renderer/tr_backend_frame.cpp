@@ -571,6 +571,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 
 	renderBackend->BeginFrame();
 	renderBackend->BeginDrawStream();
+	globalImages->PumpStreaming();
 
 	resolutionScale.SetCurrentGPUFrameTime( commonLocal.GetRendererGPUMicroseconds() );
 
@@ -624,6 +625,12 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	}
 
 	RB_EndFrame();
+	// the first view after a load is the first 3D frame that draws a streamed texture (an empty one comes first)
+	if ( hdrView != nullptr && globalImages->firstView && ( globalImages->firstViewRaised > 0 || ++globalImages->firstViewFrames >= 60 ) ) {
+		globalImages->firstView = false;
+		common->Printf( "texture streaming: %d textures raised for the first view\n", globalImages->firstViewRaised );
+		globalImages->PrintStreaming();
+	}
 
 	// stop rendering on this thread
 	uint64 backEndFinishTime = Sys_Microseconds();

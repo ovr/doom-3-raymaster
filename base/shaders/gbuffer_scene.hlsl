@@ -165,7 +165,8 @@ PSOutput PSMain( VSOutput input ) {
 	float roughness = 1.0 - gloss;
 
 	// interaction.hlsl's diffuse without the light; the vertex colour white, as for a traced hit
-	const float3 diffuse = DecodeColor( ConvertYCoCgToRGB( SceneTexture( material, SCENE_TEX_DIFFUSE ).SampleBias( SceneSampler( material, SCENE_TEX_DIFFUSE ), diffuseUV, bias ) ) );
+	const float4 diffuseSample = SceneTexture( material, SCENE_TEX_DIFFUSE ).SampleBias( SceneSampler( material, SCENE_TEX_DIFFUSE ), diffuseUV, bias );
+	const float3 diffuse = DecodeColor( DiffuseColor( diffuseSample, ( flags & SCENE_MAT_DIFFUSE_RGB ) != 0 ) );
 	float3 albedo = saturate( diffuse * diffuseColor );
 	if ( ( flags & SCENE_MAT_ROUGHNESS ) != 0 ) {
 		roughness = SceneTexture( material, SCENE_TEX_ROUGHNESS ).SampleBias( SceneSampler( material, SCENE_TEX_ROUGHNESS ), diffuseUV, bias ).g;

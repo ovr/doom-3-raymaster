@@ -1140,6 +1140,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 		base.origin[0] = view.origin[0];
 		base.origin[1] = view.origin[1];
 		base.origin[2] = view.origin[2];
+		base.origin[3] = view.pixelSpread;
 		base.viewport[0] = static_cast<float>( viewport.x );
 		base.viewport[1] = static_cast<float>( viewport.y );
 		base.viewport[2] = static_cast<float>( viewport.width );

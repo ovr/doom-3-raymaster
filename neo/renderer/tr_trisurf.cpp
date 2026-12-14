@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../idlib/precompiled.h"
 
 #include "tr_local.h"
+#include "TexMetric.h"
 
 /*
 ==============================================================================
@@ -1668,6 +1669,30 @@ void R_InitDrawSurfFromTri( drawSurf_t & ds, srfTriangles_t & tri ) {
 
 /*
 ===================
+R_TriTexDensity
+
+R_TriangleTexDensity's least over the triangles. One flat in its coordinates reads level 0 wherever it is: 0, every level.
+===================
+*/
+float R_TriTexDensity( const srfTriangles_t & tri ) {
+	if ( tri.verts == nullptr || tri.indexes == nullptr || tri.numIndexes < 3 ) {
+		return 0.0f;
+	}
+	float density = idMath::INFINITY;
+	for ( int i = 0; i + 2 < tri.numIndexes; i += 3 ) {
+		const idDrawVert & a = tri.verts[tri.indexes[i + 0]];
+		const idDrawVert & b = tri.verts[tri.indexes[i + 1]];
+		const idDrawVert & c = tri.verts[tri.indexes[i + 2]];
+		const float triangle = R_TriangleTexDensity( a.xyz, b.xyz, c.xyz, a.GetTexCoord(), b.GetTexCoord(), c.GetTexCoord() );
+		if ( triangle >= 0.0f ) {
+			density = Min( density, triangle );
+		}
+	}
+	return ( density < idMath::INFINITY ) ? density : 0.0f;
+}
+
+/*
+===================
 R_CreateStaticBuffersForTri
 
 For static surfaces, the index and ambient buffers can be pre-created at load
@@ -1677,6 +1702,7 @@ time, rather than being re-created each frame in the frame temporary buffers.
 void R_CreateStaticBuffersForTri( srfTriangles_t & tri ) {
 	tri.indexCache = 0;
 	tri.ambientCache = 0;
+	tri.texDensity = R_TriTexDensity( tri );
 
 	// index cache
 	if ( tri.indexes != NULL ) {

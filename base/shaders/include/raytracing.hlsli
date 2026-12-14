@@ -40,6 +40,7 @@ static const uint RT_GEO_FRAME_INDEXES = 1u << 8;
 // RT_PBR=1: the passes of a scene that holds a material with maps of its own; without it the text of before
 static const uint RT_MAT_ROUGHNESS = 1u << 0;
 static const uint RT_MAT_METALNESS = 1u << 1;
+static const uint RT_MAT_DIFFUSE_RGB = 1u << 9;
 #endif
 
 // gpuSceneTexture_t
@@ -277,9 +278,19 @@ float RtFootprint( float t, float pixelSpread, float3 direction, float3 faceNorm
 	return t * pixelSpread / max( abs( dot( direction, faceNormal ) ), 0.25 );
 }
 
-// The diffuse as interaction.hlsl reads it, YCoCg decoded, times its stage's colour; in gamma, as the texture.
+// The diffuse map's sample as RGB; a scene with an RGB diffuse takes the RT_PBR passes.
+float3 RtDiffuseMap( RtGeometry g, RtSurface s, float footprint, uint samplerIndex ) {
+	const float4 texel = RtSample( g, RT_TEXTURE_DIFFUSE, s, footprint, samplerIndex );
+#if RT_PBR
+	return DiffuseColor( texel, ( g.materialFlags & RT_MAT_DIFFUSE_RGB ) != 0 );
+#else
+	return ConvertYCoCgToRGB( texel );
+#endif
+}
+
+// The diffuse as interaction.hlsl reads it, times its stage's colour; in gamma, as the texture.
 float3 RtDiffuse( RtGeometry g, RtSurface s, float footprint, uint samplerIndex ) {
-	return ConvertYCoCgToRGB( RtSample( g, RT_TEXTURE_DIFFUSE, s, footprint, samplerIndex ) ) * g.colors[0].rgb;
+	return RtDiffuseMap( g, s, footprint, samplerIndex ) * g.colors[0].rgb;
 }
 
 // A candidate the BLAS holds not opaque, as the ray sees it: whole, or alpha-tested; for a shadow ray nothing that

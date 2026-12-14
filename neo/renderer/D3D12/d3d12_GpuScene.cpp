@@ -80,15 +80,18 @@ bool idD3D12GpuScene::WriteLights( std::span<const gpuSceneLightWrite_t> lights 
 		srvPool.CreateSrv( lightSrv, *lightBuffer.Get(), RawView( bytes ) );
 	}
 	lightScratch.resize( lights.size() );
+	lightRecordTextures.resize( lights.size() );
 	for ( size_t i = 0; i < lights.size(); i++ ) {
 		gpuSceneLight_t & light = lightScratch[i];
 		light = lights[i].light;
 		textureHandle_t sampled;
 		light.projection = View( lights[i].textures[0], sampled );
+		lightRecordTextures[i][0] = sampled;
 		if ( sampled != textureHandle_t::NONE ) {
 			lightTextures.push_back( sampled );
 		}
 		light.falloff = View( lights[i].textures[1], sampled );
+		lightRecordTextures[i][1] = sampled;
 		if ( sampled != textureHandle_t::NONE ) {
 			lightTextures.push_back( sampled );
 		}
@@ -291,6 +294,42 @@ void idD3D12GpuScene::WriteGeometries( const gpuSceneFrame_t & frame ) {
 	}
 }
 
+void idD3D12GpuScene::TextureViewChanged( textureHandle_t texture ) {
+	const uint32 view = textures.SampledView( texture, textureKind_t::TEX_2D ).index;
+	for ( int index = 0; lightBuffer && index < numLights; index++ ) {
+		gpuSceneLight_t & light = lightScratch[static_cast<size_t>( index )];
+		const std::array<textureHandle_t, 2> & named = lightRecordTextures[static_cast<size_t>( index )];
+		if ( named[0] != texture && named[1] != texture ) {
+			continue;
+		}
+		light.projection = ( named[0] == texture ) ? view : light.projection;
+		light.falloff = ( named[1] == texture ) ? view : light.falloff;
+		uploader.BufferRange( *lightBuffer.Get(), lightState, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+			static_cast<uint64>( index ) * sizeof( gpuSceneLight_t ), std::span( reinterpret_cast<const byte *>( &light ), sizeof( light ) ) );
+		stats.copies++;
+		stats.bytes += sizeof( light );
+	}
+	if ( !textureUses.contains( texture ) || !materialTable.buffer ) {
+		return;
+	}
+	for ( size_t index = 0; index < recordTextures.size() && index < materialMirror.size(); index++ ) {
+		bool named = false;
+		for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
+			if ( recordTextures[index][t] == texture ) {
+				materialMirror[index].textures[t] = view;
+				named = true;
+			}
+		}
+		if ( named ) {
+			const gpuSceneMaterial_t & record = materialMirror[index];
+			uploader.BufferRange( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+				static_cast<uint64>( index ) * sizeof( gpuSceneMaterial_t ), std::span( reinterpret_cast<const byte *>( &record ), sizeof( record ) ) );
+			stats.copies++;
+			stats.bytes += sizeof( record );
+		}
+	}
+}
+
 void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 	for ( int first = 0; first < frame.numMaterialWrites; ) {
 		int end = first + 1;
@@ -304,7 +343,6 @@ void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 			const size_t index = static_cast<size_t>( write.index );
 			gpuSceneMaterial_t & record = materialMirror[index];
 			record = write.record;
-			pbr = pbr || ( record.flags & ( gpuSceneMaterial_t::MAT_ROUGHNESS | gpuSceneMaterial_t::MAT_METALNESS ) ) != 0;
 			for ( int t = 0; t < GPU_SCENE_IMAGES; t++ ) {
 				textureHandle_t sampled;
 				record.textures[t] = View( write.textures[t], sampled );
@@ -313,6 +351,11 @@ void idD3D12GpuScene::WriteMaterials( const gpuSceneFrame_t & frame ) {
 				const uint32 slot = recordSamplers[index][t];
 				record.samplers[t] = ( slot != NO_SAMPLER ) ? slot : samplers.FallbackSlot();
 			}
+			const d3d12Texture_t * diffuse = textures.Find( recordTextures[index][static_cast<int>( gpuSceneTexture_t::DIFFUSE )] );
+			if ( diffuse != nullptr && diffuse->surface.RgbDiffuse() ) {
+				record.flags |= gpuSceneMaterial_t::MAT_DIFFUSE_RGB;
+			}
+			pbr = pbr || ( record.flags & ( gpuSceneMaterial_t::MAT_ROUGHNESS | gpuSceneMaterial_t::MAT_METALNESS | gpuSceneMaterial_t::MAT_DIFFUSE_RGB ) ) != 0;
 			memcpy( scratch.data() + static_cast<size_t>( i - first ) * sizeof( gpuSceneMaterial_t ), &record, sizeof( record ) );
 		}
 		uploader.BufferRange( *materialTable.buffer.Get(), materialTable.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,

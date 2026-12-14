@@ -115,6 +115,10 @@ If you have questions concerning this license or the applicable additional terms
 idCVar vdemo_fps( "vdemo_fps", "240", CVAR_SYSTEM | CVAR_INTEGER, "steps per second of the visual demo clock, a multiple of com_engineHz" );
 idCVar vdemo_capture( "vdemo_capture", "1", CVAR_SYSTEM | CVAR_BOOL, "0 runs the visual demos without writing their frames" );
 idCVar vdemo_realtime( "vdemo_realtime", "0", CVAR_SYSTEM | CVAR_BOOL, "1 plays the visual demos at the speed of their clock, for watching; 0 runs them as fast as possible. The frames are the same" );
+idCVar vdemo_texStreamingAsync( "vdemo_texStreamingAsync", "0", CVAR_SYSTEM | CVAR_BOOL,
+	"1 streams textures as the game does, on a thread, instead of r_texStreamingSync 1: the frames do not repeat" );
+idCVar vdemo_texPoolMB( "vdemo_texPoolMB", "4096", CVAR_SYSTEM | CVAR_INTEGER,
+	"r_texPoolMB of the visual demos: a pool of their own, not the video memory budget of the machine", 1, 1 << 20 );
 idCVar vdemo_timeoutScale( "vdemo_timeoutScale", "1", CVAR_SYSTEM | CVAR_FLOAT, "multiplies the map load and stall timeouts of the visual demos, for slow runs such as GPU-based validation", 1.0f, 100.0f );
 
 extern idCVar s_noSound;
@@ -187,6 +191,7 @@ constexpr struct {
 	{ "g_skipViewEffects",			"0" },
 	{ "g_showcamerainfo",			"0" },
 	{ "com_disableAutoSaves",		"1" },
+	{ "r_texStreamingSync",			"1" },
 };
 
 // the same for every demo of a run: the value it had when the run began, so a run with TAA off stays off
@@ -722,6 +727,7 @@ void idVisualDemoLocal::RunFrame( bool gameRunning, int numGameFrames, float ren
 		}
 	} else if ( state == state_t::DRAINING ) {
 		if ( --drainFrames <= 0 ) {
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "texStreaming\n" );
 			EndDemo( "ok" );
 		}
 	}
@@ -1216,6 +1222,10 @@ void idVisualDemoLocal::BeginDemo() {
 	for ( const auto & setting : fixedSetup ) {
 		SetCVar( setting.name, setting.value );
 	}
+	if ( vdemo_texStreamingAsync.GetBool() ) {
+		SetCVar( "r_texStreamingSync", "0" );
+	}
+	SetCVar( "r_texPoolMB", vdemo_texPoolMB.GetString() );
 	for ( const cvarSetting_t & setting : runCVars ) {
 		SetCVar( setting.name, setting.value );
 	}

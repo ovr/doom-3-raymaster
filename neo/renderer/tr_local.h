@@ -119,6 +119,7 @@ struct drawSurf_t {
 	const drawSurf_t *		viewSurf;			// of a light's opaque interaction: the view's draw surface of the same triangles
 	bool					screenLit;			// of a view's draw surface, set by the back end: R23 lights it
 	bool					screenFogged;		// of a view's draw surface, set by the back end: R24 takes it
+	float					texSpan;			// plan D: texture coordinates a pixel spans at least; 0 unknown, every level
 	float					particleSize;		// frontEndGeo's, which the back end must not read
 };
 
@@ -724,6 +725,7 @@ struct backEndState_t {
 	idScreenRect		currentScissor;			// for scissor clipping, local inside renderView viewport
 
 	bool				currentRenderCopied;	// true if any material has already referenced _currentRender
+	float				texSpan;				// the drawn surface's while its stages bind (idTexSpanScope); 0 every level
 	bool				hdrPhase;				// BeginHdrScene .. ResolveHdrScene: the colour parms decode from sRGB (R13)
 	bool				hdrGamma;				// in hdrPhase, the gamma composite: they do not
 	bool				gbufferView;			// the view being drawn is the HDR main view and writes the G-buffer (R14)
@@ -934,6 +936,15 @@ public:
 };
 
 extern backEndState_t		backEnd;
+
+// The levels a surface's Binds ask for, for as long as it is drawn.
+struct idTexSpanScope {
+	explicit idTexSpanScope( float span ) : saved( backEnd.texSpan ) { backEnd.texSpan = span; }
+	~idTexSpanScope() { backEnd.texSpan = saved; }
+	idTexSpanScope( const idTexSpanScope & ) = delete;
+	idTexSpanScope & operator=( const idTexSpanScope & ) = delete;
+	float saved;
+};
 extern idRenderSystemLocal	tr;
 extern screenConfig_t			screenConfig;		// outside of TR since it shouldn't be cleared during ref re-init
 
@@ -1326,6 +1337,24 @@ void				R_InitDrawSurfFromTri( drawSurf_t & ds, srfTriangles_t & tri );
 // For static surfaces, the index and ambient buffers can be pre-created at load
 // time, rather than being re-created each frame in the frame temporary buffers.
 void				R_CreateStaticBuffersForTri( srfTriangles_t & tri );
+
+// Plan D: the fewest texture coordinates per unit of the surface the triangles have, as reads choose a level.
+float				R_TriTexDensity( const srfTriangles_t & tri );
+// The view's part of R_TexFootprint.
+struct texViewSpread_t {
+	idVec3			eye;
+	idVec3			forward;
+	float			spread;		// world units a pixel spans at depth 1
+	float			widest;		// the cosine of the view's widest angle off its axis
+};
+texViewSpread_t		R_TexViewSpread( const viewDef_t & view );
+// World units a pixel of the view spans at least on anything within world bounds, raster or traced.
+float				R_TexFootprint( const texViewSpread_t & view, const idBounds & world );
+// Whether a material's stages read the vertex coordinates as they are; else its surfaces ask for every level.
+bool				R_MaterialPlainCoords( const idMaterial & material );
+// drawSurf_t::texSpan of a static surface of the model under axis, with its world bounds.
+float				R_SurfaceTexSpan( const texViewSpread_t & view, const srfTriangles_t & tri, const idMat3 & axis, const idBounds & world,
+						const idMaterial & material );
 
 // deformable meshes precalculate as much as possible from a base frame, then generate
 // complete srfTriangles_t from just a new set of vertexes

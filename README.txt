@@ -178,6 +178,16 @@ freely, subject to the following restrictions:
  misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 
+bc7enc_rdo
+---------------------------------------------------------------------------
+third_party/bc7enc_rdo/* (git submodule, commit b943862)
+
+The BC7, BC5 and BC4 encoders and decoders of the texture baking. Only
+bc7enc.cpp, bc7decomp.cpp and rgbcx.cpp are compiled. They are Copyright (c)
+2020-2021 Richard Geldreich, Jr. under the MIT license or, at your choice, in
+the public domain (Unlicense); see third_party/bc7enc_rdo/LICENSE. The repo's
+bc7e.ispc (Apache 2.0) and lodepng (its own license) are not used.
+
 NVIDIA Real-Time Denoisers (NRD), optional
 ---------------------------------------------------------------------------
 third_party/NRD/* (git submodule, NRD 4.18.0)

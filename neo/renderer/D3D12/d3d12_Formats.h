@@ -23,10 +23,16 @@
 	  DXT5                    BC3_UNORM                R G B A   16 / block copied
 	  DXT1/5, unaligned base  R8G8B8A8_UNORM           as above  4          idDxtDecoder (no OPTIONS8)
 	  RGB565                  B5G6R5_UNORM             R G B 1   2          bytes swapped (big-endian words)
+	  BC4                     BC4_UNORM                R R R 1   8 / block  copied (a mask, read as .g)
+	  BC4, green alpha        BC4_UNORM                1 1 1 R   8 / block  copied (a coverage)
+	  BC5                     BC5_UNORM                R G 1 R   16 / block copied (a normal map: .wy as DXT5's)
+	  BC6H                    BC6H_UF16                R G B A   16 / block copied
+	  BC7                     BC7_UNORM                R G B A   16 / block copied
+	  BC4-BC7, unaligned base -                        -         -          no decoder: Create warns, returns NONE
 	  X16                     R16_UNORM                R R R R   2          copied
 	  Y16_X16                 R16G16_UNORM             R R R G   4          copied
 	  NONE                    -                        -         -          Create warns, returns NONE
-	CFM_GREEN_ALPHA maps 1 1 1 G for any format: GL tested it before the format.
+	CFM_GREEN_ALPHA maps 1 1 1 G for any format but BC4 (1 1 1 R): GL tested it before the format.
 
 	Q3, the border colour under a mapping: GL swizzles the border, so INT8 with BORDER_BLACK samples
 	(0,0,0,0) outside and ALPHA (1,1,1,0). D3D12 applies the mapping to the border too (the Borders

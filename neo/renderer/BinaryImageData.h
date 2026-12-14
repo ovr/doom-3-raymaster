@@ -41,6 +41,8 @@ This is where the Binary image headers go that are also included by external too
 // Values are big endien to reduce effort on consoles.
 #define BIMAGE_VERSION 10
 #define BIMAGE_MAGIC (unsigned int)( ('B'<<0)|('I'<<8)|('M'<<16)|(BIMAGE_VERSION<<24) )
+// version 11: the same layout, written for the block formats of plan D (BC4, BC5, BC6H, BC7) alone
+#define BIMAGE_MAGIC_MODERN (unsigned int)( ('B'<<0)|('I'<<8)|('M'<<16)|(11<<24) )
 
 struct bimageImage_t {
 	int		level;
