@@ -303,6 +303,19 @@ If you have questions concerning this license or the applicable additional terms
 		them changes nothing. Shared code draws and clears nothing outside a scene pass: the motion blur, the
 		post-process stretch, the debug tools, the stereo composite and the frame's clears have theirs too.
 		A pipeline backend that gets a draw outside one still makes a pass of it (R10) and may report it.
+	R30	With settings.lightGrid a hit of R19's and R20's rays tests the lights of the update's table that a
+		grid of the world about the eye holds in its cell, in the table's order: the same lights as all of
+		them, so the frames are the same bytes. Built again when the update's lights or the eye's cell change.
+	R31	With settings.cache R19's trace keeps an irradiance cache of the world about the eye: a hit of R19's
+		and R20's rays adds its albedo times what the cache holds of the light that falls on its side, and
+		a texel in a few adds what its ray and a second ray from that ray's hit bring, so the bounces grow
+		by one a frame. The same frames from an empty cache give the same bytes; a frame that stores no
+		history (a screenshot) only reads it; UpdateGpuScene of another scene empties it.
+	R32	With settings.volume R19's trace also keeps an irradiance volume: probes in the air about the eye,
+		each the light that falls on it per direction of the axes, lit as R19's hits with R31's cache, and
+		how far the walls stand around it. A point with no surface reads the probes about it that no wall
+		parts from it; a probe in a wall is not read. A frame that stores no history leaves it as it is;
+		UpdateGpuScene of another scene empties it.
 
 ===============================================================================
 */

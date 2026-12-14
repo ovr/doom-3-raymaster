@@ -282,6 +282,7 @@ set(D3D12_SOURCES
 	renderer/D3D12/d3d12_LightClusters.cpp
 	renderer/D3D12/d3d12_RtHistory.cpp
 	renderer/D3D12/d3d12_RtPasses.cpp
+	renderer/D3D12/d3d12_RtWorld.cpp
 	renderer/D3D12/d3d12_SceneDraws.cpp
 	renderer/D3D12/d3d12_ScreenFog.cpp
 	renderer/D3D12/d3d12_Skinning.cpp

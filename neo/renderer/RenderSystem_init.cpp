@@ -245,7 +245,7 @@ idCVar r_gbufferGloss( "r_gbufferGloss", "1.2", CVAR_RENDERER | CVAR_FLOAT, "the
 idCVar r_screenFog( "r_screenFog", "1", CVAR_RENDERER | CVAR_BOOL, "fog and blend lights over the depth, one pass a light (stage), for the surfaces the G-buffer drew from the GPU scene; 0 = a draw per surface and light" );
 idCVar r_screenLighting( "r_screenLighting", "0", CVAR_RENDERER | CVAR_BOOL, "the lights that trace their shadows light the surfaces of the GPU scene in one pass over the screen, from the G-buffer and the light clusters; 0 = an interaction draw per surface and light" );
 idCVar r_lightClusterDebug( "r_lightClusterDebug", "0", CVAR_RENDERER | CVAR_BOOL, "shows how many lights of the GPU scene each pixel's cluster holds: nearly black none, blue one, red 64 and more; lines along the tiles, every other depth slice darker" );
-idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows what a ray per pixel of the main view hits: 1 = the instances, 2 = the rays against the depth (grey agrees, red misses a drawn surface, blue hits in front of one, yellow a back face), 3 = the hit normal, 4 = the hit's diffuse colour, 5 = the reflections alone, 6 = what the traced shadows leave of the lights (blue where none reaches), 7 = the indirect light alone, as a white surface takes it", 0, 7 );
+idCVar r_rtDebug( "r_rtDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "shows what a ray per pixel of the main view hits: 1 = the instances, 2 = the rays against the depth (grey agrees, red misses a drawn surface, blue hits in front of one, yellow a back face), 3 = the hit normal, 4 = the hit's diffuse colour, 5 = the reflections alone, 6 = what the traced shadows leave of the lights (blue where none reaches), 7 = the indirect light alone, as a white surface takes it, 8 = the irradiance cache at the hit, as a white surface takes it (magenta where it holds nothing), 9 = the irradiance volume at the hit and its nearest probes as balls (red in a wall)", 0, 9 );
 idCVar r_rtShadows( "r_rtShadows", "1", CVAR_RENDERER | CVAR_BOOL, "ray traced shadows of the lights, soft by the size of each light in the main view, hard in its other views; 0: the lights cast none (an MD5 casts with r_useGPUSkinning 1 or r_sceneFrameGeometry 1)" );
 idCVar r_rtTranslucentShadows( "r_rtTranslucentShadows", "1", CVAR_RENDERER | CVAR_BOOL, "with r_rtShadows, the lights' interactions with translucent surfaces (decals, glass) trace a hard shadow; 0: they take none, as id's never did" );
 idCVar r_rtHistory( "r_rtHistory", "1", CVAR_RENDERER | CVAR_BOOL, "the denoiser of the ray traced passes averages their noise over the frames before; 0 = every frame alone, with the same noise (only the spatial filter)" );
@@ -271,6 +271,11 @@ idCVar r_rtIndirectDistance( "r_rtIndirectDistance", "1024", CVAR_RENDERER | CVA
 idCVar r_rtIndirectResolution( "r_rtIndirectResolution", "0", CVAR_RENDERER | CVAR_FLOAT, "rays of the indirect light per pixel along a side: 1, 0.5, 0.33 or 0.25; "
 	"0 = by the view's height, about as many rays on the screen as 0.5 at 1080p: 0.5 below 1350 rows, 0.33 below 1890, 0.25 above", 0.0f, 1.0f );
 idCVar r_rtIndirectClamp( "r_rtIndirectClamp", "8", CVAR_RENDERER | CVAR_FLOAT, "the most a ray of the indirect light brings, as the exposed scene's value (1 is about white); 0 = no limit", 0.0f, 1024.0f );
+idCVar r_rtLightGrid( "r_rtLightGrid", "1", CVAR_RENDERER | CVAR_BOOL, "the hits of the reflections and the indirect light take their lights from a grid of the world around the eye; 0 = every hit tests every light (the same picture, slower)" );
+idCVar r_rtIrradianceCache( "r_rtIrradianceCache", "1", CVAR_RENDERER | CVAR_BOOL, "with r_rtIndirect, a cache of the light around the eye in the world: the indirect light bounces on over the frames and the reflections show it; 0 = one bounce, as before" );
+idCVar r_rtIrradianceCacheHistory( "r_rtIrradianceCacheHistory", "32", CVAR_RENDERER | CVAR_INTEGER, "the frames a face of the irradiance cache lags at most behind its samples: more is smoother, fewer follows a light that changes sooner", 1, 255 );
+idCVar r_rtIrradianceVolume( "r_rtIrradianceVolume", "1", CVAR_RENDERER | CVAR_BOOL, "probes in the air about the eye that keep the light which falls there, for what has no surface of the G-buffer (smoke, glass, other views)" );
+idCVar r_rtReferenceBounces( "r_rtReferenceBounces", "0", CVAR_RENDERER | CVAR_INTEGER, "more bounces of the indirect light after the first, traced as a path for every ray (meant for r_rtReference 1); 0 = one, or the cache's", 0, 8 );
 idCVar r_rtFillLightScale( "r_rtFillLightScale", "1", CVAR_RENDERER | CVAR_FLOAT, "scales the lights that stand in for bounced light (ambient lights, point lights without shadows) in the main view while r_rtIndirect is on", 0.0f, 1.0f );
 
 // The indirect light's grid grows with the view: its light is smooth, and the rays and NRD's grid cost per texel.
@@ -340,6 +345,13 @@ rayTracingSettings_t R_DefaultRayTracingSettings( const postProcessSettings_t & 
 	indirect.denoiser = indirect.reference ? rtDenoiser_t::NONE : denoiser;
 	indirect.validation = r_rtNrdValidation.GetInteger() == 2 && indirect.denoiser == rtDenoiser_t::NRD;
 	indirect.reblur = reblur;
+	indirect.lightGrid = r_rtLightGrid.GetBool();
+	indirect.bounces = r_rtReferenceBounces.GetInteger();
+	indirect.cache = indirect.enabled && indirect.history && r_rtIrradianceCache.GetBool() && indirect.bounces == 0;
+	indirect.volume = indirect.enabled && r_rtIrradianceVolume.GetBool() && indirect.bounces == 0;
+	indirect.cacheHistory = r_rtIrradianceCacheHistory.GetInteger();
+	reflection.lightGrid = indirect.lightGrid;
+	reflection.cache = indirect.cache;
 	settings.fillLightScale = ( indirect.enabled && !indirect.alone ) ? r_rtFillLightScale.GetFloat() : 1.0f;
 
 	// TAA and FSR read the motion: with r_rayTracing 0 too

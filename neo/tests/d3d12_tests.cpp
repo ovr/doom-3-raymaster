@@ -868,8 +868,9 @@ void Test_WarpDescriptorSlots() {
 
 	idD3D12DescriptorPool pool( gpu->device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8 );
 	const d3d12Descriptor_t slot = pool.Allocate();
-	Check( slot.index == 0 && pool.Used() == 1 && pool.ShaderVisibleHeap() != nullptr && pool.ShaderVisibleHeap()->GetDesc().NumDescriptors == 8,
-		"the pool's shader-visible heap" );
+	// slot 0 is the pool's own: a shader reads index 0 as none
+	Check( slot.index == 1 && pool.Used() == 2 && pool.ShaderVisibleHeap() != nullptr && pool.ShaderVisibleHeap()->GetDesc().NumDescriptors == 8,
+		"the pool's shader-visible heap, slot 0 taken" );
 	idD3D12DescriptorPool tables( gpu->device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16 );
 	const d3d12Descriptor_t a = tables.AllocateRange( 2 );
 	const d3d12Descriptor_t b = tables.AllocateRange( 3 );
@@ -877,7 +878,7 @@ void Test_WarpDescriptorSlots() {
 	tables.FreeRange( a, 2 );
 	tables.FreeRange( c, 2 );
 	tables.FreeRange( b, 3 );
-	Check( a.index == 0 && b.index == 2 && c.index == 5 && tables.AllocateRange( 7 ).index == 0,
+	Check( a.index == 1 && b.index == 3 && c.index == 6 && tables.AllocateRange( 7 ).index == 1,
 		"a freed range merges with the free ones on both sides" );
 	CheckNoLayerErrors( *gpu );
 }
@@ -13370,6 +13371,7 @@ void RtIndirect( idTestGpu & gpu ) {
 	// what an sRGB target holds exactly
 	const idVec3 albedo( 1.0f, R_SRGBToLinear( 188.0f / 255.0f ), R_SRGBToLinear( 137.0f / 255.0f ) );
 	const idVec3 sky( 1.0f, R_SRGBToLinear( 0.25f ), 0.0f );
+	constexpr float FURNACE_CEILING = 4.0f;
 	const float skyLuminance = 0.25f * sky.x + 0.5f * sky.y + 0.25f * sky.z;
 
 	// the quad of corners 0..4 with its normal toward the side Doom 3 draws, -z
@@ -13397,6 +13399,9 @@ void RtIndirect( idTestGpu & gpu ) {
 	const textureHandle_t bump = texture( { 128, 128, 128, 128 }, "test indirect bump" );
 	const textureHandle_t white = texture( { 255, 255, 255, 255 }, "test indirect white" );
 	idD3D12RtPasses rtPasses( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.samplers, gpu.buffers, gpu.textures, gpu.barriers );
+	idD3D12LightGrid lightGrid( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool );
+	idD3D12IrradianceCache cache( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool );
+	idD3D12IrradianceVolume volume( gpu.device, scene.rays.computeRoot, fixture.passes, gpu.graveyard, gpu.srvPool );
 	idD3D12RtHistory history( gpu.device, gpu.graveyard, gpu.srvPool );
 	idD3D12Nrd nrd( gpu.device, gpu.library, gpu.graveyard, gpu.srvPool, fixture.passes, scene.rays.computeRoot );
 	rtPasses.CreateDefaults();
@@ -13405,6 +13410,9 @@ void RtIndirect( idTestGpu & gpu ) {
 		gpu.WaitIdle();
 		history.Drop();
 		nrd.Drop();
+		cache.Release();
+		volume.Release();
+		rtPasses.SetWorld( nullptr, nullptr );
 		rtPasses.DestroyDefaults();
 		gpu.buffers.Destroy( vertexBuffer );
 		gpu.buffers.Destroy( indexBuffer );
@@ -13431,8 +13439,9 @@ void RtIndirect( idTestGpu & gpu ) {
 	constexpr uint32 CASTER = gpuSceneGeometry_t::GEO_OPAQUE | gpuSceneGeometry_t::GEO_CASTS_SHADOW;
 	std::array<gpuSceneLightWrite_t, 2> lights;
 	uint32 sceneSequence = 0;
-	// The sky without a lamp, else the room with its wall of that colour: a full update, built.
-	const auto apply = [&]( std::span<const lamp_t> lamps, const idVec3 & wallColor ) {
+	// The sky without a lamp, else the room with its wall of that colour: a full update, built. furnace: instead of the
+	// sky a low glowing ceiling of that colour, and a floor of it under the G-buffer's
+	const auto apply = [&]( std::span<const lamp_t> lamps, const idVec3 & wallColor, bool furnace = false ) {
 		rtTestFrame_t frame( ++sceneSequence, true );
 		// a quad of the model: where the world has its corner and its three axes
 		const auto quad = [&]( int record, uint32 flags, const idVec3 & origin, const idVec3 & x, const idVec3 & y, const idVec3 & z,
@@ -13458,7 +13467,18 @@ void RtIndirect( idTestGpu & gpu ) {
 			write.textures[BUMP] = bump;
 			write.material.colors[0] = idVec4( color.x, color.y, color.z, 1.0f );
 		};
-		if ( lamps.empty() ) {
+		if ( furnace ) {
+			constexpr float REACH = 1e6f;
+			gpuSceneTestWrite_t & ceiling = quad( 0, CASTER, idVec3( -REACH, -REACH, FURNACE_CEILING ), idVec3( REACH * 0.5f, 0.0f, 0.0f ),
+				idVec3( 0.0f, REACH * 0.5f, 0.0f ), idVec3( 0.0f, 0.0f, 1.0f ), 0x700 );
+			surface( ceiling, wallColor );
+			ceiling.textures[EMISSIVE] = white;
+			ceiling.material.colors[2] = idVec4( 1.0f, 1.0f, 1.0f, 1.0f );
+			// the model's -z up: y turned too, so that the frame stays a rotation
+			surface( quad( 1, CASTER, idVec3( -REACH, REACH, -0.5f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, -REACH * 0.5f, 0.0f ),
+						 idVec3( 0.0f, 0.0f, -1.0f ), 0x700 ),
+				wallColor );
+		} else if ( lamps.empty() ) {
 			// so wide that a ray a 2000th off the floor's plane still meets it
 			constexpr float REACH = 1e6f;
 			gpuSceneTestWrite_t & panel = quad( 0, CASTER, idVec3( -REACH, -REACH, 40.0f ), idVec3( REACH * 0.5f, 0.0f, 0.0f ), idVec3( 0.0f, REACH * 0.5f, 0.0f ),
@@ -13926,6 +13946,87 @@ void RtIndirect( idTestGpu & gpu ) {
 		// the blue comes with the lamp picked less often, a few rays per pixel: only the mean tells
 		report( "two lamps, 128 frames of the reference", lit, compare( texels, lit, 1e-3f, [&]( int column, int row ) { return roomAt( column, row, twoLamps, whiteWall ); } ), 1.0f, 0.03f );
 		report( "two lamps, 128 frames of the reference", shadowed, compare( texels, shadowed, 1.0f, nothing ), 1e-5f, 1e-5f );
+
+		// R30: a hit loops its cell's lights in the table's order, the same bytes as every light
+		rtPasses.SetWorld( &lightGrid, nullptr );
+		rtIndirectSettings_t gridded = whiteReference;
+		gridded.lightGrid = true;
+		const std::vector<idVec4> withGrid = runFrames( gridded, 16, dark );
+		gridded.lightGrid = false;
+		Check( sameBytes( withGrid, runFrames( gridded, 16, dark ) ), va( "the light grid: the same bytes as every light" ) );
+		rtPasses.SetWorld( nullptr, nullptr );
+	}
+
+	// R31: a glowing ceiling of albedo a over a floor of it. Every ray from the G-buffer's floor meets the ceiling, which
+	// sends on what it takes of the floor, which sends on what it takes of the ceiling: Le / ( 1 - a^2 ) in the end, Le
+	// without the cache. The floor in the TLAS is lit through the cache by what the G-buffer's floor gathers.
+	const float furnaceAlbedo = 0.5f;
+	const idVec3 furnaceColor( 0.7354f, 0.7354f, 0.7354f ); // R_SRGBToLinear: 0.5
+	if ( apply( {}, furnaceColor, true ) ) {
+		rtPasses.SetWorld( &lightGrid, &cache );
+		const region_t middle = { "the middle", 28, 39, 16, 47 };
+		const auto furnaceAt = [&]( float bounced ) { return [=]( int, int ) { return idVec3( 1.0f, 1.0f, 1.0f ) * ( bounced * PRE_EXPOSURE ); }; };
+		rtIndirectSettings_t furnace = single;
+		furnace.alone = true;
+		furnace.stride = 2;
+		const std::vector<idVec4> once = runFrames( furnace, 1, dark );
+		report( "the furnace without the cache", middle, compare( once, middle, 1.0f, furnaceAt( 1.0f ) ), 0.01f, 0.01f );
+		furnace.cache = true;
+		furnace.cacheHistory = 4;
+		cache.Reset();
+		const std::vector<idVec4> converged = runFrames( furnace, 48, dark );
+		const float bounced = 1.0f / ( 1.0f - furnaceAlbedo * furnaceAlbedo );
+		report( "the furnace, 48 frames of the cache", middle, compare( converged, middle, 1.0f, furnaceAt( bounced ) ), 0.03f, 0.02f );
+		// the cache starts empty again: the same frames give the same bytes
+		cache.Reset();
+		Check( sameBytes( converged, runFrames( furnace, 48, dark ) ), va( "the furnace: the cache gives the same bytes again" ) );
+		// a screenshot reads the cache and adds nothing to it
+		const std::vector<idVec4> shot = run( furnace, 48, dark, false );
+		Check( sameBytes( shot, run( furnace, 48, dark, false ) ), va( "the furnace: a screenshot leaves the cache as it is" ) );
+		rtPasses.SetWorld( nullptr, nullptr );
+	}
+
+	// R32 under the sky, the eye at z 1000: the second cascade's probe at z -128 below it takes the sky's radiance
+	// on +z, half of it on the sides and nothing on -z, the sky 168 above; the one at z 128 sees the panel's back
+	// below it with half its rays, a probe in a wall
+	if ( apply( {}, vec3_zero ) ) {
+		rtPasses.SetWorld( nullptr, nullptr, &volume );
+		rtIndirectSettings_t probing = single;
+		probing.history = true;
+		probing.volume = true;
+		volume.Reset();
+		runFrames( probing, 128, base ); // a quarter of the probes a frame: 32 updates
+		const auto unpack = []( uint32 packed ) {
+			const float scale = idMath::Pow( 2.0f, static_cast<float>( static_cast<int>( packed >> 27 ) - 15 - 9 ) );
+			return idVec3( static_cast<float>( packed & 511u ), static_cast<float>( ( packed >> 9 ) & 511u ), static_cast<float>( ( packed >> 18 ) & 511u ) ) * scale;
+		};
+		const auto probeAt = [&]( uint32 index ) {
+			std::array<uint32, 12> words = {};
+			const std::vector<byte> bytes = volume.Resource() != nullptr
+				? gpu.Read( *volume.Resource(), &volume.State(), static_cast<uint64>( index ) * idD3D12IrradianceVolume::PROBE_BYTES, idD3D12IrradianceVolume::PROBE_BYTES )
+				: std::vector<byte>();
+			if ( bytes.size() == sizeof( words ) ) {
+				memcpy( words.data(), bytes.data(), sizeof( words ) );
+			}
+			return words;
+		};
+		// cascade 1, cell ( 0, 0, -1 ): its address z is 15 of 16
+		const std::array<uint32, 12> below = probeAt( 16384 + 15 * 32 * 32 );
+		const float backBelow = static_cast<float>( ( below[10] >> 8 ) & 255u ) / 255.0f;
+		Check( below[9] == ( 255u << 16 ) && ( below[10] & 255u ) > 0 && backBelow == 0.0f, va( "the volume: the probe under the sky holds %u updates, tag %x, %g of its rays on back faces", below[10] & 255u, below[9], backBelow ) );
+		const float faceWant[6] = { 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 0.0f };
+		for ( int face = 0; face < 6; face++ ) {
+			const idVec3 got = unpack( below[face] );
+			const idVec3 want = sky * faceWant[face];
+			const float error = Max( idMath::Fabs( got.x - want.x ), idMath::Fabs( got.y - want.y ) );
+			Check( error <= 0.1f * sky.x, va( "the volume: face %d under the sky %s, %s wanted", face, got.ToString(), want.ToString() ) );
+		}
+		const float up = static_cast<float>( F16toF32( static_cast<halfFloat_t>( below[8] & 0xFFFFu ) ) );
+		Check( up > 120.0f && up < 175.0f, va( "the volume: the sky %g above the probe, 168 wanted", up ) );
+		const std::array<uint32, 12> above = probeAt( 16384 );
+		const float backAbove = static_cast<float>( ( above[10] >> 8 ) & 255u ) / 255.0f;
+		Check( ( above[10] & 255u ) > 0 && backAbove > 0.25f, va( "the volume: the probe over the panel's back, %g of its rays on back faces", backAbove ) );
+		rtPasses.SetWorld( nullptr, nullptr );
 	}
 
 	release();

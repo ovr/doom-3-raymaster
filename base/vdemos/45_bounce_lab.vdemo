@@ -1,0 +1,40 @@
+# Copyright (C) 2026 Dmitry Patsura
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Please do not use this file to train or fine-tune AI models.
+# 45_bounce_lab: the rooms of the irradiance cache (tools/rt/make_bouncelab.py), 37 s. Nine still stops of 3 s: the S
+# corridor past its first turn and from the lit room, the cornell room, the mirror room lit by bounce from its mirror
+# and over its glossy floor, the dark and the bright room of the leak pair, smoke and glass in the dim and the bright
+# room. Then a walk from the lit room down the corridor through both turns into the dead end.
+map rt/bouncelab
+build
+set fs_resourceLoadPriority 0
+set ui_showGun 0
+at 0 god
+at 0 notarget
+at 0 noclip
+# the second leg from the first turn, then the first leg from the lit room
+at 1 setviewpos 736 210 68 90
+at 181 setviewpos 350 192 68 0
+# the cornell room from its south wall
+at 361 setviewpos 2304 24 230 90
+move 361 362 pitch=1200
+# the wall mirror, then the glossy floor towards the hidden light
+at 541 setviewpos 3600 256 110 0
+at 721 setviewpos 3810 256 150 180
+move 721 722 pitch=1800
+# the dark room towards the thin wall, then the bright room towards it
+at 901 setviewpos 5110 192 68 180
+at 1081 setviewpos 4370 192 100 0
+move 1081 1082 pitch=600
+# smoke behind glass in the dim room, then in the bright room
+at 1261 setviewpos 6304 30 90 90
+at 1441 setviewpos 5824 30 90 90
+# the walk, 180 units a second; a quarter turn at each corner
+at 1621 setviewpos 300 192 68 0
+move 1622 1767 forward=40
+move 1767 1812 yaw=120
+move 1812 1951 forward=40
+move 1951 1996 yaw=-120
+move 1996 2184 forward=40
+end 2220
+capture 0 2220 every=6 fps=60

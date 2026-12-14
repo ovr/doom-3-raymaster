@@ -42,6 +42,7 @@
 #include "d3d12_GpuScene.h"
 #include "d3d12_RayTracing.h"
 #include "d3d12_RenderGraph.h"
+#include "d3d12_RtWorld.h"
 
 class idD3D12InternalPasses;
 class idD3D12LightClusters;
@@ -61,7 +62,13 @@ public:
 	idD3D12RtPasses & operator=( const idD3D12RtPasses & ) = delete;
 	void CreateDefaults();									 // the samplers and the noise texture
 	void SetNrd( idD3D12Nrd * denoiser ) { nrd = denoiser; } // nullptr: nothing is filtered
-	void DestroyDefaults();									 // the noise texture, before the texture store's DestroyAll
+	// R30, R31, R32: the lights of the hits by cell, the irradiance cache and volume; nullptr: none
+	void SetWorld( idD3D12LightGrid * grid, idD3D12IrradianceCache * irradiance, idD3D12IrradianceVolume * probes = nullptr ) {
+		lightGrid = grid;
+		cache = irradiance;
+		volume = probes;
+	}
+	void DestroyDefaults(); // the noise texture, before the texture store's DestroyAll
 
 	// b4 of a draw that traces: the heap indices of what the last build holds, their transitions queued for the
 	// open list. All zero (nothing valid) while the last build cannot be traced.
@@ -70,8 +77,9 @@ public:
 
 	// After the resolve: view's rays over viewport of the output, executed. Nothing while the last build is not
 	// valid or the device is lost.
+	// rtDebug_t::CACHE reads what the irradiance cache holds, exposed by preExposure.
 	void Debug( idD3D12RenderGraph & graph, idD3D12SceneTarget & scene, idD3D12RayTracing & rt, idD3D12GpuScene & gpuScene,
-		rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, idD3D12DebugGroups * groups );
+		rtDebug_t mode, const rtView_t & view, const renderRect_t & viewport, float preExposure, idD3D12DebugGroups * groups );
 	// R23, in the bracket of the traced lights: clusters built for viewport, then the lights that trace their shadows
 	// added to the scene and what the casters take of them to the light target, for the pixels the G-buffer's id
 	// gives it, executed. False: nothing was added (no G-buffer, nothing to trace, a lost device).
@@ -180,6 +188,10 @@ private:
 	d3d12ComputePipeline_t reflect;
 	d3d12ComputePipeline_t reflectPbr; // RT_PBR=1: a scene with a material that has maps of its own or an RGB diffuse
 	d3d12ComputePipeline_t indirectPbr;
+	d3d12ComputePipeline_t indirectBounces; // BOUNCES=1: r_rtReferenceBounces
+	d3d12ComputePipeline_t indirectBouncesPbr;
+	d3d12ComputePipeline_t volumeTrace; // R32, on first use
+	d3d12ComputePipeline_t volumeTracePbr;
 	idComPtr<ID3D12PipelineState> shadowRatio;
 	std::array<idComPtr<ID3D12PipelineState>, 4> shadowApply; // by NRD's output, then show
 	d3d12ComputePipeline_t guides;
@@ -191,6 +203,9 @@ private:
 	uint32 linearSampler = 0;
 	uint32 clampSampler = 0;
 	idD3D12Nrd * nrd = nullptr;
+	idD3D12LightGrid * lightGrid = nullptr;
+	idD3D12IrradianceCache * cache = nullptr;
+	idD3D12IrradianceVolume * volume = nullptr;
 	std::optional<reflectionTrace_t> reflectionTrace;
 	std::optional<indirectTrace_t> indirectTrace;
 	struct depthCopied_t {

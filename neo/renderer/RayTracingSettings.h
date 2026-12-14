@@ -31,6 +31,8 @@ enum class rtDebug_t : uint8 {
 	REFLECTION, // the reflections alone, in place of the lights (the passes after them still draw)
 	SHADOWS,	// what the traced shadows leave of the traced lights, in place of the lights; blue where none reaches
 	INDIRECT,	// the indirect light alone, as a white surface takes it, in place of the scene's colour
+	CACHE,		// the irradiance cache (R31) at the hit, as a white surface takes it; magenta where it holds nothing
+	VOLUME,		// the irradiance volume (R32) at the hit and its probes as balls: red in a wall, magenta empty
 	COUNT
 };
 
@@ -91,7 +93,9 @@ struct rtReflectionSettings_t {
 	bool reference = false;					   // r_rtReference: the glossy pixels' plain mean while the eye stands still
 	bool checkerboard = false;				   // r_rtReflectionCheckerboard: under NRD half the glossy pixels trace a frame
 	rtReblurSettings_t reblur;
-	int maxLights = 8; // a mirror's hit: lights per hit, the first that reach it
+	bool lightGrid = true; // r_rtLightGrid: a hit's lights from its cell of the world grid (R30)
+	bool cache = false;	   // a hit adds what the irradiance cache (R31) holds there
+	int maxLights = 8;	   // a mirror's hit: lights per hit, the first that reach it
 	float scale = 1.0f;
 	float distance = 2048.0f;	   // the longest ray
 	float maxRoughness = 0.6f;	   // rougher pixels send no ray; the weight fades in over 0.15 below it
@@ -109,6 +113,11 @@ struct rtIndirectSettings_t {
 	bool alone = false;			// rtDebug_t::INDIRECT
 	bool history = true;		// r_rtHistory; false: every frame alone, with the same noise
 	bool reference = false;		// r_rtReference: a plain mean while the eye stands still, unfiltered
+	bool lightGrid = true;		// r_rtLightGrid: a hit's lights from its cell of the world grid (R30)
+	bool cache = false;			// r_rtIrradianceCache: the hits read and feed the irradiance cache (R31)
+	int bounces = 0;			// r_rtReferenceBounces: a path of this many more bounces instead (no cache)
+	bool volume = false;		// r_rtIrradianceVolume: the probes of R32 for what has no surface
+	int cacheHistory = 32;		// r_rtIrradianceCacheHistory: the frames a face of the cache lags at most
 	int stride = 2;				// pixels a side per texel: R_IndirectStride of the view's height
 	float scale = 1.0f;			// r_rtIndirectScale
 	float emissiveScale = 1.0f; // r_rtEmissiveScale: what a hit emits, times this

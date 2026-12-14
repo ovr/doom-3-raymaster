@@ -56,6 +56,11 @@ cbuffer ReflectParms : register( b0 ) {
 	uint idSrv;					// GB4
 	uint frameVerticesSrv;		// R27
 	uint frameIndexesSrv;
+	float4 lightGrid;			// xyz the corner of the world grid (R30)
+	uint lightGridSrv;			// 0: every light
+	uint lightGridWords;
+	uint cacheSrv;				// R31's faces; 0: no cache
+	uint unused;
 };
 
 // The widest cone a glossy ray reads its hit's textures with: a rough lobe averages them anyway.
@@ -123,6 +128,11 @@ float4 Reflect( uint2 texel, bool glossyHere ) {
 		lighting.shadows = shadows != 0;
 		lighting.linearSampler = linearSampler;
 		lighting.clampSampler = clampSampler;
+		lighting.grid.srv = lightGridSrv;
+		lighting.grid.words = lightGridWords;
+		lighting.grid.origin = lightGrid.xyz;
+		lighting.cache.entries = cacheSrv;
+		lighting.cache.eye = origin.xyz;
 
 		// off the surface by more than the depth's error there
 		RayDesc ray;
@@ -136,9 +146,10 @@ float4 Reflect( uint2 texel, bool glossyHere ) {
 			radiance = RtShade( heap, lighting, hit, ray, eyeDistance, origin.w );
 		} else if ( hit.hit ) {
 			// the pixel's cone has come to the surface, then widens as the lobe
-			const float pick = RtNoise( noiseSrv, texel + uint2( 59, 7 ), noiseIndex, 1 ).x;
+			const float2 pick = RtNoise( noiseSrv, texel + uint2( 59, 7 ), noiseIndex, 1 );
 			const float2 spot = RtDisk( RtNoise( noiseSrv, texel + uint2( 23, 61 ), noiseIndex, 2 ) );
-			radiance = RtShadeSampled( heap, lighting, hit, ray, eyeDistance * origin.w / spread, spread, pick, spot, 1.0, true );
+			const float3 corner = float3( pick.y, RtNoise( noiseSrv, texel + uint2( 41, 31 ), noiseIndex, 0 ) );
+			radiance = RtShadeSampled( heap, lighting, hit, ray, eyeDistance * origin.w / spread, spread, pick.x, spot, corner, 1.0, true );
 		}
 		reflected = float4( max( radiance, 0.0 ), mirror ? RT_REFLECT_MIRROR : min( hit.t, RT_REFLECT_FAR ) );
 	}
