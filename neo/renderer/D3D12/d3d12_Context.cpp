@@ -200,6 +200,7 @@ idD3D12Context::idD3D12Context( idD3D12Library && loadedLibrary, idD3D12Device &
 																									fsr( device ) {
 	// the recorder is older than what it asks
 	recorder.SetTraceSource( [this]( std::vector<d3d12GraphRead_t> & reads ) { return rtPasses.DrawResources( graph, rayTracing, gpuScene, reads ); } );
+	recorder.SetVolumeSource( [this]( float scale, std::vector<d3d12GraphRead_t> & reads ) { return irradianceVolume.Resources( scale, reads ); } );
 	recorder.SetSceneUse( [this]( uint32 material, std::vector<d3d12GraphRead_t> & reads ) { gpuScene.DrawReads( material, reads ); } );
 	recorder.SetSkinning( &skinning );
 	recorder.SetGraph( &graph, &groups );

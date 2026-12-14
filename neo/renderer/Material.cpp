@@ -119,6 +119,7 @@ void idMaterial::CommonInit() {
 	spectrum = 0;
 	polygonOffset = 0;
 	hdrEmissive = 0.0f;
+	volumeLit = 0.0f;
 	suppressInSubview = false;
 	refCount = 0;
 	portalSky = false;
@@ -1915,6 +1916,10 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			hdrEmissive = idMath::ClampFloat( 0.0f, 64.0f, src.ParseFloat() );
 			continue;
 		}
+		else if ( !token.Icmp( "volumeLit" ) ) {
+			volumeLit = src.ReadTokenOnLine( &token ) ? idMath::ClampFloat( 0.0f, 64.0f, token.GetFloatValue() ) : 1.0f;
+			continue;
+		}
 		else if ( !token.Icmp( "polygonOffset" ) ) {
 			SetMaterialFlag( MF_POLYGONOFFSET );
 			if ( !src.ReadTokenOnLine( &token ) ) {
@@ -2849,6 +2854,21 @@ const shaderStage_t *idMaterial::GetBumpStage() const {
 		}
 	}
 	return NULL;
+}
+
+/*
+===================
+idMaterial::AddsLight
+===================
+*/
+bool idMaterial::AddsLight() const {
+	for ( int i = 0; i < numStages; i++ ) {
+		const uint64 bits = stages[i].drawStateBits;
+		if ( ( bits & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE && ( bits & GLS_SRCBLEND_BITS ) != GLS_SRCBLEND_ZERO ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /*

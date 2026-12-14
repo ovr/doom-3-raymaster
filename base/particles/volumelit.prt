@@ -1,0 +1,29 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+// Retail glows made of smoke textures alone (a lamp's haze, plasma in a tube, a fireball's trail): volumeLit 0
+// keeps them as made, which materials/volumelit.mtr would light. With com_enhancedEffects 1.
+
+patch particle al2_lamphaze { volumeLit 0 }
+patch particle ancient_fireball_trail { volumeLit 0 }
+patch particle ancient_puzzle_trail { volumeLit 0 }
+patch particle berzerker_enrage3 { volumeLit 0 }
+patch particle bfgcore1 { volumeLit 0 }
+patch particle enpro_plasma_cylinder { volumeLit 0 }
+patch particle enpro_plasma_cylinder_blue { volumeLit 0 }
+patch particle enpro_plasma_tube { volumeLit 0 }
+patch particle enpro_plasma_tube_blue { volumeLit 0 }
+patch particle enpro_plasma_tube_blue_small { volumeLit 0 }
+patch particle enpro_plasma_tube_blue_small_cap { volumeLit 0 }
+patch particle enpro_plasma_tube_small { volumeLit 0 }
+patch particle enpro_plasma_tube_small_cap { volumeLit 0 }
+patch particle enpro_sector2_plasma_tube_blue_small { volumeLit 0 }
+patch particle enpro_sector2_plasma_tube_blue_small_2 { volumeLit 0 }
+patch particle hell_lavasparks { volumeLit 0 }
+patch particle intro_burn { volumeLit 0 }
+patch particle intro_explosion2 { volumeLit 0 }
+patch particle maledict_burning { volumeLit 0 }
+patch particle maledict_death_flames { volumeLit 0 }
+patch particle maledict_death_heartjuice { volumeLit 0 }
+patch particle mc1_hotgrate { volumeLit 0 }

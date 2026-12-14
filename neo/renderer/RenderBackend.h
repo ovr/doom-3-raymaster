@@ -312,10 +312,12 @@ If you have questions concerning this license or the applicable additional terms
 		by one a frame. The same frames from an empty cache give the same bytes; a frame that stores no
 		history (a screenshot) only reads it; UpdateGpuScene of another scene empties it.
 	R32	With settings.volume R19's trace also keeps an irradiance volume: probes in the air about the eye,
-		each the light that falls on it per direction of the axes, lit as R19's hits with R31's cache, and
-		how far the walls stand around it. A point with no surface reads the probes about it that no wall
+		each the light that falls on it per direction of the axes, lit as R19's hits with R31's cache, the
+		lights' own radiance there, and how far the walls stand around it. A point with no surface reads the probes about it that no wall
 		parts from it; a probe in a wall is not read. A frame that stores no history leaves it as it is;
-		UpdateGpuScene of another scene empties it.
+		UpdateGpuScene of another scene empties it. A draw with the latch's volumeLit above 0 of a program whose
+		vertex stage reads b5 takes the volume of the last update, the eye it was updated about and that scale
+		there; without an update since the volume was made or emptied b5 names no probes and the colour stays.
 
 ===============================================================================
 */
@@ -499,7 +501,7 @@ public:
 
 	// ---- latched state: inside a frame ---------------------------------------------------------
 	// Resets the latch: state bits 0, cull unset but enabled, strict depth test, offsets and bounds off,
-	// emissive 1, scissor = output.
+	// emissive 1, volumeLit 0, scissor = output.
 	void					SetDefaultState();
 	// Sets the whole state vector. A draw uses the vector latched at its DrawIndexed.
 	void					State( uint64 stateBits );
@@ -518,6 +520,8 @@ public:
 	// Scales the light the draws that follow add to the HDR scene (a material's hdrEmissive); 1 = none.
 	// Not a draw whose blend multiplies the target; a copy of the HDR scene that a draw samples keeps its value.
 	void					Emissive( float scale ) { latch.emissive = scale; }
+	// Lights the colour of the draws that follow by the irradiance volume (a material's volumeLit, R32); 0 = not.
+	void					VolumeLit( float scale ) { latch.volumeLit = scale; }
 	// Viewport for the draws that follow.
 	void					Viewport( int x, int y, int width, int height );
 	// Scissor for the draws and clears that follow.

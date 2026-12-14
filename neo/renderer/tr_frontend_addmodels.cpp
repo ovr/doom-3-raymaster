@@ -802,6 +802,7 @@ void R_AddSingleModel( viewEntity_t * vEntity ) {
 			const bool ownMotion = ( renderEntity->hModel != nullptr && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS ) || shader->Deform() != DFRM_NONE;
 			baseDrawSurf->extraGLState = ownMotion ? GLS_TAA_RESPONSIVE : 0;
 			baseDrawSurf->particleSize = tri->particleSize;
+			baseDrawSurf->volumeLit = tri->volumeLit;
 			idBounds surfaceBounds;
 			surfaceBounds.FromTransformedBounds( tri->bounds, renderEntity->origin, renderEntity->axis );
 			baseDrawSurf->texSpan = R_SurfaceTexSpan( texView, *tri, renderEntity->axis, surfaceBounds, *shader );

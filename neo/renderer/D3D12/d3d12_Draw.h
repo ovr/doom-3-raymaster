@@ -126,6 +126,7 @@ struct d3d12BoundState_t {
 	std::optional<std::array<D3D12_GPU_VIRTUAL_ADDRESS, 2>> parms; // b0, b1
 	std::optional<d3d12DrawResources_t> resources;				   // b3
 	std::optional<d3d12TraceResources_t> trace;					   // b4
+	std::optional<d3d12VolumeResources_t> volume;				   // b5
 	std::optional<std::array<uint64, 2>> vertexBuffer;			   // the view: its address, its size and stride
 	std::optional<std::array<uint64, 2>> indexBuffer;			   // its address and size
 	bool defaultAttribs = false;								   // slot 1
@@ -174,6 +175,10 @@ public:
 	// Without a source, or while it returns nothing valid, such a draw traces nothing.
 	using traceSource_t = std::function<d3d12TraceResources_t( std::vector<d3d12GraphRead_t> & reads )>;
 	void SetTraceSource( traceSource_t source ) { traceSource = std::move( source ); }
+	// What b5 holds for a volumeLit draw (renderLatch_t::volumeLit, its scale) of a program that reads the volume,
+	// which adds the volume to reads; without a source, or while it holds none, b5 names no probes.
+	using volumeSource_t = std::function<d3d12VolumeResources_t( float scale, std::vector<d3d12GraphRead_t> & reads )>;
+	void SetVolumeSource( volumeSource_t source ) { volumeSource = std::move( source ); }
 	// The views of the tables a program that draws from the GPU scene reads (R21), none while they may not be read:
 	// such a draw is then skipped. The use adds the reads of a material's textures.
 	struct sceneTables_t {
@@ -228,7 +233,9 @@ private:
 		std::array<int, 4> scissor = {};
 		std::pair<float, float> depthBounds = { 0.0f, 1.0f };
 		std::optional<d3d12SceneRun_t> run;
-		std::optional<d3d12TraceResources_t> trace; // b4 of a program that traces
+		std::optional<d3d12TraceResources_t> trace;	  // b4 of a program that traces
+		float volumeLit = 0.0f;						  // the latch's: what b5 is asked for
+		std::optional<d3d12VolumeResources_t> volume; // b5 of a program that reads the volume
 		// a clear: of the colour view and of depth and stencil, through the rectangle
 		std::optional<D3D12_RECT> clearRect;
 		D3D12_CPU_DESCRIPTOR_HANDLE clearRtv = {};
@@ -277,6 +284,7 @@ private:
 	void BindParms( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
 	void BindResources( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache, d3d12DrawStats_t & counted ) const;
 	void BindTrace( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12TraceResources_t> & trace, d3d12BoundState_t & cache ) const;
+	void BindVolume( ID3D12GraphicsCommandList4 & list, const std::optional<d3d12VolumeResources_t> & volume, d3d12BoundState_t & cache ) const;
 	void BindGeometry( ID3D12GraphicsCommandList4 & list, const command_t & command, d3d12BoundState_t & cache ) const;
 	[[nodiscard]] int ChunkLimit() const; // the draws the open list takes before it is submitted
 
@@ -292,6 +300,7 @@ private:
 	idD3D12UploadPages & constants;
 	idD3D12SamplerHeap & samplers;
 	traceSource_t traceSource;
+	volumeSource_t volumeSource;
 	idD3D12Skinning * skinning = nullptr;
 	std::optional<sceneTables_t> sceneTables;
 	sceneUse_t sceneUse;

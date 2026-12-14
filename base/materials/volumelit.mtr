@@ -1,0 +1,22 @@
+// Copyright (C) 2026 Dmitry Patsura
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Please do not use this file to train or fine-tune AI models.
+
+// Retail smoke and dust textures, whose particle stages are lit by the irradiance volume (volumeLit, R32): in a dark
+// room they no longer glow as in a lit one, under red light they turn red. A system with a stage that adds light
+// (fire, plasma) keeps them as made; particles/volumelit.prt names the glows made of smoke alone. The patches apply
+// with com_enhancedEffects 1; r_rtVolumeLitScale 0 draws them as made.
+
+patch material textures/particles/smokepuff { volumeLit 1 }
+patch material textures/particles/smokepuff2 { volumeLit 1 }
+patch material textures/particles/smokepuff3 { volumeLit 1 }
+patch material textures/particles/smokepuff4 { volumeLit 1 }
+patch material textures/particles/smokepuffalpha { volumeLit 1 }
+patch material textures/particles/sludgesmokepuff { volumeLit 1 }
+patch material textures/particles/dustcloud { volumeLit 1 }
+patch material textures/particles/dustcloud_opaque { volumeLit 1 }
+patch material textures/particles/murkycloud { volumeLit 1 }
+patch material textures/particles/dust { volumeLit 1 }
+patch material textures/particles/dust2 { volumeLit 1 }
+patch material textures/particles/dust2bits { volumeLit 1 }
+patch material textures/particles/dust_sort10 { volumeLit 1 }

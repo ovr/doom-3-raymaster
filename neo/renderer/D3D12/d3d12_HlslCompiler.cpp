@@ -105,6 +105,24 @@ constexpr UINT FRAGMENT_PARMS = 1;
 	return std::nullopt;
 }
 
+// b5 as include/volumeLit.hlsli declares it: d3d12VolumeResources_t's words.
+[[nodiscard]] std::optional<idStr> VolumeResourcesMismatch( ID3D12ShaderReflection & reflection, const char * block ) {
+	ID3D12ShaderReflectionConstantBuffer * buffer = reflection.GetConstantBufferByName( block );
+	D3D12_SHADER_BUFFER_DESC desc = {};
+	if ( buffer == nullptr || FAILED( buffer->GetDesc( &desc ) ) || desc.Size != d3d12VolumeResources_t::COUNT * sizeof( uint32 ) ) {
+		return idStr( va( "cbuffer %s at b5 is not the one of include/volumeLit.hlsli", block ) );
+	}
+	constexpr std::array<std::pair<const char *, uint32>, 3> MEMBERS = { { { "rtVolumeProbes", d3d12VolumeResources_t::PROBES },
+		{ "rtVolumeEye", d3d12VolumeResources_t::EYE }, { "rtVolumeScale", d3d12VolumeResources_t::SCALE } } };
+	for ( const auto & [member, word] : MEMBERS ) {
+		D3D12_SHADER_VARIABLE_DESC variable = {};
+		if ( FAILED( buffer->GetVariableByName( member )->GetDesc( &variable ) ) || variable.StartOffset != word * sizeof( uint32 ) ) {
+			return idStr( va( "%s in cbuffer %s at b5: include/volumeLit.hlsli has it at word %u", member, block, word ) );
+		}
+	}
+	return std::nullopt;
+}
+
 // A compute stage of the compute root signature: cbuffers b0 (a root CBV) and b1 (root constants) only.
 [[nodiscard]] std::expected<shaderStageInfo_t, idStr> ReadComputeBindings( ID3D12ShaderReflection & reflection, const D3D12_SHADER_DESC & desc,
 	const char * name ) {
@@ -151,21 +169,26 @@ constexpr UINT FRAGMENT_PARMS = 1;
 		const bool cbuffer = ( bind.Type == D3D_SIT_CBUFFER );
 		const bool resources = cbuffer && bind.BindPoint == d3d12DrawResources_t::REGISTER;
 		const bool trace = cbuffer && bind.BindPoint == d3d12TraceResources_t::REGISTER;
+		const bool volume = cbuffer && bind.BindPoint == d3d12VolumeResources_t::REGISTER;
+		if ( volume && bind.Space == 0 && !vertex ) {
+			return std::unexpected( idStr( va( "%s: PSMain binds %s at b5: only a vertex stage reads the irradiance volume (include/volumeLit.hlsli)", name, bind.Name ) ) );
+		}
 		if ( trace && bind.Space == 0 && ( vertex || parms != hlslParms_t::TRACING ) ) {
 			return std::unexpected( idStr( va( "%s: %s binds %s at b4: only the pixel stage of a program the table marks as tracing reads the GPU "
 											   "scene (include/rtDraw.hlsli)",
 				name, vertex ? "VSMain" : "PSMain", bind.Name ) ) );
 		}
-		const bool fits = ( bind.Space == 0 ) && cbuffer && ( bind.BindPoint == own || resources || trace );
+		const bool fits = ( bind.Space == 0 ) && cbuffer && ( bind.BindPoint == own || resources || trace || volume );
 		if ( !fits ) {
 			return std::unexpected( idStr( va( "%s: %s binds %s at register %u space %u: the %s stage has b%u and b3, and takes textures and "
 											   "samplers through TEXTURE2D, TEXTURECUBE and SAMPLER (include/bindless.hlsli)",
 				name, vertex ? "VSMain" : "PSMain", bind.Name,
 				bind.BindPoint, bind.Space, vertex ? "vertex" : "pixel", own ) ) );
 		}
-		if ( resources || trace ) {
-			if ( const std::optional<idStr> mismatch = resources ? DrawResourcesMismatch( reflection, bind.Name )
-																 : TraceResourcesMismatch( reflection, bind.Name ) ) {
+		if ( resources || trace || volume ) {
+			const std::optional<idStr> mismatch = resources ? DrawResourcesMismatch( reflection, bind.Name )
+															: ( trace ? TraceResourcesMismatch( reflection, bind.Name ) : VolumeResourcesMismatch( reflection, bind.Name ) );
+			if ( mismatch ) {
 				return std::unexpected( idStr( va( "%s: %s", name, mismatch->c_str() ) ) );
 			}
 			continue;

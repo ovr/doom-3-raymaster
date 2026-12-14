@@ -184,7 +184,17 @@ public:
 
 	// The probes imported into graph, made and cleared first when new or reset; invalid when they cannot be made.
 	[[nodiscard]] d3d12GraphResource_t Use( idD3D12RenderGraph & graph );
-	void Reset() { cleared = false; }
+	// The update pass of this frame went into the graph about eye: the window a read takes the probes in.
+	void Updated( const idVec3 & eye ) {
+		updatedEye = eye;
+		updated = true;
+	}
+	// b5 of a volumeLit draw: the probes and their eye, with the probes added to reads; no probes before an update.
+	[[nodiscard]] d3d12VolumeResources_t Resources( float scale, std::vector<d3d12GraphRead_t> & reads );
+	void Reset() {
+		cleared = false;
+		updated = false;
+	}
 	void Release();
 	[[nodiscard]] bool Held() const { return buffer != nullptr; }
 	// for the tests' readback
@@ -203,4 +213,6 @@ private:
 	d3d12Descriptor_t srv;
 	d3d12Descriptor_t uav;
 	bool cleared = false;
+	bool updated = false;
+	idVec3 updatedEye = vec3_zero;
 };

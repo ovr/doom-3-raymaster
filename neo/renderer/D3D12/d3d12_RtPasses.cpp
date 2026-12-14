@@ -1321,6 +1321,7 @@ void idD3D12RtPasses::TraceIndirect( idD3D12RenderGraph & graph, idD3D12SceneTar
 			volumeBase.linearSampler = linearSampler;
 			volumeBase.clampSampler = clampSampler;
 			volumeBase.frame = view.sequence;
+			volume->Updated( idVec3( view.origin[0], view.origin[1], view.origin[2] ) );
 			graph.AddPass( "rt volume", d3d12GraphPass_t::ASYNC_COMPUTE, volumeUses, [volumePipeline, volumeBase, imports, lights, grid = grid.grid, cacheEntries, probes]( idD3D12GraphContext & context ) {
 				rtVolumeParms_t parms = volumeBase;
 				parms.tlasSrv = context.Srv( imports.tlas );

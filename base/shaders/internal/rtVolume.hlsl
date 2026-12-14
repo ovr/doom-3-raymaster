@@ -7,8 +7,9 @@
 	frame, modulo 4: no two neighbours along an axis together), a thread per ray. A probe sends RT_VOLUME_RAYS rays
 	over the sphere (a spherical Fibonacci set turned by a rotation of its own per frame) that see both sides of a
 	triangle; a hit on a side that is drawn is lit as a bounce's (include/rtLighting.hlsli: the lights, its emission,
-	the irradiance cache), a back face counts toward the probe being in a wall. The frame's cube and distances go into
-	the probe by at least 1 / RT_VOLUME_HISTORY.
+	the irradiance cache), a back face counts toward the probe being in a wall. Each ray's thread also takes one light
+	at the probe (RtLightsInAir). The frame's cube, lights and distances go into the probe by at least
+	1 / RT_VOLUME_HISTORY.
 	CLEAR: every probe empty.
 */
 
@@ -81,7 +82,7 @@ float3 RtVolumeFibonacci( uint i, uint n ) {
 // A thread a ray; RAYS threads in a row a probe. The probes a frame updates are those with x + 2 y + 3 z + frame a
 // multiple of 4; their addresses are such too (the dims are), so a probe slot names x / 4, y, z and x follows.
 static const uint RT_VOLUME_GROUP = 64;
-static const uint RT_VOLUME_SUMS = 31;	// per ray: the cube (18), the distances (6) and their weights (6), back (1)
+static const uint RT_VOLUME_SUMS = 34;	// per ray: the cube (18), the distances (6) and their weights (6), back (1), lights (3)
 groupshared float volumeSums[RT_VOLUME_GROUP][RT_VOLUME_SUMS];
 
 [numthreads( RT_VOLUME_GROUP, 1, 1 )]
@@ -171,6 +172,12 @@ void CSMain( uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID ) {
 				radiance = RtShadeBounce( heap, lighting, hit, ray, 0.0, RT_VOLUME_SPREAD, pick, spot, corner, limits.y, false ).radiance;
 			}
 		}
+		const uint airSeed = RtVolumeHash( seed + 7919u + i );
+		const float2 airSpot = RtDisk( float2( RtVolumeUnit( airSeed + 1u ), RtVolumeUnit( airSeed + 2u ) ) );
+		const float3 air = RtLightsInAir( heap, lighting, centre, RtVolumeUnit( airSeed ), airSpot ) * ( 1.0 / float( RT_VOLUME_RAYS ) );
+		sums[31] = air.r;
+		sums[32] = air.g;
+		sums[33] = air.b;
 		[unroll]
 		for ( uint face = 0; face < 6; face++ ) {
 			const float along = max( ray.Direction[face >> 1] * ( ( face & 1u ) != 0 ? -1.0 : 1.0 ), 0.0 );
@@ -198,6 +205,7 @@ void CSMain( uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID ) {
 	float distance[6];
 	float distanceWeight[6];
 	float back = 0.0;
+	float3 air = float3( 0.0, 0.0, 0.0 );
 	[unroll]
 	for ( uint face = 0; face < 6; face++ ) {
 		cube[face] = float3( 0.0, 0.0, 0.0 );
@@ -214,6 +222,7 @@ void CSMain( uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID ) {
 			distanceWeight[face] += volumeSums[from][24 + face];
 		}
 		back += volumeSums[from][30];
+		air += float3( volumeSums[from][31], volumeSums[from][32], volumeSums[from][33] );
 	}
 
 	const uint4 metaBefore = probes.Load4( at + 32 );
@@ -235,11 +244,13 @@ void CSMain( uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID ) {
 		const float oldWall = held ? RtVolumeDistance( keptDistances, face ) : seen;
 		walls[face] = oldWall + ( seen - oldWall ) * part;
 	}
+	const float3 oldAir = held ? RtCacheUnpack( metaBefore.w ) : air;
+	const uint packedAir = RtCachePack( oldAir + ( air - oldAir ) * part );
 	const float oldBack = held ? float( ( metaBefore.z >> 8 ) & 255u ) / 255.0 : back / float( RT_VOLUME_RAYS );
 	const float backPart = oldBack + ( back / float( RT_VOLUME_RAYS ) - oldBack ) * part;
 	const uint count = min( uint( before ) + 1u, 255u );
 	probes.Store4( at, uint4( packed[0], packed[1], packed[2], packed[3] ) );
 	probes.Store4( at + 16, uint4( packed[4], packed[5], f32tof16( walls[0] ) | ( f32tof16( walls[1] ) << 16 ), f32tof16( walls[2] ) | ( f32tof16( walls[3] ) << 16 ) ) );
-	probes.Store4( at + 32, uint4( f32tof16( walls[4] ) | ( f32tof16( walls[5] ) << 16 ), tag, count | ( uint( saturate( backPart ) * 255.0 + 0.5 ) << 8 ), 0 ) );
+	probes.Store4( at + 32, uint4( f32tof16( walls[4] ) | ( f32tof16( walls[5] ) << 16 ), tag, count | ( uint( saturate( backPart ) * 255.0 + 0.5 ) << 8 ), packedAir ) );
 #endif
 }

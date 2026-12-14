@@ -9,6 +9,8 @@
 #include "d3d12_InternalPasses.h"
 #include "d3d12_RtWorld.h"
 
+#include <bit>
+
 namespace {
 
 // b0 of internal/lightGrid.hlsl.
@@ -291,6 +293,21 @@ void idD3D12IrradianceVolume::Release() {
 	srv = d3d12Descriptor_t();
 	uav = d3d12Descriptor_t();
 	cleared = false;
+	updated = false;
+}
+
+d3d12VolumeResources_t idD3D12IrradianceVolume::Resources( float scale, std::vector<d3d12GraphRead_t> & reads ) {
+	d3d12VolumeResources_t resources;
+	if ( !buffer || !updated || device.IsLost() ) {
+		return resources;
+	}
+	resources.words[d3d12VolumeResources_t::PROBES] = srv.index;
+	for ( int i = 0; i < 3; i++ ) {
+		resources.words[d3d12VolumeResources_t::EYE + i] = std::bit_cast<uint32>( updatedEye[i] );
+	}
+	resources.words[d3d12VolumeResources_t::SCALE] = std::bit_cast<uint32>( scale );
+	reads.push_back( { "rt volume", { buffer.Get(), &state, srv }, d3d12GraphAccess_t::SRV } );
+	return resources;
 }
 
 d3d12GraphResource_t idD3D12IrradianceVolume::Use( idD3D12RenderGraph & graph ) {

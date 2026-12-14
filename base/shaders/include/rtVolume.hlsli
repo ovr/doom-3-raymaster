@@ -14,10 +14,11 @@
 	cosine, unexposed, as a face of the cache holds it. Beside it, per direction, how far the walls stand along that
 	axis (the hits' distances times the cosine to the axis: a flat wall gives its own distance), so that a point
 	behind a wall from the probe does not take its light; and the part of its rays that met a back face: a probe in
-	a wall is not read.
+	a wall is not read. Apart from the cube, the lights' own radiance at the probe (the mean over the sphere), which
+	the cube leaves out as the surfaces' lighting does: what has no surface takes it (around).
 
 	  probe  12 uint: 0-5 the faces as RGB9E5 (+x, -x, +y, -y, +z, -z), 6-8 the six distances as halves, 9 the tag,
-	         10 the updates it holds (bits 0-7) and the back faces' part times 255 (bits 8-15), 11 unused
+	         10 the updates it holds (bits 0-7) and the back faces' part times 255 (bits 8-15), 11 the lights as RGB9E5
 
 	internal/rtVolume.hlsl updates every fourth probe a frame with RT_VOLUME_RAYS rays.
 */
@@ -81,8 +82,10 @@ float RtVolumeDistance( uint3 halves, uint face ) {
 }
 
 // The light that falls on a surface at position turned along normal, unexposed, from the probes about it: by their
-// distance, how much they face the surface, and none that a wall parts from the point. held: how much it holds.
-float3 RtVolumeHeld( RtVolumeView volume, float3 position, float3 normal, out float held ) {
+// distance, how much they face the surface, and none that a wall parts from the point. around: the mean over the six
+// directions and the lights at the probe instead, for what has no side (smoke), the probes not weighed by facing.
+// held: how much it holds.
+float3 RtVolumeGather( RtVolumeView volume, float3 position, float3 normal, bool around, out float held ) {
 	held = 0.0;
 	if ( volume.probes == 0 ) {
 		return float3( 0.0, 0.0, 0.0 );
@@ -127,10 +130,12 @@ float3 RtVolumeHeld( RtVolumeView volume, float3 position, float3 normal, out fl
 				w *= saturate( ( wall + margin - abs( d[axis] ) ) / margin );
 			}
 			// a probe behind the surface counts less
-			const float toward = dot( -d, normal ) * rsqrt( max( dot( d, d ), 1e-4 ) );
-			const float facing = 0.5 + 0.5 * toward;
 			reach += w;
-			w *= facing * facing + 0.05;
+			if ( !around ) {
+				const float toward = dot( -d, normal ) * rsqrt( max( dot( d, d ), 1e-4 ) );
+				const float facing = 0.5 + 0.5 * toward;
+				w *= facing * facing + 0.05;
+			}
 			if ( w <= 0.0 ) {
 				continue;
 			}
@@ -138,9 +143,17 @@ float3 RtVolumeHeld( RtVolumeView volume, float3 position, float3 normal, out fl
 			const uint3 highFaces = probes.Load3( at + 12 );
 			const uint faces[6] = { lowFaces.x, lowFaces.y, lowFaces.z, highFaces.x, highFaces.y, highFaces.z };
 			float3 light = float3( 0.0, 0.0, 0.0 );
-			[unroll]
-			for ( uint k = 0; k < 3; k++ ) {
-				light += RtCacheUnpack( faces[k * 2 + ( ( normal[k] < 0.0 ) ? 1 : 0 )] ) * parts[k];
+			if ( around ) {
+				[unroll]
+				for ( uint k = 0; k < 6; k++ ) {
+					light += RtCacheUnpack( faces[k] ) * ( 1.0 / 6.0 );
+				}
+				light += RtCacheUnpack( probes.Load( at + 44 ) );
+			} else {
+				[unroll]
+				for ( uint k = 0; k < 3; k++ ) {
+					light += RtCacheUnpack( faces[k * 2 + ( ( normal[k] < 0.0 ) ? 1 : 0 )] ) * parts[k];
+				}
 			}
 			here += light * w;
 			weight += w;
@@ -157,7 +170,16 @@ float3 RtVolumeHeld( RtVolumeView volume, float3 position, float3 normal, out fl
 	return ( left < 1.0 ) ? sum / ( 1.0 - left ) : float3( 0.0, 0.0, 0.0 );
 }
 
+float3 RtVolumeHeld( RtVolumeView volume, float3 position, float3 normal, out float held ) {
+	return RtVolumeGather( volume, position, normal, false, held );
+}
+
 float3 RtVolumeRead( RtVolumeView volume, float3 position, float3 normal ) {
 	float held;
 	return RtVolumeHeld( volume, position, normal, held );
+}
+
+// The mean light about position over the six directions, unexposed: for smoke, which has no side.
+float3 RtVolumeAround( RtVolumeView volume, float3 position, out float held ) {
+	return RtVolumeGather( volume, position, float3( 0.0, 0.0, 1.0 ), true, held );
 }

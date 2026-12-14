@@ -439,6 +439,7 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 	lightOffset = 0.0f;
 	lightColor.Zero();
 	lightShader = nullptr;
+	volumeLit = -1.0f;
 
 	unsigned int sourceChecksum = 0;
 	idStrStatic< MAX_OSPATH > generatedFileName;
@@ -507,10 +508,16 @@ bool idDeclParticle::Parse( const char *text, const int textLength, bool allowBi
 			continue;
 		}
 
+		if ( !token.Icmp( "volumeLit" ) ) {
+			volumeLit = idMath::ClampFloat( 0.0f, 64.0f, src.ParseFloat() );
+			continue;
+		}
+
 		src.Warning( "bad token %s", token.c_str() );
 		MakeDefault();
 		return false;
 	}
+	SetStageVolumeLit();
 
 	// don't calculate bounds or write binary files for defaulted ( non-existent ) particles in resource builds;
 	// com_enhancedEffects bounds the text of a patch or of a loose file too, which a model would be culled by
@@ -636,17 +643,39 @@ bool idDeclParticle::LoadBinary( idFile * file, unsigned int checksum ) {
 	file->ReadVec3( bounds[1] );
 	file->ReadFloat( depthHack );
 
-	// the light is a tail the game's own files do not have
+	// the light and volumeLit are a tail the game's own files do not have
 	if ( file->Tell() < file->Length() ) {
 		idStr lightName;
 		file->ReadString( lightName );
 		file->ReadFloat( lightRadius );
 		file->ReadVec3( lightColor );
 		file->ReadFloat( lightOffset );
-		lightShader = declManager->FindMaterial( lightName );
+		lightShader = lightName.IsEmpty() ? nullptr : declManager->FindMaterial( lightName );
 	}
+	if ( file->Tell() < file->Length() ) {
+		file->ReadFloat( volumeLit );
+	}
+	SetStageVolumeLit();
 
 	return true;
+}
+
+/*
+========================
+idDeclParticle::SetStageVolumeLit
+========================
+*/
+void idDeclParticle::SetStageVolumeLit() {
+	bool glows = false;
+	for ( int i = 0; i < stages.Num(); i++ ) {
+		const idParticleStage * s = stages[i];
+		glows |= !s->hidden && s->material != nullptr && s->material->GetVolumeLit() <= 0.0f && s->material->AddsLight();
+	}
+	for ( int i = 0; i < stages.Num(); i++ ) {
+		idParticleStage * s = stages[i];
+		const float smoke = ( s->material != nullptr ) ? s->material->GetVolumeLit() : 0.0f;
+		s->volumeLit = ( smoke <= 0.0f ) ? 0.0f : ( volumeLit >= 0.0f ) ? volumeLit : glows ? 0.0f : smoke;
+	}
 }
 
 /*
@@ -726,11 +755,15 @@ void idDeclParticle::WriteBinary( idFile * file, unsigned int checksum ) {
 	file->WriteVec3( bounds[1] );
 	file->WriteFloat( depthHack );
 
-	if ( lightRadius > 0.0f && lightShader != nullptr ) {
-		file->WriteString( lightShader->GetName() );
-		file->WriteFloat( lightRadius );
+	const bool light = lightRadius > 0.0f && lightShader != nullptr;
+	if ( light || volumeLit >= 0.0f ) {
+		file->WriteString( light ? lightShader->GetName() : "" );
+		file->WriteFloat( light ? lightRadius : 0.0f );
 		file->WriteVec3( lightColor );
 		file->WriteFloat( lightOffset );
+	}
+	if ( volumeLit >= 0.0f ) {
+		file->WriteFloat( volumeLit );
 	}
 }
 
@@ -887,6 +920,9 @@ bool idDeclParticle::RebuildTextSource() {
 	if ( depthHack ) {
 		f.WriteFloatString( "\tdepthHack\t%f\n", depthHack );
 	}
+	if ( volumeLit >= 0.0f ) {
+		f.WriteFloatString( "\tvolumeLit\t%f\n", volumeLit );
+	}
 
 	for ( int i = 0; i < stages.Num(); i++ ) {
 		WriteStage( &f, stages[i] );
@@ -986,6 +1022,7 @@ idParticleStage::idParticleStage() {
 	fadeIndexFraction = 0.0f;
 	hidden = false;
 	boundsExpansion = 0.0f;
+	volumeLit = 0.0f;
 	bounds.Clear();
 }
 
@@ -1689,5 +1726,6 @@ void idParticleStage::operator=( const idParticleStage &src ) {
 	fadeIndexFraction = src.fadeIndexFraction;
 	hidden = src.hidden;
 	boundsExpansion = src.boundsExpansion;
+	volumeLit = src.volumeLit;
 	bounds = src.bounds;
 }

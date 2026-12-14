@@ -160,28 +160,38 @@ RtShaded RtShadedOf( RtHeap heap, RtLighting lighting, RtGeometry g, RtHit hit, 
 	return shaded;
 }
 
-// What a light adds at the hit before any shadow, 0 where it does not reach: interaction.hlsl in the hit's object
-// space, per pixel what its vertex program does per vertex. highlight: with the specular term.
-float3 RtLit( RtLighting lighting, RtHit hit, RtShaded shaded, RtLight light, bool highlight ) {
-	const RtSurface s = shaded.s;
-	if ( any( s.position < light.boundsMin ) || any( s.position > light.boundsMax ) ) {
-		return float3( 0.0, 0.0, 0.0 );
+// A light's projection times its falloff at a point; false where it does not reach.
+bool RtLightFilter( RtLighting lighting, RtLight light, float3 position, out float3 filter ) {
+	filter = float3( 0.0, 0.0, 0.0 );
+	if ( any( position < light.boundsMin ) || any( position > light.boundsMax ) ) {
+		return false;
 	}
-	const float4 p = float4( s.position, 1.0 );
+	const float4 p = float4( position, 1.0 );
 	const float q = dot( p, light.project[2] );
 	const float f = dot( p, light.project[3] );
 	if ( q <= 0.0 || f < 0.0 || f > 1.0 ) {
-		return float3( 0.0, 0.0, 0.0 );
+		return false;
 	}
 	const float2 st = float2( dot( p, light.project[0] ), dot( p, light.project[1] ) ) / q;
 	if ( any( st < 0.0 ) || any( st > 1.0 ) ) {
-		return float3( 0.0, 0.0, 0.0 );
+		return false;
 	}
 	SamplerState clampSampler = SamplerDescriptorHeap[lighting.clampSampler];
 	Texture2D<float4> projectionMap = ResourceDescriptorHeap[NonUniformResourceIndex( light.projection )];
 	Texture2D<float4> falloffMap = ResourceDescriptorHeap[NonUniformResourceIndex( light.falloff )];
-	const float3 filter = SRGBToLinear( projectionMap.SampleLevel( clampSampler, st, 0.0 ).rgb )
+	filter = SRGBToLinear( projectionMap.SampleLevel( clampSampler, st, 0.0 ).rgb )
 		* SRGBToLinear( falloffMap.SampleLevel( clampSampler, float2( f, 0.5 ), 0.0 ).rgb );
+	return true;
+}
+
+// What a light adds at the hit before any shadow, 0 where it does not reach: interaction.hlsl in the hit's object
+// space, per pixel what its vertex program does per vertex. highlight: with the specular term.
+float3 RtLit( RtLighting lighting, RtHit hit, RtShaded shaded, RtLight light, bool highlight ) {
+	const RtSurface s = shaded.s;
+	float3 filter;
+	if ( !RtLightFilter( lighting, light, s.position, filter ) ) {
+		return float3( 0.0, 0.0, 0.0 );
+	}
 
 	const float3 toLight = mul( hit.worldToObject, float4( light.origin, 1.0 ) ) - s.objectPosition;
 	const float3 tangentToLight = float3( dot( s.objectTangent, toLight ), dot( s.objectBinormal, toLight ), dot( s.objectNormal, toLight ) );
@@ -298,6 +308,63 @@ float3 RtShade( RtHeap heap, RtLighting lighting, RtHit hit, RayDesc ray, float 
 		}
 	}
 	return radiance + RtEmitted( lighting, shaded ) + RtCached( lighting, shaded, RtSide( hit, shaded ), true );
+}
+
+// The lights' radiance at a point in the air, the mean over the sphere, unexposed: a light gives a quarter of what
+// a white surface facing it takes (E / pi over 4 pi), an ambient one from everywhere all of it. One light for all,
+// picked as RtShadeBounce picks, with a ray toward a point of its disk (spot: RtDisk's).
+float3 RtLightsInAir( RtHeap heap, RtLighting lighting, float3 position, float pick, float2 spot ) {
+	float total = 0.0;
+	float3 chosen = float3( 0.0, 0.0, 0.0 );
+	float chosenWeight = 0.0;
+	float3 chosenOrigin = float3( 0.0, 0.0, 0.0 );
+	float chosenRadius = 0.0;
+	bool chosenAmbient = false;
+	float u = pick;
+	const RtLightWords words = RtLightWordsAt( lighting, position );
+	for ( uint word = 0; word < words.count; word++ ) {
+		uint bits = RtLightWord( lighting, words, word );
+		while ( bits != 0 ) {
+			const uint i = word * 32 + firstbitlow( bits );
+			bits &= bits - 1;
+			if ( !RtLightHolds( lighting.lights, i, position ) ) {
+				continue;
+			}
+			const RtLight light = RtLoadLight( lighting.lights, i );
+			float3 filter;
+			if ( !RtLightFilter( lighting, light, position, filter ) ) {
+				continue;
+			}
+			const bool ambient = ( light.flags & RT_LIGHT_AMBIENT ) != 0;
+			const float3 lit = SRGBToLinear( light.color ) * filter * ( ambient ? 1.0 : 0.25 );
+			const float weight = lit.r + lit.g + lit.b;
+			if ( weight <= 0.0 ) {
+				continue;
+			}
+			total += weight;
+			const float part = weight / total;
+			if ( u < part ) {
+				chosen = lit;
+				chosenWeight = weight;
+				chosenOrigin = light.origin;
+				chosenRadius = light.radius;
+				chosenAmbient = ambient;
+				u /= part;
+			} else {
+				u = ( u - part ) / ( 1.0 - part );
+			}
+		}
+	}
+	if ( chosenWeight <= 0.0 ) {
+		return float3( 0.0, 0.0, 0.0 );
+	}
+	const float3 toLight = chosenOrigin - position;
+	const float3 side = toLight * rsqrt( max( dot( toLight, toLight ), 1e-8 ) );
+	if ( !chosenAmbient && RtDiskOccluded( heap, position, side, chosenOrigin, chosenRadius, spot * chosenRadius, 1.0,
+			lighting.linearSampler, RT_MASK_SHADOW ) ) {
+		return float3( 0.0, 0.0, 0.0 );
+	}
+	return chosen * ( total / chosenWeight );
 }
 
 // A hit lit by one light (RtShadeSampled), and what a bounce on from it needs.

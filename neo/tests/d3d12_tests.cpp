@@ -14021,6 +14021,7 @@ void RtIndirect( idTestGpu & gpu ) {
 			const float error = Max( idMath::Fabs( got.x - want.x ), idMath::Fabs( got.y - want.y ) );
 			Check( error <= 0.1f * sky.x, va( "the volume: face %d under the sky %s, %s wanted", face, got.ToString(), want.ToString() ) );
 		}
+		Check( below[11] == 0u, va( "the volume: no lights, none in the air under the sky (%x)", below[11] ) );
 		const float up = static_cast<float>( F16toF32( static_cast<halfFloat_t>( below[8] & 0xFFFFu ) ) );
 		Check( up > 120.0f && up < 175.0f, va( "the volume: the sky %g above the probe, 168 wanted", up ) );
 		const std::array<uint32, 12> above = probeAt( 16384 );

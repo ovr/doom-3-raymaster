@@ -277,6 +277,7 @@ struct renderLatch_t {
 	programHandle_t		program = programHandle_t::NONE;
 	textureHandle_t		textures[MAX_TEXTURE_SLOTS][2] = {};	// [slot][textureKind_t]; what a draw samples
 	float				emissive = 1.0f;		// scales the light a draw adds to the HDR scene (hdrEmissive)
+	float				volumeLit = 0.0f;		// a material's volumeLit scale: the colour lit by the irradiance volume; 0 = not
 };
 
 // packs the parms a stage reads, in its order; the only implementation of constant packing

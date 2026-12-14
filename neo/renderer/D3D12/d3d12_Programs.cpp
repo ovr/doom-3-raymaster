@@ -85,6 +85,7 @@ std::expected<d3d12Program_t, idStr> D3D12_LinkProgram( const d3d12ShaderStage_t
 	}
 	program.colorConstants = program.colorConstants || vertex.reflection.colorConstants;
 	program.sceneRecords = program.sceneRecords || vertex.reflection.sceneRecords;
+	program.volume = vertex.reflection.volume;
 	program.info.attribMask = vertex.reflection.attribMask;
 	program.journalName = vertex.name + "|" + ( ( fragment != nullptr ) ? fragment->name.c_str() : "-" );
 	return program;

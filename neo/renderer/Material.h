@@ -571,6 +571,13 @@ public:
 	// style stages add is scaled by it; 0 = off, the LDR frames never change
 	float				GetHdrEmissive() const { return hdrEmissive; }
 
+	// "volumeLit [scale]": a smoke or dust texture, whose particle stages are lit by the irradiance volume (R32)
+	// times scale (1), unless their system glows (idDeclParticle::volumeLit). 0 = off
+	float				GetVolumeLit() const { return volumeLit; }
+
+	// a stage adds its colour to what is behind it: a glow, a flame, a beam
+	[[nodiscard]] bool	AddsLight() const;
+
 	float				GetSurfaceArea() const { return surfaceArea; }
 	void				AddToSurfaceArea( float area ) { surfaceArea += area; }
 
@@ -680,6 +687,7 @@ private:
 
 	float				polygonOffset;
 	float				hdrEmissive;
+	float				volumeLit;
 
 	int					contentFlags;		// content flags
 	int					surfaceFlags;		// surface flags	
